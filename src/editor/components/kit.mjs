@@ -43,8 +43,18 @@ export const DIALOG = Object.freeze({
  */
 export const SURFACE = "[data-doc-surface]";
 
+/**
+ * Such a surface at the window's side (the details at the side: data-doc-surface="side"), the page beside it still in
+ * sight: what stands at the bottom of the page beside its content (the notices, the bar of an Agent's changes, the
+ * cards of conflicts) stays the page's, in the room the surface leaves it (the kit's --doc-side-room), not over it.
+ */
+export const SURFACE_SIDE = '[data-doc-surface="side"]';
+
 /** In such a surface, the body it shows (the slot of the record the details are of, peek.js SHOWN): its page. */
 export const SURFACE_BODY = ":scope > [data-doc-slot][data-doc-shown]";
+
+/** The attributes whose change says a surface came or went, or shows another body (what follows them listens for these). */
+export const SURFACE_MARKS = Object.freeze(["data-doc-surface", "data-doc-shown"]);
 
 /**
  * A database's record's body (a slot of its pages: src/shared/database.mjs), the document's blocks shown in its record's

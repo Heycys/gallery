@@ -3,9 +3,11 @@ import { svg } from "../icons.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { boxed, fenced, flowRows, plainRow, withoutNodes } from "../read-rows.mjs";
 
-// How a block of it is written out: its words; a declared diff (its lines in the JSON it holds) as a
-// fence of its lines, its title in bold.
+// How a block of it is written out: its words; one that holds blocks of the editor's (a plain <div> around a
+// heading, a paragraph and a table) those blocks in turn, its own words beside them paragraphs, as the page
+// shows them; a declared diff (its lines in the JSON it holds) as a fence of its lines, its title in bold.
 const WORDS = { kind: "words" };
+const HOLDING = { kind: "flatten" };
 const DIFF = {
   kind: "code",
   read(unit, { plain }) {
@@ -51,7 +53,7 @@ const READ = {
     return boxed(node, title, [...(said.length ? [plainRow(`文字：${said.join(" · ")}`)] : []), plainRow(`HTML（${lines.length} 行，文件里的原样）：`), ...fenced("html", lines)]);
   },
   words: (node, view) => [view.tools.wordsIn(withoutNodes(node.el, node.children)).join(" · "), ...view.flowWords(node.children)],
-  lost: () => "整体块 {n} 个（只有文字）",
+  lost: (node) => (node.children.length ? null : "整体块 {n} 个（只有文字）"), // one holding blocks writes them
 };
 
 export default {
@@ -59,7 +61,8 @@ export default {
   glance: { row: 22, name: "整体块", write: "an element of a class of your own that is no figure (a strip of metrics, a panel of your own), styled in the page's `<style>`", rule: "Figures and charts" },
   readOnly: [{ rank: 30, at: ".doc-diff", says: t("代码对比由数据绘制，整块移动；要改内容，请让 Agent 修改。") }],
   units: {
-    block: { clipboard: { of: (unit) => (unit.matches(".doc-diff") ? DIFF : WORDS) }, name: t("整体块"), match: WHOLE.map((name, at) => ({ rank: 104 + at, class: name })), boxed: true, icon: svg('<rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="11.25" width="5.5" height="5.5" rx="1.25"/>'), chapter: true, read: READ }, // and whatever no other rule matches (unitKind in source/units.mjs)
+    // 下载为图片 (a whole block's): a diff's picture named by its title.
+    block: { clipboard: { of: (unit) => (unit.matches(".doc-diff") ? DIFF : unit.querySelector("[data-ge-unit]") ? HOLDING : WORDS) }, picture: { name: (unit) => unit.querySelector(":scope > .doc-code-title")?.textContent ?? "" }, name: t("整体块"), match: WHOLE.map((name, at) => ({ rank: 104 + at, class: name })), boxed: true, icon: svg('<rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="11.25" width="5.5" height="5.5" rx="1.25"/>'), chapter: true, read: READ }, // and whatever no other rule matches (unitKind in source/units.mjs)
   },
   components: WHOLE, // a diff the kit draws, controls it holds
   hosts: {

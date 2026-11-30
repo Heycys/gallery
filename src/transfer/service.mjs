@@ -21,7 +21,10 @@ import { fullAddress } from "../shared/page-address.mjs";
 import { documentLinks, slugPattern } from "../shared/reports.mjs";
 import { documentDirectory, documentFiles, newDocSlug, pageSlug } from "../shared/workspace.mjs";
 import { saysAnything, unshownLines } from "../shared/writing-preferences.mjs";
+import { blockPicture, findBrowser } from "./browser.mjs";
 import { exportPage, exportSite, titleReader, validOptions } from "./export.mjs";
+import { safeName } from "./names.mjs";
+import { PICTURE_MARK, markedBlock } from "./picture.mjs";
 import { runJob } from "./jobs.mjs";
 import { writeImportedPages } from "./pages.mjs";
 
@@ -36,6 +39,13 @@ import { writeImportedPages } from "./pages.mjs";
 //                                  export needs (render/pipeline.mjs componentFailures, exportFailures)
 //   POST markdown { slug }         the page as Markdown (复制页面内容): { text }, its pictures and files
 //                                  linked where this server serves them
+//   POST picture { slug, version, kind, index, hash, label, theme, width, height, blockWidth, state }
+//                                  下载为图片, a block's picture (the block menu's: editor/page/block-picture.mjs):
+//                                  a PNG of it as the page shows it (./browser.mjs blockPicture), its name
+//                                  "<the document's title>-<label>.png" in X-File-Name (percent-encoded);
+//                                  the block found in the document's text as its pages see it (./picture.mjs),
+//                                  nothing written; 409 "changed" when it is not found there, 422 "hidden" when
+//                                  it takes no room on the page, 422 "browser" with no Chrome or Edge
 //   POST preferences { opening? }  写作偏好: a file of <workspace>/preferences/ and the page with
 //                                  "instructions": true (.gallery/pages/<slug>/). With `opening` (the dialog opening: shown
 //                                  at once, it loads the page once answered): the page made again
@@ -82,9 +92,11 @@ const idPattern = /^u-[a-f0-9]{16}$/;
  * (outline, place). reports.create(slug, title, description): a new report from the starter (blank).
  * offline(): what makes saved reports offline files, and its check(slug) (render/pipeline.mjs
  * offlineReports; a report that fails what makes its components valid or what an export needs throws,
- * `reason` "check", with its `slug` and `failures`).
+ * `reason` "check", with its `slug` and `failures`). picture: what a block's picture is taken of (下载为图片),
+ * { page(slug, text): a promise of the page a reader sees of `text`, base: where the workspace's pages are
+ * served ("" or /~<id>) }, or null for none.
  */
-export function createTransferService({ edits, workspace, reports, reportsDirectory, offline }) {
+export function createTransferService({ edits, workspace, reports, reportsDirectory, offline, picture = null }) {
   // The uploads' folder: one of this server's own (a fixed name in a /tmp shared by the users of a
   // machine would be the first user's), made with the first upload.
   let uploadsFolder = null;
@@ -240,6 +252,55 @@ export function createTransferService({ edits, workspace, reports, reportsDirect
       return encodeURI(`${origin}${mediaUrl(kind === "image" ? "asset" : "file", slug, src)}`);
     });
     return sendJson(response, 200, { ok: true, text: linked });
+  }
+
+  // 下载为图片 (the block menu's, for a figure and a whole block): the block taken as the page shows it, in the
+  // server's own browser, on the page a reader sees of the document's text (what its pages see: edits.readTaken,
+  // into which the page saved what waited first), the block marked in it; at the reader's window width, in their
+  // theme, with their reading kept in their browser (state: the keys and values the page sent, STATE_MOST at
+  // most, each a string). Nothing is written: no hand-in, no ids, as 复制页面内容 reads a page.
+  const STATE_MOST = 200;
+  const readingState = (state) => (Array.isArray(state) ? state.filter((entry) => Array.isArray(entry) && entry.length === 2 && entry.every((part) => typeof part === "string")).slice(0, STATE_MOST) : []);
+  const within = (value, least, most, fallback) => (Number.isFinite(value) ? Math.min(most, Math.max(least, Math.round(value))) : fallback);
+  async function pictureFile(request, response) {
+    const checked = await edits.check(request);
+    if (checked.error) return sendJson(response, ...checked.error);
+    const { slug, version = null, kind, index, hash = null, label = "", theme, width, height, blockWidth = null, state } = checked.body ?? {};
+    if (!picture || typeof slug !== "string" || !slugPattern.test(slug)) return sendJson(response, ...failure(404, "missing", "找不到这份文档"));
+    if (typeof kind !== "string" || !Number.isInteger(index) || index < 0) return sendJson(response, ...failure(400, "target", "找不到要生成图片的块"));
+    if (!findBrowser()) return sendJson(response, ...failure(422, "browser", "电脑上没有 Chrome 或 Edge，生成图片要用其中一个"));
+    const taken = await edits.readTaken(slug, { wait: 0 });
+    if (!taken) return sendJson(response, ...failure(404, "missing", "找不到这份文档"));
+    const marked = markedBlock(taken.text, { kind, index, hash: typeof hash === "string" ? hash : null, version: typeof version === "string" ? version : null }, taken.version);
+    if (marked === null) return sendJson(response, ...failure(409, "changed", "这一块刚被改过，等页面更新后再试一次"));
+    let data;
+    try {
+      data = await blockPicture({
+        address: `http://${request.headers.host}${picture.base}/generated/${slug}.html`,
+        html: await picture.page(slug, marked),
+        selector: `[${PICTURE_MARK}]`,
+        theme: theme === "dark" ? "dark" : "light",
+        width: within(width, 320, 4000, 1200),
+        height: within(height, 200, 4000, 900),
+        blockWidth: Number.isFinite(blockWidth) && blockWidth > 0 ? blockWidth : null,
+        state: readingState(state),
+      });
+    } catch (error) {
+      if (error.reason === "hidden") return sendJson(response, ...failure(422, "hidden", "这一块现在没有显示出来"));
+      return sendJson(response, ...failure(500, "picture", error));
+    }
+    // "<the document's title>-<the block's title or caption, else its name>.png", as a file name takes it.
+    const words = typeof label === "string" ? label.replace(/\s+/g, " ").trim().slice(0, 100) : "";
+    const title = await titleOf(slug);
+    const name = `${safeName(words ? `${title}-${words}` : title)}.png`;
+    response.writeHead(200, {
+      "Content-Type": "image/png",
+      "Content-Length": data.length,
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "X-File-Name": encodeURIComponent(name),
+      "Cache-Control": "no-store",
+    });
+    response.end(data);
   }
 
   // 写作偏好 (the workbench's 设置): the page that holds them ("instructions": true, in .gallery/pages/)
@@ -452,7 +513,7 @@ export function createTransferService({ edits, workspace, reports, reportsDirect
     return page.children.reduce(sum, total + (page.trusted ? 0 : Math.max(page.inert ?? 0, 0)));
   }, 0);
 
-  const ROUTES = { export: exportFile, markdown: pageMarkdown, upload, import: importFiles, preferences: writingPreferences };
+  const ROUTES = { export: exportFile, markdown: pageMarkdown, picture: pictureFile, upload, import: importFiles, preferences: writingPreferences };
 
   /** Answer /__gallery/transfer/<name>. */
   function handle(request, response, name) {

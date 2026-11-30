@@ -21,7 +21,7 @@ export function applyLayout(d, viewId, layout) {
   if (layout === 'board' && !(v.boardBy && props.some(p => p.id === v.boardBy))) {
     let sel = props.find(p => p.type === 'select');
     if (!sel) {
-      sel = { id: uid('p'), name: uniqueName(props, w('状态')), type: 'select', width: 120, options: [{ id: uid('o'), name: w('待开始'), color: 'gray' }, { id: uid('o'), name: w('进行中'), color: 'blue' }, { id: uid('o'), name: w('已完成'), color: 'green', done: true }] };
+      sel = { id: uid('p'), name: uniqueName(props, w('状态')), type: 'select', width: 120, options: [{ id: uid('o'), name: w('待开始'), color: 'gray' }, { id: uid('o'), name: w('进行中'), color: 'blue' }, { id: uid('o'), name: w('评审中'), color: 'purple' }, { id: uid('o'), name: w('已完成'), color: 'green', done: true }] };
       props = [...props, sel];
     }
     patch.boardBy = sel.id;

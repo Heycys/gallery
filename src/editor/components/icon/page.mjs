@@ -86,9 +86,9 @@ const valueOf = (node) => node.getAttribute("data-ge-icon") ?? iconValueOf(node.
 /**
  * The picture of an icon's value, ready to show: an image decoded already (assetUrl: where the
  * server serves a report's image), so it never shows empty for a moment. Null when there is none
- * (an emoji the pack lacks stays its text).
+ * (an emoji the pack lacks stays its text). A database's option icons are shown by it too (../database/page.mjs).
  */
-async function picture(value, assetUrl) {
+export async function picture(value, assetUrl) {
   const kind = iconKind(value);
   let shown = null;
   if (kind === "emoji") {

@@ -9,7 +9,7 @@
 //           records, each one step of undo: setCell, writeCells, addRow, moveRow, deleteRows, duplicateRow,
 //           commit (a change of the whole database), updateView, snack (a word for a moment)
 //   db      what the drawing shares: view() (the view shown), updateView(patch, merge), openRow(id),
-//           closePeek(), openRowMenu(id, anchor), addRow(prefill, options), filterBy(prop), cycleSort(id),
+//           closePeek(), pressRow(id) (a press on a record: open, or closed where it is open), openRowMenu(id, anchor), addRow(prefill, options), filterBy(prop), cycleSort(id),
 //           sortFromHeader(sorts), closeMenus()
 //   view    { element, update(change), destroy(), focusRow?(id), headOf?(id) }: `element` goes in the body as
 //           it is made; `update(change)` draws it as the store is now, `change` saying what changed

@@ -56,17 +56,23 @@ body.preload * { transition: none !important; }
 .sandbox-banner { flex: none; padding: 2px 12px; text-align: center; font-size: 12px; font-weight: 500; color: var(--texPri); background: var(--yel-sw); }
 
 /* 悬停和按下（2026-11-17 定的）：移上立刻出现灰底，移走 100ms 淡掉；按下立刻深一档；不缩放。
+   浮出来的菜单和卡片里（菜单、面包屑的弹出、字体与布局、搜索、对话框、设置这类卡片）移走时也立刻消失、不淡出，
+   扫过一列选项不留一串渐渐淡掉的灰底（2026-11-30）；淡掉的只剩摆在顶栏、页面上的单个按钮。
    键盘走到它（:focus-visible）也是立刻出现，和以前一样不淡入；焦点走开时同样 100ms 淡掉。
-   这里列的是工作台里平时没有底、指针来了才有灰底的控件和行（侧栏自己的行在 sidebar.css）；颜色各自给：
+   这里列的是工作台里平时没有底、指针来了才有灰底的控件和行；侧栏的行（页面行、头部的行、栏的标题、搜索、扩展的整行）不在这里，
+   它们移走时立刻消失、不淡出（sidebar.css，2026-11-29）；颜色各自给：
    普通按钮和对话框里的行移上 5%（--fillQuiet），浮出卡片里的行 7%（--fill），按下 10%（--fillStrong） */
 :is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
     .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
-    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .g-sidebar-row, .report-blank-copy) {
+    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy) {
   transition: background-color var(--hoverOut) ease-out;
 }
 :is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
     .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
-    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .g-sidebar-row, .report-blank-copy):is(:hover, :active, .active, :focus-visible) {
+    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy):is(:hover, :active, .active, :focus-visible),
+:is(.menu, .crumb-pop, .look-card, .search-panel, .dialog, .pref-dialog, .xf-export, .xf-import) :is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
+    .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
+    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy) {
   transition: none;
 }
 

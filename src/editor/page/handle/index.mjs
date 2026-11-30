@@ -445,12 +445,16 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
 
   // The section whose right side the pointer is at: from its right edge out past its bar, along
   // its height (the innermost, when a Sheet area holds sections). The sections are kept between
-  // moves (kept.mjs), not looked up in the whole page on each.
+  // moves (kept.mjs), not looked up in the whole page on each. Over a surface of the document (a database's record
+  // details: `target` in one) those of the body it shows alone, and over the page none of a surface's: the page's
+  // section around the database runs on under the details, none of theirs (2026-11-29).
   const sections = kept(() => [...document.querySelectorAll(`main section:is(${UNIT})`)]);
-  function barAt(x, y) {
+  function barAt(x, y, target) {
+    const body = target?.closest?.(SURFACE)?.querySelector(SURFACE_BODY) ?? null;
     let found = null;
     for (const section of sections()) {
       if (!barred(section) || section.closest("[data-ge-dragging]")) continue;
+      if (body ? !body.contains(section) : Boolean(section.closest(SURFACE))) continue;
       const rect = box(section);
       if (!rect || y < rect.top || y > rect.bottom || x < rect.right - 2 || x > rect.right + BAR.reach) continue;
       // Over a block placed past the text there (宽表格, 宽多维表格) the pointer is the block's: its cells, its scroll bar.
@@ -568,7 +572,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
     // them. A card at a section's edge is the card's, and so is what floats over the page (the format bar
     // and its menus, a menu, the link and formula cards, a media block's bar, the icon picker): the strip
     // under them lit up as the pointer went over their right side.
-    if (!bar.contains(target)) barOver = target?.closest?.(FLOATING) ? null : barAt(x, y);
+    if (!bar.contains(target)) barOver = target?.closest?.(FLOATING) ? null : barAt(x, y, target);
     if (!handle.contains(target) && !note.contains(target) && !menu?.contains(target) && !bar.contains(target) && !keeps(target) && !(hovered && (inGutter(hovered, x, y) || onWay(hovered, x, y)))) {
       const block = blockAt(target, x, y);
       // On empty space, the block beside it: found on the next frame, not on every move; the handle

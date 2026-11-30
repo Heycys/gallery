@@ -20,8 +20,8 @@
 //
 // A document's icon is drawn as Gallery's sidebar draws it, from the server that shows the page (its icon
 // route, /__gallery/edit/icon, one picture of any icon's value): an emoji or a picture of its folder as a
-// picture, one of Gallery's glyphs as a mask in the muted color, which follows the theme; a document with
-// none a page drawn in its line.
+// picture, one of Gallery's glyphs as a mask in the color its value names, light or dark as the theme; a
+// document with none a page drawn in its line.
 
 const WORDS = {
   zh: {
@@ -162,6 +162,7 @@ function iconFor(/** @type {string} */ slug, /** @type {string | null} */ value)
   const address = `/__gallery/edit/icon?value=${encodeURIComponent(value)}&slug=${encodeURIComponent(slug)}`;
   if (kind === "glyph") {
     icon.classList.add("gallery-recent-glyph");
+    icon.dataset.icon = value; // its color, which its value names (style.css)
     icon.style.setProperty("--gallery-recent-icon", `url("${address}")`);
     return icon;
   }

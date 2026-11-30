@@ -9,8 +9,10 @@ import { documentKey } from "./workspace-address.mjs";
 //   showChanges   显示变更: what an Agent wrote marked on the page, with the bar to keep or revert it
 //                 (editor/page/changes/); on until switched off, and off, what comes under review is kept as it comes
 //   showChangesAdded    the two switches on the Agent's-changes bar (the green and the red number: editor/page/changes/bar.mjs), on
-//   showChangesRemoved  until switched off: the marks of what the Agent added or changed (green fills and words), and what it
-//                       took out (the words struck through, the ghosts of the blocks deleted); only while 显示变更 is on
+//   showChangesRemoved  until switched off: whether the page shows what the Agent added or changed (marked green) or, off,
+//                       the page as it was before; and what it took out (struck through, the ghosts of the blocks deleted;
+//                       in red on the page as it was before); only while 显示变更 is on. The green one is turned on again
+//                       as a review ends (editor/page/changes/index.mjs)
 //   historyChanges  历史版本's 显示改动 (workbench features/history/): the version shown marked with what it changed of
 //                 the one before it (editor/page/changes/version.mjs); on until switched off
 //   outlineWidth  the outline's width in full, as the reader dragged it (px; 0: its default), for every report

@@ -100,6 +100,103 @@ async function clickOn(t, selector) {
 }
 
 export const databaseScenarios = {
+  // Chinese typed through an input method in every field of a database that takes words (the user's 2026-11-30: in a
+  // select cell's list the input method flashed and was gone, the letters typed as they are): its letters stay
+  // composing in the field, one at a time, nothing of the field drawn again under them; the word chosen is what the
+  // field holds, no letter left. A select's and a multi select's cell (the list then offers to make 测试), a date's cell,
+  // the search, the view settings' columns' search, a new filter's columns' search, a formula's editor.
+  async databaseIme(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${TASKS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    // The field with the focus composes `letters` one at a time, then takes `word`.
+    const ime = async (label, letters, word) => {
+      const field = await page.evaluate(() => {
+        const node = document.activeElement;
+        if (!node || !/^(INPUT|TEXTAREA)$/.test(node.tagName)) return null;
+        node.__imeProbe = node.value;
+        return { tag: node.tagName, value: node.value };
+      });
+      t.check(Boolean(field), `${label}: a field has the focus`, JSON.stringify(field));
+      if (!field) return;
+      const client = await page.createCDPSession();
+      const seen = [];
+      for (let at = 1; at <= letters.length; at++) {
+        await client.send("Input.imeSetComposition", { text: letters.slice(0, at), selectionStart: at, selectionEnd: at });
+        seen.push(await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null, connected: Boolean(document.activeElement?.isConnected) })));
+      }
+      await client.send("Input.insertText", { text: word });
+      await client.detach();
+      await t.sleep(200);
+      const after = await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null }));
+      const steady = seen.every((each, at) => each.kept && each.connected && each.value === `${field.value}${letters.slice(0, at + 1)}`);
+      t.check(steady && after.kept && after.value === `${field.value}${word}`, `${label}: the letters compose in the field one at a time, the word chosen is what it holds`, JSON.stringify({ was: field.value, seen, after }));
+      return after;
+    };
+    const escape = async (times = 2) => {
+      for (let at = 0; at < times; at++) {
+        await page.keyboard.press("Escape");
+        await t.sleep(150);
+      }
+    };
+
+    // A single select's cell (状态): its list offers to make 中.
+    await clickCell(t, 0, 1);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
+    await t.sleep(200);
+    await ime("a select's cell", "ceshi", "测试");
+    const offered = await page.evaluate(() => document.querySelector(".doc-database-app .popover.picker .picker-row")?.textContent.replace(/\s+/g, "") ?? null);
+    t.check(offered === "创建测试", "and its list offers to make 测试", String(offered));
+    await escape();
+    // A multi select's cell (标签).
+    await clickCell(t, 0, 3);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
+    await t.sleep(200);
+    await ime("a multi select's cell", "zhong", "中");
+    await escape();
+    // A date's cell (截止日期): 明天 typed.
+    await clickCell(t, 0, 4);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".doc-database-app .cell-editor.date input", { timeout: 5000 });
+    await t.sleep(200);
+    await page.evaluate(() => { const input = document.activeElement; input.select(); });
+    await page.keyboard.press("Backspace");
+    await ime("a date's cell", "mingtian", "明天");
+    await escape();
+    // The search.
+    await clickOn(t, ".doc-database-app .tool-search");
+    await ime("the search", "zhong", "中");
+    await page.evaluate(() => document.activeElement?.blur());
+    await t.sleep(200);
+    await page.evaluate(() => document.querySelector(".doc-database-app .search .search-clear, .doc-database-app .search button:last-child")?.click());
+    await t.sleep(200);
+    // The view settings: its columns' search.
+    await clickOn(t, ".doc-database-app .tool-settings");
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((row) => /^属性/.test(row.textContent.trim()))?.click());
+    await page.waitForSelector('.doc-database-app .popover [data-field="search"]', { timeout: 5000 });
+    await page.focus('.doc-database-app .popover [data-field="search"]');
+    await ime("the view settings' columns' search", "zhuang", "状");
+    await escape(3);
+    // A new filter: its columns' search.
+    await clickOn(t, ".doc-database-app .tool-filter");
+    await page.waitForSelector('.doc-database-app .popover [data-field="search"]', { timeout: 5000 });
+    await page.focus('.doc-database-app .popover [data-field="search"]');
+    await ime("a new filter's columns' search", "zhuang", "状");
+    await escape(3);
+    // A formula's editor (剩余工时).
+    await clickOn(t, '.doc-database-app [data-head="remain"]');
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((row) => row.textContent.includes("编辑公式"))?.click());
+    await page.waitForSelector(".doc-database-app .popover textarea", { timeout: 5000 });
+    await page.focus(".doc-database-app .popover textarea");
+    await page.evaluate(() => { const area = document.activeElement; area.setSelectionRange(area.value.length, area.value.length); });
+    await ime("a formula's editor", "zhong", "中");
+    await escape(3);
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
   // "/" makes a database (多维表格, next to the table in the menu): three columns, three empty records, the
   // kit drawing it at once; a title typed in its first cell is in the file, one step of undo.
   async databaseSlash(t) {
@@ -1093,10 +1190,10 @@ export const databaseScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
-  // A record's details (the user's comments of 2026-11-23): no bar of their own; closing them, the record before and
-  // after and which one it is in a small bar at their top right, no ··· there; their left edge dragged changes their
-  // width from where it was pressed (no jump), pressed alone it puts them away; they stand in the top layer (nothing of
-  // the page over them), the menus they open over them.
+  // A record's details at the side (the user's 2026-11-29: 方案 A): a bar at their top, 44px high, of 收起, 居中打开, the
+  // record before and after, which one it is (2 / 3) and ··· at its right end (the record's menu); their left edge dragged
+  // changes their width from where it was pressed (no jump), pressed alone it puts them away; they stand in the top layer
+  // (nothing of the page over them), the menus they open over them.
   async databasePeek(t) {
     const { page } = t;
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${TASKS}\n    <p>后文</p>`));
@@ -1108,9 +1205,18 @@ export const databaseScenarios = {
     const peek = await page.evaluate(() => {
       const panel = document.querySelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]");
       const nav = panel.querySelector(".peek-nav");
-      return { top: panel.matches(":popover-open"), bar: Boolean(panel.querySelector(".peek-top")), nav: nav?.querySelector(".peek-count")?.textContent.trim(), more: [...panel.querySelectorAll(".doc-database-app button")].some((node) => /更多/.test(node.getAttribute("aria-label") ?? "")), navRight: panel.getBoundingClientRect().right - nav.getBoundingClientRect().right, navTop: nav.getBoundingClientRect().top - panel.getBoundingClientRect().top };
+      const box = nav.getBoundingClientRect();
+      const tools = [...nav.children].filter((node) => !node.hidden).map((node) => node.matches("button") ? node.getAttribute("aria-label") : node.classList.contains("peek-split") ? "|" : node.classList.contains("peek-gap") ? "_" : node.textContent.trim());
+      return { top: panel.matches(":popover-open"), tools: tools.join(" "), navTop: box.top - panel.getBoundingClientRect().top, height: box.height, wide: Math.abs(box.width - panel.clientWidth) < 1, right: panel.getBoundingClientRect().right - nav.querySelector('[data-tool="more"]').getBoundingClientRect().right };
     });
-    t.check(peek.top && !peek.bar && peek.nav === "2 / 3" && !peek.more && peek.navRight < 30 && peek.navTop < 30, "the details: in the top layer, no bar, the small bar of before, after and 2 / 3 at their top right, no ···", JSON.stringify(peek));
+    t.check(peek.top && peek.tools === "收起（Esc） 居中打开 | 上一条（↑） 下一条（↓） 2 / 3 _ 更多" && Math.abs(peek.navTop) < 1 && Math.abs(peek.height - 44) < 1 && peek.wide && peek.right < 20, "the details: in the top layer, a bar 44px high across their top: 收起, 居中打开, before, after, 2 / 3, ··· at its right end", JSON.stringify(peek));
+    // ···: the record's menu (its row's), under the button; pressed again, closed.
+    await page.evaluate(() => document.querySelector('.doc-database-app .peek-nav [data-tool="more"]').click());
+    await t.sleep(250);
+    const menu = await page.evaluate(() => { const card = document.querySelector(".doc-database-app .popover"); return card ? card.textContent : null; });
+    await page.evaluate(() => document.querySelector('.doc-database-app .peek-nav [data-tool="more"]').click());
+    await t.sleep(250);
+    t.check(menu === "创建副本删除" && !(await page.$(".doc-database-app .popover")), "···: the record's menu, closed by a second press", String(menu));
     // A label's menu opened over them (in the top layer after them).
     await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-label")].find((node) => node.textContent.includes("状态")).click());
     await t.sleep(300);

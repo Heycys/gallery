@@ -290,8 +290,9 @@ export async function encodePictures(pictures) {
   });
 }
 
-// A page of the shared browser, made ready by `open(page)`, given to `use`; closed after.
-async function withSharedPage(open, use) {
+// A page of the shared browser, made ready by `open(page)`, given to `use`; closed after. `isolated`: in a
+// browser context of its own (its storage, cookies and cache its alone), closed with it.
+async function withSharedPage(open, use, { isolated = false } = {}) {
   clearTimeout(timer);
   users += 1;
   browser ??= launch().catch((error) => {
@@ -299,12 +300,16 @@ async function withSharedPage(open, use) {
     throw error;
   });
   let page = null;
+  let context = null;
   try {
-    page = await (await browser).newPage();
+    const shared = await browser;
+    if (isolated) context = await shared.createBrowserContext();
+    page = await (context ?? shared).newPage();
     await open(page);
     return await use(page);
   } finally {
     await page?.close().catch(() => {});
+    if (context) await closed(context.close());
     users -= 1;
     if (users === 0) {
       timer = setTimeout(async () => {
@@ -500,4 +505,89 @@ export function chartPictures(html) {
     }
     return pictures;
   });
+}
+
+// A block's picture (blockPicture): the window's least and greatest width while it is fitted to the block, the
+// tallest it grows to for a block taller than it (CSS px), and the ground left above and below the block in it.
+const NARROWEST = 320;
+const WIDEST = 4000;
+const TALLEST = 8000;
+const ROOM = 16;
+
+/**
+ * A picture (a PNG, a Buffer) of one block of a document as its reader's page shows it (the block menu's
+ * 下载为图片: ./picture.mjs marks it, `selector` finding it): `html`, the document's page as a reader sees it,
+ * served at `address`, in a browser context of its own: its own requests (the kit's files, its pictures,
+ * what its blocks read of the workspace) go to the server there, and its window goes to no other page.
+ * `state`: [key, value]s of what the reader chose of its reading in their browser (render/kit/state.js),
+ * in its storage before the page runs; `theme`, "light" or "dark", asked of the page as the workbench asks
+ * it, the system's the same. The window `width` × `height` (CSS px) as the reader's page has it, then made
+ * wider or narrower, three steps at most, until the block is `blockWidth` wide as there (the page beside
+ * the editor's rooms may have its column narrower than a reader's); what hides the block opened
+ * (DocKit.reveal: a disclosure, a Sheet's tab, a detail card); the window as tall as the block where it is
+ * taller. Taken at `density` device pixels to a CSS pixel, the page's ground under what the block leaves
+ * clear. Throws with `reason` "hidden" when the block is not on the page or takes no room there.
+ */
+export function blockPicture({ address, html, selector, theme = "light", width = 1200, height = 900, blockWidth = null, state = [], density = 2 }) {
+  const hidden = () => Object.assign(new Error("the block takes no room on the page"), { reason: "hidden" });
+  const viewport = (page, size) => page.setViewport({ ...size, deviceScaleFactor: density });
+  return withSharedPage(async (page) => {
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: theme }]);
+    await viewport(page, { width, height });
+    await page.evaluateOnNewDocument((entries, theme) => {
+      try {
+        for (const [key, value] of entries) localStorage.setItem(key, value);
+      } catch {} // no storage: the reading the file says
+      document.addEventListener("DOMContentLoaded", () => dispatchEvent(new CustomEvent("doc-theme-request", { detail: { theme } })), { once: true });
+    }, state, theme);
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (request.isInterceptResolutionHandled()) return;
+      if (request.frame() !== page.mainFrame() || !request.isNavigationRequest()) request.continue().catch(() => {});
+      else if (request.url() === address) request.respond({ status: 200, contentType: "text/html; charset=utf-8", body: html }).catch(() => {});
+      else request.abort().catch(() => {});
+    });
+    await page.goto(address, { waitUntil: "load", timeout: 60_000 });
+    await settle(page, { changing: CHANGING });
+  }, async (page) => {
+    const target = await page.$(selector);
+    if (!target) throw hidden();
+    await target.evaluate((node) => globalThis.DocKit?.reveal?.(node));
+    await settle(page, { changing: CHANGING });
+    const shown = () => target.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return { width: box.width, height: box.height };
+    });
+    // As wide as on the reader's page: the window changed by what the block lacks, as far as the block
+    // follows the window (its share of the column: `slope`), the nearest kept.
+    let size = { width, height };
+    let box = await shown();
+    if (box.width < 1 || box.height < 1) throw hidden();
+    let best = { size, box };
+    for (let step = 0, slope = 1; Number.isFinite(blockWidth) && step < 3 && Math.abs(box.width - blockWidth) >= 0.5; step += 1) {
+      const next = Math.round(Math.min(WIDEST, Math.max(NARROWEST, size.width + (blockWidth - box.width) / slope)));
+      if (next === size.width) break;
+      await viewport(page, { width: next, height });
+      await settle(page, { changing: CHANGING });
+      const now = await shown();
+      const followed = (now.width - box.width) / (next - size.width);
+      size = { width: next, height };
+      box = now;
+      if (Math.abs(box.width - blockWidth) < Math.abs(best.box.width - blockWidth)) best = { size, box };
+      if (!(followed > 0.05)) break; // the block's width does not follow the window's
+      slope = Math.min(2, followed);
+    }
+    if (best.size !== size) {
+      await viewport(page, best.size);
+      await settle(page, { changing: CHANGING });
+      size = best.size;
+      box = await shown();
+    }
+    if (box.height + 2 * ROOM > size.height) {
+      await viewport(page, { width: size.width, height: Math.min(TALLEST, Math.ceil(box.height) + 2 * ROOM) });
+      await settle(page, { changing: CHANGING });
+    }
+    await target.evaluate((node) => node.scrollIntoView({ block: "center", inline: "nearest" }));
+    return Buffer.from(await target.screenshot({ type: "png" }));
+  }, { isolated: true });
 }

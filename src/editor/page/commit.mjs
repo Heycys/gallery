@@ -1,5 +1,5 @@
-import { ELEMENT_ID, blocksText, ownHTML, ownText, captureLayout, collectEdits, drawFormulas, editableAhead, firstByAttribute, identityOf, keepLine, knownElements, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, prepareBlock, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
-import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, holdsStraight, takesBox } from "../components/registry.mjs";
+import { ELEMENT_ID, blocksText, ownHTML, ownText, captureLayout, collectEdits, drawFormulas, editableAhead, firstByAttribute, identityOf, isEmpty, keepLine, knownElements, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, prepareBlock, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
+import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, emptyYields, holdsStraight, takesBox } from "../components/registry.mjs";
 import { COPY_KEYS } from "../components/figure/index.mjs";
 import { select } from "./caret.mjs";
 import { ownTypeOf } from "./convert.mjs";
@@ -1765,6 +1765,17 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   };
 
   /**
+   * Whether unit `unit` is of a kind that says `emptyYields` (a paragraph: 文本, 小字) and the page shows it with
+   * nothing in it: no words, no formula, no chip (isEmpty: a line break alone is nothing), no block. Someone else's
+   * write that took it out or put it back where it was takes nothing of the reader's: no card for it (autosave.mjs
+   * checkReverted).
+   */
+  const holdsNothing = (unit) => {
+    const element = unitElement(unit);
+    return Boolean(element) && emptyYields(element.getAttribute("data-ge-unit-kind")) && !element.querySelector("[data-ge-unit]") && isEmpty(element);
+  };
+
+  /**
    * What the components of the units the page shows wrote that went in, as the revert check names them
    * (revertedParts): [{ key, id, parts, time }], key the page's unit, id the file's it has now; none of a
    * unit deleted, held for the reader or off the page, while it is.
@@ -2277,7 +2288,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   }
 
   return {
-    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, written, carry, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor,
+    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor,
     pendingOf, pullView, knownFrame, pulled, unseen,
     /** The text blocks the page shows words of that the reader gave up for the file's (用文件里的), by their ids. */
     givenUpTexts: () => [...discarded.keys()].map(parseIssueKey).filter(({ kind, ref }) => kind === "text" && map.blocks[ref] && !map.blocks[ref].gone && hostOf(ref)?.isConnected).map(({ ref }) => ref),

@@ -2,6 +2,7 @@ import { UNIT, boxKind, holdsBlocks, isHost, newContainer, newHost, placeBefore,
 import { outerOf } from "../../page/block-info.mjs";
 import { caretAt } from "../../page/caret.mjs";
 import { isTex } from "../math/index.mjs";
+import { RECORD_BODY } from "../kit.mjs";
 import { accepts, boxRole } from "../registry.mjs";
 import { begin, done, made } from "../../page/made.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -11,10 +12,14 @@ import { t } from "../../../shared/i18n/index.mjs";
 // blocks like any other. It stands in the page or a Sheet panel only. A new one ("在下方新建分区")
 // holds one empty paragraph to write in; blocks next to each other there can become one ("组成新分区");
 // dissolving one ("解散分区", "解散所在分区" in the menu of a block in it) leaves its blocks where it
-// was. Its handle is the bar along its right side (handle/).
+// was. Its handle is the bar along its right side (handle/). A record's body (a database's, RECORD_BODY: shown in its
+// details alone) is a page of its own: a block in it is in none of the page's sections around the database, so that
+// its menu offers no 解散所在分区 of the page's (the user's 2026-11-29: 记录正文自成一体).
 
 const isSection = (node) => node?.nodeType === 1 && node.localName === "section" && boxKind(node) === "section";
 const inRoot = (node) => Boolean(node?.parentElement?.hasAttribute("data-ge-box")) && boxRole(boxKind(node.parentElement)) === "root";
+// The block around `node` (block-info.mjs outerOf), but none past a record's body: what is around it is the page's.
+const around = (node) => (node?.parentElement?.matches(RECORD_BODY) ? null : outerOf(node));
 
 /** A new section after `unit` (a block standing in the page or a Sheet panel), holding one empty paragraph. Returns { focus: the paragraph, created }. */
 export function sectionAfter(unit) {
@@ -28,10 +33,10 @@ export function sectionAfter(unit) {
 
 /**
  * The section `unit` stands in, the innermost, itself when it is one, or null: none is around it, or
- * only past a detail card, which stands for itself (outerOf).
+ * only past a detail card, which stands for itself (outerOf), or past a record's body (`around`).
  */
 export function sectionOf(unit) {
-  for (let node = unit; node; node = outerOf(node)) if (isSection(node)) return node;
+  for (let node = unit; node; node = around(node)) if (isSection(node)) return node;
   return null;
 }
 
@@ -47,7 +52,7 @@ export function unwrapCheck(section) {
 
 /** The section dissolving from `unit` takes: the innermost around it unwrapCheck applies to, so that a section in a section goes with the one around it, or null. */
 export function dissolvesFrom(unit) {
-  for (let section = sectionOf(unit); section; section = sectionOf(outerOf(section))) if (unwrapCheck(section) !== null) return section;
+  for (let section = sectionOf(unit); section; section = sectionOf(around(section))) if (unwrapCheck(section) !== null) return section;
   return null;
 }
 

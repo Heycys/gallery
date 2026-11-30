@@ -9,7 +9,7 @@ import { datePanel } from "./editors.js";
 import { paint } from "./ui/colors.js";
 import { composing, h, keyed, text, toggle, kids } from "./ui/dom.js";
 import { icon, typeIcon } from "./ui/icons.js";
-import { box, item, MENU_WIDTH, pop, sep } from "./ui/menu.js";
+import { box, isWide, item, MENU_WIDTH, pop, sep } from "./ui/menu.js";
 import { moveItem, startReorder } from "./ui/reorder.js";
 import { pill } from "./ui/values.js";
 import { w } from "./words.js";
@@ -307,6 +307,7 @@ export function createFilterBar(store, db) {
           if (kind !== shape) {
             shape = kind;
             node.style.width = `${width()}px`;
+            node.classList.toggle("wide", isWide(width()));
             field = null;
             body.replaceChildren();
             if (kind === "text" || kind === "number") {

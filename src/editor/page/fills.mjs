@@ -13,12 +13,14 @@ import { addStyle, element } from "./ui.mjs";
 // little left of it.
 
 const STYLE = `
-  /* A block's fill, as a box selection's rectangle: blue for the blocks selected, warm for a 批注's, green for what an Agent added or changed (changes/). */
-  .ge-halo, .ge-note-halo, .ge-diff-halo, .ge-diff-glow, .ge-diff-bar { position: absolute; left: 0; top: 0; z-index: ${IN_LAYER.halo}; pointer-events: none; }
+  /* A block's fill, as a box selection's rectangle: blue for the blocks selected, warm for a 批注's, green for what an Agent added or changed (changes/), a fainter red for what it took out, on the page as it was before (changes/version.mjs). */
+  .ge-halo, .ge-note-halo, .ge-diff-halo, .ge-diff-glow, .ge-diff-gone, .ge-diff-bar { position: absolute; left: 0; top: 0; z-index: ${IN_LAYER.halo}; pointer-events: none; }
   .ge-halo { background: var(--ge-halo); }
   .ge-note-halo { background: var(--ge-note); }
   .ge-diff-halo { background: var(--ge-diff-add-fill); }
+  .ge-diff-gone { background: var(--ge-diff-del-fill); }
   .ge-diff-bar { width: 2px; border-radius: 1px; background: var(--ge-diff-add-line); }
+  .ge-diff-bar.ge-diff-bar-del { background: var(--ge-diff-del-line); }
 `;
 
 /**

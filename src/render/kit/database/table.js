@@ -763,8 +763,7 @@ export function createTable(store, db) {
     endEdit();
     select({ r0: r, c0: c, r1: r, c1: c }, { reveal: false });
     focusWrap();
-    if (store.ui.peek === row.id) db.closePeek();
-    else db.openRow(row.id);
+    db.pressRow(row.id);
   });
   tbl.addEventListener("mouseover", (event) => {
     if (!press) return;

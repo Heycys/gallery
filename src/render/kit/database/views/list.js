@@ -20,7 +20,7 @@ export function createList(store, db) {
       h("span", { class: `list-title${isRowDone(row, store.doc.props) ? " done" : ""}` }, title || h("span", { class: "muted" }, w("无标题"))),
       h("span", { class: "grow" }),
       h("span", { class: "list-props" }, shown.map((prop) => h("span", { class: `list-prop t-${prop.type}` }, valueView(store, row, prop, "list")))));
-    node.addEventListener("click", () => db.openRow(row.id));
+    node.addEventListener("click", () => db.pressRow(row.id));
     node.addEventListener("contextmenu", (event) => {
       if (!store.editable) return;
       event.preventDefault();

@@ -1,5 +1,5 @@
 import { colorLook } from "../../components/colors.mjs";
-import { COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, boxRole, takesBelow } from "../../components/registry.mjs";
+import { COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, PICTURED, boxRole, takesBelow } from "../../components/registry.mjs";
 import { COUNTS, columnsIcon } from "../../components/columns/index.mjs";
 import { LINK_ICON } from "../../components/icons.mjs";
 import { extentOf } from "../geometry.mjs";
@@ -23,7 +23,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 // on a block in one, components/section/page.mjs; then 分两栏, 分三栏, 分四栏, the block in the first column and empty ones beside it;
 // in a column, 在右侧新增一栏; components/columns/page.mjs; last, 选中外层, the block around
 // it), 复制块链接 (one block only, its address named by the click and not by the menu's
-// opening), deleting it (disabled, with the reason, when something refers to it), right below which
+// opening), 下载为图片 for a figure and a whole block (registry.mjs PICTURED: a PNG of it as the page shows
+// it, ../block-picture.mjs), deleting it (disabled, with the reason, when something refers to it), right below which
 // 选中外层 stands for a block with no such submenu. For several selected blocks, this one among
 // them, what they can do together: below their number the types they can all be turned into, in the
 // same grid (only when every one of them can be turned, their
@@ -56,8 +57,9 @@ const WIDTH = MENU_WIDTH; // the menu, as wide as its grid (no room left beside 
  * the column a block stands in. look(elements, change): the editor's undoable change of classes (the
  * color rows). copyLink(target): the block's address on the clipboard, in the click on its row; null
  * on a page no address leads to; linkAhead(): the menu opens with that row, what the click will want is read now.
+ * picture(target, info): 下载为图片, the block's picture downloaded (block-picture.mjs), or null for no such row.
  */
-export function createBlockMenu({ info, menu, selection, remove, takenWith = (units) => units, turnInto, convert, turnIntoAll = () => null, convertAll = () => {}, below, belowTypes = () => [], add, look, copyLink = () => {}, linkAhead = () => {} }) {
+export function createBlockMenu({ info, menu, selection, remove, takenWith = (units) => units, turnInto, convert, turnIntoAll = () => null, convertAll = () => {}, below, belowTypes = () => [], add, look, copyLink = () => {}, linkAhead = () => {}, picture = null }) {
   const chapters = sectionOps();
   const columns = columnOps();
   const { kindOf, nameOf, keepText, boxKindOf } = info;
@@ -212,6 +214,8 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
       linkAhead();
       items.push({ label: t("复制块链接"), icon: LINK_ICON, run: () => copyLink(target) });
     }
+    // What takes the block out of the page, beside its address: its picture, for a figure and a whole block.
+    if (picture && PICTURED.has(kindOf(target))) items.push({ label: t("下载为图片"), icon: ICONS.download, run: () => picture(target, info) });
     const reason = keepText(target);
     items.push({ label: t("删除"), icon: ICONS.trash, hint: "Del", danger: true, disabled: Boolean(reason), note: reason ?? undefined, run: () => remove(target) });
     if (!grouped) items.push(...outer);

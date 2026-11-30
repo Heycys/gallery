@@ -20,12 +20,27 @@ import { WORDS_STYLE, wordMarks } from "./words.mjs";
 // (its size, the window's, a picture loaded, a disclosure or a tab opened); not drawn while the dialog's 显示改动 is
 // off: the address's marks=off, then the event `doc-history-marks` ({ shown }) the workbench sends each frame as the
 // switch changes, drawn or taken down at once. Printed, none of it.
+//
+// A document under review shown as it was before the Agent's changes (its page's +N switch off: before.mjs, the
+// preview's ?present&review=<key>) is such a page too, of the review's baseline, marked by the server the other way
+// round (source/changes.mjs markedBefore), and drawn here in red, the −N switch's colour: a block the Agent deleted
+// (`data-ge-hist="gone"`) on the ghosts' fainter red, its words in red struck through; one it changed with no words to
+// tell (`was`) on that red alone; in one whose words it changed (`taken`, `data-ge-hist-now` the words in the file now)
+// the words it took out in red struck through on the gone words' red (a CSS highlight, `ge-diff-taken`); a red bar
+// beside each. What the Agent added is not in that text, so nothing of it shows. Off (the −N switch off), none of it.
 
 const EVENT = "doc-history-marks";
 const STYLE = `
   ${WORDS_STYLE}
   ${GHOST_STYLE}
-  @media print { ::highlight(ge-diff-add) { background-color: transparent; text-decoration: none; } .ge-diff-del, .ge-diff-halo, .ge-diff-bar { display: none; } }
+  /* The page as it was before the Agent's changes: what it took out, in red (the header's note; its fills and bars, fills.mjs). */
+  :root[data-ge-hist-drawn] [data-ge-hist="gone"] { color: var(--ge-diff-del-text); text-decoration: line-through; text-decoration-color: var(--ge-diff-del-text); }
+  ::highlight(ge-diff-taken) { background-color: var(--ge-diff-del); color: var(--ge-diff-del-text); text-decoration: line-through; text-decoration-color: var(--ge-diff-del-text); }
+  @media print {
+    ::highlight(ge-diff-add), ::highlight(ge-diff-taken) { background-color: transparent; color: inherit; text-decoration: none; }
+    .ge-diff-del, .ge-diff-halo, .ge-diff-bar, .ge-diff-gone { display: none; }
+    :root[data-ge-hist-drawn] [data-ge-hist="gone"] { color: inherit; text-decoration: none; }
+  }
 `;
 
 const highlights = () => Boolean(globalThis.CSS?.highlights && globalThis.Highlight);
@@ -48,20 +63,32 @@ let shown = new URLSearchParams(location.search).get("marks") !== "off";
 let started = false;
 const filled = new Set(); // blocks filled green: added, or changed with no words to tell
 const barred = new Set(); // blocks with a bar beside them: those and the ones whose words changed
+const gone = new Set(); // the page as it was before: blocks filled red, deleted or changed with no words to tell
+const barredRed = new Set(); // and those with a red bar beside them: those and the ones whose words the Agent took out of
 let dels = []; // the words taken out shown
 const fills = createFills({ kind: "changes", className: "ge-diff-halo", stands: (block) => filled.has(block) });
 const bars = createBars({ kind: "changes", className: "ge-diff-bar", stands: (block) => barred.has(block) });
+const goneFills = createFills({ kind: "changes", className: "ge-diff-gone", stands: (block) => gone.has(block) });
+const redBars = createBars({ kind: "changes", className: "ge-diff-bar ge-diff-bar-del", stands: (block) => barredRed.has(block) });
 const ghosts = createGhosts();
 
 function takeDown() {
   fills.clear();
   bars.clear();
+  goneFills.clear();
+  redBars.clear();
   ghosts.clear();
   for (const node of dels) if (node.isConnected) takeMark(node);
   dels = [];
   filled.clear();
   barred.clear();
-  if (highlights()) CSS.highlights.delete("ge-diff-add");
+  gone.clear();
+  barredRed.clear();
+  document.documentElement.removeAttribute("data-ge-hist-drawn");
+  if (highlights()) {
+    CSS.highlights.delete("ge-diff-add");
+    CSS.highlights.delete("ge-diff-taken");
+  }
 }
 
 function draw() {
@@ -91,6 +118,20 @@ function draw() {
     highlight.priority = -1;
     CSS.highlights.set("ge-diff-add", highlight);
   }
+  // The page as it was before the Agent's changes (the header's note): what it took out, in red.
+  for (const block of document.querySelectorAll('[data-ge-hist="gone"], [data-ge-hist="was"]')) {
+    gone.add(block);
+    barredRed.add(block);
+  }
+  for (const block of document.querySelectorAll('[data-ge-hist="taken"]')) barredRed.add(block);
+  const taken = [];
+  for (const block of document.querySelectorAll("[data-ge-hist-now]")) {
+    const text = readBlock(block);
+    const { ins } = wordMarks(block.getAttribute("data-ge-hist-now"), text.text); // the baseline's words the file has no more
+    taken.push(...ins.map(([from, to]) => rangeOf(text, from, to)).filter(Boolean));
+  }
+  if (highlights() && taken.length) CSS.highlights.set("ge-diff-taken", new Highlight(...taken));
+  if (gone.size || barredRed.size) document.documentElement.setAttribute("data-ge-hist-drawn", "");
   const deleted = groups();
   for (const [name, edge] of [["data-ge-hist-before", "before"], ["data-ge-hist-after", "after"], ["data-ge-hist-into", "into"]]) {
     for (const anchor of document.querySelectorAll(`[${name}]`)) {
@@ -107,6 +148,8 @@ function place() {
   ghosts.place();
   fills.paint([...filled].filter((block) => block.isConnected));
   bars.paint([...barred].filter((block) => block.isConnected));
+  goneFills.paint([...gone].filter((block) => block.isConnected));
+  redBars.paint([...barredRed].filter((block) => block.isConnected));
 }
 let queued = 0;
 const later = () => {

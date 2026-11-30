@@ -75,7 +75,6 @@
   padding: 0 9px;
   border-radius: var(--doc-radius-row);
   cursor: pointer;
-  transition: background-color 100ms ease-out;
 }
 
 /* Under the pointer, or reached with the keys: the row fill of every menu card, at once; pressed a step darker. */

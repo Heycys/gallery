@@ -15,7 +15,7 @@ import { wordMarks } from "../../src/editor/page/changes/words.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
 import { GONE_WORDS, captureLayout, newHost, ownHTML, prepareBlock, serializeInner } from "../../src/editor/page/core.mjs";
 import { createEditService } from "../../src/editor/service.mjs";
-import { addBlockIds, commitEdits, diffRows, instrument, isNewDocument, rebaseOnto, shownSource } from "../../src/editor/source.mjs";
+import { addBlockIds, commitEdits, diffRows, instrument, isNewDocument, markedBefore, rebaseOnto, shownSource } from "../../src/editor/source.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 
 // The Agent's changes (docs/editor.md "Agent's changes"): what diffRows says an Agent changed of a
@@ -86,6 +86,24 @@ const BASE = page(BODY);
   const twins = diff(BASE.replace("  <p>最后一段", "  <p></p>\n  <p></p>\n  <p>最后一段"));
   assert.deepEqual(twins.added.map(({ ref }) => ref.nth), [0, 1], "twins are told apart by their order");
 
+  // A paragraph with nothing in it taken out is no change (the user's of 2026-11-29: an empty paragraph the reader made
+  // at the end, which the Agent's write left out, is nothing to tell): no ghost, no count, alone nothing under review;
+  // a line break, spaces or 小字's class are nothing too. One with a formula or a picture is something; a section taken
+  // out around it is the section's deletion; an empty paragraph the Agent adds is its change as before.
+  const withEmpty = (inner, tag = "<p data-block-id=\"abcd1234\">") => BASE.replace("  <p>最后一段收尾的话。</p>\n", `  <p>最后一段收尾的话。</p>\n  ${tag}${inner}</p>\n`);
+  for (const [label, inner, tag] of [["empty", ""], ["a line break", "<br>"], ["spaces", " &nbsp; "], ["小字", "", '<p class="doc-note">']]) {
+    assert.equal(diffRows(withEmpty(inner, tag), BASE), null, `an empty paragraph taken out (${label}): no change`);
+  }
+  const alongside = diffRows(withEmpty(""), BASE.replace("先理解材料", "先读懂材料"));
+  assert.deepEqual([alongside.counts, alongside.removed], [{ added: 0, changed: 1, removed: 0 }, []], "beside another change: that change alone");
+  const midway = diffRows(BASE.replace("  <p>第三段", '  <p data-block-id="abcd1234"></p>\n  <p>第三段'), BASE);
+  assert.equal(midway, null, "anywhere on the page");
+  assert.deepEqual(diffRows(withEmpty(String.raw`<span class="doc-math-inline">\(x\)</span>`), BASE).counts, { added: 0, changed: 0, removed: 1 }, "a formula is something");
+  assert.deepEqual(diffRows(withEmpty('<img src="a.png" alt="">'), BASE).counts, { added: 0, changed: 0, removed: 1 }, "a picture is something");
+  const sectioned = diffRows(BASE.replace("  <p>最后一段", '  <section class="doc-section"><p></p></section>\n  <p>最后一段'), BASE);
+  assert.equal(sectioned?.counts.removed, 1, "a section taken out around one: the section's deletion");
+  assert.deepEqual(diffRows(BASE, withEmpty("")).counts, { added: 1, changed: 0, removed: 0 }, "an empty paragraph the Agent adds: its change");
+
   const picture = (src) => BASE.replace("  <p>最后一段收尾的话。</p>\n", `  <figure class="doc-figure"><img src="${src}" alt=""></figure>\n`);
   assert.equal(diffRows(picture("a.png"), picture("b.png")).changed[0].whole, true, "a change with no words to tell is the whole block");
 
@@ -111,6 +129,35 @@ const BASE = page(BODY);
   const many = diffRows(BASE.replace("  <p>最后一段", `${Array.from({ length: 53 }, (_, n) => `  <p>删掉的第 ${n} 段</p>\n`).join("")}  <p>最后一段`), BASE);
   assert.equal(many.removed[0].rows.length, 50);
   assert.equal(many.removed[0].more, 3, "past 50, how many more");
+}
+
+// ---------- markedBefore: the page as it was before the Agent's changes ----------
+// The baseline with what the Agent took out of it marked the other way round (a block deleted, one changed whole, one whose
+// words changed with its words now), nothing of what it added, and every block that stands in the file now paired with how
+// the page finds it there (diffRows' ref); the marks taken out, the baseline as it was.
+{
+  const now = BASE.replace("  <p>最后一段", "  <p>Agent 加的一段。</p>\n  <p>最后一段").replace("先理解材料", "先读懂材料").replace("  <p>第三段要被删掉的内容，原样留着。</p>\n", "");
+  const { text } = markedBefore(BASE, now);
+  const doc = new JSDOM(text).window.document;
+  const of = (words) => [...doc.querySelectorAll("main p")].find((node) => node.textContent.startsWith(words));
+  const pair = (node) => JSON.parse(node.getAttribute("data-ge-pair") ?? "null");
+  assert.equal(of("第三段").getAttribute("data-ge-hist"), "gone", "a block the Agent deleted");
+  assert.equal(pair(of("第三段")), null, "which stands nowhere in the file now");
+  assert.equal(of("我们先").getAttribute("data-ge-hist"), "taken", "one whose words it changed");
+  assert.equal(of("我们先").getAttribute("data-ge-hist-now"), "我们先读懂材料，然后再动手写正文。", "with its words in the file now");
+  assert.ok(!text.includes("Agent 加的一段"), "nothing of what it added");
+  const diff = diffRows(BASE, now);
+  assert.deepEqual(pair(of("我们先")), diff.changed[0].ref, "a block changed paired as the review names it");
+  assert.ok(pair(of("最后一段"))?.hash, "one the same paired too");
+  assert.ok(pair(of("第一段"))?.hash && pair(of("第一段")).nth === 0, "by its hash where it has no id");
+  assert.deepEqual(pair(doc.querySelector(".doc-title")), { title: true }, "the title as the title");
+  assert.equal(of("第一段").hasAttribute("data-ge-hist"), false, "a block the same is not marked");
+  assert.equal(text.replace(/ data-ge-(?:hist|hist-now|pair)="[^"]*"/g, ""), BASE, "the marks taken out, the baseline");
+  const ids = markedBefore(BASE.replace("<p>最后一段", '<p data-block-id="abcd1234">最后一段'), now.replace("<p>最后一段", '<p data-block-id="abcd1234">最后一段'));
+  assert.ok(ids.text.includes('data-ge-pair="{&quot;id&quot;:&quot;abcd1234&quot;}"'), "by its id where the file has it once");
+  const picture = (src) => BASE.replace("  <p>最后一段收尾的话。</p>\n", `  <figure class="doc-figure"><img src="${src}" alt=""></figure>\n`);
+  assert.equal(new JSDOM(markedBefore(picture("a.png"), picture("b.png")).text).window.document.querySelector("figure").getAttribute("data-ge-hist"), "was", "one changed with no words to tell");
+  assert.equal(markedBefore(BASE, BASE).text, BASE, "nothing changed: the text as it is");
 }
 
 // ---------- the words taken out, shown in a block ----------
@@ -306,6 +353,13 @@ function studio(source) {
     let review = await read();
     assert.equal(review.pending, true);
     assert.deepEqual(review.counts, { added: 1, changed: 0, removed: 0 });
+    // The page as it was before: its address in the answer, a key of the token's for the document, the review and the file it was read of.
+    assert.match(review.before, /^\/generated\/demo\.html\?present&review=[0-9a-f]{32}&at=[^&]+$/, review.before);
+    const reviewKey = new URL(review.before, "http://x").searchParams.get("review");
+    const before = await service.reviewShown("demo", reviewKey);
+    assert.ok(before && !before.text.includes("Agent 加的一段") && before.text.includes("data-ge-pair"), "its key opens the baseline, what the Agent added not in it");
+    assert.equal(await service.reviewShown("demo", "0".repeat(32)), null, "another key opens nothing");
+    assert.equal(await service.reviewShown("other", reviewKey), null, "nor the key another document's");
     assert.ok(await disk("state.json") && await disk("base.html"), "kept on disk");
 
     // The reader's edits: of a block the Agent did not touch, in the block it added, a new block.
@@ -336,6 +390,7 @@ function studio(source) {
     assert.equal(stale.body.reason, "changed");
     assert.equal((await post("changes", { slug: "demo", action: "accept", stamp: review.stamp })).body.ok, true);
     assert.equal((await read()).pending, false);
+    assert.equal(await service.reviewShown("demo", reviewKey), null, "nothing under review: the key opens nothing");
     assert.equal(await disk("base.html"), null, "the baseline goes with it");
     assert.ok(told.includes("demo"), "the pages are told");
 

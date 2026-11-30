@@ -31,6 +31,8 @@ import { TEXT_TYPES, clipboardOf, unitClipboard } from "../../../components/regi
 
 const INDENT = "    ";
 const indented = (lines) => lines.map((line) => (line ? `${INDENT}${line}` : line));
+// Plain words to stand between ** and **: what would read as a mark of Markdown there escaped.
+const bolded = (words) => words.replace(/[\\*_[\]`]/g, "\\$&");
 
 // What in a whole block sets its words apart (wordsIn): a block, always; and what lays out a word or
 // two, wherever nothing stands straight in the element around it. Next to words of that element's own
@@ -164,10 +166,15 @@ function captioned(line, node, how) {
   return said ? [line, "", said] : [line];
 }
 
-// A card that is a link: its label and address, a file of the report's folder through `how.media`.
+// A card that is a link: its label and address, a file of the report's folder through `how.media`; what it says
+// of the page it links to (`about`: a bookmark's description) the line under it.
 function linked(unit, how, clip) {
   const link = clip.read(unit, how);
-  return link ? captioned(`[${link.label}](${link.file ? how.media(link.src, "file", link.name) : link.src})`, link.caption, how) : [];
+  if (!link) return [];
+  const line = `[${link.label}](${link.file ? how.media(link.src, "file", link.name) : link.src})`;
+  const about = link.about ? how.inline(escapeText(link.about)).replace(/\s*\n\s*/g, " ") : "";
+  const [first, ...rest] = captioned(line, link.caption, how);
+  return [first, ...(about ? [about] : []), ...rest];
 }
 
 // A media block's description (its data) for other programs: `line(said, how)` what its definition says
@@ -292,13 +299,15 @@ export const WRITERS = {
     exported: (unit, how, clip) => how.lines(clip.blocks?.(unit, how) ?? how.unitsOf(unit)),
     html: (block, how, clip) => (block.blocks ?? clip.holds?.(block) ?? []).map(how.html).join(""),
   },
-  // Each tab's name, a line before its panel's blocks.
+  // Each tab's name, a line before its panel's blocks (a page export's: in bold, a small title, after its emoji).
   tabs: {
     copied: (block, how) => block.tabs.flatMap((tab, index) => [...(index > 0 ? [""] : []), tab.title, ...(tab.blocks.length ? ["", ...how.lines(tab.blocks)] : [])]),
     exported(unit, how, clip) {
-      return clip.read(unit, how).flatMap(({ name, units }, index) => {
+      return clip.read(unit, how).flatMap(({ name, icon, units }, index) => {
         const inner = how.lines(units);
-        return [...(index > 0 ? [""] : []), ...(name ? [name] : []), ...(inner.length ? [...(name ? [""] : []), ...inner] : [])];
+        const emoji = /^\p{Extended_Pictographic}/u.test(icon ?? "") ? `${icon} ` : "";
+        const title = name ? `${emoji}**${bolded(name)}**` : "";
+        return [...(index > 0 ? [""] : []), ...(title ? [title] : []), ...(inner.length ? [...(title ? [""] : []), ...inner] : [])];
       });
     },
     html: (block, how) => block.tabs.map((tab) => `<h3>${escapeText(tab.title)}</h3>${tab.blocks.map(how.html).join("")}`).join(""),

@@ -57,7 +57,7 @@ export default {
           const card = node.el.querySelector(":scope > a.doc-bookmark-card");
           return { url: card?.getAttribute("href") ?? null, title: tools.plain(card?.querySelector(".doc-bookmark-title")) || null, description: tools.plain(card?.querySelector(".doc-bookmark-description")) || null, caption: tools.plain(node.el.querySelector(":scope > figcaption")) || null };
         },
-        lost: () => "网页书签 {n} 个（没有网页的说明）",
+        lost: (node) => (node.el.querySelector(".doc-bookmark-icon, .doc-bookmark-cover") ? "网页书签 {n} 个（没有网页的图标和封面）" : null),
       },
     },
   },
@@ -71,10 +71,11 @@ export default {
       // (`files`, pictures of the folder) copied into another document's first (clipboard/).
       clipboard: {
         kind: "bookmark",
+        // Its page's title and address, the page's description (`about`), its caption.
         read(unit, { plain }) {
           const card = unit.querySelector(":scope > a.doc-bookmark-card");
           const href = card?.getAttribute("href");
-          return href ? { label: plain(card.querySelector(".doc-bookmark-title")) || href, src: href, caption: writtenCaption(unit) } : null;
+          return href ? { label: plain(card.querySelector(".doc-bookmark-title")) || href, src: href, about: plain(card.querySelector(".doc-bookmark-description")), caption: writtenCaption(unit) } : null;
         },
         // None for one that shows what its data cannot say (as an image's: image/index.mjs): a link of a
         // class of its own, which it would say is no page, or an icon or cover of no file of the folder (an

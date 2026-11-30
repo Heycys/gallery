@@ -123,15 +123,19 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .seg button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .doc-database-app .seg button.on { background: var(--bg-elev); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)); }
 .doc-database-app .seg.sm button { height: 22px; padding: 0 8px; font-size: 12.5px; }
-.doc-database-app .popover { position: fixed; z-index: 1000; box-sizing: border-box; background: var(--doc-float-fill); color: var(--doc-text); border-radius: var(--doc-radius-card); box-shadow: var(--doc-shadow-card); padding: var(--doc-card-pad) 0; max-height: min(80vh, 640px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; font: 14px/1.2 var(--doc-font); transform-origin: top left; animation: db-pop-in 140ms var(--doc-ease-out); }
+.doc-database-app .popover { position: fixed; z-index: 1000; box-sizing: border-box; background: var(--doc-float-fill); color: var(--doc-text); border-radius: var(--doc-radius-card); box-shadow: var(--doc-shadow-card); padding: var(--doc-card-pad) 0; max-width: 250px; max-height: min(80vh, 640px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; font: 14px/1.2 var(--doc-font); transform-origin: top left; animation: db-pop-in 140ms var(--doc-ease-out); }
+/* No card wider than every menu's 250px (ui/menu.js MENU_WIDTH; the user's 2026-11-30, again: a new card kept coming out wide), but the few that say so: a formula's editor, a date's filter (isWide). */
+.doc-database-app .popover.wide { max-width: none; }
 @keyframes db-pop-in { from { opacity: 0; scale: .96; } }
 /* In the top layer (a popover): its own box styles taken off. */
 .doc-database-app .popover[popover] { inset: auto; margin: 0; border: 0; color: var(--doc-text); background: var(--doc-float-fill); padding: var(--doc-card-pad) 0; overflow-x: hidden; overflow-y: auto; }
 .doc-database-app .popover.picker.below[popover] { padding-top: 2px; }
 .doc-database-app .cal-pop[popover] { padding: 4px 10px 10px; }
 @media (prefers-reduced-motion: reduce) { .doc-database-app .popover { animation-name: db-fade-in; } }
-.doc-database-app .menu-item { width: calc(100% - 2 * var(--doc-card-pad)); margin: 0 var(--doc-card-pad); min-height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 9px 0 7px; border-radius: var(--doc-radius-row); text-align: left; color: var(--doc-text); transition: background-color 100ms ease-out; }
+.doc-database-app .menu-item { width: calc(100% - 2 * var(--doc-card-pad)); margin: 0 var(--doc-card-pad); min-height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 9px 0 7px; border-radius: var(--doc-radius-row); text-align: left; color: var(--doc-text); }
 .doc-database-app .menu-item:hover:not(.static):not(.disabled), .doc-database-app .menu-item.active { background: var(--doc-hover-row); transition: none; }
+/* In its menus and cards a fill the pointer leaves goes at once, as their rows' (no trail of fading fills). */
+.doc-database-app .popover .icon-btn { transition: none; }
 .doc-database-app .menu-item.static { cursor: default; }
 .doc-database-app .menu-item:active:not(.static):not(.disabled) { background: var(--doc-press); }
 .doc-database-app .menu-item.danger:hover { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
@@ -207,12 +211,14 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .tabs.more-end { mask-image: linear-gradient(to left, transparent 8px, #000 24px); }
 .doc-database-app .tabs.more-start.more-end { mask-image: linear-gradient(to right, transparent 8px, #000 24px, #000 calc(100% - 24px), transparent calc(100% - 8px)); }
 .doc-database-app .tabs::-webkit-scrollbar { display: none; }
-.doc-database-app .tab { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 16px; font-size: 14px; font-weight: 500; color: var(--text-2); cursor: pointer; white-space: nowrap; flex-shrink: 0; user-select: none; }
+.doc-database-app .tab { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 7px; font-size: 14px; font-weight: 500; color: var(--text-2); cursor: pointer; white-space: nowrap; flex-shrink: 0; user-select: none; }
 .doc-database-app .tab:hover { background: var(--hover); }
 .doc-database-app .tab.on { color: var(--text); background: var(--hover); }
 .doc-database-app .tab.on:hover { background: var(--press); }
 .doc-database-app .tab-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .tab-input { width: 110px; border: 0; outline: 0; background: transparent; font-weight: 500; }
+/* Its name typed where it stands (app.js rename): its own words made editable (ui/words-field.js, .th-input), as wide as
+   they are, so that neither they nor the tab move as it opens. */
+.doc-database-app .tab .th-input-wrap { max-width: 180px; }
 .doc-database-app .tab-add { border-radius: 50%; opacity: 0; transition: opacity .12s; }
 .doc-database-app .db-head:hover .tab-add, .doc-database-app .tab-add.active { opacity: 1; }
 .doc-database-app .tools { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -374,44 +380,68 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .cal-mini-day.on { background: var(--blue); color: #fff; }
 /* A record's details stand in the top layer (a popover): nothing of the page (an annotation's button, the editor's
    tools beside a block) over them; a popover's own box styles taken off. The panel scrolls itself: the .peek of the
-   layer, or its database's pages while they show the record's body (data-doc-peek), its head drawn first in it
-   (.db-peek-chrome) and what stands still as it scrolls in its pin (sticky, no height: the small bar at its top
-   right, the edge at its left). At the side it comes and goes sliding (peek.js, as the workbench's sidebar). */
-:is(.doc-database-app .peek, .doc-database-pages[data-doc-peek]) { position: fixed; z-index: 400; box-sizing: border-box; background: var(--doc-bg); color: var(--doc-text); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; font-family: var(--doc-font); }
+   layer, or its database's pages while they show the record's body (data-doc-peek), its head drawn first in it:
+   what stands still as it scrolls in its pin (sticky: the bar of its tools, and at the side the edge at its left)
+   and .db-peek-chrome, its title and values. At the side it is the window's height, white (in dark a gray a step
+   lighter than the page's), a line and a faint shadow at its left, nothing behind it dimmed, and it comes and goes
+   sliding (peek.js, as the workbench's sidebar); in the middle it is a card 780px wide, 40px from the window's top
+   and bottom, over a light veil. In the workbench the bar at the side is drawn in the workbench's top bar (peek.js
+   lends it, .db-peek-pin.lent): the pin is then the edge alone. */
+:is(.doc-database-app .peek, .doc-database-pages[data-doc-peek]) { --peek-fill: light-dark(#ffffff, #1f1f1f); position: fixed; z-index: 400; box-sizing: border-box; background: var(--peek-fill); color: var(--doc-text); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; font-family: var(--doc-font); }
 :is(.doc-database-app .peek, .doc-database-pages[data-doc-peek])[popover] { inset: auto; margin: 0; border: 0; padding: 0; }
-:is(.doc-database-app .peek.side, .doc-database-pages[data-doc-peek="side"]) { top: 0; right: 0; bottom: 0; left: auto; height: 100%; width: min(var(--peek-w, 560px), 100vw); border-left: 1px solid var(--doc-hairline); }
-.doc-database-app .peek-mask[popover] { inset: 0; width: auto; height: auto; margin: 0; border: 0; padding: 56px 16px; overflow: visible; color: var(--text); }
-.doc-database-app .peek-mask { position: fixed; inset: 0; z-index: 400; background: var(--mask); display: flex; justify-content: center; align-items: flex-start; padding: 56px 16px; animation: db-fade-in .12s; }
+:is(.doc-database-app .peek.side, .doc-database-pages[data-doc-peek="side"]) { top: 0; right: 0; bottom: 0; left: auto; height: 100%; width: min(var(--peek-w, 560px), 100vw); border-left: 1px solid var(--doc-hairline); box-shadow: -12px 0 32px light-dark(rgb(15 15 15 / 6%), rgb(0 0 0 / 40%)); }
+.doc-database-app .peek-mask[popover] { inset: 0; width: auto; height: auto; margin: 0; border: 0; padding: 40px 16px; overflow: visible; color: var(--text); }
+.doc-database-app .peek-mask { position: fixed; inset: 0; z-index: 400; background: light-dark(rgb(15 15 15 / 18%), rgb(0 0 0 / 45%)); display: flex; justify-content: center; align-items: flex-start; padding: 40px 16px; animation: db-fade-in .12s; }
 @keyframes db-fade-in { from { opacity: 0; } }
-.doc-database-app .peek.center { position: relative; width: min(860px, 100%); max-height: calc(100vh - 112px); border-radius: 12px; box-shadow: var(--doc-shadow-card); }
-.doc-database-pages[data-doc-peek="center"], .doc-database-pages[data-doc-peek="center"][popover] { top: 56px; left: 0; right: 0; bottom: auto; margin: 0 auto; width: min(860px, calc(100% - 32px)); max-height: calc(100vh - 112px); border-radius: 12px; box-shadow: var(--doc-shadow-card); }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) { border-radius: 16px; box-shadow: 0 0 0 1px light-dark(rgb(15 15 15 / 6%), rgb(255 255 255 / 8%)), 0 16px 48px light-dark(rgb(15 15 15 / 14%), rgb(0 0 0 / 60%)); }
+.doc-database-app .peek.center { position: relative; width: min(780px, 100%); height: calc(100vh - 80px); }
+.doc-database-pages[data-doc-peek="center"], .doc-database-pages[data-doc-peek="center"][popover] { top: 40px; left: 0; right: 0; bottom: 40px; margin: 0 auto; width: min(780px, calc(100% - 32px)); height: auto; }
 .doc-database-pages[data-doc-peek]::-webkit-scrollbar { width: 12px; height: 12px; }
 .doc-database-pages[data-doc-peek]::-webkit-scrollbar-track { background: transparent; }
 .doc-database-pages[data-doc-peek]::-webkit-scrollbar-thumb { background: var(--doc-scrollbar-thumb); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
 .doc-database-pages[data-doc-peek]::-webkit-scrollbar-thumb:hover { background-color: var(--doc-scrollbar-thumb-active); }
-.doc-database-app.db-peek-pin, .doc-database-app .db-peek-pin { position: sticky; top: 0; height: 0; z-index: 3; }
-.doc-database-app .peek-edge { position: absolute; top: 0; left: 0; width: 9px; height: 100vh; z-index: 2; cursor: col-resize; }
-.doc-database-app .peek-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; background: transparent; transition: background .12s; }
-.doc-database-app .peek-edge:hover::after, .doc-database-app .peek-edge.on::after { background: var(--blue); }
+.doc-database-app.db-peek-pin, .doc-database-app .db-peek-pin { position: sticky; top: 0; z-index: 3; background: inherit; }
+/* Its left edge at the side, as the workbench's sidebar's edge is (the user's 2026-11-29: the same gray line, as wide,
+   shown at the same moments, from the window's top): 4px across the details' left edge, fixed against the window from
+   its top to its bottom (--peek-w: their width, peek.js), its 2px line inside them over their own line, shown in .15s
+   as the pointer comes onto it, while it drags and while the workbench's part of it over its top bar has the pointer
+   (.on). Its gray is the one the sidebar's line shows, to the pixel: the workbench's --borStrTra over the sidebar's
+   warm gray (--sidBac, light and dark), laid opaque over the details' white. */
+.doc-database-app .peek-edge { position: fixed; top: 0; bottom: 0; right: calc(var(--peek-w, 560px) - 2px); width: 4px; z-index: 2; cursor: col-resize; }
+.doc-database-app .peek-edge::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: linear-gradient(light-dark(rgb(27 21 0 / 19%), rgb(255 252 235 / 30.6%)), light-dark(rgb(27 21 0 / 19%), rgb(255 252 235 / 30.6%))), light-dark(#f3f2ef, #242423); opacity: 0; transition: opacity .15s; }
+.doc-database-app .peek-edge:hover::after, .doc-database-app .peek-edge.on::after { opacity: 1; }
 .doc-database-app.is-resizing, .doc-database-app.is-resizing * { cursor: col-resize !important; user-select: none !important; }
+/* The bar: at the side as high as the workbench's top bar (44px), in the middle 50px; 28px buttons with no fill at
+   rest, a short line between the way it opens and the arrows, which one of how many after them, ··· at its right end. */
+.doc-database-app .peek-nav { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 14px; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-nav { height: 50px; padding: 0 16px; }
+.doc-database-app.db-peek-pin.lent > .peek-nav, .doc-database-app .db-peek-pin.lent > .peek-nav { display: none; }
+.doc-database-app .peek-nav .icon-btn { border-radius: 7px; }
+.doc-database-app .peek-split { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
+.doc-database-app .peek-gap { flex: 1; }
+.doc-database-app .peek-count { margin-left: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.doc-database-app .peek-flag { margin-left: 8px; font-size: 12px; color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
 /* Its head and its body as wide as each other: a body's blocks (the slot shown) stand in its head's padding. */
-.doc-database-app.db-peek-chrome, .doc-database-app .db-peek-chrome { padding: 60px 48px 64px; }
-:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .db-peek-chrome { padding: 64px 72px 64px; }
+.doc-database-app.db-peek-chrome, .doc-database-app .db-peek-chrome { padding: 16px 48px 64px; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .db-peek-chrome { padding: 12px 64px 64px; }
 .doc-database-pages[data-doc-peek] > .db-peek-chrome { padding-bottom: 0 !important; }
 .doc-database-pages[data-doc-peek] > [data-doc-slot][data-doc-shown] { padding: 0 48px 64px; }
-.doc-database-pages[data-doc-peek="center"] > [data-doc-slot][data-doc-shown] { padding: 0 72px 64px; }
+.doc-database-pages[data-doc-peek="center"] > [data-doc-slot][data-doc-shown] { padding: 0 64px 64px; }
 /* Where a record with no body would have one, where no editor takes edits: its notes, read only. */
 .doc-database-app .peek-body-new { font-size: 15px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
-.doc-database-app .peek-nav .icon-btn.sm { border-radius: 7px; }
-/* No bar at its top: closing it, the record before and after and which one it is float at its top right. */
-.doc-database-app .peek-nav { position: absolute; top: 12px; right: 14px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 2px 8px 2px 2px; border-radius: 9px; background: var(--bg-elev); box-shadow: var(--shadow-pop); }
-.doc-database-app .peek-count { margin-left: 4px; font-size: 12px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.doc-database-app .peek-flag { font-size: 12px; color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); padding: 2px 8px; border-radius: 10px; margin-right: 6px; }
-.doc-database-app .peek-title { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; font-size: 30px; font-weight: 700; line-height: 1.25; padding: 0; margin: 0 0 16px; overflow: hidden; }
+.doc-database-app .peek-title { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; font-size: 28px; font-weight: 700; line-height: 1.3; padding: 0; margin: 0 0 16px; overflow: hidden; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-title { font-size: 30px; margin-bottom: 18px; }
 .doc-database-app .peek-title::placeholder { color: var(--text-3); }
+/* Its values: a gray name (its kind's icon before it) at the left, the value at its right; in the middle two columns
+   of them where there is room (one where there is not), a column's of them past the other's; at the side two columns
+   of them, as in the middle, where the details are wide enough (.two, peek.js TWO: every value shown, none folded). */
 .doc-database-app .peek-props { display: flex; flex-direction: column; gap: 2px; }
-.doc-database-app .peek-prop { display: flex; align-items: flex-start; gap: 4px; min-height: 34px; }
-.doc-database-app .peek-label { width: 150px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px; border-radius: 6px; color: var(--text-2); text-align: left; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-props { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); column-gap: 32px; row-gap: 2px; }
+.doc-database-app .peek-prop { display: flex; align-items: flex-start; min-width: 0; min-height: 34px; }
+.doc-database-app .peek-label { width: 142px; margin-left: -6px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px; border-radius: 6px; color: var(--text-2); font-size: 13.5px; text-align: left; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-label { width: 110px; }
+.doc-database-app .peek-props.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; row-gap: 2px; }
+.doc-database-app .peek-props.two .peek-label { width: 110px; }
 .doc-database-app .peek-label { cursor: pointer; user-select: none; }
 .doc-database-app .peek-label:hover, .doc-database-app .peek-label.open { background: var(--hover); }
 .doc-database-app .peek-label.head-edit { background: transparent; box-shadow: inset 0 0 0 1px var(--blue); cursor: text; }
@@ -419,23 +449,28 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .peek-type { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 -3px; border-radius: 4px; flex-shrink: 0; }
 .doc-database-app .peek-type:hover { background: var(--hover); }
 .doc-database-app .peek-type:hover .prop-ic { color: var(--text); }
-.doc-database-app .peek-value { flex: 1; min-width: 0; min-height: 34px; padding: 7px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; line-height: 20px; word-break: break-word; }
+.doc-database-app .peek-value { flex: 1; min-width: 0; min-height: 34px; padding: 7px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 14px; line-height: 20px; word-break: break-word; }
 .doc-database-app .peek-value:hover, .doc-database-app .peek-value.editing { background: var(--hover); }
 .doc-database-app .peek-value.editing { cursor: text; }
 .doc-database-app .peek-value.readonly { cursor: default; }
 .doc-database-app .peek-value.readonly:hover { background: transparent; }
 .doc-database-app .peek-value .pills { flex-wrap: wrap; }
 .doc-database-app .peek-value .bar { max-width: 260px; }
-.doc-database-app .peek-add { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px; border-radius: 6px; color: var(--text-3); width: 150px; }
+.doc-database-app .peek-add { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px; margin-left: -6px; border-radius: 6px; color: var(--text-3); font-size: 13.5px; width: 142px; }
 .doc-database-app .peek-add:hover { background: var(--hover); color: var(--text-2); }
-.doc-database-app .peek-sep { height: 1px; background: var(--line); margin: 16px 0; }
+/* 另外 N 个属性 (at the side, past the sixth column): pressed, they show and it says 收起 N 个属性. */
+.doc-database-app .peek-more { display: flex; align-items: center; gap: 6px; align-self: flex-start; height: 32px; padding: 0 8px 0 6px; margin-left: -6px; border-radius: 6px; color: var(--text-2); font-size: 13px; }
+.doc-database-app .peek-more:hover { background: var(--hover); }
+.doc-database-app .peek-more-ic { display: grid; place-items: center; width: 14px; height: 14px; }
+.doc-database-app .peek-sep { height: 1px; background: var(--line); margin: 14px 0 10px; }
+:is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-sep { margin: 16px 0 6px; }
 .doc-database-app .empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 16px; color: var(--text-2); text-align: center; }
 .doc-database-app .empty-state .ic { color: var(--text-3); }
 .doc-database-app .empty-state.sm { padding: 32px 16px; }
 @media (max-width: 640px) {
-  .doc-database-app .db-peek-chrome, .doc-database-app.db-peek-chrome { padding: 56px 20px 48px; }
+  .doc-database-app .db-peek-chrome, .doc-database-app.db-peek-chrome { padding: 16px 20px 48px; }
   .doc-database-pages[data-doc-peek] > [data-doc-slot][data-doc-shown] { padding: 0 20px 48px; }
-  .doc-database-app .peek-label { width: 110px; }
+  .doc-database-app .peek-label { width: 116px; }
   .doc-database-app .search input { width: 110px; }
   .doc-database-app .db-head { height: auto; min-height: 40px; flex-wrap: wrap; padding: 4px 0; }
 }
@@ -493,7 +528,8 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .th-sort-n { position: absolute; right: 1px; bottom: 1px; font-size: 9.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .doc-database-app .th.sorted { padding-right: 31px; }
 .doc-database-app .th.head-edit .th-sort-btn:not(.on), .doc-database-app .is-dragging .th-sort-btn:not(.on) { display: none; }
-/* A header's name typed where it stands: its own words made editable (props.js headNameInput), drawn as the name's
+/* A header's name typed where it stands: its own words made editable (props.js headNameInput, ui/words-field.js: a
+   board's column's in its head and a view's in its tab the same), drawn as the name's
    are, on a line as tall as the name's (its selection lit as tall as the words, not the header), so that nothing
    moves as it turns into its field. Left aligned, the field runs on past
    its words to the header's end: a press or a drag there puts the caret in it, or selects its words, never moves
@@ -590,13 +626,23 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .card-more:hover { background: var(--hover); }
 .doc-database-app .card:hover .card-more { opacity: 1; }
 .doc-database-app .drag-ghost { position: fixed; z-index: 1500; pointer-events: none; box-shadow: 0 10px 28px rgba(15, 15, 15, .18); border-radius: 8px; }
-/* A board's card held (views/card-drag.js): its copy lifted under the pointer in the colors of the column it is over,
-   the room where it would land a soft fill of that column's color (its card unseen), and as it is let go (or given up)
-   the copy flying into its place, its shadow going. While one is held no card takes the pointer (no fill under it as
-   the cards slide). */
+/* A board's card held (views/card-drag.js): its copy lifted under the pointer, tilted a little and its shadow deeper
+   (the tilt and the shadow on the card inside it, so that the copy's own box, which goes by the pointer and flies
+   into place, stays square), the card itself faded where it stands, and a pale blue line (the page editor's drop
+   line: 3px, 2px round) in the gap where it would land, over the copy so that the copy never hides it (the user's
+   2026-11-29: 还是改成之前的浅蓝色提示线去插入吧，但是拖拽的是时候小卡片的完整影子要有). As it is let go (or given up) the
+   copy flies into its place, laid flat as it goes, its shadow going back to a card's. While one is held no card takes
+   the pointer. */
 .doc-database-app .drag-ghost.landing { transition: transform .18s cubic-bezier(.2, 0, 0, 1), opacity .18s ease, box-shadow .18s ease; box-shadow: 0 1px 3px rgba(15, 15, 15, .06); }
-.doc-database-app .card-slot.card-gap { border-radius: 8px; background: color-mix(in srgb, var(--k) 8%, transparent); }
-.doc-database-app .card-slot.card-gap > .card { visibility: hidden; }
+.doc-database-app .drag-ghost.board-lift { box-shadow: none; border-radius: 10px; }
+.doc-database-app .board-lift > .card { transform: rotate(-2.5deg); box-shadow: 0 0 0 1px var(--card-line), var(--lift); animation: db-card-lift .14s cubic-bezier(.2, 0, 0, 1);
+  transition: transform .18s cubic-bezier(.2, 0, 0, 1), box-shadow .18s ease; }
+.doc-database-app .board-lift.landing > .card { transform: none; box-shadow: 0 0 0 1px var(--card-line), var(--card-shadow); }
+@keyframes db-card-lift { from { transform: none; box-shadow: 0 0 0 1px var(--card-line), var(--card-shadow); } }
+@media (prefers-reduced-motion: reduce) { .doc-database-app .board-lift > .card { animation: none; transition: none; } }
+.doc-database-app .card-slot.card-held > .card { opacity: .4; }
+.doc-database-app .board-drop-line { position: fixed; z-index: 1501; height: 3px; border-radius: 2px; background: light-dark(rgb(151 197 241), rgb(29 70 111)); pointer-events: none; }
+.doc-database-app .board-drop-line[hidden] { display: none; }
 .doc-database-app.is-dragging .board .card { pointer-events: none; }
 /* The board scrolls within the database's own edges (nothing of it shows past them, where the page's selection of the
    block ends), its edges fading where columns lie past them: over 10px, to nothing at the very edge, so that no line
@@ -621,40 +667,107 @@ body[data-doc-database-drag] { user-select: none; }
   .doc-database-app .board { transition: none; animation: db-board-fade-start linear both, db-board-fade-end linear both;
     animation-timeline: scroll(self inline), scroll(self inline); animation-range: 0px 10px, calc(100% - 10px) 100%; }
 }
-.doc-database-app .drag-ghost { --k: var(--db-ink); --tint: var(--db-fill); }
-.doc-database-app .board-col { --k: var(--db-ink); --tint: var(--db-fill); --col-bg: color-mix(in srgb, var(--tint) 70%, transparent);
-  position: relative; width: 264px; flex-shrink: 0; border-radius: 10px; padding: 6px 10px 10px; color: inherit; background: var(--col-bg); }
+/* A board's columns are pale lanes of no color and its cards white, the same whatever the column (the user's
+   2026-11-29, of the designs shown him: 方案一, 浅灰泳道，白卡片): a column's option shows in its head's mark alone
+   (views/board.js), and on its cards in their rings (--k, its ink). Its copy held the same. */
+.doc-database-app :is(.board, .board-lift) {
+  --lane: light-dark(#f7f7f5, #1f1f1f);
+  --card: light-dark(#ffffff, #262626);
+  --card-line: light-dark(rgb(15 15 15 / 8%), rgb(255 255 255 / 7%));
+  --card-shadow: 0 1px 2px light-dark(rgb(15 15 15 / 4%), rgb(0 0 0 / 40%));
+  --lift: 0 2px 6px light-dark(rgb(15 15 15 / 8%), rgb(0 0 0 / 40%)), 0 20px 44px light-dark(rgb(15 15 15 / 24%), rgb(0 0 0 / 65%));
+}
+.doc-database-app .drag-ghost { --k: var(--db-ink); }
+.doc-database-app .board-col { --k: var(--db-ink); position: relative; width: 264px; flex-shrink: 0; border-radius: 12px; padding: 8px 8px 6px; color: inherit; background: var(--lane); }
 .doc-database-app .board.size-s .board-col { width: 224px; }
 .doc-database-app .board.size-l .board-col { width: 324px; }
-.doc-database-app .board-col.reorder-lift { background: linear-gradient(var(--col-bg), var(--col-bg)), var(--bg) !important; box-shadow: 0 0 0 1px var(--line-2), 0 4px 12px rgba(15, 15, 15, .12); }
-.doc-database-app .board-head { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 0 6px 2px; margin-right: -4px; }
+.doc-database-app .board-col.reorder-lift { background: linear-gradient(var(--lane), var(--lane)), var(--bg) !important; box-shadow: 0 0 0 1px var(--line-2), 0 4px 12px rgba(15, 15, 15, .12); }
+/* Its head: its mark (a circle filling up by where its option stands among the options, in the option's ink; a dot
+   where the board goes by another kind of column), its name, its count in a small gray box, and where the page takes
+   edits its ··· and + (there while the pointer is on the column). */
+.doc-database-app .board-head { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 4px 0 6px; }
 .doc-database-app .board-head.movable { cursor: grab; }
-.doc-database-app .board-name { display: inline-flex; min-width: 0; cursor: pointer; }
-.doc-database-app .board-name .pill { max-width: 160px; }
-.doc-database-app .board-name-input { height: 22px; min-width: 48px; max-width: 170px; border: 0; outline: 0; border-radius: 4px; padding: 0 6px; font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg-elev); box-shadow: inset 0 0 0 1px var(--blue); }
-.doc-database-app .board-name-input.bad { color: var(--red); box-shadow: 0 0 0 2px var(--red); }
+.doc-database-app .board-mark { flex: none; display: block; color: var(--db-ink); }
+.doc-database-app .board-mark-check { stroke: var(--bg); }
+.doc-database-app .board-dot { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--db-ink); }
+/* An option's own icon in its column's head, in the mark's 16px (views/board.js mark): an emoji's picture, an icon of
+   the 图标 tab in its own color (below: the page's icons' ten, shared/emoji/icon-value.mjs ICON_COLOR_VALUES, which
+   tests/unit/icons.mjs holds these rules to), an image of the document's folder rounded a little.
+   Where the page takes edits the mark is a button (更换图标) as large as it, its press area and its gray 3px past it
+   each side, so that nothing in the head moves for it. */
+.doc-database-app .board-icon { width: 16px; height: 16px; display: grid; place-items: center; font-size: 14px; line-height: 1; }
+.doc-database-app .board-icon > :is(img, svg) { display: block; width: 16px; height: 16px; }
+.doc-database-app .board-icon > img[alt=""] { object-fit: cover; border-radius: 3px; }
+.doc-database-app .board-mark-btn { flex: none; display: grid; place-items: center; margin: -3px; padding: 3px; border-radius: 6px; color: inherit; cursor: pointer; transition: background-color 100ms ease-out; }
+.doc-database-app .board-mark-btn:hover { background: var(--hover); }
+.doc-database-app .board-mark-btn:active { background: var(--press); }
+.doc-database-app .board-icon[data-icon$="_gray.svg"] { color: light-dark(#55534E, #D3D3D3); }
+.doc-database-app .board-icon[data-icon$="_lightgray.svg"] { color: light-dark(#A6A299, #7F7F7F); }
+.doc-database-app .board-icon[data-icon$="_brown.svg"] { color: light-dark(#9F6B53, #AA755F); }
+.doc-database-app .board-icon[data-icon$="_yellow.svg"] { color: light-dark(#CB912F, #CA8E1B); }
+.doc-database-app .board-icon[data-icon$="_orange.svg"] { color: light-dark(#D9730D, #D87620); }
+.doc-database-app .board-icon[data-icon$="_green.svg"] { color: light-dark(#448361, #2D9964); }
+.doc-database-app .board-icon[data-icon$="_blue.svg"] { color: light-dark(#337EA9, #2E7CD1); }
+.doc-database-app .board-icon[data-icon$="_purple.svg"] { color: light-dark(#9065B0, #8D5BC1); }
+.doc-database-app .board-icon[data-icon$="_pink.svg"] { color: light-dark(#C14C8A, #C94079); }
+.doc-database-app .board-icon[data-icon$="_red.svg"] { color: light-dark(#D44C47, #CD4945); }
+.doc-database-app .board-name, .doc-database-app .board-head .group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+.doc-database-app .board-name { cursor: pointer; }
+.doc-database-app .board-head .group-n { flex: none; height: 18px; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--text-2); font-size: 12px; line-height: 18px; }
+/* Its name typed where it stands (views/board.js nameInput): its own words made editable (ui/words-field.js, .th-input:
+   no frame, no fill), in the name's font, so that nothing moves as it opens (the user's 2026-11-29: 点一下文字不能偏移一下，
+   也不要出现那种默认的难看的输入框样式). */
+.doc-database-app .board-head .th-input-wrap { font-size: 13.5px; font-weight: 600; }
 .doc-database-app .board-acts { display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
 .doc-database-app .board-col:hover .board-acts, .doc-database-app .board-col.menu-open .board-acts { opacity: 1; }
 .doc-database-app.is-dragging .board-acts { opacity: 0 !important; }
-.doc-database-app .board-acts .icon-btn { color: color-mix(in srgb, var(--k) 55%, var(--text-2)); }
-.doc-database-app .board-acts .icon-btn:hover { color: var(--text); background: color-mix(in srgb, var(--k) 16%, transparent); }
-.doc-database-app .board-cards { display: flex; flex-direction: column; gap: 8px; }
+.doc-database-app .board-acts .icon-btn { color: var(--text-3); }
+.doc-database-app .board-acts .icon-btn:hover { color: var(--text); }
+.doc-database-app .board-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .doc-database-app .card-slot { display: flex; flex-direction: column; }
+/* Its foot: 新建, light gray words, a record at the column's end: a button as wide as its icon and words, not the
+   column's (the user's 2026-11-29: 要像左下角的设置一样), as round as the workbench's 设置 and as far in (8px, 10px each
+   side, 30px tall), its gray under the pointer on it alone. */
+.doc-database-app .board-add { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; height: 30px; margin-top: 2px; padding: 0 10px; border-radius: 8px; color: var(--text-3); font-size: 13px; line-height: 18px; white-space: nowrap; }
+/* As far under the last card as one card under another (the cards' gap), its gray under the pointer apart from it. */
+.doc-database-app .board-cards:not(:empty) + .board-add { margin-top: 8px; }
+.doc-database-app .board-add:hover { color: var(--text-2); background: var(--hover); }
+.doc-database-app .board-add:active { background: var(--press); }
+.doc-database-app.is-dragging .board-add { visibility: hidden; }
 .doc-database-app .col-add-zone { position: absolute; top: 0; bottom: 0; left: 100%; width: 64px; display: flex; align-items: center; justify-content: center; }
 .doc-database-app .col-add-zone .end-plus { transform: translateX(-12px) scale(.8); }
-/* A card on a board in its column's color family, in the dark too: there its fill takes the column's tint; its copy held the same. */
-.doc-database-app :is(.board, .board-lift) .card { padding: 10px 14px 11px; background: light-dark(color-mix(in srgb, var(--k) 4%, var(--bg-elev)), color-mix(in srgb, var(--tint) 42%, var(--bg-elev)));
-  box-shadow: 0 0 0 1px light-dark(color-mix(in srgb, var(--k) 20%, transparent), color-mix(in srgb, var(--k) 24%, transparent)), 0 1px 3px light-dark(color-mix(in srgb, var(--k) 14%, transparent), transparent), 0 2px 4px light-dark(transparent, transparent); }
-.doc-database-app :is(.board, .board-lift) .card:hover { background: light-dark(color-mix(in srgb, var(--k) 8%, var(--bg-elev)), color-mix(in srgb, var(--tint) 56%, var(--bg-elev))); }
-.doc-database-app :is(.board, .board-lift) .card-title { color: light-dark(color-mix(in srgb, var(--k) 20%, var(--text)), color-mix(in srgb, var(--k) 12%, var(--text))); }
-.doc-database-app :is(.board, .board-lift) .card-title.done { color: color-mix(in srgb, var(--k) 50%, var(--text-2)); }
-.doc-database-app :is(.board, .board-lift) .card-prop.t-date, .doc-database-app :is(.board, .board-lift) .card-prop-name, .doc-database-app :is(.board, .board-lift) .card .bar-label { color: light-dark(color-mix(in srgb, var(--k) 55%, var(--text-2)), color-mix(in srgb, var(--k) 45%, var(--text-2))); }
-.doc-database-app :is(.board, .board-lift) .card .bar-track { background: light-dark(color-mix(in srgb, var(--k) 16%, transparent), color-mix(in srgb, var(--k) 22%, transparent)); }
-/* An option on a board's card reads in its own color family (its words of its own hue, a gray one gray), the kit's radius. */
-.doc-database-app :is(.board, .board-lift) .card .pill:not(.dashed) { border-radius: 4px; color: light-dark(color-mix(in srgb, var(--db-ink) 62%, var(--doc-text)), color-mix(in srgb, var(--db-ink) 58%, var(--doc-text))); }
-.doc-database-app :is(.board, .board-lift) .card .bar-fill, .doc-database-app :is(.board, .board-lift) .card .bar-fill.full { background: var(--k); }
-.doc-database-app :is(.board, .board-lift) .card-more { background: transparent; box-shadow: none; color: color-mix(in srgb, var(--k) 55%, var(--text-2)); }
-.doc-database-app :is(.board, .board-lift) .card-more:hover { background: color-mix(in srgb, var(--k) 16%, transparent); color: var(--text); }
+/* A card on a board (views/cards.js boardCard): white, a hairline and the lightest shadow, its title, its options on a
+   line of their own (each in its option's fill, its words of its ink), and under a hairline its other values, small
+   icons and lighter words (a date late red, one due orange; a bar a ring of the column's ink, set at the right). */
+.doc-database-app :is(.board, .board-lift) .card { padding: 11px 12px 9px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--card-line), var(--card-shadow); }
+.doc-database-app :is(.board, .board-lift) .card:hover { background: light-dark(color-mix(in srgb, var(--text) 2%, var(--card)), color-mix(in srgb, var(--text) 3%, var(--card))); }
+.doc-database-app :is(.board, .board-lift) .card-title { font-size: 14px; font-weight: 550; line-height: 1.45; color: var(--text); }
+.doc-database-app :is(.board, .board-lift) .card-title.done { color: var(--text-2); }
+/* Its words under its title (its text columns and its notes, one after another): gray, two lines at most and cut
+   with an ellipsis, a line break of a note kept (the user's 2026-11-29: 在卡片的标题下面会一行或两行灰色的字). */
+.doc-database-app .card-desc { margin-top: 4px; color: var(--text-2); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.doc-database-app .card-desc-gap { white-space: pre; }
+.doc-database-app .card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
+.doc-database-app .card-tag { display: inline-flex; flex-wrap: wrap; gap: 5px; max-width: 100%; min-width: 0; }
+.doc-database-app .card-tag .pills { display: contents; }
+.doc-database-app .card-tag .pill:not(.dashed) { height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; line-height: 20px; background: var(--db-fill); color: var(--db-ink); }
+.doc-database-app .card-tag .pill.dashed { height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; line-height: 20px; }
+.doc-database-app .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; line-height: 18px; }
+.doc-database-app .card-meta-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; white-space: nowrap; }
+.doc-database-app .card-meta-item .prop-ic { color: inherit; }
+.doc-database-app .card-meta-item :is(.v-text, .v-url, .v-num) { overflow: hidden; text-overflow: ellipsis; }
+.doc-database-app .card-meta-item .v-url { color: inherit; }
+.doc-database-app .card-meta-item.late, .doc-database-app .card-meta-item.late .v-date { color: var(--red); }
+.doc-database-app .card-meta-item.soon, .doc-database-app .card-meta-item.soon .v-date { color: var(--orange); }
+.doc-database-app .card-meta-item .card-prop-name { color: inherit; }
+.doc-database-app .card-meta-item.is-ring:not(.is-ring ~ .is-ring) { margin-left: auto; }
+.doc-database-app .ring { display: inline-flex; align-items: center; gap: 4px; }
+.doc-database-app .ring svg { display: block; flex: none; }
+.doc-database-app .ring-track { stroke: var(--line); }
+.doc-database-app .ring-fill { stroke: var(--doc-accent); }
+.doc-database-app .ring.full .ring-fill { stroke: var(--doc-success); }
+.doc-database-app :is(.board, .board-lift) .ring-fill, .doc-database-app :is(.board, .board-lift) .ring.full .ring-fill { stroke: var(--k); }
 .doc-database-app .hover-only { opacity: 0; transition: opacity .1s; }
 .doc-database-app .cal-day:hover .hover-only { opacity: 1; }
 .doc-database-app .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; padding: 14px 0 24px; }

@@ -9,16 +9,20 @@ import { UI_ICONS } from "../../../../shared/ui-icons.mjs";
 
 const dot = (cx, cy, r = 1.3) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="currentColor" stroke="none"/>`;
 
-// Three layouts on a grid of 20 (box 20): rounded rectangles and round ends only.
+// Three layouts on a grid of 20 (box 20): rounded rectangles and round ends only. The board's three columns of
+// cards hang from one top line, the middle one the shortest (the user's of 2026-11-29); the chart's is a pie with
+// one slice drawn out of it.
 const LAYOUTS = {
-  board: '<rect x="3.25" y="3.75" width="3.75" height="12.5" rx="1.5"/><rect x="8.5" y="3.75" width="3.75" height="8.75" rx="1.5"/><rect x="13.75" y="3.75" width="3" height="6" rx="1.5"/>',
+  board: '<rect x="2.75" y="3" width="4" height="14" rx="1.5"/><rect x="8" y="3" width="4" height="8.5" rx="1.5"/><rect x="13.25" y="3" width="4" height="11.5" rx="1.5"/>',
   gallery: '<rect x="3.25" y="3.25" width="5.75" height="5.75" rx="1.75"/><rect x="11" y="3.25" width="5.75" height="5.75" rx="1.75"/><rect x="3.25" y="11" width="5.75" height="5.75" rx="1.75"/><rect x="11" y="11" width="5.75" height="5.75" rx="1.75"/>',
-  chart: '<path d="M3.5 16.25h13"/><rect x="4.75" y="9.5" width="2.75" height="4.75" rx="1.25"/><rect x="8.75" y="4.25" width="2.75" height="10" rx="1.25"/><rect x="12.75" y="7" width="2.75" height="7.25" rx="1.25"/>',
+  chart: '<circle cx="10" cy="10" r="7.25"/><path d="M10 2.75V10l6.28 3.63"/>',
 };
 
 // 颜色 (a chart's colors), as the editor's block menu draws its 颜色 row: a letter over a stroke, on the same grid of 20.
 const GRID_20 = {
   ...LAYOUTS,
+  // a chart drawn as columns (柱状图), where the chart's own kinds are offered
+  chartColumn: '<path d="M3.5 16.25h13"/><rect x="4.75" y="9.5" width="2.75" height="4.75" rx="1.25"/><rect x="8.75" y="4.25" width="2.75" height="10" rx="1.25"/><rect x="12.75" y="7" width="2.75" height="7.25" rx="1.25"/>',
   color: '<path d="m6.25 12.75 3.75-9.5 3.75 9.5M7.6 9.25h4.8"/><path d="M4 16.25h12" stroke-width="2"/>',
 };
 
@@ -72,8 +76,11 @@ const P = {
 const SHARED = {
   plus: "plus", x: "close", check: "check", chevronRight: "chevron", chevronLeft: "chevronLeft", chevronDown: "chevronDown", chevronUp: "chevronUp",
   more: "more", grip: "handle", copy: "copy", duplicate: "duplicate", trash: "trash", edit: "rename", search: "search", arrowUpRight: "external",
-  url: "link", download: "download", cursor: "pointer",
+  url: "link", download: "download", cursor: "pointer", chevronsRight: "chevronsRight", arrowsDiagonal: "arrowsDiagonal",
 };
+
+/** The name in src/shared/ui-icons.mjs of a drawing's icon that is Gallery's own, or null (what a bar lent to the workbench says: peek.js). */
+export const sharedIcon = (name) => SHARED[name] ?? null;
 // What a column's kind shows (its name differs where the kind's word is another's icon).
 const ALIAS = { text: "textLines" };
 

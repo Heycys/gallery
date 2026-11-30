@@ -1,9 +1,10 @@
+import { escapeText } from "../../../shared/escape.mjs";
 import { SPAN } from "../../../shared/media.mjs";
 import { CHART_KEY } from "../../../shared/table-chart.mjs";
 import { svg } from "../icons.mjs";
 import { writtenCaption } from "../media/parts.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
-import { boxed, dataRows, fenced, plainRow, scriptData } from "../read-rows.mjs";
+import { boxed, dataRows, dedented, fenceOf, fenced, plainRow, scriptData } from "../read-rows.mjs";
 
 // 图形 (a card, 卡片块): a card (figure.doc-figure) holding a figure, a chart or a drawing of the report's
 // own (its HTML, CSS or SVG), its title and caption; the reader's word for it is 图形 (Figure), since
@@ -37,9 +38,35 @@ export function copyKeys(keys) {
   return entries.length > 0 && entries.length <= 50 && entries.every(([from, to]) => from.length > 0 && from.length <= 200 && (to === null || (typeof to === "string" && CHART_KEY.test(to)))) ? keys : null;
 }
 
+// The cells of a Markdown table's row, its words on one line.
+const pipedRow = (cells, how) => `| ${cells.map((cell) => how.inline(escapeText(cell)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")).join(" | ")} |`;
+const scalar = (value) => value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/**
+ * A chart's data as its JSON has it (the script of data in its host: one drawn from a table has none, its
+ * table being the document's), as lines of Markdown: records alike (an array of objects of words, numbers and
+ * true or false) a table, a column a key in the order the records first name them; anything else the JSON as
+ * the file writes it, fenced. None for a chart with no data (none, or an empty array or object).
+ */
+function chartData(host, how) {
+  const script = host.querySelector(':scope > script[type="application/json"]');
+  if (!script?.textContent.trim()) return [];
+  const data = scriptData(script);
+  if (data && typeof data === "object" && Object.keys(data).length === 0) return []; // [] or {}: nothing drawn
+  const records = Array.isArray(data) && data.length > 0 && data.every((each) => each && typeof each === "object" && !Array.isArray(each) && Object.values(each).every(scalar));
+  if (!records) {
+    const lines = dedented(script.textContent);
+    const fence = fenceOf(lines);
+    return [`${fence}json`, ...lines, fence];
+  }
+  const keys = [...new Set(data.flatMap((each) => Object.keys(each)))];
+  const said = (value) => (value === null || value === undefined ? "" : String(value));
+  return [pipedRow(keys, how), `| ${keys.map(() => "---").join(" | ")} |`, ...data.map((each) => pipedRow(keys.map((key) => said(each[key])), how))];
+}
+
 // The parts of a card a page export writes, an empty line between them: its title in bold, the chart
-// as an image (`chart`: its picture in the export, else none), its tables and a drawing's words when
-// there is no picture of it, the pictures it holds, its caption.
+// as an image (`chart`: its picture in the export, else none), the data its charts hold (chartData), its
+// tables and a drawing's words when there is no picture of it, the pictures it holds, its caption.
 function cardParts(unit, how) {
   const heading = unit.querySelector(":scope > h2, :scope > h3, :scope > h4");
   const parts = heading && how.plain(heading) ? [[`**${how.inline(how.serializeInner(heading))}**`]] : [];
@@ -47,6 +74,10 @@ function cardParts(unit, how) {
   const charted = Boolean(unit.querySelector("[data-doc-chart]"));
   if (link) parts.push([`![${how.plain(heading) || how.untitled(unit, charted)}](${link})`]);
   else {
+    for (const host of chartsIn(unit)) {
+      const data = chartData(host, how);
+      if (data.length) parts.push(data);
+    }
     for (const inner of unit.querySelectorAll("table")) parts.push(how.writtenAs("table", inner));
     // No picture of it (复制页面内容, an export with no browser): a drawing of the report's own
     // says its words, as a whole block does (a chart's are its data, in its table or nowhere).
@@ -132,6 +163,13 @@ export default {
         [CHART_HEIGHT]: { min: 120, max: 2000, px: true, height: true },
       },
       clipboard: { kind: "parts", read: cardParts, unsaid: "[data-doc-chart]" }, // copied as itself; a chart's data are no words of it
+      // 下载为图片, as a whole block has it: a chart or a drawing is a picture of its own; its file named by its title, else its caption.
+      picture: {
+        name(card) {
+          const { heading, caption } = cardPieces(card);
+          return heading?.textContent.trim() || caption?.textContent.trim() || "";
+        },
+      },
       read: {
         name: "图形",
         label: (node) => (chartsIn(node.el).length ? "图形（图表）" : "图形"),
@@ -151,7 +189,7 @@ export default {
             }),
           };
         },
-        lost: (node) => (chartsIn(node.el).length ? "图表 {n} 个（只有标题和说明，数据和画法没有）" : "图 {n} 个（只有文字）"),
+        lost: (node) => (chartsIn(node.el).length ? "图表 {n} 个（只有标题、说明和数据，画法没有）" : "图 {n} 个（只有文字）"),
       },
     },
   },

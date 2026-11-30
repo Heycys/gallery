@@ -54,16 +54,19 @@ const OFF = ":disabled, .disabled, [aria-disabled=\"true\"]";
 const FOCUSED = ".ge-tool, .ge-format-turn, .ge-more-item, .ge-link-tool, .ge-link-view, .ge-link-open, .ge-fx-group, .ge-fx-cell, .ge-crop-shape, .ge-type";
 /**
  * Every control of the editor's cards and bars whose fill comes under the pointer (or the keys) and goes:
- * the fill shows at once and fades out over 100ms when it goes (a design review, 2026-11-17); pressed, the
- * deeper fill at once. One rule here, none in the sheets of their own (where a control's transition also
- * moves something else, its own sheet says both).
+ * the fill shows at once; pressed, the deeper fill at once. One rule here, none in the sheets of their own (where
+ * a control's transition also moves something else, its own sheet says both). In a menu, a bar or a card it goes
+ * at once too, so that what the pointer sweeps across leaves no trail fading one by one (a menu's rows, 2026-11-29;
+ * every other control of them, 2026-11-30: a design review of 2026-11-17 had them fade over 100ms); those standing on
+ * the page alone (ON_PAGE: a custom page's 添加自定义块, its hint's close) still fade over 100ms as they go.
  */
-const CONTROLS = ".ge-btn, .ge-icon-btn, .ge-tool, .ge-format-turn, .ge-more-item, .ge-link-tool, .ge-link-view, .ge-link-open, .ge-type, .ge-pop-row, .ge-pop-main, .ge-pop-more, .ge-fx-group, .ge-fx-cell, .ge-swatch, .ge-color-cell, .ge-media-tool, .ge-board-pick, .ge-board-add, .ge-home-hint-close, .ge-picker-tab, .ge-picker-text-button, .ge-picker-random, .ge-picker-color-button, .ge-picker-skin, .ge-picker-set-toggle, .ge-picker-cell, .nmedia-menu-tab";
+const CONTROLS = ".ge-btn, .ge-icon-btn, .ge-tool, .ge-format-turn, .ge-link-tool, .ge-link-view, .ge-link-open, .ge-type, .ge-fx-group, .ge-fx-cell, .ge-swatch, .ge-color-cell, .ge-media-tool, .ge-board-pick, .ge-board-add, .ge-home-hint-close, .ge-picker-tab, .ge-picker-text-button, .ge-picker-random, .ge-picker-color-button, .ge-picker-skin, .ge-picker-set-toggle, .ge-picker-cell, .nmedia-menu-tab";
 /** The ring of a control a fill cannot show on: 2px of the surface's color, then 2px of the focus blue. */
 export const RING = "0 0 0 2px var(--ge-bg), 0 0 0 4px var(--ge-focus)";
+const ON_PAGE = ".ge-board-add, .ge-home-hint-close";
 export const BUTTONS = `
-  :where(${CONTROLS}) { transition: background-color 100ms ease-out, color 100ms ease-out; }
-  :where(${CONTROLS}):is(:hover, :active, :focus-visible, [data-active], [aria-expanded="true"]) { transition: none; }
+  :where(${ON_PAGE}) { transition: background-color 100ms ease-out, color 100ms ease-out; }
+  :where(${ON_PAGE}):is(:hover, :active, :focus-visible, [data-active], [aria-expanded="true"]) { transition: none; }
   .ge-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none; background: transparent; color: var(--ge-tx); font: inherit; font-weight: 400; line-height: 1; white-space: nowrap; cursor: pointer; user-select: none; }
   .ge-btn:is(:hover, :focus-visible):not(${OFF}) { outline: none; background: var(--ge-hover); }
   .ge-btn:active:not(${OFF}) { background: var(--ge-press); }
@@ -138,6 +141,8 @@ export const TOKENS = `
     --ge-fill: light-dark(rgb(35 131 226 / 14%), rgb(35 131 226 / 28%));
     --ge-halo: rgb(35 131 226 / 14%);
     --ge-select: light-dark(rgb(35 131 226 / 28%), rgb(35 131 226 / 45%));
+    /* Its blue, to mix at those shares with a fill of one's own into an opaque color (a table's cell selected: page/table/cells.mjs). */
+    --ge-select-blue: rgb(35 131 226);
     /* The same blue as a strip blended over the page (text-select/: multiplied on a light page, screened on a dark one), so the text under it keeps its color. */
     --ge-select-strip: light-dark(rgb(193 220 247), rgb(5 53 100));
     --ge-shadow: 0 20px 24px 0 light-dark(rgb(25 25 25 / 5%), transparent), 0 5px 8px 0 light-dark(rgb(25 25 25 / 2.7%), transparent), 0 0 0 1px var(--ge-outline),

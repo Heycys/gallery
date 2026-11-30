@@ -155,7 +155,7 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
       fadeIn(panel);
     } else if (!panel) {
       // role alert on its first show: a screen reader says it (nothing about what the card decides changes).
-      panel = mount(element("div", { class: "ge-conflicts", role: "alert", "aria-label": t("冲突"), hidden: "" }));
+      panel = mount(element("div", { class: "ge-conflicts", role: "alert", "aria-label": t("冲突"), hidden: "" }), { beside: true });
       fadeIn(panel);
       panelShown(panel);
     } else panel.setAttribute("role", "region");

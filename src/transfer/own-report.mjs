@@ -4,6 +4,7 @@ import { parseReport } from "../render/report-tree.mjs";
 import { componentOf } from "../shared/components/index.mjs";
 import { PACKAGE_MARK, runsInPage, servedMarks } from "../shared/components/installed.mjs";
 import { MENTION, MENTION_ICON } from "../shared/components/mention.mjs";
+import { DATABASE_CLASS, ICONS_CLASS } from "../shared/database.mjs";
 import { TAB_ICON, iconKind } from "../shared/emoji/icon-value.mjs";
 import { escapeAttribute, escapeText } from "../shared/escape.mjs";
 import { CARRIED, COPY_DATA, GENERATORS, PACKAGES_META, SOURCE_META } from "../shared/export-wrap.mjs";
@@ -35,6 +36,7 @@ import { isFileLink } from "../shared/page-address.mjs";
 //   emoji's Twemoji image is its emoji again, an icon of the 图标 tab's SVG goes (its data-icon says it)
 //   a Sheet tab's emoji picture (--doc-tab-icon in its style, embedTabIcons) goes: the Twemoji
 //   picture of the tab's own data-tab-icon, never a picture the author gave the tab
+//   a database's option icons' pictures (div.doc-database-icons straight in it, render/database-icons.mjs) go
 //   what an export carries besides the page (src/transfer/carry.mjs: the copies' words, what an import gives
 //   back), each with its line
 //   a page block whose address is another file of the export (render/page-link-rewrite.mjs
@@ -162,6 +164,9 @@ export function undoExport(html, tree = parseReport(html)) {
       edits.push(removal(html, node, "line"));
     } else if (node.tagName === "html") {
       edits.push(...VIEW_STATE.map((state) => attributeRemoval(html, node, state)).filter(Boolean));
+    } else if (node.tagName === "div" && hasClass(node, ICONS_CLASS) && node.parentNode?.tagName === "div" && hasClass(node.parentNode, DATABASE_CLASS)) {
+      // The pictures of a database's option icons (render/database-icons.mjs), which the export put in after its parts.
+      edits.push(removal(html, node, "line"));
     } else if (node.tagName === "div" && attr(node, "class") === "doc-icon" && at.endTag) {
       // What embedIcon shows in the icon's stead: an emoji's picture (its alt the emoji), a glyph's SVG.
       const [only, more] = elementsOf(node);

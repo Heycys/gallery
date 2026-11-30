@@ -134,9 +134,10 @@ function readDatabaseRows(node, view) {
   return boxed(node, `多维表格 · ${database.columns.length} 列${formulas.length ? `（公式 ${formulas.length} 列）` : ""} · ${database.rows.length} 条记录${looks}`, out);
 }
 
-// What other programs read of it: its table, the header row its columns' names, each cell its words.
-const tableOf = (element) => {
-  const { header, rows } = databaseWords(element);
+// What other programs read of it: its table, the header row its columns' names, each cell its words (`shown`: the
+// header and rows as its table view shows them, where the writer works those out: a page export's `how.records`).
+const tableOf = (element, shown = null) => {
+  const { header, rows } = shown ?? databaseWords(element);
   return { header: true, rows: [header, ...rows].map((cells) => cells.map((cell) => escapeText(cell).replace(/\r?\n/g, "<br>"))) };
 };
 
@@ -198,7 +199,8 @@ export default {
       // apart (`flows`), made anew where it is pasted (page.mjs build), in its document too; other programs get its table.
       clipboard: {
         kind: "table",
-        read: (unit) => tableOf(unit),
+        // A page export's (src/transfer/markdown.mjs): every column, a formula's too, each value as the table view shows it.
+        read: (unit, how) => tableOf(unit, how?.records?.(unit)),
         // After its table, each record's body that holds blocks: its record's title a line in bold, then its blocks.
         after: (unit, how) => bodiesRead(unit).map(({ name, slot, title }) => ({ title: title || name, lines: how.lines(how.unitsOf(slot)) }))
           .filter(({ lines }) => lines.length > 0).map(({ title, lines }) => [`**${title.replace(/[\\*_[\]`]/g, "\\$&")}**`, "", ...lines]),

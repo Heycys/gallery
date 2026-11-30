@@ -2,10 +2,27 @@ import { PAGE } from "../editor/components/kit.mjs";
 import { APART, clipboardOf, tagKind, unitClipboard, writtenApart } from "../editor/components/registry.mjs";
 import { WRITERS, heldToWords, unitOpening, wordsIn } from "../editor/page/clipboard/own/writers.mjs";
 import { BLOCK_LEVEL } from "../editor/source/html.mjs";
-import { escapeAttribute } from "../shared/escape.mjs";
+import { escapeAttribute, escapeText } from "../shared/escape.mjs";
 import { currentCatalog } from "../shared/component-catalog.mjs";
+import { cellText, readDatabase, readElement } from "../shared/database.mjs";
 import { referencedFile } from "../shared/media.mjs";
+import { displayText, getValue } from "../render/kit/database/data/values.js";
 import { editorCore } from "./dom.mjs";
+
+// A database's records as its table view shows them (the kit's own reading of its values, render/kit/database/
+// data/values.js): { header, rows }, every column of its JSON in its order, a formula's too (worked out from the
+// record's other values, today's date as the export's), a number in its column's format (60%, ¥1,200.00), any
+// other value its words as the file writes them (an option its name, a checked box ✓).
+function shownRecords(element) {
+  const { columns, rows } = readDatabase(readElement(element));
+  const byId = Object.fromEntries(columns.map((column) => [column.id, column]));
+  const shown = (row, column) => {
+    const value = row.values[column.id];
+    if (column.type === "formula") return displayText(getValue(row, column, byId), column);
+    return column.type === "number" && typeof value === "number" ? displayText(value, column) : cellText(value, column);
+  };
+  return { header: columns.map((column) => column.name), rows: rows.map((row) => columns.map((column) => shown(row, column))) };
+}
 
 // A report as Markdown (with the clipboard's writers, own/writers.mjs, and the ways of a page
 // export): "# <title>", then each block, an empty line between blocks (none between the items of one
@@ -27,19 +44,21 @@ import { editorCore } from "./dom.mjs";
 //   code        its title (a file's name) in bold where it has one, ```language … ```; a
 //               declared diff (.doc-diff) ```diff with its lines "+", "-", " "; formula block $$ … $$;
 //               divider ---
-//   table       | a | b |, the "| --- |" line after the first row; a merged cell's other slots empty
+//   table       | a | b |, the "| --- |" line after the first row; a merged cell's other slots empty;
+//               a database its records' table, every column (a formula's worked out) and each value as
+//               its table view shows it (`records`), then each record's body under its title in bold
 //   chart card  its title in bold, the chart as an image (`chart`: its picture in the export, else
-//               none), its caption
+//               the data its JSON holds, records a table, anything else the JSON fenced), its caption
 //   image       ![caption or name](file) and the caption again below; file [name](file);
-//               bookmark [title](address); embed [caption or address](address or file); each caption
-//               a paragraph below
+//               bookmark [title](address), the page's description the line under it; embed [caption
+//               or address](address or file); each caption a paragraph below
 //   elsewhere   a picture in the text, a list item or a table's cell ![alt](file) where it stands (a
 //               cell's in the Markdown table), a figure's on a line of its own before its caption, a
 //               report's own widget's after its words (a link's icon none: the link is its text); a
 //               link to a file of the report's folder [text](file)
-//   columns, sections and a Sheet area's panels: their blocks in turn (a Sheet tab's name a line
-//   before its panel's blocks); a report's own widget its text; an instance of a component package
-//   what its manifest's `markdown` says
+//   columns, sections and a Sheet area's panels: their blocks in turn (a Sheet tab's emoji and name in
+//   bold, a line before its panel's blocks); a report's own widget its text, one holding blocks of the
+//   editor's those blocks in turn; an instance of a component package what its manifest's `markdown` says
 //   detail card no block of the page's flow, opened from a link that is written as its text: after
 //               all the blocks, every card something opens in the file's order, a disclosure of its
 //               title (one nothing opens shows nowhere, and is left out); one that a list item or a
@@ -111,7 +130,9 @@ const text = (node) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
 const fileName = (src) => src.replace(/[?#].*$/, "").split("/").pop();
 // Text inside a picture's [ ], its brackets (and backslashes) escaped, so that an alt closes nothing.
 const bracketed = (said) => said.replace(/[\\[\]]/g, "\\$&");
-// Where each picture of a block stands while the editor writes its text (<n>: a
+// An inline formula of the kit's.
+const FORMULA_SPAN = "span.doc-math-inline";
+// Where each picture (or formula: withPictures) of a block stands while the editor writes its text (<n>: a
 // character no report writes).
 const PICTURE = /(\d+)/g;
 
@@ -140,14 +161,20 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
   const { UNIT, unitsOf, serializeInner, nestedBlocks, isHost } = await editorCore();
   const inline = (html) => inlineOf(html, media);
   // A text block's or a cell's HTML as the editor writes it (serializeInner), its pictures kept: the
-  // editor writes none (a block holding one is read-only), and in the Markdown they are content.
+  // editor writes none (a block holding one is read-only), and in the Markdown they are content; so are
+  // the formulas of a block the page does not edit (one holding a picture, or a page block of a document
+  // not there), which the editor holds as no whole of their own (no data-ge-atom) and writes as words.
+  const KEPT = `img, ${FORMULA_SPAN}:not([data-ge-atom])`;
+  const keptMarkup = (element) => (element.localName === "img"
+    ? `<img src="${escapeAttribute(element.getAttribute("src") ?? "")}" alt="${escapeAttribute(element.getAttribute("alt") ?? "")}">`
+    : `<span class="doc-math-inline">${escapeText(element.textContent)}</span>`);
   const withPictures = (host) => {
     const node = withoutApart(host);
-    const pictures = [...node.querySelectorAll("img")];
-    if (pictures.length === 0) return serializeInner(node);
+    const kept = [...node.querySelectorAll(KEPT)];
+    if (kept.length === 0) return serializeInner(node);
     const copy = node.cloneNode(true);
-    copy.querySelectorAll("img").forEach((img, index) => img.replaceWith(`${index}`));
-    return serializeInner(copy).replace(PICTURE, (_, index) => `<img src="${escapeAttribute(pictures[index].getAttribute("src") ?? "")}" alt="${escapeAttribute(pictures[index].getAttribute("alt") ?? "")}">`);
+    copy.querySelectorAll(KEPT).forEach((element, index) => element.replaceWith(`${index}`));
+    return serializeInner(copy).replace(PICTURE, (_, index) => keptMarkup(kept[index]));
   };
   const own = (host) => inline(withPictures(host));
   // The pictures a block holds (a figure's, a report's own widget's), each a line; `tables` false:
@@ -248,6 +275,7 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     unitsOf: blocksIn,
     words: (node) => WRITERS.words.exported(node, how),
     packageOf: (id) => currentCatalog().packages.get(id),
+    records: shownRecords,
     opening: (units, title) => unitOpening(units, title, how),
     writtenAs(type, node) {
       const clip = clipboardOf(type);

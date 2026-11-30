@@ -124,14 +124,14 @@ body.resizing .sb-container, body.resizing .sidebar { transition: none !importan
 .sidebar.floating:not(.peek) .sb-toggle svg { transition: opacity 0s linear var(--sbDur); }
 /* 搜索：一整行的灰底，圆角 8、不是胶囊；放大镜在各行图标的竖线上，「搜索」在它们的文字处，右边是快捷键 Ctrl/⌘+K（灰字）。
    平时是浅的那一档（--fillQuiet，5%）：7% 和选中的页面行一样深，每次启动选中的「首页」就在它正下方，看着像叠了两个框（2026-11-18 合入时定）；
-   指针移上 7%（--fill），移走 100ms 淡回去；按下 10%（--fillStrong）；键盘走到它画环（平时就有灰底，填不出来：styles/base.css） */
+   指针移上 7%（--fill），移走立刻回到 5%（不淡出：指针划过侧栏的几行时不留一串逐个淡掉的灰底，2026-11-29）；按下 10%（--fillStrong）；
+   键盘走到它画环（平时就有灰底，填不出来：styles/base.css） */
 .sb-search {
   flex: none; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px;
   border-radius: var(--r-ctl); background: var(--fillQuiet); color: var(--texSec); font-size: 14px; font-weight: 500; text-align: left;
-  transition: background-color var(--hoverOut) ease-out;
 }
-.sb-search:hover { background: var(--fill); transition: none; }
-.sb-search:active { background: var(--fillStrong); transition: none; }
+.sb-search:hover { background: var(--fill); }
+.sb-search:active { background: var(--fillStrong); }
 .sb-search-icon { flex: none; width: 22px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--sidIco); }
 .sb-search-icon svg { width: 18px; height: 18px; }
 .sb-search-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -146,15 +146,14 @@ body.resizing .sb-container, body.resizing .sidebar { transition: none !importan
   cursor: default; user-select: none;
 }
 /* 头部的行（自定义页、更多页面）：和页面行一样宽、一样高，图标、文字分别对齐页面行的图标和标题；字样同底部的「设置」。
-   圆角 8；指针移上 5%（--fillQuiet），移走 100ms 淡掉；按下 10%（--fillStrong） */
+   圆角 8；指针移上 5%（--fillQuiet），移走立刻消失（不淡出）；按下 10%（--fillStrong） */
 .sb-act {
   min-width: 0; height: 30px;
   display: flex; align-items: center; gap: 8px; padding: 0 8px;
   border-radius: var(--r-ctl); font-size: 14px; font-weight: 500; color: var(--texSec); text-align: left;
-  transition: background-color var(--hoverOut) ease-out;
 }
-.sb-act:hover { background: var(--fillQuiet); transition: none; }
-body:not(.dragging) .sb-act:active:not(:has(.sb-page-icon:active, .row-act:active)) { background: var(--fillStrong); transition: none; } /* 按的是行里的图标或 ··· 时，行不跟着深 */
+.sb-act:hover { background: var(--fillQuiet); }
+body:not(.dragging) .sb-act:active:not(:has(.sb-page-icon:active, .row-act:active)) { background: var(--fillStrong); } /* 按的是行里的图标或 ··· 时，行不跟着深 */
 .sb-act-icon { flex: none; width: 22px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--sidIco); }
 .sb-act-icon svg { width: 18px; height: 18px; }
 .sb-act-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -197,10 +196,10 @@ body.dragging .sb-page-actions { display: none !important; }
 .section { margin: 0 8px 4px; }
 .section.expanded { padding-bottom: 12px; }
 .sec-head { height: 30px; display: flex; align-items: center; padding: 0 2px; user-select: none; }
-.sec-toggle { flex: 0 1 auto; min-width: 0; height: 22px; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: var(--r-small); transition: background-color var(--hoverOut) ease-out; }
+.sec-toggle { flex: 0 1 auto; min-width: 0; height: 22px; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: var(--r-small); }
 .sec-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
-.sec-toggle:hover, .sec-head.menu-open .sec-toggle { background: var(--fillQuiet); transition: none; }
-body:not(.dragging) .sec-toggle:active { background: var(--fillStrong); transition: none; }
+.sec-toggle:hover, .sec-head.menu-open .sec-toggle { background: var(--fillQuiet); }
+body:not(.dragging) .sec-toggle:active { background: var(--fillStrong); }
 .sec-label { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--texTer); }
 .sec-chev { flex: none; width: 12px; height: 12px; color: var(--texTer); opacity: 0; transition: opacity .1s; }
 .sec-chev svg { stroke-width: 1.8; transition: transform .13s ease-out; }
@@ -210,18 +209,17 @@ body:not(.dragging) .sec-toggle:active { background: var(--fillStrong); transiti
 .section:not(.expanded) .sec-chev { opacity: 1; }
 .tree { margin-top: 1px; }
 
-/* 页面行：圆角 8，行与行之间照旧 1px；指针移上 5%（--fillQuiet），移走 100ms 淡掉；打开着的那一行 7%（--fill，指针在上面也不变）；
+/* 页面行：圆角 8，行与行之间照旧 1px；指针移上 5%（--fillQuiet），移走立刻消失（不淡出：指针划过一串行时不留一串逐个淡掉的灰底，2026-11-29）；打开着的那一行 7%（--fill，指针在上面也不变）；
    按下 10%（--fillStrong，开始拖动后不算：body.dragging） */
 .row {
   position: relative; height: 30px; margin-bottom: 1px;
   display: flex; align-items: center; padding: 5px 8px 5px calc(16px + var(--depth, 0) * 8px);
   border-radius: var(--r-ctl); cursor: pointer; user-select: none; font-size: 14px; color: var(--texAcc);
-  transition: background-color var(--hoverOut) ease-out;
 }
-.row:hover, .row.menu-open { background: var(--fillQuiet); transition: none; }
+.row:hover, .row.menu-open { background: var(--fillQuiet); }
 .row.selected { background: var(--fill); color: var(--texPri); }
 .row.selected:hover, .row.selected.menu-open { background: var(--fill); }
-body:not(.dragging) .row:not(.renaming):active:not(:has(.row-act:active, button.row-icon:active, .row-chevron:active)) { background: var(--fillStrong); transition: none; }
+body:not(.dragging) .row:not(.renaming):active:not(:has(.row-act:active, button.row-icon:active, .row-chevron:active)) { background: var(--fillStrong); }
 /* 图标那一格 22×22、圆角 6（行尾小按钮的圆角）。点它换图标（用户 2026-11-13：点图标呼出图标选择器直接改），所以是个按钮：悬停时灰底，给它选图标时
    一直灰着（.picking），点它不打开条目；拖它和拖标题一样移动条目（useTreeDnd.ts）。找不到底稿、扩展的条目的图标不能点（div） */
 .row-icon { position: relative; flex: none; width: 22px; height: 22px; margin-right: 6px; border-radius: var(--r-small); display: flex; align-items: center; justify-content: center; }
@@ -253,8 +251,6 @@ button.row-icon:hover, .row.picking button.row-icon { background: var(--bacTerTr
    Sidebar.tsx 记的，只认键盘（:focus-visible），点过之后不留着。不用 :has(:focus-visible)：焦点从行挪到它的 ＋ 的那一刻两边都不是焦点，
    ＋ 就藏起来了，浏览器再看它能不能拿焦点时它已经不能，焦点掉到页面上 */
 .row:not(.selected):focus-visible { background: var(--bacTerTra); }
-/* 键盘走到的那一刻底色就在，不淡入（和悬停一样；侧栏的这几种行自己带着 100ms 的淡出，styles/base.css 的那一条管不到它们） */
-:is(.row, .sb-act, .sb-search, .sec-toggle):focus-visible { transition: none; }
 :is(.row, .sb-page):not(.renaming)[data-keys] :is(.row-actions, .sb-page-actions), .sec-head[data-keys] .sec-actions { display: flex; }
 .row:not(.renaming)[data-keys] :is(.row-tag, .row-new), .sb-page[data-keys] .row-new, .sec-head[data-keys] .row-new { display: none; }
 /* 别人（Agent）刚改了、读者还没打开的页面（state/updates.ts）：行的右端一个蓝色实心圆点，6px（--newDot），圆心对着悬停时 ··· 的中心（离行的右边 20px），

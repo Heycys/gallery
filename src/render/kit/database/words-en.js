@@ -185,6 +185,7 @@ export const EN = {
   "状态": "Status",
   "待开始": "Not started",
   "进行中": "In progress",
+  "评审中": "In review",
   "已完成": "Done",
   // a record's details
   "上一条（↑）": "Previous (↑)",
@@ -193,6 +194,7 @@ export const EN = {
   "更改类型": "Change the type",
   "添加属性": "Add a property",
   "无标题": "Untitled",
+  "正文": "Body",
   // a property's menu
   "编辑公式": "Edit the formula",
   "数字格式": "Number format",
@@ -319,6 +321,7 @@ export const EN = {
   "新分组": "New group",
   "分组名称": "Group name",
   "已经有一个叫“{0}”的分组了": "There is a group named “{0}” already",
+  "更换图标": "Change icon",
   // a chart
   // a table
   "公式列由公式算出，点列标题可以修改公式": "A formula works out this column: click its heading to edit the formula",
@@ -356,6 +359,11 @@ export const EN = {
   "占 {0}%": "{0}%",
   // a record's details, a board, a calendar, a chart
   "关闭（Esc）": "Close (Esc)",
+  "收起（Esc）": "Close (Esc)",
+  "居中打开": "Open in the middle",
+  "在侧边打开": "Open at the side",
+  "另外 {0} 个属性": (n) => `${plural(n, "more property", "more properties")}`,
+  "收起 {0} 个属性": (n) => `Hide ${plural(n, "property", "properties")}`,
   "新视图": "New view",
   "按什么分": "Split by",
   "分类（横轴）": "Categories (x axis)",

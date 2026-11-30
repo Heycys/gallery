@@ -1,6 +1,6 @@
 import { t } from "../../../shared/i18n/index.mjs";
 import { Z } from "../../../shared/layers.mjs";
-import { PANEL_STYLE, barPlace, onPanels, panelGone, panelMoved, panelShown } from "../panel.mjs";
+import { PANEL_STYLE, barPlace, onPanels, panelGone, panelMoved, panelShown, roomAtRight } from "../panel.mjs";
 import { tooltip } from "../tooltip.mjs";
 import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "../ui.mjs";
 
@@ -10,9 +10,10 @@ import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "../ui.mjs
 // changed and deleted (−), the numbers in the conflict card's green and red, each a switch of its own
 // (the reader's, kept in the browser: shared/preferences.mjs showChangesAdded, showChangesRemoved; on, a
 // pale green and a pale red fill, off, no fill, a gray under the pointer like any button; the number
-// green or red either way, the user's 2026-11-12): the green one
-// the marks of what was added or changed, the red one what was taken out, both off the page as the file
-// has it, and offers 撤回 and 确认
+// green or red either way, the user's 2026-11-12): the green one whether the page shows what the Agent
+// added and changed, marked green, or the page as it was before (before.mjs), the red one whether what it
+// took out is shown, struck through where it was or, on the page as it was before, in red; both off, the
+// page as it was before with nothing marked (the user's 2026-11-29). It offers 撤回 and 确认
 // (the primary one: the pale blue), in the editor's one button look (look.mjs BUTTONS: no line, no fill
 // until the pointer is on it). Reverted, it says so and offers
 // 撤销 for UNDO_SHOWN.
@@ -38,8 +39,8 @@ import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "../ui.mjs
 // do is said by the editor's tooltip (tooltip.mjs), and to a screen reader by their names and descriptions.
 
 const STYLE = `
-  /* In the middle of the page, not of the window: less half the page's scrollbar room while a detail card holds the page still (the kit's dialog.css, --doc-page-bar). --ge-changes-x: where place() moved it to beside a panel (the middle of the bar, in px). */
-  .ge-changes { position: fixed; left: var(--ge-changes-x, calc(50% - var(--doc-page-bar, 0px) / 2)); bottom: var(--ge-changes-bottom, 16px); transform: translateX(-50%); z-index: ${Z.panel};
+  /* In the middle of the page, not of the window: less half the page's scrollbar room while a detail card holds the page still (the kit's dialog.css, --doc-page-bar) and the room a database's record details take at its side (the kit's peek.js, --doc-side-room). --ge-changes-x: where place() moved it to beside a panel (the middle of the bar, in px). */
+  .ge-changes { position: fixed; left: var(--ge-changes-x, calc(50% - (var(--doc-page-bar, 0px) + var(--doc-side-room, 0px)) / 2)); bottom: var(--ge-changes-bottom, 16px); transform: translateX(-50%); z-index: ${Z.panel};
     display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 6px 0 16px; box-sizing: border-box; max-width: calc(100vw - 32px);
     border-radius: var(--ge-r-card); background: var(--ge-bg); color: var(--ge-tx); box-shadow: var(--ge-shadow-bar);
     font: 13px/1 var(--doc-sans-font, var(--doc-font, system-ui, sans-serif)); white-space: nowrap; }
@@ -86,7 +87,7 @@ export function createBar({ revert, accept, shown, toggle }) {
   const place = () => {
     if (!bar || bar.hidden) return;
     const root = document.documentElement;
-    const room = parseFloat(getComputedStyle(root).getPropertyValue("--doc-page-bar")) || 0;
+    const room = roomAtRight(root);
     const panels = [...document.querySelectorAll(".ge-conflicts:not([hidden]), .ge-panel")].map((panel) => panel.getBoundingClientRect()).filter((rect) => rect.height > 0);
     const { x, blocked = [] } = barPlace(panels, root.clientWidth, room, bar.offsetWidth);
     let lift = BOTTOM;
@@ -104,27 +105,32 @@ export function createBar({ revert, accept, shown, toggle }) {
   };
   onPanels(place);
   addEventListener("resize", place, { passive: true });
-  // A detail card holding the page still gives the page the room of its scrollbar on the right (--doc-page-bar), which no panel size says.
+  // A detail card holding the page still gives the page the room of its scrollbar on the right (--doc-page-bar), and a database's
+  // record details at its side take theirs (--doc-side-room), which no panel size says: a class on the root, and the room said again
+  // (doc-side-room, the kit's peek.js) as the details' width changes.
   if (typeof MutationObserver === "function") new MutationObserver(place).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  addEventListener("doc-side-room", place);
   const made = () => {
-    if (!bar) bar = mount(element("div", { class: "ge-changes", role: "region", "aria-label": t("Agent 的修改"), "aria-live": "polite", hidden: "" }));
+    if (!bar) bar = mount(element("div", { class: "ge-changes", role: "region", "aria-label": t("Agent 的修改"), "aria-live": "polite", hidden: "" }), { beside: true });
     return bar;
   };
-  // A switch: the number, on or off as the reader keeps it (aria-pressed), with what a press does in its tooltip and its name.
+  // A switch: the number, on or off as the reader keeps it (aria-pressed), with what it does now and what a press does in its
+  // tooltip and its name: the green one whether the page shows what the Agent added and changed (marked green) or the page
+  // as it was before; the red one whether what the Agent took out is shown, on the page (struck through where it was) or on
+  // the page as it was before (in red). `back`: the page as it was before shows (the green one off, counting something).
   const SWITCHES = {
-    showChangesAdded: { kind: "plus", sign: "+", tip: (on, added, changed) => on
-      ? t("新增 {0} 块、改动 {1} 块，已标成绿色。点一下不再标出", added, changed)
-      : t("新增 {0} 块、改动 {1} 块，没有标出。点一下标成绿色", added, changed) },
-    showChangesRemoved: { kind: "minus", sign: "−", tip: (on, removed, changed) => on
-      ? t("删除 {0} 块、改动 {1} 块，删掉的内容标成红色显示在原处。点一下不再显示", removed, changed)
-      : t("删除 {0} 块、改动 {1} 块，删掉的内容没有显示。点一下显示在原处", removed, changed) },
+    showChangesAdded: { kind: "plus", sign: "+", tip: (on, { added, changed }) => on
+      ? t("显示的是修改后的样子：新增 {0} 块、改动 {1} 块，标成绿色。点一下看修改前的样子", added, changed)
+      : t("显示的是修改前的样子：新增的 {0} 块不显示，改动的 {1} 块显示改之前的。点一下看修改后的样子", added, changed) },
+    showChangesRemoved: { kind: "minus", sign: "−", tip: (on, { removed, changed }, back) => (back
+      ? (on ? t("删除 {0} 块、改动 {1} 块，删掉和改掉的内容在修改前的样子里标成红色。点一下不再标出", removed, changed)
+        : t("删除 {0} 块、改动 {1} 块，删掉和改掉的内容在修改前的样子里没有标出。点一下标成红色", removed, changed))
+      : (on ? t("删除 {0} 块、改动 {1} 块，删掉的内容标成红色显示在原处。点一下不再显示", removed, changed)
+        : t("删除 {0} 块、改动 {1} 块，删掉的内容没有显示。点一下显示在原处", removed, changed))) },
   };
   let numbers = { added: 0, changed: 0, removed: 0 };
-  const says = (name) => {
-    const { tip } = SWITCHES[name];
-    const on = shown(name);
-    return name === "showChangesAdded" ? tip(on, numbers.added, numbers.changed) : tip(on, numbers.removed, numbers.changed);
-  };
+  const back = () => !shown("showChangesAdded") && numbers.added + numbers.changed > 0;
+  const says = (name) => SWITCHES[name].tip(shown(name), numbers, back());
   const aim = (node, name) => {
     node.setAttribute("aria-pressed", String(shown(name)));
     node.setAttribute("aria-label", says(name));
@@ -166,7 +172,7 @@ export function createBar({ revert, accept, shown, toggle }) {
         explained(textButton(t("确认"), accept, { primary: true, "data-action": "accept" }), t("保留这些修改，不再标出")),
       );
     },
-    /** The switches as the reader keeps them now (pressed here, or in another page of the origin). */
+    /** The switches as the reader keeps them now (pressed here, or in another page of the origin), and so what each says. */
     sync() {
       if (!bar) return;
       for (const [name, { kind }] of Object.entries(SWITCHES)) {

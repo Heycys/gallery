@@ -141,8 +141,8 @@ export async function run(argv, context = {}) {
   if (asked.format === "html") return printHtml(opened, nodes, model, unsaved);
   if (asked.format === "markdown") {
     if (unsaved) console.error(unsaved.line);
-    // A whole document's as its offline file carries it for 复制为 Markdown (view.wholeReadings), a part's of its nodes.
-    const markdown = part.whole ? (await view.wholeReadings(source, { slug, root, title: metadata?.title })).markdown : await view.markdownText(opened, { title, nodes });
+    // A whole document's as its offline file carries it for 复制为完整文本 and 导出为 Markdown (view.wholeReadings), a part's of its nodes.
+    const markdown = part.whole ? (await view.wholeReadings(source, { slug, root, title: metadata?.title, text: false })).markdown : await view.markdownText(opened, { title, nodes });
     const losses = view.markdownLosses(view.allOf(nodes));
     console.log(markdown);
     console.log("");

@@ -1,6 +1,7 @@
 import { documentKey, workspaceAddress } from "../../../shared/workspace-address.mjs";
 import { CARD, RAIL, cardTops, markerLeft, markerTop, newAnnotationId, sameWords, squash, stackItems, tidy } from "../../../shared/annotations.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { RECORD_BODY, SURFACE, SURFACE_BODY, SURFACE_MARKS } from "../../components/kit.mjs";
 import { SHARES_HEIGHT, standsAsPicture } from "../../components/registry.mjs";
 import { caretAt, editable, select } from "../caret.mjs";
 import { ordered } from "../block-info.mjs";
@@ -64,6 +65,14 @@ import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } 
 // overlapping (shared/annotations.mjs stackItems), never past the page's end. While the page has one,
 // the page's right side (margin.mjs) is told so: it gives their cards room where it can. Nothing in a
 // detail card's dialog (v1).
+//
+// Those of a body a surface of the document shows (a database's record's body in its details, SURFACE: in the top
+// layer, over the page) are drawn in it, in a layer of their own at its content's origin (absolute: they scroll with
+// it, slide with it and are cut at its edges), by that body's column, in the form with no room (the details have no
+// margin): a marker in the body's right gutter, the card shown by its words or blocks inside the details, whatever
+// form the page's take. The page's right side is asked for room by the page's own alone: one of a record's body moves
+// none of the page (the user's 2026-11-29: the card was drawn under the details, and the page moved left for it).
+// The details going, theirs go with the body; nothing of them stands on the page.
 //
 // An annotation goes with its words. The page follows them through the reader's edits: found as they
 // are (as the anchor says them now, or as it said them earlier in this visit: an undo), else where the
@@ -171,10 +180,13 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   function observed(records) {
     let structure = false;
     for (const record of records) {
+      // What is drawn in a surface's layer of our own (in the page's main) is no change of the page's text.
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (node?.closest(".ge-note-layer") || (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].every((each) => each.nodeType === 1 && each.matches(".ge-note-layer")))) continue;
       if (record.type !== "characterData") remeasure = true;
       if (record.type === "attributes") {
         if (record.attributeName === "data-block-id") everything = true;
-        continue; // a disclosure opened, a tab shown: only where things are
+        continue; // a disclosure opened, a tab shown, a surface showing a body: only where things are
       }
       if (record.type === "childList") structure = true;
       touched.add(record.target);
@@ -558,7 +570,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     // card stays as it is until the click.
     node.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || button.contains(event.target)) return;
-      if (standing && shown?.id !== id) bringAnchor(id);
+      if (stands(id) && shown?.id !== id) bringAnchor(id);
       if (event.target !== field) {
         event.preventDefault();
         field.focus({ preventScroll: true });
@@ -570,10 +582,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     // Under the pointer a card in the margin lights its words or blocks; one shown by hover stays.
     node.addEventListener("pointerenter", () => {
       clearTimeout(leaveTimer);
-      if (standing) lightUp(id);
+      if (stands(id)) lightUp(id);
     });
     node.addEventListener("pointerleave", () => {
-      if (standing) lightUp(null);
+      if (stands(id)) lightUp(null);
       else leaveSoon();
     });
     return card;
@@ -731,7 +743,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     item.updated = new Date().toISOString();
     schedule(id);
     changed();
-    if (!standing || was !== drafted(id)) wake();
+    if (!stands(id) || was !== drafted(id)) wake();
   }
 
   // Whether the pointer is over `box` (window coordinates), as last seen.
@@ -858,7 +870,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const line = lineOf(view);
     if (!line) return false;
     if (line.top < TOP_ROOM || line.bottom > innerHeight - EDGE) scrollTo({ top: Math.max(0, scrollY + line.top - innerHeight * 0.35), behavior: "instant" });
-    if (!show(id, { hover: !standing }) || !shown) return false;
+    if (!show(id, { hover: !stands(id) }) || !shown) return false;
     shown.located = true;
     return true;
   }
@@ -1098,6 +1110,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   function takeDown() {
     layer?.remove();
     layer = null;
+    for (const node of document.querySelectorAll(".ge-note-layer")) node.remove();
     standing = false;
     laid = null;
     moves = false;
@@ -1147,17 +1160,20 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // the side it stood on when pressed, is kept while it is written: a card growing with its text grows
   // from where it stands and never jumps over its words or blocks, held in the window (the caret in
   // it: typing never scrolls the page).
-  function placeCard(box, size, column, side) {
-    const height = document.documentElement.clientHeight || innerHeight;
+  // `area`: what it stays inside instead of the window (a surface's inner box, window coordinates).
+  function placeCard(box, size, column, side, area = null) {
+    const view = area ?? { left: 0, top: 0, width: document.documentElement.clientWidth || innerWidth, height: document.documentElement.clientHeight || innerHeight };
+    const height = view.top + view.height;
     const inColumn = (left) => Math.max(column.left, Math.min(left, column.right - size.width));
-    const inWindow = (top, room) => Math.max(EDGE, Math.min(top, height - room - size.height));
+    const inWindow = (top, room) => Math.max(view.top + EDGE, Math.min(top, height - room - size.height));
     if (box.words) {
-      const origin = { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.right - box.left, height: box.bottom - box.top };
-      const at = placeBox(origin, size, { x: box.right + GAP_X, gap: GAP_Y, margin: EDGE });
+      const origin = { left: box.left - view.left, right: box.right - view.left, top: box.top - view.top, bottom: box.bottom - view.top, width: box.right - box.left, height: box.bottom - box.top };
+      const placedIn = placeBox(origin, size, { x: box.right + GAP_X - view.left, gap: GAP_Y, margin: EDGE, view: { width: view.width, height: view.height } });
+      const at = { left: placedIn.left + view.left, top: placedIn.top + view.top };
       const top = side === "below" ? inWindow(box.bottom + GAP_Y, EDGE) : side === "above" ? inWindow(box.top - GAP_Y - size.height, EDGE) : at.top;
       return { left: inColumn(at.left), top, side: side ?? (top >= box.bottom ? "below" : "above") };
     }
-    const floor = height - NOTICE_ROOM - size.height; // the lowest its top goes in the window
+    const floor = height - NOTICE_ROOM - size.height; // the lowest its top goes in the window (or the area)
     const chosen = side ?? (box.top <= floor ? "below" : "above");
     const top = chosen === "below" ? box.bottom + GAP_Y : box.top - GAP_Y - size.height;
     return { left: inColumn(Math.min(box.right, column.right) - size.width), top: inWindow(top, NOTICE_ROOM), side: chosen };
@@ -1185,10 +1201,69 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // of them in a section, past its strip, as far out as the pointer finds that (handle-sizes.mjs
   // BAR.reach), so that each keeps the pointer it is for, and within the column's right room (margin.mjs);
   // beside a table placed past the text, right of it (pastText).
-  function markerAcross(right, units) {
+  // `edge` and `room`: the right edge it stays inside and the room right of the column, the window's and the page's
+  // margin's but for a body a surface shows (columnOf).
+  function markerAcross(right, units, { edge = windowWidth(), room = rightRoom() } = {}) {
     const section = units.map((unit) => sectionOps()?.sectionOf(unit)).find(Boolean);
     const reach = pastText(right, units);
-    return markerLeft(reach, windowWidth(), section ? Math.min(section.getBoundingClientRect().right + BAR.gap + BAR.width + 2, right + rightRoom() - RAIL.marker) : 0);
+    return markerLeft(reach, edge, section ? Math.min(section.getBoundingClientRect().right + BAR.gap + BAR.width + 2, right + room - RAIL.marker) : 0);
+  }
+
+  // The column `unit` stands in, as markerAcross goes by it ({ right, edge, room }, window coordinates): the page's
+  // (main), or for a block of the body a surface of the document shows (a database's record details, SURFACE) that
+  // body's: its words' right edge, inside its padding, and the surface's own inner right edge (its scrollbar left out)
+  // in place of the window's, so that the button beside a block there stands in the details' right gutter, as the
+  // page's does in the page's, not at the page's column, over the details' words (the user's 2026-11-29).
+  function columnOf(unit) {
+    const at = surfaceOf({ units: [unit] });
+    if (at) return surfaceColumn(at.surface, at.body);
+    const page = pageColumn();
+    return page ? { right: page.getBoundingClientRect().right } : null;
+  }
+
+  // The surface of the document's whose body holds what an annotation is about (its words or blocks: a view, or one
+  // made and not found yet), showing it now: { surface, body }, or null (the page's).
+  function surfaceOf(target) {
+    const start = target?.range?.startContainer ?? target?.units?.find((unit) => unit.isConnected);
+    const element = start?.nodeType === 1 ? start : start?.parentElement;
+    const surface = element?.closest(SURFACE);
+    const body = surface?.querySelector(SURFACE_BODY);
+    return body?.contains(element) ? { surface, body } : null;
+  }
+  const targetOf = (id) => views.get(id) ?? made.get(id) ?? null;
+  // Whether an annotation is about a record's body (shown or not): it asks the page's right side for no room.
+  function inRecordBody(id) {
+    const target = targetOf(id);
+    const start = target?.range?.startContainer ?? target?.units?.find((unit) => unit.isConnected);
+    const element = start?.nodeType === 1 ? start : start?.parentElement;
+    return Boolean(element?.closest(RECORD_BODY));
+  }
+  // Whether an annotation's card stands in the page's margin (the page's form with room): never one of a surface's.
+  const stands = (id) => standing && !surfaceOf(targetOf(id));
+
+  // A surface's body as a column (window coordinates): its words' box, inside its padding ({ left, right, top,
+  // bottom, width }); what a marker stays inside ({ edge, room, body }: markerAcross), the surface's inner right edge
+  // (its scrollbar left out); and its inner box (`area`: what a card stays inside).
+  function surfaceColumn(surface, body) {
+    const box = body.getBoundingClientRect();
+    const style = getComputedStyle(body);
+    const left = box.left + (parseFloat(style.paddingLeft) || 0);
+    const right = box.right - (parseFloat(style.paddingRight) || 0);
+    const rect = surface.getBoundingClientRect();
+    const area = { left: rect.left + surface.clientLeft, top: rect.top + surface.clientTop, width: surface.clientWidth, height: surface.clientHeight };
+    const edge = area.left + area.width;
+    return { left, right, top: box.top, bottom: box.bottom, width: right - left, edge, room: Math.max(0, edge - right), body, area };
+  }
+
+  // The layer of our own in a surface (made when first needed), at its content's origin.
+  function surfaceLayer(surface) {
+    let found = [...surface.children].find((child) => child.classList.contains("ge-note-layer"));
+    if (!found) {
+      addStyle(STYLE);
+      found = layerNode();
+      surface.append(found);
+    }
+    return found;
   }
 
   // Where a marker of `unit` alone stands (window coordinates): the place of the button beside it
@@ -1199,44 +1274,47 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // the block keeps 批注 in its menu and the shortcut); or while a card stands in front in the margin
   // (none while an annotation is selected).
   function markerSpot(unit) {
-    if (standing && shown) return null;
-    const page = pageColumn();
-    const line = page && lineOf({ range: null, units: [unit] });
+    if (shown && stands(shown.id)) return null;
+    const column = columnOf(unit);
+    const line = column && lineOf({ range: null, units: [unit] });
     if (!line) return null;
-    const { top: origin, bottom } = document.documentElement.getBoundingClientRect();
-    const [top] = stackItems([{ ideal: markerTop(line) - origin, height: RAIL.marker, marker: true, active: false }], { top: TOP_ROOM, bottom: pageEnd(bottom - origin) });
-    const spot = { left: markerAcross(page.getBoundingClientRect().right, [unit]), top: top + origin };
+    // Stacked as its marker would be: in the page, or in the surface's content (drawSurfaces).
+    const surface = column.body?.parentElement;
+    const { top: origin, bottom } = surface ? { top: column.area.top - surface.scrollTop, bottom: null } : document.documentElement.getBoundingClientRect();
+    const range = surface ? { top: 0, bottom: surface.scrollHeight - END_ROOM } : { top: TOP_ROOM, bottom: pageEnd(bottom - origin) };
+    const [top] = stackItems([{ ideal: markerTop(line) - origin, height: RAIL.marker, marker: true, active: false }], range);
+    const spot = { left: markerAcross(column.right, [unit], column), top: top + origin };
     return markerOn(spot) ? null : spot;
   }
 
   // The right side of the page told whether it has any: until the server has said, what the page's
   // head was told stands.
   function askRoom() {
-    const wanted = items.size > 0;
+    const wanted = [...items.keys()].some((id) => !inRecordBody(id));
     if ((!heard && !wanted) || wanted === roomAsked) return;
     roomAsked = wanted;
     setMargin({ notes: wanted });
   }
 
   // A block anchor's bar beside its blocks (beside a closed disclosure's title when they are in it),
-  // `left` across the layer, `origin` the layer's top in the window.
-  function placeBar(id, view, line, left, origin) {
+  // `left` across the layer (`into`: the page's, or a surface's), `origin` the layer's top in the window.
+  function placeBar(id, view, line, left, origin, into = layer) {
     if (!line || view.range) {
       view.bar?.remove();
       return;
     }
     view.bar ??= own(barNode(), "note bar", { alive: () => views.has(id) });
-    if (view.bar.parentNode !== layer) layer.append(view.bar);
+    if (view.bar.parentNode !== into) into.append(view.bar);
     Object.assign(view.bar.style, { transform: `translate(${Math.round(left)}px, ${Math.round(line.box.top - origin)}px)`, height: `${Math.max(2, Math.round(line.box.bottom - line.box.top))}px` });
     view.bar.toggleAttribute("data-hot", shown?.id === id || hot === id);
   }
 
   // The form changed: what the other left goes, and all of it is placed anew. A card being written keeps
   // its node, so its field, caret and words; one only looked at goes.
-  function changeForm(stands) {
-    standing = stands;
+  function changeForm(inMargin) {
+    standing = inMargin;
     quiet = true;
-    layer.toggleAttribute("data-margin", stands);
+    layer.toggleAttribute("data-margin", inMargin);
     layer.removeAttribute("data-moves");
     laid = null;
     moves = false;
@@ -1246,7 +1324,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     marksChanged = true;
     if (shown && !shown.focus && !shown.begun && !focused()) shown = null;
     if (shown) shown.opening = true;
-    if (stands) for (const view of views.values()) view.marker?.remove();
+    if (inMargin) for (const view of views.values()) view.marker?.remove();
     for (const card of cards.values()) Object.assign(card, { width: null, left: null, top: null, height: 0 });
   }
 
@@ -1272,13 +1350,20 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // With room: each annotation the page shows as a card right of the column, beside what it is about
   // (cardTops). What a key did not move is left alone: only those found again are measured until the
   // page's size or structure changed, and the cards are laid out only when a place, a height or the one
-  // in front did. Their left is where the column is going, not where a slide has it now.
-  function standCards({ left, column, cards: width }) {
+  // in front did. Their left is where the column is going, not where a slide has it now. Those a surface shows
+  // (`inside`: drawSurfaces) are none of them.
+  function standCards({ left, column, cards: width }, inside) {
     const origin = layer.getBoundingClientRect().top;
     let moved = false;
     for (const id of remeasure ? [...views.keys()] : [...stale]) {
       const view = views.get(id);
       if (!view) continue;
+      if (inside.has(id)) {
+        if (view.top != null) moved = true;
+        view.top = null;
+        if (view.bar?.parentNode === layer) view.bar.remove();
+        continue;
+      }
       const line = lineOf(view);
       seen(view, line);
       placeBar(id, view, line, left + column + RAIL.bar, origin);
@@ -1289,13 +1374,13 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     remeasure = false;
     stale.clear();
     for (const [id, card] of cards) {
-      if ((views.get(id)?.top ?? null) !== null) continue;
+      if (inside.has(id) || (views.get(id)?.top ?? null) !== null) continue;
       card.node.remove();
       cards.delete(id);
       moved = true;
     }
-    if (shown && !cards.has(shown.id) && !focused()) shown = null;
-    if (shown?.opening && standWithin(origin)) moved = true;
+    if (shown && !inside.has(shown.id) && !cards.has(shown.id) && !focused()) shown = null;
+    if (shown?.opening && !inside.has(shown.id) && standWithin(origin)) moved = true;
     for (const [id, view] of views) {
       if ((view.top ?? null) === null) continue;
       const card = cardOf(id);
@@ -1315,11 +1400,11 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         moved = true;
       }
     }
-    const front = shown?.id ?? null;
+    const front = shown && !inside.has(shown.id) ? shown.id : null;
     const across = Math.round(left + column + MARGIN.lane);
     if (!moved && laid?.front === front && laid?.left === across) return;
     laid = { front, left: across };
-    const order = cardTops([...cards].map(([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", top: laidBy(id, views.get(id)) })), front);
+    const order = cardTops([...cards].filter(([id]) => !inside.has(id)).map(([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", top: laidBy(id, views.get(id)) })), front);
     order.forEach(({ id, top }, index) => {
       const card = cards.get(id);
       const at = Math.round(top);
@@ -1334,16 +1419,19 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   // With no room: where each annotation is, its marker in the column's right gutter (stacked without
-  // overlapping); the card shown by its words or blocks.
-  function foldCards(page, starting) {
-    const column = page.getBoundingClientRect();
-    const origin = layer.getBoundingClientRect();
+  // overlapping); the card shown by its words or blocks. Of the page (its layer, its column, the window) or of a
+  // body a surface shows (drawSurfaces: the surface's layer, the body's column, the stack within the surface's
+  // content, the card within its inner box): `ids` the annotations drawn there, `bounds` what a marker stays inside
+  // (markerAcross), `highest` and `end(origin)` the stack's bounds (layer coordinates), `area` the card's, `holds`
+  // whether the card shown is drawn there (the other cards standing there go).
+  function foldCards({ ids, into, column, starting, highest, end, bounds, area = null, holds }) {
+    const origin = into.getBoundingClientRect();
     const x = (value) => value - origin.left;
     const y = (value) => value - origin.top;
-    const end = pageEnd(y(document.documentElement.getBoundingClientRect().bottom));
 
     const stack = [];
-    for (const [id, view] of views) {
+    for (const id of ids) {
+      const view = views.get(id);
       const line = lineOf(view);
       seen(view, line);
       // None for a new one while it is written with no words yet: an annotation once left, or once it has them.
@@ -1353,13 +1441,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         continue;
       }
       const marker = markerOf(id);
-      if (marker.parentNode !== layer) {
-        layer.append(marker);
+      if (marker.parentNode !== into) {
+        into.append(marker);
         marksChanged = true;
         if (!starting && !quiet) fadeIn(marker);
       }
-      placeBar(id, view, line, x(pastText(column.right, (view.units ?? []).filter((unit) => unit.isConnected)) + RAIL.bar), origin.top);
-      stack.push({ id, node: marker, left: markerAcross(column.right, (view.units ?? []).filter((unit) => unit.isConnected)), ideal: y(markerTop(line)), marker: true, height: RAIL.marker, active: false, row: { right: columnRight(view), order: stack.length } });
+      const units = (view.units ?? []).filter((unit) => unit.isConnected);
+      placeBar(id, view, line, x(pastText(column.right, units) + RAIL.bar), origin.top, into);
+      stack.push({ id, node: marker, left: markerAcross(column.right, units, bounds), ideal: y(markerTop(line)), marker: true, height: RAIL.marker, active: false, row: { right: columnRight(view), order: stack.length } });
     }
     // One row (two columns of 分栏 side by side): the column beside the gutter first.
     const rows = [...stack].sort((a, b) => a.ideal - b.ideal || a.row.order - b.row.order);
@@ -1373,35 +1462,68 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       }
       start = stop;
     }
-    const tops = stackItems(stack, { top: TOP_ROOM, bottom: end });
+    const tops = stackItems(stack, { top: highest, bottom: end(origin) });
     stack.forEach((item, index) => { item.node.style.transform = `translate(${Math.round(x(item.left))}px, ${Math.round(tops[index])}px)`; });
 
-    // The card: the annotation shown (by hover, a click, being written).
-    const target = shown ? views.get(shown.id) ?? made.get(shown.id) : null;
-    let box = target ? anchorBox(target) : null;
-    if (shown && !(shown.focus || focused()) && (!box || (shown.located && (box.bottom < 0 || box.top > document.documentElement.clientHeight)))) {
-      hide();
-      box = null;
-    }
+    // The cards standing here go but the one shown where it is drawn here; and the page's, those standing nowhere
+    // but the one shown (made a moment ago, for its surface to draw).
+    const keep = holds ? shown?.id : null;
     for (const [id, each] of cards) {
-      if (id === shown?.id) continue;
+      const here = each.node.parentNode === into;
+      const loose = into === layer && !each.node.isConnected && id !== shown?.id;
+      if (id === keep || !(here || loose)) continue;
       each.node.remove();
       cards.delete(id);
     }
+    if (!holds) return;
+    // The card: the annotation shown (by hover, a click, being written).
+    const target = shown ? views.get(shown.id) ?? made.get(shown.id) : null;
+    let box = target ? anchorBox(target) : null;
+    const low = area ? area.top + area.height : document.documentElement.clientHeight;
+    if (shown && !(shown.focus || focused()) && (!box || (shown.located && (box.bottom < (area?.top ?? 0) || box.top > low)))) {
+      hide();
+      box = null;
+    }
     if (box) {
       const card = cardOf(shown.id);
-      const appended = card.node.parentNode !== layer;
-      if (appended) layer.append(card.node);
+      const appended = card.node.parentNode !== into;
+      if (appended) into.append(card.node);
       card.node.hidden = false;
       card.node.style.width = `${Math.round(Math.min(RAIL.card, column.width))}px`;
       fitField(card.node, card.field);
       // Fading in as it appears, or shows another annotation.
       if (appended && !quiet) fadeIn(card.node);
-      const at = placeCard(box, { width: card.node.offsetWidth, height: card.node.offsetHeight }, column, shown?.focus ? shown.side : null);
+      const at = placeCard(box, { width: card.node.offsetWidth, height: card.node.offsetHeight }, column, shown?.focus ? shown.side : null, area);
       placed = { side: at.side };
       if (shown?.focus && at.side) shown.side ??= at.side;
       Object.assign(card.node.style, { left: `${Math.round(x(at.left))}px`, top: `${Math.round(y(at.top))}px` });
     } else cards.get(shown?.id)?.node.remove();
+  }
+
+  // Those of the bodies surfaces show, in each surface's own layer, in the form with no room (foldCards): the body's
+  // column, the stack within the surface's content, the card inside its inner box. A surface's layer with nothing
+  // of them any more goes (the details put away). Each body is watched for its size (the details dragged wider), as
+  // the page is.
+  function drawSurfaces(inside, starting) {
+    const shows = new Map(); // surface -> { body, ids }
+    for (const [id, { surface, body }] of inside) {
+      if (!shows.has(surface)) shows.set(surface, { body, ids: [] });
+      if (views.has(id)) shows.get(surface).ids.push(id);
+    }
+    for (const old of document.querySelectorAll(".ge-note-layer")) {
+      if (old === layer || shows.has(old.parentElement)) continue;
+      for (const [id, card] of cards) if (card.node.parentNode === old) cards.delete(id);
+      old.remove();
+    }
+    for (const [surface, { body, ids }] of shows) {
+      const into = surfaceLayer(surface);
+      const column = surfaceColumn(surface, body);
+      if (resizer && !watched.has(body)) {
+        watched.add(body);
+        resizer.observe(body);
+      }
+      foldCards({ ids, into, column, starting, highest: 0, end: () => surface.scrollHeight - END_ROOM, bounds: column, area: column.area, holds: Boolean(shown) && inside.get(shown.id)?.surface === surface });
+    }
   }
 
   // One frame: the room asked for, then the annotations in the form it gives, the fill and the marks.
@@ -1422,10 +1544,24 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     ensureLayer();
     const page = pageColumn();
     if (!page) return false;
+    // Those a surface shows now (a record's body in its details) are drawn there; the others are the page's.
+    const inside = new Map();
+    for (const [id, view] of views) {
+      const at = surfaceOf(view);
+      if (at) inside.set(id, at);
+    }
+    if (shown && !views.has(shown.id) && made.has(shown.id)) {
+      const at = surfaceOf(made.get(shown.id));
+      if (at) inside.set(shown.id, at);
+    }
     const room = margin();
     if (room.cards > 0 !== standing) changeForm(room.cards > 0);
-    if (standing) standCards(room);
-    else foldCards(page, starting);
+    if (standing) standCards(room, inside);
+    else {
+      const ids = [...views.keys()].filter((id) => !inside.has(id));
+      foldCards({ ids, into: layer, column: page.getBoundingClientRect(), starting, highest: TOP_ROOM, end: (origin) => pageEnd(document.documentElement.getBoundingClientRect().bottom - origin.top), holds: !shown || !inside.has(shown.id) });
+    }
+    drawSurfaces(inside, starting);
     quiet = false;
 
     // A block anchor's blocks filled while it is shown, or its card in the margin is under the pointer;
@@ -1490,17 +1626,17 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (event.target?.closest?.(".ge-note-layer")) return;
     layer?.setAttribute("data-pressed", "");
     if (!shown || shown.focus) return;
-    if (shown.hover || (standing && markedBy(event) !== shown.id)) hide();
+    if (shown.hover || (stands(shown.id) && markedBy(event) !== shown.id)) hide();
   };
   // A press out of the frame, heard as the frame's blur where the page had the focus, or told by the
   // workbench (`away`): one only in front goes back too (one being written goes by its field's blur).
-  const leftFrame = () => { if (standing) hide(); };
+  const leftFrame = () => { if (shown && stands(shown.id)) hide(); };
   // A click on marked words, no words selected by it, brings their card in front in the margin; the
   // caret stays in them. With no room the words are for editing: no card.
   const clicked = (event) => {
     if (!standing || event.target?.closest?.(".ge-note-layer") || !getSelection()?.isCollapsed) return;
     const id = markedBy(event);
-    if (id && id !== shown?.id) show(id);
+    if (id && id !== shown?.id && stands(id)) show(id);
   };
 
   // The server's word that the file changed (another tab, an Agent's own write).
@@ -1509,7 +1645,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   });
   // The card follows the scroll where the window holds it (by words, as the format bar does; at the
   // window's bottom by a long block). Those in the margin scroll with the page.
-  const scrolled = () => { if (shown && !standing) wake(); };
+  const scrolled = () => { if (shown && !stands(shown.id)) wake(); };
   // What may have moved what they stand beside.
   const pageMoved = () => {
     remeasure = true;
@@ -1521,7 +1657,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const main = document.querySelector("main");
     if (observer || !main) return;
     observer = new MutationObserver(observed);
-    observer.observe(main, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-block-id", "open", "hidden", "class"] });
+    observer.observe(main, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-block-id", "open", "hidden", "class", ...SURFACE_MARKS] });
   }
 
   // What moves what is drawn, and the pointer over it, listened to while the layer stands.
@@ -1529,7 +1665,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (wanted === Boolean(resizer)) return;
     const listen = wanted ? addEventListener : removeEventListener;
     listen("resize", pageMoved);
-    listen("scroll", scrolled, { passive: true });
+    listen("scroll", scrolled, { passive: true, capture: true }); // the page's, and a surface's of its own
     listen("mousemove", pointerMoved, { passive: true, capture: true });
     listen("pointermove", pointerAt, { passive: true, capture: true });
     listen("pointerout", pointerOut, { passive: true, capture: true });

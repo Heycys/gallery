@@ -45,6 +45,18 @@ const rows = [
   assert.equal(model.hiddenKey("b"), "b");
 }
 
+// ---------- what a column's head shows before its name ----------
+{
+  const four = { ...status, options: [...status.options.slice(0, 2), { id: "r", name: "评审中", color: "orange" }, status.options[2]] };
+  assert.deepEqual(["a", "b", "r", "c"].map((key) => model.columnMark(four, key).part), [0, 1 / 3, 2 / 3, 1], "by a select: the first option empty, the last done, those between by their place");
+  assert.deepEqual(model.columnMark(four, ""), { part: 0 }, "the column of no value: empty");
+  assert.deepEqual(model.columnMark(four, "gone"), { part: 0 }, "a value that is none of the options: empty");
+  assert.deepEqual(model.columnMark({ ...status, options: [status.options[0]] }, "a"), { part: 0 }, "a lone option: empty");
+  assert.deepEqual(model.columnMark(status, "b"), { part: 0.5 }, "of three, the middle one half");
+  assert.deepEqual(model.columnMark({ id: "m", type: "multi", options: status.options }, "b"), { dot: true }, "by a multi select: a dot");
+  assert.deepEqual(model.columnMark({ id: "k", type: "checkbox" }, "yes"), { dot: true }, "by a checkbox: a dot");
+}
+
 // ---------- the options reordered by a column dragged ----------
 {
   const options = status.options;

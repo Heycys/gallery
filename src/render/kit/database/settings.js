@@ -12,7 +12,7 @@ import { deleteProp, hasEditPage, nameField, newPropMenu, propEditor } from "./p
 import { colorStyle, SEQUENCE } from "./ui/colors.js";
 import { composing, h, keyed, kids } from "./ui/dom.js";
 import { icon, typeIcon } from "./ui/icons.js";
-import { checkItem, field, FORMULA_WIDTH, heading, item, MENU_WIDTH, pageHead, pop, sep, seg } from "./ui/menu.js";
+import { checkItem, field, FORMULA_WIDTH, heading, isWide, item, MENU_WIDTH, pageHead, pop, sep, seg } from "./ui/menu.js";
 import { moveItem, startReorder } from "./ui/reorder.js";
 import { w } from "./words.js";
 
@@ -37,7 +37,9 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
       const push = (next) => { stack.push(next); turn(); };
       const back = stack.length > 1 ? Object.assign(() => { stack.pop(); turn(); }, { label: w("返回") }) : null;
       const prop = page.prop ? store.byId[page.prop] : null;
-      card.style.width = `${page.id === "prop" && prop?.type === "formula" ? FORMULA_WIDTH : MENU_WIDTH}px`;
+      const cardWidth = page.id === "prop" && prop?.type === "formula" ? FORMULA_WIDTH : MENU_WIDTH;
+      card.style.width = `${cardWidth}px`;
+      card.classList.toggle("wide", isWide(cardWidth));
       if (page.id === "main" || page.id === "newView") mainPage(card, api, view, push, page.id === "newView");
       else if (page.id === "layout") { card.append(...kids(pageHead(w("布局"), back))); layoutPage(card, api, view, push); }
       // The chart's own button (编辑图表): its chart alone, no layouts to choose, and no title of its own over the first
@@ -132,7 +134,7 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
         now.layout === "board" || now.layout === "gallery" ? staticRow("gallery", w("卡片大小"), seg({ value: now.cardSize || "m", onChange: (value) => db.updateView({ cardSize: value }), options: [{ value: "s", label: w("小") }, { value: "m", label: w("中") }, { value: "l", label: w("大") }] })) : null,
         now.layout === "chart" ? [
           heading(w("图表类型")),
-          h("div", { class: "chart-kinds" }, [["column", "chart", w("柱状图")], ["bar", "chartBar", w("条形图")], ["line", "chartLine", w("折线图")], ["donut", "chartDonut", w("环形图")]].map(([kind, glyph, label]) => h("button", { type: "button", class: `layout-btn${chart.kind === kind ? " on" : ""}`, on: { click: () => setChart({ kind }) } }, icon(glyph, 18), h("span", null, label)))),
+          h("div", { class: "chart-kinds" }, [["column", "chartColumn", w("柱状图")], ["bar", "chartBar", w("条形图")], ["line", "chartLine", w("折线图")], ["donut", "chartDonut", w("环形图")]].map(([kind, glyph, label]) => h("button", { type: "button", class: `layout-btn${chart.kind === kind ? " on" : ""}`, on: { click: () => setChart({ kind }) } }, icon(glyph, 18), h("span", null, label)))),
           item({ icon: "group", label: chart.kind === "donut" ? w("按什么分") : w("分类（横轴）"), right: store.byId[chart.x]?.name ?? w("未选"), chevron: true, onClick: () => push({ id: "pick", pick: "chartX" }) }),
           staticRow("sigma", w("统计"), seg({ value: chart.agg, onChange: (value) => setChart({ agg: value, y: value === "count" ? chart.y : chart.y || store.doc.props.find((prop) => prop.type === "number")?.id || null }), options: [{ value: "count", label: w("计数") }, { value: "sum", label: w("求和") }, { value: "avg", label: w("平均") }] })),
           chart.agg !== "count" ? item({ icon: "number", label: w("统计哪个数字"), right: store.byId[chart.y]?.name ?? w("未选"), chevron: true, onClick: () => push({ id: "pick", pick: "chartY" }) }) : null,

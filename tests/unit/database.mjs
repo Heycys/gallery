@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { loadKitFile } from "../../src/render/kit-build.mjs";
-import { cellText, cellValue, fileDate, fileNumber, isDate, layoutOf, newDatabase, numberText, optionName, optionNames, problemSaid, readDatabase, readElement, safeAddress, tableMarkup, writeDatabase } from "../../src/shared/database.mjs";
+import { ICONS_CLASS, cellText, cellValue, fileDate, fileNumber, isDate, layoutOf, newDatabase, numberText, optionIcons, optionName, optionNames, problemSaid, readDatabase, readElement, safeAddress, tableMarkup, writeDatabase } from "../../src/shared/database.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { allOf, fullRows, nodesOf, openForReading, viewOf } from "../../src/transfer/read-view.mjs";
 import { EN } from "../../src/render/kit/database/words-en.js";
@@ -135,6 +135,47 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.equal(readElement(host).rows[0][0], "x & y\nz", "a line break written as <br> and read back");
 }
 
+// ---------- an option's icon: kept as written, written back, never read-only; its pictures carried by the page ----------
+{
+  const options = [{ name: "待开始", color: "gray", icon: "🚀" }, { name: "进行中", color: "blue", icon: "/icons/airplane_blue.svg" }, { name: "评审中", color: "purple", icon: { odd: 1 } }, { name: "已完成", color: "green", done: true }];
+  const json = JSON.stringify({ columns: [{ id: "t", name: "任务", type: "title" }, { id: "s", name: "状态", type: "select", options }, { id: "m", name: "标签", type: "multi", options: [{ name: "前端", color: "blue", icon: "assets/icon-0123456789ab.png" }, { name: "后端", color: "red", icon: "rocket" }] }], views: [{ id: "v1", layout: "board", boardBy: "s" }] });
+  const header = [{ column: "t", name: "任务" }, { column: "s", name: "状态" }, { column: "m", name: "标签" }];
+  const read = readDatabase({ json, header, rows: [["a", "待开始", "前端"]] });
+  assert.equal(read.readOnly, false, "an icon of no icon's kind makes no database read-only");
+  assert.deepEqual(read.columns[1].options.map((option) => option.icon), ["🚀", "/icons/airplane_blue.svg", { odd: 1 }, undefined], "each option's icon read as written");
+  const written = writeDatabase(read).json;
+  assert.deepEqual(written.columns[1].options, options, "written back as written, one of no icon with no key");
+  assert.deepEqual(written.columns[2].options.map((option) => option.icon), ["assets/icon-0123456789ab.png", "rocket"], "a multi's options' too");
+  assert.deepEqual(optionIcons(read.columns), ["🚀", "/icons/airplane_blue.svg", "assets/icon-0123456789ab.png", "rocket"], "the icons its options say, each once (words alone)");
+  // The page carries a picture of each icon of a kind (render/database-icons.mjs): an emoji's image, an icon's SVG, an
+  // image of the folder (the preview's where the server serves it, an export's a data: URL); none for rocket or a file
+  // not there; and an import of the export takes it out again (own-report.mjs undoExport).
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-db-icons-"));
+  try {
+    fs.mkdirSync(path.join(root, "doc", "assets"), { recursive: true });
+    fs.writeFileSync(path.join(root, "doc", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    const page = `<!doctype html><html><head></head><body><main class="doc-page">\n    <div class="doc-database">\n      <script type="application/json">${json}</script>\n      <table><thead><tr><th data-column="t">任务</th><th data-column="s">状态</th><th data-column="m">标签</th></tr></thead><tbody><tr><td>a</td><td>待开始</td><td>前端</td></tr></tbody></table>\n    </div>\n  </main></body></html>`;
+    const { embedDatabaseIcons } = await import("../../src/render/database-icons.mjs");
+    const { undoExport } = await import("../../src/transfer/own-report.mjs");
+    const pictures = (html) => {
+      const { document } = new JSDOM(html).window;
+      const store = document.querySelector(`.doc-database > .${ICONS_CLASS}`);
+      return store && { hidden: store.hidden, last: store === store.parentElement.lastElementChild, shown: [...store.children].map((span) => [span.getAttribute("data-icon"), span.firstElementChild?.localName ?? "text", span.querySelector("img")?.getAttribute("src").slice(0, 22) ?? null]) };
+    };
+    const exported = embedDatabaseIcons(page, { slug: "doc", mode: "export", reportsDirectory: root });
+    assert.deepEqual(pictures(exported), { hidden: true, last: true, shown: [["🚀", "img", "data:image/svg+xml;bas"], ["/icons/airplane_blue.svg", "svg", null], ["assets/icon-0123456789ab.png", "img", "data:image/png;base64,"]] }, "an export: each a picture held in the file, rocket none");
+    const previewed = pictures(embedDatabaseIcons(page, { slug: "doc", mode: "preview", reportsDirectory: root }));
+    assert.ok(previewed.shown[2][2].startsWith("/__gallery/edit/asset"), `the preview: the image where the server serves it: ${previewed.shown[2][2]}`);
+    assert.equal(undoExport(exported), page, "an import of the export takes the pictures out, the file as it was");
+    fs.rmSync(path.join(root, "doc", "assets", "icon-0123456789ab.png"));
+    assert.deepEqual(pictures(embedDatabaseIcons(page, { slug: "doc", mode: "export", reportsDirectory: root })).shown.map(([value]) => value), ["🚀", "/icons/airplane_blue.svg"], "an image whose file is not there: none");
+    const plain = page.replace(/"icon":\s*("[^"]*"|\{[^}]*\})/g, '"x": 0');
+    assert.equal(embedDatabaseIcons(plain, { slug: "doc", mode: "export", reportsDirectory: root }), plain, "a database of no icons: the page as it is");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---------- an Agent's table with no JSON ----------
 {
   const read = readDatabase({ json: null, header: [{ column: null, name: "任务" }, { column: null, name: "日期" }], rows: [["写方案", "2026-11-12"]] });
@@ -145,6 +186,8 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.equal(broken.problems.length, 1, "JSON that does not read is said, and the table read alone");
   const fresh = newDatabase("en");
   assert.deepEqual(fresh.columns.map((column) => column.name), ["Name", "Status", "Date"]);
+  assert.deepEqual(newDatabase("zh").columns[1].options.map((option) => [option.name, option.color, Boolean(option.done)].join(":")), ["待开始:gray:false", "进行中:blue:false", "评审中:purple:false", "已完成:green:true"], "a new database's 状态: four options, the last the one done");
+  assert.deepEqual(fresh.columns[1].options.map((option) => option.name), ["Not started", "In progress", "In review", "Done"]);
 }
 
 // ---------- each header cell a column of its own: no column of the file lost by a write ----------
@@ -311,7 +354,7 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   const css = await loadKitFile("database.css");
   assert.ok(script.includes('component({id:"database"') || /component\(\{\s*id:\s*"database"/.test(script), "database.js registers the database");
   assert.ok(!/react|__SECRET_INTERNALS|process\.env/i.test(script), "no UI framework and no Node global in the bundle");
-  assert.ok(script.length < 260_000, `database.js stays small: ${script.length}`);
+  assert.ok(script.length < 280_000, `database.js stays small: ${script.length}`); // raised a step as features land (the board look, its column icons and the cards' body words: 271 KB)
   assert.ok(css.includes(".doc-database[data-doc-database] > table") && !/:root\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")), "database.css hides the file's table while it draws, and sets nothing of the page's root");
 }
 

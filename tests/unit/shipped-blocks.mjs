@@ -150,6 +150,14 @@ function loadBlock(name, names, { document, Date: clock = Date, input = null, dr
   return { def, ...made };
 }
 
+// A context.state of the test's (DocState's get and set, in memory): instances given the same `store` stand for one card mounted again.
+function readingState(store = new Map()) {
+  return ({ defaults }) => ({
+    get: (key, fallback) => (store.has(key) ? structuredClone(store.get(key)) : key in defaults ? structuredClone(defaults[key]) : fallback),
+    set: (key, value) => void store.set(key, structuredClone(value)),
+  });
+}
+
 // A Date whose now is the test's (`clock.now`, a Date), anything given it read as Date reads it.
 function testClock() {
   const clock = { now: new Date(2026, 10, 7, 9, 0) };
@@ -346,9 +354,9 @@ const rootWith = (attributes, lang = "") => ({ getAttribute: (name) => attribute
   assert.deepEqual([weather.degrees(23.6), weather.degrees(-2.4), weather.degrees(null)], ["24°", "−2°", "–"]);
   const forecast = { current: { temperature_2m: 23.4, apparent_temperature: 24.1, relative_humidity_2m: 61, wind_speed_10m: 12.3, wind_direction_10m: 44, weather_code: 2, is_day: 1 }, daily: { time: ["2026-11-08", "2026-11-09", "2026-11-10"], weather_code: [2, 61, 3], temperature_2m_max: [26.2, 21, 19.5], temperature_2m_min: [18.4, 15.1, 14] } };
   const face = weather.faceOf({ kind: "weather", city: "上海", place, forecast, at: new Date(2026, 10, 8, 14, 5).toISOString() }, "zh");
-  assert.deepEqual(face.head, { city: "上海", at: "更新于 14:05", stale: false });
+  assert.deepEqual(face.head, { city: "上海", at: "更新于 14:05", stale: false, updating: "" });
   const kept = weather.faceOf({ kind: "weather", city: "上海", place, forecast, at: new Date(2026, 10, 7, 21, 40).toISOString(), cached: true }, "zh", new Date(2026, 10, 8, 9, 5));
-  assert.deepEqual(kept.head, { city: "上海", at: "昨天 21:40", stale: true }, "an answer kept from before the network went: when, its sign in the head");
+  assert.deepEqual(kept.head, { city: "上海", at: "昨天 21:40", stale: true, updating: "" }, "an answer kept from before the network went: when, its sign in the head");
   assert.deepEqual(face.now, { picture: "partly", sky: "多云", temperature: "23°", range: "18° / 26°", span: [18.4, 26.2], more: [{ icon: "feels", text: "体感 24°" }, { icon: "humidity", text: "61%" }, { icon: "wind", text: "东北风 12 km/h" }] }, "now: the lowest first, the wind's direction and speed");
   assert.deepEqual(face.days.map(({ weekday, sky, range }) => [weekday, sky, range]), [["周一", "小雨", "15° / 21°"], ["周二", "阴", "14° / 20°"]], "the days after today, today's being the head's");
   assert.deepEqual(["pick", "loading", "consent", "offline", "private", "failed"].map((kind) => weather.faceOf({ kind, city: "上海" }, "zh").note), ["写上一个城市", "正在取天气…", "允许联网之后显示天气", "现在连不上网，取不到天气", "取不到天气", "没能取到天气"]);
@@ -356,11 +364,11 @@ const rootWith = (attributes, lang = "") => ({ getAttribute: (name) => attribute
   assert.equal(weather.faceOf({ kind: "private", city: "Berlin" }, "en").hint, "The network setup sends the weather service to a local address", "a local address said as such, in English too");
   assert.deepEqual([weather.faceOf({ kind: "unknown", city: "Atlantis" }, "en").note, weather.faceOf({ kind: "pick" }, "en").hint], ["No place called “Atlantis”", "In Settings… at the card's top right, such as “Berlin”"]);
   // Its mount, through a context.fetch of the test's: refused for consent, then allowed; a city no lookup knows; no city.
-  const mounted = async (settings, fetch) => {
+  const mounted = async (settings, fetch, state = readingState()) => {
     const host = document.createElement("div");
     document.body.append(host);
     const asked = [];
-    const context = { readJSON: () => settings, fetch: (url, options) => { asked.push(url); return fetch(url, options); }, interval: () => 0, fail: (error) => { throw error; } };
+    const context = { readJSON: () => settings, fetch: (url, options) => { asked.push(url); return fetch(url, options); }, interval: () => 0, fail: (error) => { throw error; }, state };
     weather.def.mount(host, context);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -375,6 +383,19 @@ const rootWith = (attributes, lang = "") => ({ getAttribute: (name) => attribute
   assert.equal((await mounted({ city: "Atlantis" }, async () => ({ data: { results: [] }, at: "", cached: false }))).kind, "unknown");
   assert.deepEqual([(await mounted({}, async () => { throw new Error("no fetch for no city"); })).kind, (await mounted({ city: "上海" }, async () => { throw refusal("offline"); })).kind], ["pick", "offline"], "no city: nothing fetched; the network not there: said so");
   assert.deepEqual([(await mounted({ city: "上海" }, async () => { throw refusal("private"); })).kind, (await mounted({ city: "上海" }, async () => { throw refusal("status"); })).kind], ["private", "failed"], "refused as a local address: said so, not the generic failure, which another refusal still is");
+  // The weather drawn last, kept in its reading state: a card mounted again (its page loaded anew) draws it at once, 正在更新…
+  // where its time goes, while its fetch has not answered; 正在取天气… where nothing is kept, or it was of another city or unit.
+  const card = readingState();
+  const answering = async (url) => ({ data: url.includes("geocoding") ? { results: [place] } : forecast, at: new Date(2026, 10, 8, 14, 5).toISOString(), cached: false });
+  const waiting = () => new Promise(() => {});
+  const whenOf = (shown) => shown.host.querySelector(".gallery-weather-when")?.textContent ?? null;
+  const fresh = await mounted({ city: "上海" }, waiting, card);
+  assert.deepEqual([fresh.kind, fresh.text.includes("正在取天气…")], ["loading", true], "nothing kept: 正在取天气…");
+  assert.deepEqual([(await mounted({ city: "上海" }, answering, card)).kind], ["weather"]);
+  const again = await mounted({ city: "上海" }, waiting, card);
+  assert.deepEqual([again.kind, again.host.querySelector(".gallery-weather-temperature")?.textContent, whenOf(again)], ["weather", "23°", "正在更新…"], "mounted again: the weather drawn last at once, 正在更新… where its time goes");
+  assert.deepEqual([(await mounted({ city: "杭州" }, waiting, card)).kind, (await mounted({ city: "上海", unit: "℉" }, waiting, card)).kind], ["loading", "loading"], "of another city, or in another unit: nothing kept for it");
+  assert.equal(weather.faceOf({ kind: "weather", city: "上海", place, forecast, at: new Date(2026, 10, 8, 14, 5).toISOString(), updating: true }, "en").head.updating, "Updating…", "in English");
 }
 
 // ---------- the workspace's four, on a context.workspace of the test's ----------
@@ -922,7 +943,7 @@ const noInput = () => ({ set() {}, value: "" });
     host.setAttribute("data-doc-component", `gallery-soft/${name}`);
     document.body.append(host);
     const block = loadBlock(name, [], { document, pack: "gallery-soft", ...extra });
-    return { host, handle: block.def.mount(host, { size: null, listen: () => {}, timeout: () => 0, interval: () => 0, ...context }), def: block.def };
+    return { host, handle: block.def.mount(host, { size: null, listen: () => {}, timeout: () => 0, interval: () => 0, state: readingState(), ...context }), def: block.def };
   };
   const today = mountIn("today", { size: { w: 2, h: 2, width: 106, height: 106 } });
   assert.deepEqual([today.host.querySelector(".gallery-soft-today-face")?.dataset.w, today.host.querySelector(".gallery-soft-today-face")?.dataset.pad, today.host.querySelector(".gallery-soft-today-greeting")?.textContent.length > 0, today.def.on], ["2", "s", true, ["clock", "layout"]], "today: laid out by its card's size, its greeting drawn");
@@ -960,6 +981,15 @@ const noInput = () => ({ set() {}, value: "" });
   const refusedWeather = mountIn("weather", { readJSON: () => ({ city: "上海" }), fail: (error) => { throw error; }, fetch: async () => { throw Object.assign(new Error("consent"), { code: "consent" }); } });
   await settled();
   assert.equal(refusedWeather.host.querySelector(".gallery-soft-weather-face").dataset.kind, "consent", "refused for consent: it says so");
+  // The weather drawn last, kept in its reading state: drawn again at once by the card mounted again, 正在更新… where its time goes.
+  const softCard = readingState();
+  const answered = { readJSON: () => ({ city: "上海" }), fail: (error) => { throw error; }, state: softCard };
+  mountIn("weather", { ...answered, fetch: async (url) => ({ data: url.includes("geocoding") ? { results: [place] } : forecast, at: new Date(2026, 10, 8, 14, 5).toISOString(), cached: false }) });
+  await settled();
+  await settled();
+  const softAgain = mountIn("weather", { ...answered, fetch: () => new Promise(() => {}) });
+  assert.deepEqual([softAgain.host.querySelector(".gallery-soft-weather-face").dataset.kind, softAgain.host.querySelector(".gallery-soft-weather-temperature")?.textContent, softAgain.host.querySelector(".gallery-soft-weather-at")?.textContent], ["weather", "16°", "正在更新…"], "weather mounted again: the weather drawn last at once, 正在更新… where its time goes");
+  assert.equal(mountIn("weather", { readJSON: () => ({ city: "上海" }), fail: (error) => { throw error; }, fetch: () => new Promise(() => {}) }).host.querySelector(".gallery-soft-weather-face").dataset.kind, "loading", "nothing kept: 正在取天气…");
   // The workspace's four: what each asks, draws and opens.
   const checked = [];
   const todosContext = { ...workspaceContext({ todos: todosData, recent: [{ slug: "plan", title: "计划", icon: "📋", edited: "2026-11-07T10:00:00.000Z" }] }), timeout: () => 0 };

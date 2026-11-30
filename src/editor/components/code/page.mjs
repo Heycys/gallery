@@ -520,9 +520,22 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       globalThis.DocCode.draw(block);
     },
     click: headerClick,
-    /** What was typed in its code highlighted; a change of its text undone or redone, its line numbers. */
-    typed(host) {
-      if (isCode(host)) highlight(host);
+    /**
+     * What was typed in its code highlighted; a change of its text undone or redone, its line numbers.
+     * After a composition (`composed`) a task later: a browser may still put the composed words in after
+     * compositionend (in the place of the letters composed, selected as it ends, or by an input that
+     * still says it composes), and code drawn again at once lost those words or kept the letters; what
+     * this drawing changes is recorded with the typing it came with. Not while the next composition is
+     * under way: its end draws it.
+     */
+    typed(host, { composed = false } = {}) {
+      if (!isCode(host)) return;
+      if (!composed) return highlight(host);
+      setTimeout(() => {
+        if (!host.isConnected || isComposing()) return;
+        highlight(host);
+        recordText(host);
+      });
     },
     afterText(host) {
       if (isCode(host)) syncGutter(host);

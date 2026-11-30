@@ -1,4 +1,4 @@
-import { DIALOG, SURFACE } from "../components/kit.mjs";
+import { DIALOG, SURFACE, SURFACE_SIDE } from "../components/kit.mjs";
 import { TOKENS } from "./look.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 // Small DOM helpers for the editor's own UI (panels, cards, the formatting bar). Every node the
@@ -73,13 +73,15 @@ export function textButton(label, action, { primary = false, danger = false, qui
 /** The attribute that marks such a surface (what the editor watches to move its UI there). */
 export const SURFACE_MARK = SURFACE.slice(1, -1);
 
-export function layer() {
-  return document.querySelector(DIALOG.open) ?? document.querySelector(SURFACE) ?? document.body;
+// `beside`: what stands at the page's bottom beside its content (notices, panels): a surface at the side leaves it the
+// page's (SURFACE_SIDE), in the room beside it.
+export function layer({ beside = false } = {}) {
+  return document.querySelector(DIALOG.open) ?? document.querySelector(beside ? `${SURFACE}:not(${SURFACE_SIDE})` : SURFACE) ?? document.body;
 }
 
-export function mount(node) {
+export function mount(node, where = {}) {
   node.dataset.docDev = "";
-  layer().append(node);
+  layer(where).append(node);
   return node;
 }
 

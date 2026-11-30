@@ -12,6 +12,7 @@
 // gallery check prints for every database, so that an Agent sees what it wrote without a browser.
 import { COLUMN_ATTRIBUTE, COLUMN_TYPES, DATABASE_CLASS, LAYOUTS, OPTION_COLORS, PAGES_CLASS, RECORD_ATTRIBUTE, RECORD_ID, databasePages, databaseParts, isDate, isJsonType, optionNames, readDatabase, slotRecord } from "../shared/database.mjs";
 import { DATA_MOST } from "../shared/components/installed.mjs";
+import { iconKind } from "../shared/emoji/icon-value.mjs";
 import { chartData, valueWords } from "./kit/database/data/chart.js";
 import { FUNCS, compile, todayStr } from "./kit/database/data/formula.js";
 import { getValue, isEmpty, isError } from "./kit/database/data/values.js";
@@ -31,7 +32,7 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const FIELDS = {
   top: ["columns", "views"],
   column: ["id", "name", "type", "options", "numberFormat", "formula", "width", "align", "notes"],
-  option: ["id", "name", "color", "done"],
+  option: ["id", "name", "color", "done", "icon"],
   numberFormat: ["format", "decimals", "display"],
   view: ["id", "name", "layout", "hidden", "filters", "sorts", "groupBy", "calc", "showCalc", "boardBy", "boardHidden", "dateBy", "cardSize", "open", "wrap", "clickEdit", "chart"],
   filter: ["id", "prop", "op", "value", "segments"],
@@ -204,6 +205,8 @@ export function databaseWarnings(host) {
           names.add(name);
           if (option.color !== undefined && !OPTION_COLORS.includes(option.color)) say(`${where}, option ${name}: "color": ${quoted(option.color)} is none of ${listed(COLORS)}: it shows with no color`, here);
           if (option.done === true && kind === "multi") say(`${where}, option ${name}: "done" counts on a select column's option alone`, here);
+          // An icon of none of the kinds an option's may be: kept as written, its board column showing the default mark.
+          if (option.icon !== undefined && !iconKind(option.icon)) say(`${where}, option ${name}: "icon": ${quoted(option.icon)} is no icon, and its board column shows the default mark: write an emoji ("🚀"), an icon of the 图标 tab ("/icons/<name>_<color>.svg") or a picture of the document's folder ("assets/<file>")`, here);
         }
         if (loose > 0) say(`${where}: ${loose === 1 ? "an option is" : `${loose} options are`} no object and not read: write each as { "name": "进行中", "color": "blue" }`, here);
       }
@@ -594,10 +597,17 @@ export function databaseReading(host, { wideLook = false } = {}) {
     return `${column?.name ?? filter.prop} ${filter.op}${value === undefined || value === "" ? "" : ` ${value}`}`;
   };
   // What a card (a line, a calendar's item) of `view` shows: its title always, then the columns it does not hide, no notes, not `but`; its size where the view says one.
+  // A board's card shows its text columns, the notes and a record's body's words under its title (views/cards.js
+  // boardCard), said apart; the body's only where a record has one.
+  const someBody = databasePages(host).slots.some((slot) => slot.first && slot.record);
   const cards = (view, but) => {
     const shown = columns.filter((column) => column.type !== "title" && !column.notes && !view.hidden.includes(column.id) && !but.includes(column.id));
     const size = ["board", "gallery"].includes(view.layout) && CARD_SIZES[view.cardSize] ? `; ${CARD_SIZES[view.cardSize]} cards` : "";
-    return `; cards show the title${shown.length ? ` and ${listed(shown.map((column) => column.name))}` : " alone"}${size}`;
+    const under = view.layout === "board" ? columns.filter((column) => column.type === "text" && (column.notes || shown.includes(column))) : [];
+    const rest = shown.filter((column) => !under.includes(column));
+    const names = [...under.map((column) => column.name), ...(view.layout === "board" && someBody ? ["a body's words"] : [])];
+    const words = names.length ? ` with ${listed(names)} under it${rest.length ? "," : ""}` : "";
+    return `; cards show the title${words}${rest.length ? ` and ${listed(rest.map((column) => column.name))}` : names.length ? "" : " alone"}${size}`;
   };
   // A table's totals (`calc`, shown with showCalc) worked out of `records` as the page works them out.
   const totalsOf = (view, records) => Object.entries(view.calc ?? {}).filter(([id, kind]) => byId[id] && kind && kind !== "none").map(([id, kind]) => `${byId[id].name} ${kind} ${calc(records, byId[id], kind, byId)}`);
@@ -616,7 +626,9 @@ export function databaseReading(host, { wideLook = false } = {}) {
       if (!by) return `${name} (board by no column: it asks the reader to choose one)`;
       // Every column, as the page draws them (it hides none of `boardHidden`: viewWarnings says so).
       const { shown: groups } = boardColumns(shown, by, byId);
-      return `${name} (board by ${by.name}: ${groups.map((group) => `${group.label} ${group.rows.length}`).join(" · ")}${sorted}${cards(view, [])})`;
+      // The columns whose option has an icon of its own, drawn in its head in the default mark's stead.
+      const icons = (by.options ?? []).filter((option) => groups.some((group) => group.key === option.id) && iconKind(option.icon)).map((option) => `${option.name} ${option.icon}`);
+      return `${name} (board by ${by.name}: ${groups.map((group) => `${group.label} ${group.rows.length}`).join(" · ")}${icons.length ? `; icons ${icons.join(" · ")}` : ""}${sorted}${cards(view, [])})`;
     }
     if (view.layout === "calendar") {
       const by = view.dateBy && byId[view.dateBy];

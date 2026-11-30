@@ -42,6 +42,9 @@ const STYLE = `
   .ge-tab-add:hover { background: var(--doc-hover); }
   .ge-tab-add:active { background: var(--doc-press); }
   .ge-tab-add svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5625; stroke-linecap: round; }
+  /* Room for + after the last tab (the row's 4px gap and its 28px), kept while the page is edited: a row of more
+     tabs than it shows scrolls to its end to show + there, never over a tab. A row that fits is unchanged. */
+  [data-ge-editing] .doc-sheet-tabs::after { content: ""; flex: none; width: ${ADD}px; }
   @keyframes ge-tab-add-in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .ge-tab-add { animation: none; } }
   /* The tab whose menu is open: as the shown tab under the pointer. */
@@ -284,26 +287,33 @@ function tabPills({ active, menu, openMenu, clearSelection, struct, rename, rena
     if (row?.isConnected) addTab(row);
   });
 
-  // After the last tab of the row, or at the row's right end while its tabs run past it. Put in its
-  // layer it fades in (styles above); one fading as it goes comes back as it is.
+  // Right after the last tab of the row, in the room the row keeps for it (styles above). While the row,
+  // scrolled, hides its last tab, none: it shows once the row is scrolled to its end (the scroll places it
+  // again). Put in its layer it fades in (styles above); one fading as it goes comes back as it is.
   function place() {
     const last = row?.isConnected && active() ? [...row.querySelectorAll(SHEETS.tabsOfRow)].at(-1) : null;
     const shape = last && shapeOf(row);
     if (!shape) return hideAdd();
+    const tab = last.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    const left = tab.right + 4;
+    if (left + ADD > box.right + 1) return fade(); // the last tab out of sight: the row keeps its pointer
     if (going) {
       going.cancel();
       going = null;
       add.removeAttribute("data-ge-going");
     }
-    const tab = last.getBoundingClientRect();
-    const right = row.getBoundingClientRect().right;
     const shown = row;
     own(add, "tab add", { owner: row, alive: () => (row === shown && shown.isConnected) || Boolean(going) });
-    drawAt(add, shape.layer, Math.min(tab.right + 4, right - ADD) - shape.origin.left, (tab.top + tab.bottom) / 2 - ADD / 2 - shape.origin.top);
+    drawAt(add, shape.layer, left - shape.origin.left, (tab.top + tab.bottom) / 2 - ADD / 2 - shape.origin.top);
   }
-  // + fades as it goes (taken off at once where motion is reduced), no longer taking the pointer.
+  // The pointer off the rows: + goes.
   function hideAdd() {
     row = null;
+    fade();
+  }
+  // + fades as it goes (taken off at once where motion is reduced), no longer taking the pointer.
+  function fade() {
     if (!add.isConnected || going) return;
     if (still() || !add.animate) return add.remove();
     add.setAttribute("data-ge-going", "");

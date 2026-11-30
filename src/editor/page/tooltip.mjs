@@ -1,10 +1,12 @@
 import { Z } from "../../shared/layers.mjs";
+import { TIP_DELAY, TIP_WARM } from "../../shared/tooltip-delay.mjs";
 import { placeBox } from "./placement.mjs";
 import { addStyle, addStyleTo, element, mount, mountOver, overlayHost } from "./ui.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
 // The editor's one tooltip: dark, small, above the control it explains (below with
-// placement "bottom"), shown 150ms after the pointer rests on it, with a second, dimmer line for a
+// placement "bottom"), shown once the pointer has rested on it TIP_DELAY (500ms, the one wait of the kit's and the
+// workbench's tooltips too: shared/tooltip-delay.mjs), with a second, dimmer line for a
 // shortcut (shortcut() writes one: Ctrl+⇧+S, ⌘⇧S on a Mac). The format bar's buttons,
 // its color swatches (the color's name), the block types of the menus, the handle, the section's
 // bar and the icon picker use it. A thing with no node of its own (a list's number, drawn by
@@ -12,7 +14,7 @@ import { t } from "../../shared/i18n/index.mjs";
 // (hints/) is the same bubble, by the pointer.
 //
 // Warm along a row (a design review, 2026-11-17; until then every control waited its delay): a
-// tooltip that showed and went because the pointer left its control leaves the next one WARM ms to be
+// tooltip that showed and went because the pointer left its control leaves the next one TIP_WARM ms to be
 // shown at once and with no fade, so a row of tools reads at the speed of the hand, the label moving
 // along it. A press, a scroll or anything else that takes a tooltip away (hideTooltip), and a control
 // left before its tooltip showed, end that.
@@ -37,8 +39,6 @@ const STYLE = `
   @keyframes ge-tip-in { from { opacity: 0; } }
 `;
 
-const DELAY = 150;
-const WARM = 300; // ms after a tooltip went with the pointer leaving its control: the next shows at once
 const GAP = 6;
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 const KEYS = MAC ? { mod: "⌘", shift: "⇧", alt: "⌥", enter: "↩" } : { mod: "Ctrl", shift: "⇧", alt: "Alt", enter: "Enter" };
@@ -124,7 +124,7 @@ export function guardBubble(drop, node = null) {
 function hide(warm = false) {
   clearTimeout(timer);
   timer = 0;
-  warmUntil = warm && shown ? performance.now() + WARM : 0;
+  warmUntil = warm && shown ? performance.now() + TIP_WARM : 0;
   waiting?.();
   waiting = null;
   guarding?.();
@@ -175,7 +175,7 @@ export function tooltip(node, text, hint = null, how = undefined) {
       }
     };
     if (warm) go();
-    else timer = setTimeout(go, DELAY);
+    else timer = setTimeout(go, TIP_DELAY);
   });
   node.addEventListener("pointerleave", () => {
     if (!shown || shown.node === node) hide(true);
@@ -198,7 +198,7 @@ export function tooltipAt(rect, text, hint = null) {
   hide();
   const anchor = { isConnected: true, getBoundingClientRect: () => rect };
   waiting = guardBubble(hide);
-  timer = setTimeout(() => show(anchor, text, hint), DELAY);
+  timer = setTimeout(() => show(anchor, text, hint), TIP_DELAY);
 }
 
 /** `text` over `rect` at once, for a caller with a delay of its own (the icon picker's: it waits while the keys move). */

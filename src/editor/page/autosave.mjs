@@ -631,7 +631,10 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       ...answer.reverted.map(({ key, theirs }) => ({ ...texts.find((entry) => entry.key === key), theirs })).filter((entry) => entry.key),
       // A block put back: by its unit, with what it holds (the reader's words, to copy) and, taken out, the
       // blocks taken out inside it (`within`, decided with it; what it holds that the file still has is not).
-      ...(answer.units ?? []).filter(({ key, gone }) => units.some((unit) => unit.key === key) && !(gone && commits.heldWithin?.(key, goneUnits))).map(({ key, gone }) => ({ key: `p${key}`, unit: key, gone: Boolean(gone), mine: commits.unitText(key), ...(gone ? { within: goneUnits.filter((inner) => commits.heldWithin?.(inner, [key])) } : {}) })),
+      // None for a paragraph with nothing in it (holdsNothing): the reader loses nothing, and the page shows the
+      // file as any write that put nothing back (the user's of 2026-11-29: an empty paragraph made at the page's
+      // end, which the Agent's next write of the whole file left out, raised a card each time).
+      ...(answer.units ?? []).filter(({ key, gone }) => units.some((unit) => unit.key === key) && !(gone && commits.heldWithin?.(key, goneUnits)) && !commits.holdsNothing?.(key)).map(({ key, gone }) => ({ key: `p${key}`, unit: key, gone: Boolean(gone), mine: commits.unitText(key), ...(gone ? { within: goneUnits.filter((inner) => commits.heldWithin?.(inner, [key])) } : {}) })),
       // Parts a component wrote put back: by its unit, with the hashes the file holds of them (`written`)
       // and what the page holds of them (`data`, the reader's, kept with the crash buffer); none the page
       // holds as the file does, however the file spells it (heldOtherwise).

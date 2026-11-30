@@ -6,7 +6,8 @@ import { element } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // What 批注 draws on the page (docs/editor.md "Annotations"), in a layer of its own at the page's
-// origin (it scrolls with the page natively), level `note` (shared/layers.mjs): with room, a card of
+// origin (it scrolls with the page natively; for a record's body, one in its details: index.mjs
+// drawSurfaces), level `note` (shared/layers.mjs): with room, a card of
 // each annotation right of the column (data-margin on the layer); with none, the marker of each in the
 // column's right gutter and the card of the one shown by its words or blocks; and a block anchor's bar.
 // The words an anchor holds are marked by two CSS highlights (no DOM change): ge-note, and ge-note-hot

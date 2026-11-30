@@ -346,6 +346,26 @@ try {
     third.autosave.close();
   }
 
+  // An empty paragraph the reader made and saved (Enter at the end of the page), which the Agent's next write of the
+  // whole file leaves out (the user's of 2026-11-29: a card each time): nothing of the reader's is lost, nothing held,
+  // the page shows the file. A line break alone in it counts as nothing; a formula is something, held as before.
+  for (const [label, inner, held] of [["empty", "", false], ["a line break alone", "<br>", false], ["a formula", '<span class="doc-math-inline">\\(x\\)</span>', true]]) {
+    const t = open(SOURCE, { local: storage() });
+    browser.reloads = 0;
+    const added = newHost(t.document, "paragraph");
+    added.innerHTML = inner;
+    t.text("丙段落").after(added);
+    t.change(true);
+    await advance(3000);
+    const before = t.net.file;
+    t.net.file = t.net.file.replace(/(丙段落，在第二章。<\/p>)\n\s*<p data-block-id="[a-z0-9]{8}">(?:(?!<\/p>)[\s\S])*<\/p>/, "$1");
+    assert.ok(t.net.file !== before, `${label}: saved, then left out by the Agent's write: ${before}`);
+    t.autosave.heard(hashOf(t.net.file));
+    await advance(5000);
+    assert.deepEqual([t.reverts.length, browser.reloads], held ? [1, 0] : [0, 1], `${label}: ${held ? "held for the reader" : "nothing held, the page shows the file"}`);
+    t.autosave.close();
+  }
+
   // The same replacement in two writes far apart (a review, 2026-11-17): the Agent takes the reader's
   // paragraph out (a card, the page held), then puts the picture where it stood. Asked of again, the file no
   // longer puts the paragraph back: the card goes undecided, the page shows the file. Before, a card held was

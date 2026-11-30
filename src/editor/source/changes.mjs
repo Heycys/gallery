@@ -7,6 +7,7 @@ import { scan } from "./blocks.mjs";
 import { commitEdits } from "./commit.mjs";
 import { resembles } from "./locate.mjs";
 import { commonRun } from "./merge.mjs";
+import { emptyYields } from "../components/registry.mjs";
 import { blockIdSpans, unitHash } from "./units.mjs";
 
 // The Agent's changes, block by block (docs/editor.md, "Agent's changes"): what a report's text says
@@ -43,12 +44,16 @@ function cut(source, start, end, holes) {
 const squeeze = (text) => text.replace(/\s+/g, " ").trim();
 // Whether a unit's own content (its source, the units in it taken out) says anything: words, not tags or comments.
 const says = (own) => /\S/.test(own.replace(/<!--[^]*?-->/g, "").replace(/<[^>]*>/g, "").replace(/\u0000/g, ""));
+// Whether a block's own content (its source, one element) holds nothing between its tags: no words, no formula, no
+// chip, no picture; line breaks, spaces and comments are nothing (as the page's holdsNothing, page/commit.mjs).
+const holdsNothing = (own) => own.replace(/^<[^>]*>/, "").replace(/<\/[^>]*>$/, "").replace(/<!--[^]*?-->/g, "").replace(/<br\s*\/?>/gi, "").replace(/&nbsp;|&#160;|\u00a0/g, "").trim() === "";
 const rangesOf = (unit) => (unit.companion ? [{ start: unit.start, end: unit.end }, { start: unit.companion.start, end: unit.companion.end }] : [{ start: unit.start, end: unit.end }]);
 
 /**
  * The rows of a report's text (as its pages see it), in the file's order: [{ unit (null for the
  * title), kind, key, own, counts (0 or 1), parent (the row it is in, its index, or null), blockId,
- * text (its words) }], and what they were read from: { rows, scanned, ref(row) }.
+ * text (its words), yields? (true: a block of a kind that says `emptyYields`, a paragraph, with nothing in it) }],
+ * and what they were read from: { rows, scanned, ref(row) }.
  */
 export function rowsOf(text) {
   const scanned = scan(text);
@@ -97,7 +102,9 @@ export function rowsOf(text) {
     const own = squeeze(rangesOf(unit).map(({ start, end }) => cut(text, start, end, holes)).join("\u0000"));
     const holder = inner.length > 0 && !says(own); // a container that only holds blocks
     const outer = container.get(unit);
-    return { unit, kind: unit.kind, key: `${unit.kind}\u0000${own}`, own, counts: holder ? 0 : 1, parent: outer ? index.get(outer) : null, blockId: unit.blockId, text: treeText(unit.node).slice(0, TEXT_MOST) };
+    // A block of a kind that says `emptyYields` (a paragraph) with nothing in it: taken out, no change (diffRows).
+    const yields = inner.length === 0 && emptyYields(unit.kind) && holdsNothing(own);
+    return { unit, kind: unit.kind, key: `${unit.kind}\u0000${own}`, own, counts: holder ? 0 : 1, parent: outer ? index.get(outer) : null, blockId: unit.blockId, text: treeText(unit.node).slice(0, TEXT_MOST), ...(yields ? { yields } : {}) };
   });
   // How the page finds a row's block: its id when no other carries it, else its hash and which of the file's units with that hash it is.
   let hashes = null;
@@ -207,9 +214,10 @@ function ghostRow(rows, at, shows) {
  * title?: { base }, removed: [{ before | after: ref, or into: "main", count, rows: [{ kind, tag, depth, text, marker?, number? }] (ghostRow), more? }] },
  * a ref being { id }, { hash, nth } or { title: true } of the file now. `named(row, rows)`: what names a
  * row of the text now in their place instead (rows: rowsOf's of it), for a caller that marks them in it
- * (markedVersion).
+ * (markedVersion). `paired(was, is)`: told of every row of the baseline that stands in the text now, the
+ * same or changed, in order, each side as { row, rows } (markedBefore).
  */
-export function diffRows(baseText, nowText, { named = null } = {}) {
+export function diffRows(baseText, nowText, { named = null, paired = null } = {}) {
   if (baseText === nowText) return null;
   const old = rowsOf(baseText);
   const now = rowsOf(nowText);
@@ -267,6 +275,15 @@ export function diffRows(baseText, nowText, { named = null } = {}) {
     if (i < xs.length) steps.push({ type: "same", i, j });
     [i0, j0] = [i + 1, j + 1];
   }
+  // A paragraph with nothing in it (`yields`) taken out, and not with a block around it, is no change: no ghost, no
+  // count; with nothing else changed, nothing (the user's of 2026-11-29: an empty paragraph made at the page's end that an
+  // Agent's write left out "没有了就没有了，这些就不用提示").
+  const outer = new Set(steps.filter((step) => step.type === "del").map((step) => step.i));
+  for (let at = steps.length - 1; at >= 0; at--) {
+    const row = steps[at].type === "del" ? old.rows[steps[at].i] : null;
+    if (row?.yields && !outer.has(row.parent)) steps.splice(at, 1);
+  }
+  if (steps.every((step) => step.type === "same")) return null;
   const inserted = new Set(steps.filter((step) => step.type === "ins").map((step) => step.j));
   const deleted = new Set(steps.filter((step) => step.type === "del").map((step) => step.i));
   // What a row added or deleted counts: a block one; a container that only holds blocks none, unless
@@ -306,6 +323,7 @@ export function diffRows(baseText, nowText, { named = null } = {}) {
     }
     close(step.j);
     lastNew = step.j;
+    if (step.type !== "ins") paired?.({ row: old.rows[step.i], rows: old }, { row: now.rows[step.j], rows: now });
     if (step.type === "ins") {
       const row = now.rows[step.j];
       counts.added += addedWeight(step.j);
@@ -424,6 +442,43 @@ export function markedVersion(baseText, nowText) {
     text = end >= 0 ? text.slice(0, end) + script + text.slice(end) : text + script;
   }
   return { text, counts: diff.counts };
+}
+
+/**
+ * `baseText` (a review's baseline, as pages see it) as the page of a document under review shows it with its +N switch
+ * off (docs/editor.md "Agent's changes": the page as it was before the Agent's changes, editor/page/changes/before.mjs),
+ * what the Agent took out of it marked for the page to draw (changes/version.mjs), diffRows' own of `nowText` (the
+ * file now) against it, each block in its start tag: `data-ge-hist="gone"` on a block the Agent deleted (the outermost),
+ * `data-ge-hist="was"` on one it changed with no words to tell (diffRows' `whole`), `data-ge-hist="taken"` on one
+ * whose words it changed, and `data-ge-hist-now` (its words in the file now) on each of its text blocks that changed,
+ * compared there word by word; nothing for what it added, which this text has not. Every block that stands in the file
+ * now too carries `data-ge-pair`, the JSON of how the page finds it there (diffRows' ref: { id }, { hash, nth } or
+ * { title: true }), so the page keeps the reader at the same place as it shows this text or its own. { text }: only a
+ * page is shown it, nothing of it is ever a file's.
+ */
+export function markedBefore(baseText, nowText) {
+  const inserts = []; // { at, text }
+  const mark = (node, name, value) => {
+    if (node?.sourceCodeLocation?.startTag) inserts.push({ at: afterName(node), text: ` ${name}="${escapeAttribute(String(value))}"` });
+  };
+  const elementOf = ({ row, rows }) => (row.title ? textBlocks(rows, row)[0]?.node ?? null : row.unit.node);
+  // Turned round: the baseline is the text "now" of this diff, so what it "added" is what the Agent deleted.
+  const diff = diffRows(nowText, baseText, {
+    named: (row, rows) => ({ row, rows }),
+    paired: (was, is) => mark(elementOf(is), "data-ge-pair", JSON.stringify(was.rows.ref(was.row))),
+  });
+  if (diff) {
+    for (const { ref } of diff.added) mark(elementOf(ref), "data-ge-hist", "gone");
+    for (const { ref, whole, texts } of diff.changed) {
+      mark(elementOf(ref), "data-ge-hist", whole ? "was" : "taken");
+      if (whole) continue;
+      const blocks = textBlocks(ref.rows, ref.row);
+      for (const { nth, base } of texts) mark(blocks[nth]?.node, "data-ge-hist-now", base);
+    }
+  }
+  let text = baseText;
+  for (const { at, text: put } of inserts.sort((a, b) => b.at - a.at)) text = text.slice(0, at) + put + text.slice(at);
+  return { text };
 }
 
 /**

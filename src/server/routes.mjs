@@ -94,6 +94,8 @@ import { createFileList, packageStamps, stampOf } from "./stamps.mjs";
 //   it is that recent version of the document instead, shown the same way but frozen (versionScript):
 //   the key the edit service's list gave (an HMAC of the token's: editor/service.mjs viewAddress), a
 //   request another site started refused (Sec-Fetch-Site), no live script, nothing kept or written.
+//   With ?present&review=<key> it is the baseline of the document's review of the Agent's changes, the same
+//   way, what the Agent took out marked (the page's +N switch off: editor/service.mjs reviewShown).
 //   The token lives in the data directory; document versions stay in their owner’s .gallery/state/, so
 //   an open page keeps saving across a restart of this server. So does where this server listens
 //   (<data>/server.json: shared/preview-server.mjs), for gallery export to write a document's file through its queue
@@ -591,8 +593,10 @@ export function createRoutes({
     // A web link's frame check, its add dialog's title (the page alone: no picture downloaded) and the site's icon it keeps.
     web: { frameable, title: pageTitle, icon: (url) => siteIcon(url) },
   });
-  // Its offline files embed what their blocks read of the workspace too (the facts' snapshot).
-  const transfer = createTransferService({ edits, workspace, reports: { create }, reportsDirectory, offline: (options) => offlineReports({ ...options, directory: reportsDirectory, workspace: (doc) => facts.snapshot(doc), pictures: encodePictures, carry: (input) => carriedExport({ ...input, readings: (source, said) => runJob("readings", { source, ...said }) }) }) });
+  // Its offline files embed what their blocks read of the workspace too (the facts' snapshot). A block's
+  // picture (下载为图片) is taken of the page a reader sees of the document's text, as a version is shown
+  // (versionPage: frozen, its kit's files by their stamps), under this workspace's base.
+  const transfer = createTransferService({ edits, workspace, reports: { create }, reportsDirectory, offline: (options) => offlineReports({ ...options, directory: reportsDirectory, workspace: (doc) => facts.snapshot(doc), pictures: encodePictures, carry: (input) => carriedExport({ ...input, readings: (source, said) => runJob("readings", { source, ...said }) }) }), picture: { page: (slug, text) => versionPage(slug, text), base } });
   // A custom block's fetches (./net-route.mjs), the scenarios' to this computer alone (GALLERY_TEST_NET).
   const netRoute = createNetRoute({
     root: defaultWorkspace(),
@@ -882,6 +886,15 @@ export function createRoutes({
         const kept = await edits.versionShown(slug, url.searchParams.get("version"), url.searchParams.get("key") ?? "");
         if (!kept) return sendJson(response, 404, { ok: false, reason: "version", message: "找不到这个版本" });
         return send(response, "text/html; charset=utf-8", await versionPage(slug, kept.marked?.text ?? kept.text, { marked: Boolean(kept.marked) }));
+      }
+      // A document under review as it was before the Agent's changes (?review=<key>: the page's +N switch off,
+      // editor/page/changes/before.mjs): the baseline the key opens, shown as a recent version is, refused the same way.
+      if (url.searchParams.has("review")) {
+        const site = request.headers["sec-fetch-site"];
+        if (site !== undefined && site !== "same-origin" && site !== "none") return sendJson(response, 403, { ok: false, reason: "origin" });
+        const kept = await edits.reviewShown(slug, url.searchParams.get("review") ?? "");
+        if (!kept) return sendJson(response, 404, { ok: false, reason: "review", message: "没有待确认的修改" });
+        return send(response, "text/html; charset=utf-8", await versionPage(slug, kept.text, { marked: true }));
       }
       // The report as its pages see it: what the Agent wrote as any page would made the kit's in
       // memory, the file left as it is.

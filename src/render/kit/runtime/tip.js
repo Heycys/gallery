@@ -2,7 +2,8 @@
 // its words in Gallery's dark bubble, the look of the page editor's (.ge-tip: styles/controls.css .doc-tip,
 // tokens --doc-tip-*), never the browser's square title tooltip; data-doc-tip-sub is a second, dimmer line.
 // data-doc-tip-cut (no value) shows the element's own text, and only while it is cut short (its text wider
-// than its box, or its lines past a line clamp). Shown 150ms after the pointer rests on it, 6px under it (over it
+// than its box, or its lines past a line clamp). Shown once the pointer has rested on it TIP_DELAY (500ms, the wait of
+// the editor's and the workbench's tooltips: shared/tooltip-delay.mjs; every time, no warm row), 6px under it (over it
 // where the window has no room below), kept 12px inside the window's sides; the pointer's alone (no focus
 // from the keys shows it); gone at once when the pointer leaves or presses, the page or anything in it scrolls,
 // the wheel turns, the window loses the focus or the page is hidden, none while a button is held (a drag) nor after a
@@ -11,8 +12,9 @@
 // (display, visibility) or moved: the browser says no pointerout for those. One at a time. It is a popover (the top layer, over a modal detail card and any z-index of
 // the page), a generated node (.doc-tip, data-doc-dev: an export of the view leaves it out), never printed.
 
+import { TIP_DELAY } from "../../../shared/tooltip-delay.mjs";
+
 export const TIP = "[data-doc-tip], [data-doc-tip-cut]";
-const DELAY = 150;
 const GAP = 6;
 const EDGE = 12;
 const DRIFT = 2; // px an element may move or change its size (a hover's slight scale) before its bubble leaves it
@@ -100,7 +102,7 @@ export function startTips(doc) {
     hide();
     if (!node) return;
     owner = node;
-    timer = view.setTimeout(() => show(node), DELAY);
+    timer = view.setTimeout(() => show(node), TIP_DELAY);
   }
   doc.addEventListener("pointerover", (event) => {
     if (!pressedAt) rest(event);

@@ -15,8 +15,11 @@ import { databaseChartScenarios } from "./database-chart.mjs";
 import { databaseLayoutScenarios } from "./database-layouts.mjs";
 import { databaseBodyScenarios } from "./database-bodies.mjs";
 import { wideBlockScenarios } from "./wide-blocks.mjs";
+import { viewCopyScenarios } from "./view-copy.mjs";
+import { hoverOutScenarios } from "./hover-out.mjs";
 import { squeezeScenarios } from "./scroll-squeeze.mjs";
 import { scrollbarScenarios } from "./scrollbars.mjs";
+import { blockImageScenarios } from "./block-image.mjs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,6 +31,7 @@ import { FLOWS } from "../../src/shared/components/index.mjs";
 import { attr, hasClass, walk } from "../../src/shared/html-tree.mjs";
 import { DEFAULT_TAB_ICON } from "../../src/shared/emoji/icon-value.mjs";
 import { Z } from "../../src/shared/layers.mjs";
+import { TIP_DELAY, TIP_WARM } from "../../src/shared/tooltip-delay.mjs";
 import { pageId, pageLink } from "../../src/shared/page-links.mjs";
 import { BLOCK_ICON } from "../../src/editor/components/icons.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
@@ -45,6 +49,9 @@ import { workspaceId } from "../../src/shared/workspace-registry.mjs";
 import { CELL, flow, gridFor } from "../../src/shared/board-places.mjs";
 import { MARGIN, marginLayout } from "../../src/editor/page/margin.mjs";
 
+// Long enough after the pointer came onto a control for its tooltip to have shown (src/shared/tooltip-delay.mjs), and
+// where none may show, for one to have had its chance: the rest and a margin for a busy machine.
+const TIP_SHOWN = TIP_DELAY + 200;
 const PARAGRAPH = "Agent 先理解材料和组织结论，再选择能够准确表达关系的组件；最终产物是无需项目服务器即可直接打开的独立 HTML。";
 const OTHER = "这份页面集中展示 HTML Report Studio 已提供的阅读排版";
 
@@ -578,6 +585,174 @@ export const scenarios = {
     t.check((await t.blocks()).some((line) => line.includes("读者新写的一段")), "and the page shows the file");
   },
 
+  // The reader makes an empty paragraph and it is saved; the Agent then writes the whole file from what it read
+  // before, without it: no card, nothing said, the page shows the file (the user's of 2026-11-29: an empty paragraph
+  // made at the page's end that the Agent's next write left out raised a card each time; "最底下的空的正文块没有了就
+  // 没有了"), anywhere on the page: taken in where it stands, or, the caret in that paragraph, shown anew once the
+  // reader pauses; what the reader saves after never writes it back, and undo puts no empty paragraph back (the step
+  // that made it refused, as any about a block an Agent's write took out). A paragraph with words the same write took
+  // out is still a card (agentRevertBlock), its empty neighbour none; words typed into the empty one right after the
+  // write make it one with words, a card. Not saved yet when the Agent writes (offline), the empty paragraph goes into
+  // the file after the Agent's write (a block made on the page, as any): no card, the file and the page alike; the
+  // Agent's next write from its copy takes it out, no card.
+  async agentDropsEmptyParagraph(t) {
+    await t.agentEdit(pageOf("空段落", "<p>第一段文字。</p>\n    <p>第二段文字。</p>\n    <p>最后一段文字。</p>"));
+    await t.open();
+    await mark(t);
+    const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent).join(" | "));
+    const said = [];
+    const hear = setInterval(() => t.page.evaluate(() => document.querySelector(".ge-toast[data-show]")?.textContent ?? "").then((text) => { if (text && !said.includes(text)) said.push(text); }, () => {}), 100);
+    // What was said of a card decided goes, and is no longer heard.
+    const unsaid = async () => {
+      await t.page.waitForFunction(() => !document.querySelector(".ge-toast[data-show]"), { timeout: 10000 }).catch(() => {});
+      said.length = 0;
+    };
+    // The paragraphs of the page and of the file, in order, an empty one as "".
+    const onPage = () => t.page.evaluate(() => [...document.querySelectorAll("main > p")].map((node) => node.textContent).join("|"));
+    const inFile = async () => [...(await t.read()).match(/<main[\s\S]*<\/main>/)[0].matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((match) => match[1]).join("|");
+    const both = async () => JSON.stringify({ page: await onPage(), file: await inFile() });
+    const alike = async (label, file) => {
+      await t.settle();
+      t.check((await cards()) === "" && !said.some((text) => /改回去|删掉/.test(text)), `${label}: no card, nothing said`, `${await cards()} ${said.join(" / ")}`);
+      t.check((await inFile()) === file && (await onPage()) === file, `${label}: the page shows the file`, await both());
+    };
+    // At the end of the page, saved; the reader reads on elsewhere: taken in where the page stands.
+    let read = await t.read();
+    await t.caret("最后一段文字。", { where: "end" });
+    await t.press("Enter");
+    await t.settle();
+    t.check((await inFile()) === "第一段文字。|第二段文字。|最后一段文字。|", "the empty paragraph saved at the end", await inFile());
+    await t.caret("第二段文字。", { where: "end" });
+    let shown = t.reloaded();
+    await t.agentEdit(() => read.replace("第一段文字。", "第一段文字（Agent 改）。"));
+    await shown;
+    await alike("at the end", "第一段文字（Agent 改）。|第二段文字。|最后一段文字。");
+    t.check(t.lastShown === "pull" && (await notReloaded(t)), "taken in where the page stands", t.lastShown);
+    await t.type("（读者补的）");
+    await t.settle();
+    const typed = "第一段文字（Agent 改）。|第二段文字。（读者补的）|最后一段文字。";
+    t.check((await inFile()) === typed, "what the reader saves after: no empty paragraph written back", await inFile());
+    // Undo: the reader's words out, saved; the step before it made the paragraph the Agent took out: refused, nothing
+    // put back; redo: the words again.
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check((await onPage()) === "第一段文字（Agent 改）。|第二段文字。|最后一段文字。" && (await inFile()) === (await onPage()), "undo: the reader's words out", await both());
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check((await t.status()).includes("Agent 拿走或改动了这一步改过的块") && (await onPage()) === "第一段文字（Agent 改）。|第二段文字。|最后一段文字。" && (await inFile()) === (await onPage()), "undo of the step that made the empty paragraph: refused, said, no empty paragraph back", `${await t.status()} ${await both()}`);
+    await t.combo("Control", "y");
+    await t.settle();
+    t.check((await onPage()) === typed && (await inFile()) === typed, "redo: the reader's words again", await both());
+    // Between two paragraphs, the caret left in it: shown anew once the reader pauses.
+    read = await t.read();
+    await t.caret("第一段文字（Agent 改）。", { where: "end" });
+    await t.press("Enter");
+    await t.settle();
+    t.check((await inFile()) === "第一段文字（Agent 改）。||第二段文字。（读者补的）|最后一段文字。", "an empty paragraph saved between two", await inFile());
+    shown = t.reloaded(20000);
+    await t.agentEdit(() => read.replace("最后一段文字。", "最后一段文字（Agent 改）。"));
+    await shown;
+    await alike("between two, the caret in it", "第一段文字（Agent 改）。|第二段文字。（读者补的）|最后一段文字（Agent 改）。");
+    // With a paragraph of words the same write took out: its card alone; 接受 Agent 的, and the page shows the file.
+    read = await t.read();
+    await t.caret("第二段文字。（读者补的）", { where: "end" });
+    await t.press("Enter");
+    await t.press("Enter");
+    await t.type("读者写的一段。");
+    await t.settle();
+    t.check((await inFile()) === "第一段文字（Agent 改）。|第二段文字。（读者补的）||读者写的一段。|最后一段文字（Agent 改）。", "an empty paragraph and one with words saved", await inFile());
+    await t.caret("第一段文字", { where: "end" });
+    await t.agentEdit(() => read.replace("第一段文字（Agent 改）。", "第一段文字（Agent 又改）。"));
+    await t.settle("held");
+    await t.sleep(500);
+    const held = await t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent));
+    t.check(held.length === 1 && held[0].includes("删掉了你这次新建的这一块") && held[0].includes("读者写的一段"), "one card, for the paragraph with words", JSON.stringify(held));
+    shown = t.reloaded();
+    await clickConflict(t, "接受 Agent 的");
+    await shown;
+    await unsaid();
+    await alike("decided", "第一段文字（Agent 又改）。|第二段文字。（读者补的）|最后一段文字（Agent 改）。");
+    // Words typed into the empty paragraph right after the write: a card with them, nothing lost; each card decided for
+    // the Agent's write, the page shows the file.
+    read = await t.read();
+    await t.caret("最后一段文字（Agent 改）。", { where: "end" });
+    await t.press("Enter");
+    await t.settle();
+    await t.agentEdit(() => read.replace("第二段文字。（读者补的）", "第二段文字（Agent 改）。"));
+    await t.type("刚补的字");
+    await t.settle("held");
+    t.check((await cards()).includes("刚补的字") && (await onPage()).includes("刚补的字"), "words typed in it after the write: a card with them, the page still shows them", await cards());
+    for (let left = 4; left > 0 && (await cards()) !== ""; left--) {
+      const label = await t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict button")].map((node) => node.textContent).find((text) => text === "接受 Agent 的" || text === "接受删除"));
+      if (!label) break;
+      await clickConflict(t, label);
+    }
+    const accepted = "第一段文字（Agent 又改）。|第二段文字（Agent 改）。|最后一段文字（Agent 改）。";
+    t.check(await waitFor(t, async () => (await cards()) === "" && (await t.state()) === "saved" && (await onPage()) === accepted && (await inFile()) === accepted, 15000), "decided: the page shows the file", await both());
+    await unsaid();
+    // Not saved yet when the Agent writes (the commit making it, which goes at once, could not get through): it goes into
+    // the file after the Agent's write, no card, the page and the file alike; the Agent's next write from its copy takes
+    // it out, no card.
+    read = await t.read();
+    await t.caret("最后一段文字（Agent 改）。", { where: "end" });
+    await t.offline();
+    await t.press("Enter");
+    await t.settle("offline");
+    shown = t.reloaded(20000);
+    await t.agentEdit(() => read.replace("第一段文字（Agent 又改）。", "第一段文字（Agent 第三次改）。"));
+    await t.sleep(1000); // the page heard of it, its commit waiting
+    await t.offline(false);
+    await t.combo("Control", "s");
+    await shown;
+    await alike("not saved yet", "第一段文字（Agent 第三次改）。|第二段文字（Agent 改）。|最后一段文字（Agent 改）。|");
+    await t.caret("第一段文字", { where: "end" });
+    shown = t.reloaded(20000);
+    await t.agentEdit(() => read.replace("第一段文字（Agent 又改）。", "第一段文字（Agent 第四次改）。"));
+    await shown;
+    await alike("the Agent's next write", "第一段文字（Agent 第四次改）。|第二段文字（Agent 改）。|最后一段文字（Agent 改）。");
+    clearInterval(hear);
+  },
+
+  // The review of the Agent's changes leaves out an empty paragraph the Agent's write took out (the user's of 2026-11-29,
+  // "最底下的空的正文块没有了就没有了，这些就不用提示"), with the Agent's changes shown as they are by default: the reader
+  // makes an empty paragraph at the page's end and it is saved, and the Agent writes the whole file from what it read
+  // before. Leaving it out and changing nothing else: no bar, no ghost. Changing a word too: the bar counts that change
+  // alone, and no ghost stands for the empty paragraph (before, a red 文本 and one more in −N).
+  async agentChangesEmptyParagraph(t) {
+    await t.agentEdit(pageOf("空段落", "<p>第一段文字。</p>\n    <p>第二段文字。</p>\n    <p>最后一段文字。</p>"));
+    await withChanges(t);
+    const bar = () => t.page.evaluate(() => {
+      const node = document.querySelector(".ge-changes");
+      return node && !node.hidden && node.getBoundingClientRect().width > 0 ? node.textContent.replace(/\s+/g, "") : "";
+    });
+    // The Agent's copy, read before the reader's empty paragraph at the end, saved; the reader reads on elsewhere.
+    const made = async () => {
+      const read = await t.read();
+      await t.caret("最后一段文字。", { where: "end" });
+      await t.press("Enter");
+      await t.settle();
+      t.check(/<p data-block-id="[a-z0-9]{8}"><\/p>\s*<\/main>/.test(await t.read()), "the empty paragraph saved at the end");
+      await t.caret("第二段文字。", { where: "end" });
+      return read;
+    };
+    let read = await made();
+    let shown = t.reloaded();
+    await t.agentEdit(() => read);
+    await shown;
+    await t.settle();
+    await t.sleep(1500); // the review read again once the page shows the file
+    const alone = await diffMarks(t);
+    t.check((await bar()) === "" && alone.ghosts.length === 0 && alone.halos === 0, "left out, nothing else changed: no bar, no ghost", JSON.stringify({ bar: await bar(), ghosts: alone.ghosts }));
+    read = await made();
+    shown = t.reloaded();
+    await t.agentEdit(() => read.replace("第一段文字。", "第一段文字（Agent 改）。"));
+    await shown;
+    await t.settle();
+    t.check(await waitFor(t, async () => (await bar()) !== "", 5000), "a word changed too: the bar");
+    const beside = await diffMarks(t);
+    t.check(!beside.ghosts.includes("文本") && (await bar()).includes("+1") && (await bar()).includes("−1") && !(await bar()).includes("−2"), "the bar counts that change alone, no ghost for the empty paragraph", JSON.stringify({ bar: await bar(), ghosts: beside.ghosts }));
+  },
+
   // The reader writes a paragraph (saved), then the Agent, asked to, puts a picture in its place, as an Agent
   // writes one (no id, the picture's file first): no card, the page takes the picture in where it stands (the
   // feedback of 2026-11-17: the card above came each time, the page held behind it, its 恢复我的 undoing what was
@@ -948,15 +1123,17 @@ export const scenarios = {
     const beside = (bar, block) => bar && bar.right - bar.left === 2 && Math.abs(block.left - bar.right - 8) <= 1 && bar.top <= block.top && bar.bottom >= block.bottom;
     t.check(beside(rest.added, rest.addedBlock) && beside(rest.words, rest.wordsBlock), "each 2px wide, 8px left of its words, as tall as the block's fill", JSON.stringify(rest));
     t.check(rest.ghost?.width === "2px" && rest.ghost.left === "-8px" && rest.ghost.color !== "rgba(0, 0, 0, 0)", "the ghost has its own bar, red, where the others stand", JSON.stringify(rest.ghost));
-    // A redraw finds nothing new: the +N switch off (the green bars go with the fills) and on again.
+    // A redraw finds nothing new: the +N switch off and on again. Off, the page as it was before the Agent's
+    // changes stands over it (changes/before.mjs) and the page draws no mark of its own, no bar and no ghost.
     const plus = async () => {
       const at = await page.evaluate(() => { const button = [...document.querySelectorAll(".ge-changes button")].find((node) => /^\+\d/.test(node.textContent.trim())); const rect = button.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; });
       await page.mouse.click(at.x, at.y);
       await t.sleep(200);
     };
     await plus();
-    const off = await page.evaluate(() => ({ bars: document.querySelectorAll(".ge-diff-bar").length, ghosts: document.querySelectorAll(".ge-diff-ghost").length }));
-    t.check(off.bars === 0 && off.ghosts === 1, "+N off: no green bar, the ghost and its bar stay", JSON.stringify(off));
+    await waitFor(t, () => page.evaluate(() => Boolean(document.querySelector("iframe.ge-changes-before:not([data-pending])"))), 8000);
+    const off = await page.evaluate(() => ({ bars: document.querySelectorAll(".ge-diff-bar").length, ghosts: document.querySelectorAll(".ge-diff-ghost").length, before: Boolean(document.querySelector("iframe.ge-changes-before:not([data-pending])")) }));
+    t.check(off.bars === 0 && off.ghosts === 0 && off.before, "+N off: the page as it was before stands over it, the page's own bars and ghost gone", JSON.stringify(off));
     await plus();
     await t.sleep(100);
     const on = await page.evaluate(() => ({ bars: document.querySelectorAll(".ge-diff-bar").length, arriving: document.querySelectorAll("[data-ge-arriving], .ge-diff-glow").length }));
@@ -1937,10 +2114,12 @@ export const scenarios = {
   },
 
   // The bar's two numbers are switches (changes/bar.mjs, the reader's preferences showChangesAdded and
-  // showChangesRemoved): both on, everything is marked; the green one off, the fills and the words added
-  // are not (the content stays); the red one off, the words struck through and the ghosts are not (with
-  // their room); both off, the page is the document alone; the counts, 撤回 and 确认 as before; no line
-  // round them, a pale fill on, none off; kept over a reload; gone with 显示变更 off.
+  // showChangesRemoved): both on, everything is marked; the red one off, the words struck through and the
+  // ghosts are not (with their room); the green one off, the page as it was before the Agent's changes
+  // (changes/before.mjs, agentChangesBefore), the page's own marks none; both off, that page with nothing
+  // marked (the user's 2026-11-29: until then the document alone); the counts, 撤回 and 确认 as before; no
+  // line round them, a pale fill on, none off; kept over a reload; the green one on again once a review
+  // ends (撤回, 确认); gone with 显示变更 off.
   async agentChangesSwitches(t) {
     await withChanges(t);
     const reloaded = t.reloaded();
@@ -1988,20 +2167,27 @@ export const scenarios = {
     now = await switches();
     t.check(now.plus.pressed === "false" && !hasFill(now.plus) && now.minus.pressed === "true", "the green one off: no fill, the red one still on", JSON.stringify(now));
     t.check(now.plus.color === colors.plus, "off, its number still green (the user's 2026-11-12: it was black)", JSON.stringify({ off: now.plus.color, on: colors.plus }));
-    await expectMarks("the fill and the words added are gone, the words taken out and the ghost stay", { halos: 0, added: false, words: 1, ghosts: 1 });
-    t.check(JSON.stringify(await body()) === JSON.stringify({ added: true, other: true, item: false }), "what the Agent added stays on the page, as the file has it", JSON.stringify(await body()));
+    t.check(await waitFor(t, async () => (await beforeShown(t))?.paragraphs.length > 0, 8000), "the page as it was before shows over the page", JSON.stringify(await beforeShown(t)));
+    await expectMarks("the page under it marks nothing of its own", { halos: 0, added: false, words: 0, ghosts: 0 });
+    let shown = await beforeShown(t);
+    t.check(!shown.added && shown.other === false && shown.item, "it is the page as it was: no paragraph added, the words as they were, the item deleted back", JSON.stringify(shown));
+    t.check(shown.gone.length === 1 && shown.taken.join("") === "集中", "the red one on: what the Agent took out marked in red", JSON.stringify(shown));
+    t.check(JSON.stringify(await body()) === JSON.stringify({ added: true, other: true, item: false }), "the page under it is as the file has it", JSON.stringify(await body()));
     t.check((await changesBar(t)).includes("+2") && (await changesBar(t)).includes("−2"), "the numbers are as they were", await changesBar(t));
 
     await press("minus");
     now = await switches();
     t.check(now.plus.pressed === "false" && now.minus.pressed === "false" && !hasFill(now.minus) && now.minus.color === colors.minus, "both off: no fill on either, the numbers green and red still", JSON.stringify(now));
-    await expectMarks("nothing marked: no fill, no words, no ghost, no room", { halos: 0, added: false, words: 0, ghosts: 0 });
-    t.check(JSON.stringify(await body()) === JSON.stringify({ added: true, other: true, item: false }), "the page is the document alone", JSON.stringify(await body()));
+    t.check(await waitFor(t, async () => { const each = await beforeShown(t); return each && each.fills === 0 && each.taken.length === 0 && !each.struck; }, 3000), "both off: the page as it was before, nothing marked", JSON.stringify(await beforeShown(t)));
+    shown = await beforeShown(t);
+    t.check(!shown.added && shown.other === false && shown.item, "still the page as it was", JSON.stringify(shown));
+    await expectMarks("and the page under it marks nothing", { halos: 0, added: false, words: 0, ghosts: 0 });
     t.check((await switches()).buttons.join("|") === "+2|−2|撤回|确认", "the bar still offers 撤回 and 确认");
     t.check((await kept()).added === false && (await kept()).removed === false && (await kept()).show === true, "kept as the reader's preferences, 显示变更 as it was", JSON.stringify(await kept()));
     await checkOverlays(t, "nothing stray");
 
     await press("plus");
+    t.check(await waitFor(t, async () => !(await t.page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), "the green one on again: the page's own again", "");
     await expectMarks("the green one on again, the red one off: the fill and the words added only", { halos: 1, added: true, words: 0, ghosts: 0 });
     await press("minus");
     await expectMarks("both on again: all of it", { halos: 1, added: true, words: 1, ghosts: 1 });
@@ -2018,8 +2204,10 @@ export const scenarios = {
     t.check(now.plus.pressed === "true" && now.minus.pressed === "false" && !hasFill(now.minus), "the switches as they were left", JSON.stringify(now));
     await expectMarks("and the marks with them", { halos: 1, added: true, words: 0, ghosts: 0 });
 
-    // 撤回 with the red one off: the file is the baseline again, as with everything shown.
+    // 撤回 with both off (the page as it was before shown): the file is the baseline again, as with everything shown, and
+    // the green one on again for the next review.
     await press("plus");
+    await waitFor(t, async () => Boolean(await beforeShown(t)), 8000);
     const reverted = t.reloaded();
     await t.page.click('.ge-changes button[data-action="revert"]');
     await reverted;
@@ -2027,19 +2215,25 @@ export const scenarios = {
     const file = await t.read();
     t.check(file.includes("这份页面集中展示") && !file.includes("Agent 加的一段。") && file.includes("共享默认"), "the file is the baseline", "");
     await expectMarks("and nothing marked", { halos: 0, added: false, words: 0, ghosts: 0 });
+    t.check(!(await beforeShown(t)), "and no page as it was before", "");
+    t.check((await kept()).added === true && (await kept()).removed === false, "the review over: the green one on again, the red one as it was", JSON.stringify(await kept()));
 
-    // The next write with both still off: counted on the bar, marked by nothing; 确认 as ever.
+    // The next write: what the Agent wrote, marked green; the green one off, the page as it was; 确认 as ever, and the
+    // green one on again.
     const next = t.reloaded();
     await t.agentEdit((text) => addAfterParagraph(text, "Agent 又加的一段。"));
     await next;
     t.check(await waitFor(t, async () => /\+1\b/.test(await changesBar(t)), 8000), "the next write: +1 on the bar", await changesBar(t));
     await t.sleep(400);
     now = await switches();
-    t.check(now.plus.pressed === "false" && now.minus === null, "the green one still off, and no red one with nothing deleted", JSON.stringify(now));
-    await expectMarks("nothing marked", { halos: 0, added: false, words: 0, ghosts: 0 });
+    t.check(now.plus.pressed === "true" && now.minus === null, "the green one on, and no red one with nothing deleted", JSON.stringify(now));
+    await expectMarks("what it added marked", { halos: 1, added: false, words: 0, ghosts: 0 });
+    await press("plus");
+    t.check(await waitFor(t, async () => { const each = await beforeShown(t); return each && !each.paragraphs.includes("Agent 又加的一段。"); }, 8000), "the green one off: the page as it was, without the paragraph", JSON.stringify(await beforeShown(t)));
     await t.page.click('.ge-changes button[data-action="accept"]');
     t.check(await waitFor(t, async () => !(await changesBar(t)), 3000), "确认: the bar goes");
-    t.check((await kept()).added === false, "the switch still off", JSON.stringify(await kept()));
+    t.check(await waitFor(t, async () => !(await beforeShown(t)) && (await t.page.evaluate(() => [...document.querySelectorAll("main p")].some((node) => node.textContent === "Agent 又加的一段。"))), 3000), "and the page as it was with it: the page as the file has it", "");
+    t.check((await kept()).added === true, "the green one on again", JSON.stringify(await kept()));
 
     // 显示变更 off takes the bar, and so its switches, away.
     await t.page.evaluate(() => { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: true, showChanges: true, showChangesAdded: true, showChangesRemoved: true })); });
@@ -2050,6 +2244,163 @@ export const scenarios = {
     await t.page.evaluate(() => { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: true, showChanges: false, showChangesAdded: true, showChangesRemoved: true })); dispatchEvent(new StorageEvent("storage", { key: "gallery:preferences" })); });
     t.check(await waitFor(t, async () => !(await changesBar(t)), 3000), "显示变更 off: the whole bar goes, the switches with it", await changesBar(t));
     await expectMarks("and every mark", { halos: 0, added: false, words: 0, ghosts: 0 });
+  },
+
+  // The green switch off shows the page as it was before the Agent's changes (changes/before.mjs: the review's
+  // baseline, rendered by the server as a recent version's page is, in a frame over the page; the user's 2026-11-29):
+  // what the Agent added is not there, what it changed is as it was, what it deleted is back where it was, each a block
+  // as the page draws one (the list item with its marker, the table laid out by the kit); the red one on, what it took
+  // out in red (changes/version.mjs: the blocks deleted filled and struck through, a red bar beside each, the words
+  // taken out struck through), off, nothing; the page under it marks nothing and is untouched, its blocks never
+  // edited by a key; the reader kept where they were, coming and going, the page under it following the frame as it
+  // scrolls, and it the page when something else moves that; the frame in the page's theme; the page shown anew (a reload, the Agent writing more) shows it again, at
+  // once and without the page's blocks first; 确认 takes it away and turns the green one on again. The file never
+  // changes meanwhile.
+  async agentChangesBefore(t) {
+    await withChanges(t);
+    const reloaded = t.reloaded();
+    await t.agentEdit((text) => addAfterParagraph(text, "Agent 加的一段。")
+      .replace("页面集中展示", "页面完整展示")
+      .replace(/\s*<li[^>]*><strong>共享默认：<\/strong>[^]*?<\/li>/, "")
+      .replace(/\s*<div class="doc-table-wrap"[^>]*>\s*<table class="doc-table" id="auto-width-table"[^>]*>[^]*?<\/table>\s*<\/div>/, ""));
+    await reloaded;
+    t.check(await waitFor(t, async () => /\+2\b/.test(await changesBar(t)) && /−3\b/.test(await changesBar(t)), 8000), "the bar counts the Agent's changes: +2 −3", await changesBar(t));
+    const file = await t.read();
+    const same = async () => (await t.read()) === file;
+    const press = async (kind) => {
+      await t.page.click(`.ge-changes .ge-changes-${kind}`);
+      await t.page.mouse.move(5, 5);
+      await t.sleep(300);
+    };
+    // Where a paragraph of the words given stands, in the page or in the frame (its top in the window).
+    const topOf = (words, inFrame) => t.page.evaluate((words, inFrame) => {
+      const doc = inFrame ? document.querySelector("iframe.ge-changes-before:not([data-pending])")?.contentDocument : document;
+      const node = [...(doc?.querySelectorAll("main p") ?? [])].find((each) => each.textContent.startsWith(words));
+      return node ? Math.round(node.getBoundingClientRect().top) : null;
+    }, words, inFrame);
+    const PLACE = "Agent 先理解材料";
+    await t.page.evaluate((words) => {
+      const node = [...document.querySelectorAll("main p")].find((each) => each.textContent.startsWith(words));
+      scrollBy(0, node.getBoundingClientRect().top - 4); // the block at the window's top: the one held still
+    }, PLACE);
+    await t.sleep(200);
+    const pageTop = await topOf(PLACE, false);
+
+    // The green one off: the page as it was, with what the Agent took out in red.
+    await press("plus");
+    t.check(await waitFor(t, async () => Boolean(await beforeShown(t)), 8000), "the green one off: the page as it was before, over the page", "");
+    let shown = await beforeShown(t);
+    t.check(!shown.added && shown.other === false && shown.item, "what the Agent added is not there, what it changed as it was, the item it deleted back", JSON.stringify(shown));
+    t.check(Math.abs((await topOf(PLACE, true)) - pageTop) <= 2, "the reader kept where they were: the paragraph at the same place", JSON.stringify({ page: pageTop, frame: await topOf(PLACE, true) }));
+    const blocks = await t.page.evaluate(() => {
+      const doc = document.querySelector("iframe.ge-changes-before:not([data-pending])").contentDocument;
+      const view = doc.defaultView;
+      const item = [...doc.querySelectorAll("main li")].find((node) => node.textContent.includes("共享默认"));
+      const table = doc.querySelector("#auto-width-table");
+      const title = (root) => root.querySelector(".doc-title");
+      return {
+        item: item ? view.getComputedStyle(item).display : null, list: item?.parentElement.localName ?? null,
+        table: table ? view.getComputedStyle(table).display : null, rows: table?.querySelectorAll("tbody tr").length ?? 0,
+        gone: [...doc.querySelectorAll('[data-ge-hist="gone"]')].map((node) => node.localName),
+        title: view.getComputedStyle(title(doc)).fontSize === getComputedStyle(title(document)).fontSize && view.getComputedStyle(title(doc)).fontFamily === getComputedStyle(title(document)).fontFamily,
+        frame: (() => { const rect = document.querySelector("iframe.ge-changes-before").getBoundingClientRect(); return { left: rect.left, top: rect.top, width: Math.round(rect.width), height: Math.round(rect.height) }; })(),
+        window: { width: innerWidth, height: innerHeight }, scrollbar: getComputedStyle(document.documentElement).overflow,
+        focus: Boolean(document.activeElement?.closest?.("main")),
+      };
+    });
+    t.check(blocks.item === "list-item" && blocks.list === "ul", "the item deleted is an item of its list again, as the page draws one", JSON.stringify(blocks));
+    t.check(blocks.table === "table" && blocks.rows === 3, "the table deleted is a table again, all its rows", JSON.stringify(blocks));
+    t.check(blocks.title, "drawn as the page is: the title in the page's size and font", JSON.stringify(blocks));
+    t.check(blocks.gone.join() === "li,div", "the red one on: the item and the table marked as deleted", JSON.stringify(blocks));
+    t.check(shown.struck && shown.taken.join("") === "集中" && shown.fills >= 1 && shown.bars >= 2, "in red: the item struck through on a fill, a bar beside each, the words taken out struck through", JSON.stringify(shown));
+    t.check(blocks.frame.left === 0 && blocks.frame.top === 0 && blocks.frame.height === blocks.window.height && blocks.scrollbar === "hidden" && !blocks.focus, "the frame the window's size, the page under it with no scrollbar and no caret", JSON.stringify(blocks));
+    // The table in a Sheet not shown: shown in the frame, laid out by the kit and filled red.
+    await t.page.evaluate(() => document.querySelector("iframe.ge-changes-before").contentDocument.querySelector('.doc-sheet-tabs [data-sheet-tab="tables"]').click());
+    t.check(await waitFor(t, () => t.page.evaluate(() => {
+      const doc = document.querySelector("iframe.ge-changes-before").contentDocument;
+      return Boolean(doc.querySelector("#auto-width-table colgroup[data-doc-columns]")) && doc.querySelectorAll(".ge-diff-gone").length === 2;
+    }), 3000), "its tab shown in the frame: the table laid out by the kit (its columns), and filled red", "");
+    await expectNothingMarked(t, "the page under it marks nothing of its own");
+    t.check(await t.page.evaluate(() => [...document.querySelectorAll("main p")].some((node) => node.textContent === "Agent 加的一段。") && !document.querySelector("#auto-width-table")), "the page under it is as the file has it", "");
+
+    // The red one off: the page as it was, nothing marked.
+    await press("minus");
+    t.check(await waitFor(t, async () => { const each = await beforeShown(t); return each && each.fills === 0 && each.bars === 0 && each.taken.length === 0 && !each.struck; }, 3000), "the red one off too: the page as it was, nothing marked", JSON.stringify(await beforeShown(t)));
+    t.check((await beforeShown(t)).item, "and what was deleted still there", "");
+
+    // It cannot be edited: a key typed in it says so, and nothing changes.
+    const frameRect = await t.page.evaluate((words) => {
+      const doc = document.querySelector("iframe.ge-changes-before").contentDocument;
+      const node = [...doc.querySelectorAll("main p")].find((each) => each.textContent.startsWith(words));
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + 20, y: rect.top + 8 };
+    }, PLACE);
+    await t.page.mouse.click(frameRect.x, frameRect.y);
+    await t.page.keyboard.type("x");
+    const notice = () => t.page.evaluate(() => document.querySelector(".ge-toast[data-show]")?.textContent ?? "");
+    t.check(await waitFor(t, async () => (await notice()).includes("不能编辑"), 3000), "a key typed in it: it says it cannot be edited", await notice());
+    await t.page.keyboard.press("Backspace");
+
+    // The theme of the page.
+    await t.page.evaluate(() => dispatchEvent(new CustomEvent("doc-theme-request", { detail: { theme: "dark" } })));
+    t.check(await waitFor(t, async () => (await beforeShown(t))?.theme === "dark", 3000), "the page turned dark: the frame too", JSON.stringify(await beforeShown(t)));
+    await t.page.evaluate(() => dispatchEvent(new CustomEvent("doc-theme-request", { detail: { theme: "light" } })));
+
+    // Scrolled in the frame, the page under it follows (the block at the top of the frame where the page has it), and going
+    // back it is where the frame was.
+    // The page moved by something else (as the workbench's search reveals a block): the frame follows it.
+    await t.page.evaluate(() => scrollTo(0, 0));
+    t.check(await waitFor(t, async () => (await beforeShown(t))?.scrollY === 0, 2000), "the page moved to its top by something else: the frame too", JSON.stringify(await beforeShown(t)));
+    await t.page.evaluate((words) => {
+      const doc = document.querySelector("iframe.ge-changes-before").contentDocument;
+      const node = [...doc.querySelectorAll("main p")].find((each) => each.textContent.startsWith(words));
+      doc.defaultView.scrollBy(0, node.getBoundingClientRect().top - 3);
+    }, PLACE);
+    await t.sleep(300);
+    const frameTop = await topOf(PLACE, true);
+    t.check(await waitFor(t, async () => Math.abs((await topOf(PLACE, false)) - frameTop) <= 2, 2000), "scrolled to a block: the page under it has it where the frame does", JSON.stringify({ frame: frameTop, page: await topOf(PLACE, false) }));
+    await press("plus");
+    t.check(await waitFor(t, async () => !(await t.page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), "the green one on: the frame goes", "");
+    t.check(Math.abs((await topOf(PLACE, false)) - frameTop) <= 2 && (await t.page.evaluate(() => getComputedStyle(document.documentElement).overflow)) !== "hidden", "the page's own, where the frame was, its scrollbar back", JSON.stringify({ frame: frameTop, page: await topOf(PLACE, false) }));
+    await expectMarksShown(t, "and its marks: the fill, the words added", { halos: 1, added: true });
+    t.check(await same(), "the file did not change", "");
+
+    // Reloaded with the green one off: the page as it was again, the page's blocks hidden from when it is asked for until it shows.
+    await press("plus");
+    await waitFor(t, async () => Boolean(await beforeShown(t)), 8000);
+    await t.page.evaluateOnNewDocument(() => {
+      window.__beforeSeen = [];
+      new MutationObserver(() => {
+        const main = document.querySelector("main");
+        if (!main || !document.documentElement.hasAttribute("data-doc-ready")) return;
+        const frame = document.querySelector("iframe.ge-changes-before:not([data-pending])");
+        window.__beforeSeen.push(getComputedStyle(main).visibility === "hidden" || Boolean(frame) ? "covered" : "page");
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    await t.page.reload({ waitUntil: "load" });
+    await t.page.waitForSelector("html[data-ge-editing][data-ge-save]", { timeout: 15000 });
+    t.check(await waitFor(t, async () => Boolean(await beforeShown(t)), 8000), "reloaded: the page as it was before again", "");
+    shown = await beforeShown(t);
+    t.check(!shown.added && shown.item && shown.fills === 0, "as it was, the red one still off", JSON.stringify(shown));
+    const seen = await t.page.evaluate(() => window.__beforeSeen ?? []);
+    t.check(seen.includes("covered") && !seen.slice(seen.indexOf("covered")).includes("page"), "once it is asked for, the page's own blocks not shown until it shows", JSON.stringify([...new Set(seen)]));
+    t.check(await t.page.evaluate(() => getComputedStyle(document.querySelector("main")).visibility !== "hidden" || Boolean(document.querySelector("iframe.ge-changes-before:not([data-pending])"))), "and once it shows, nothing left hidden for it", "");
+
+    // The Agent writes more: the page shown anew, the page as it was still (without either paragraph), counted anew.
+    const more = t.reloaded();
+    await t.agentEdit((text) => addAfterParagraph(text, "Agent 又加的一段。"));
+    await more;
+    t.check(await waitFor(t, async () => /\+3\b/.test(await changesBar(t)), 8000), "the Agent wrote more: +3", await changesBar(t));
+    t.check(await waitFor(t, async () => { const each = await beforeShown(t); return each && !each.added && !each.paragraphs.includes("Agent 又加的一段。") && each.item; }, 8000), "the page as it was before still, without what it wrote since", JSON.stringify(await beforeShown(t)));
+    const written = await t.read();
+
+    // 确认: the page's own again, as the file has it, and the green one on again.
+    await t.page.click('.ge-changes button[data-action="accept"]');
+    t.check(await waitFor(t, async () => !(await changesBar(t)) && !(await t.page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), "确认: the bar and the frame go", "");
+    t.check(await t.page.evaluate(() => [...document.querySelectorAll("main p")].some((node) => node.textContent === "Agent 又加的一段。") && getComputedStyle(document.querySelector("main")).visibility !== "hidden"), "the page as the file has it", "");
+    t.check(await t.page.evaluate(() => JSON.parse(localStorage.getItem("gallery:preferences") ?? "{}").showChangesAdded) === true, "the green one on again for the next review", "");
+    t.check((await t.read()) === written, "the file as the Agent wrote it", "");
+    await checkOverlays(t, "nothing stray");
   },
 
   // What the Agent changed where the page shows nothing is marked nowhere (geometry.mjs `undrawn`, the
@@ -2742,8 +3093,8 @@ export const scenarios = {
   },
 
   // The kit's tooltip in an exported file (runtime/tip.js, docs/render.md "A tooltip is the kit's"): an element
-  // with data-doc-tip shows its words (data-doc-tip-sub a second line) in the kit's dark bubble 150ms after the
-  // pointer rests on it, not before, 6px under it, in the top layer; a press takes it away; a focus from the
+  // with data-doc-tip shows its words (data-doc-tip-sub a second line) in the kit's dark bubble once the pointer has
+  // rested on it TIP_DELAY (none at 400ms of 500, shown by 600), 6px under it, in the top layer; a press takes it away; a focus from the
   // keys shows none; data-doc-tip-cut shows the element's own text only while it is cut short; nothing of it
   // is left in the page's source.
   async kitTooltip(t) {
@@ -2769,10 +3120,9 @@ export const scenarios = {
       return box;
     };
     await page.mouse.move(5, 5);
-    const at = await hover("#tip-here");
-    await t.sleep(60);
-    t.check((await tip()) === null, "not at once: the pointer must rest first");
-    await t.sleep(250);
+    const at = await page.$eval("#tip-here", (node) => { const r = node.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, bottom: r.bottom }; });
+    const rest = await tipDelay(t, { target: "#tip-here", bubble: ".doc-tip", at });
+    t.check(restedFor(rest), `the pointer must rest first: none at ${TIP_DELAY - 100}ms, shown by ${TIP_DELAY + 100}ms`, String(rest));
     const shown = await tip();
     t.check(shown?.text === "套件的提示" && shown.sub === "第二行" && shown.open && shown.role === "tooltip" && shown.background === "rgb(44, 44, 43)", "rested on: the kit's dark bubble with both lines, in the top layer", JSON.stringify(shown));
     t.check(Math.abs(shown.top - (at.bottom + 6)) <= 1, "6px under the element", JSON.stringify({ shown, at }));
@@ -2782,22 +3132,22 @@ export const scenarios = {
     // What is drawn anew under a pointer left still after a press (a bar redrawn as its menu opens) shows none until
     // the pointer moves, as the browser's own tooltips.
     await page.evaluate(() => { const old = document.querySelector("#tip-here"); old.replaceWith(old.cloneNode(true)); });
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()) === null, "drawn anew under the pointer after a press: none while it stays");
     await page.mouse.move(at.x + 3, at.y);
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip())?.text === "套件的提示", "the pointer moved on it: its bubble", JSON.stringify(await tip()));
     await page.mouse.move(5, 5);
     await page.focus("#tip-here");
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()) === null, "a focus from the keys shows none");
     await hover("#tip-cut");
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip())?.text === "一段放不下的文字", "data-doc-tip-cut: the text cut short is shown whole", JSON.stringify(await tip()));
     await page.mouse.move(5, 5);
     t.check((await tip()) === null, "the pointer leaving takes it away");
     await hover("#tip-whole");
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()) === null, "data-doc-tip-cut on text that fits: no tooltip");
     t.check(!(await t.exported())?.includes('class="doc-tip"'), "nothing of it in the file");
     // It stands only while its element is where the pointer found it (the user's 2026-11-20): a wheel, a scroll with
@@ -2805,7 +3155,7 @@ export const scenarios = {
     const rested = async () => {
       await page.mouse.move(5, 5);
       await hover("#tip-here");
-      await t.sleep(300);
+      await t.sleep(TIP_SHOWN);
       return tip();
     };
     t.check((await rested())?.text === "套件的提示", "rested on again: its bubble");
@@ -5209,6 +5559,122 @@ export const scenarios = {
     await t.settle();
     text = await t.read();
     t.check(text.indexOf('data-sheet-tab="tables"') < text.indexOf('data-sheet-tab="workspace"'), "one undo puts it back");
+  },
+
+  // + stands right after the last tab, never at the row's right end over the tabs: a row of more tabs than its
+  // frame shows (framed or not) keeps room after its last tab while edited, so that + shows there once the row is
+  // scrolled to its end, and none while the last tab is out of sight; the pointer off the row, no +.
+  async tabAddAfterLast(t) {
+    const { page } = t;
+    const names = ["第一部分概况", "第二部分数据来源", "第三部分评测结果", "第四部分问题与风险", "第五部分下一步计划", "第六部分附录", "第七部分致谢"];
+    const area = (name, plain) => `<section class="doc-sheet-shell${plain ? " doc-sheet-shell--plain" : ""}" data-doc-sheets="${name}" aria-label="选项卡"><div class="doc-sheet-tabs" aria-label="选项卡">${names.map((each, index) => `<button class="doc-sheet-tab" type="button" data-sheet-tab="${name}-${index}">${each}</button>`).join("")}</div>${names.map((each, index) => `<div data-doc-sheet="${name}-${index}"><p>${each}的内容</p></div>`).join("")}</section>`;
+    await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
+    <header class="doc-header"><h1 class="doc-title">一行放不下的选项卡</h1></header>
+    ${area("framed", false)}
+    <p>两块之间</p>
+    ${area("plain", true)}
+    <p>结尾</p>
+  </main>`));
+    await t.open();
+    // Where + stands (none: null) beside the last tab and the row's box, the pointer 10px into the row.
+    const look = async (name) => {
+      const at = await page.evaluate((name) => {
+        const row = document.querySelector(`[data-doc-sheets="${name}"] > .doc-sheet-tabs`);
+        scrollBy(0, row.getBoundingClientRect().top - 160);
+        const box = row.getBoundingClientRect();
+        return { x: box.left + 10, y: box.top + box.height / 2 };
+      }, name);
+      await page.mouse.move(at.x, at.y + 60);
+      await t.sleep(200);
+      await page.mouse.move(at.x, at.y, { steps: 2 });
+      await t.sleep(300);
+      return page.evaluate((name) => {
+        const row = document.querySelector(`[data-doc-sheets="${name}"] > .doc-sheet-tabs`);
+        const box = row.getBoundingClientRect();
+        const tabs = [...row.querySelectorAll(":scope > .doc-sheet-tab")].map((tab) => tab.getBoundingClientRect());
+        const add = document.querySelector(".ge-tab-add:not([data-ge-going])")?.getBoundingClientRect();
+        return {
+          overflows: row.scrollWidth > row.clientWidth + 1, scrolled: Math.round(row.scrollLeft), end: Math.round(row.scrollWidth - row.clientWidth),
+          add: add ? { gap: Math.round(add.left - tabs.at(-1).right), inRow: add.left >= box.left - 0.5 && add.right <= box.right + 1, overTab: tabs.some((tab) => tab.right > add.left + 0.5 && tab.left < add.right - 0.5) } : null,
+        };
+      }, name);
+    };
+    for (const name of ["framed", "plain"]) {
+      const start = await look(name);
+      t.check(start.overflows && start.scrolled === 0 && (start.add === null || !start.add.overTab), `${name}: a row of more tabs than it shows, at its start: no + over its tabs`, JSON.stringify(start));
+      await page.evaluate((name) => {
+        const row = document.querySelector(`[data-doc-sheets="${name}"] > .doc-sheet-tabs`);
+        row.scrollLeft = row.scrollWidth;
+      }, name);
+      await t.sleep(150);
+      const end = await look(name);
+      t.check(end.scrolled === end.end && end.add && Math.abs(end.add.gap - 4) <= 1 && end.add.inRow && !end.add.overTab,
+        `${name}: scrolled to its end, + stands 4px after the last tab, inside the row`, JSON.stringify(end));
+      await page.mouse.move(40, 40);
+      await t.sleep(300);
+      t.check(!(await page.evaluate(() => Boolean(document.querySelector(".ge-tab-add:not([data-ge-going])")))), `${name}: the pointer off the row, no +`);
+    }
+  },
+
+  // A row of options the pointer sweeps across leaves no trail: the gray under the pointer goes at once as it leaves
+  // (no fade), so that only the option under the pointer is gray: a Sheet's tabs (styles/sheets.css), an editor
+  // menu's rows (look.mjs) and the workbench sidebar's rows (sidebar.css). Each is read the moment the pointer has
+  // left it: no background transition running, its fill back to the one it rests with.
+  async hoverLeavesAtOnce(t) {
+    const { page } = t;
+    const left = (target, selector, index = 0) => target.evaluate((selector, index) => {
+      const node = document.querySelectorAll(selector)[index];
+      return { fading: node.getAnimations().filter((one) => one.transitionProperty === "background-color" && one.playState === "running").length, fill: getComputedStyle(node).backgroundColor };
+    }, selector, index);
+    const middle = (target, selector, index = 0) => target.evaluate((selector, index) => {
+      const rect = document.querySelectorAll(selector)[index].getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }, selector, index);
+    const sweep = async (target, mouse, selector, from, to) => {
+      const a = await middle(target, selector, from);
+      const b = await middle(target, selector, to);
+      await mouse.move(a.x, a.y);
+      await t.sleep(250);
+      const lit = await left(target, selector, from);
+      await mouse.move(b.x, b.y);
+      return { lit: lit.fill, after: await left(target, selector, from) };
+    };
+    const clear = (fill) => /rgba\(\d+, \d+, \d+, 0\)|transparent/.test(fill);
+
+    await t.open();
+    const TAB = "main .doc-sheet-tabs > .doc-sheet-tab";
+    await page.evaluate(() => scrollBy(0, document.querySelector("main .doc-sheet-tabs").getBoundingClientRect().top - 200));
+    await t.sleep(150);
+    const tabs = await sweep(page, page.mouse, TAB, 1, 2);
+    t.check(!clear(tabs.lit) && tabs.after.fading === 0 && clear(tabs.after.fill), "a tab the pointer leaves for the next: its gray gone at once, no fade", JSON.stringify(tabs));
+
+    // A tab's menu (the right button): its first row lit under the pointer, then the second.
+    const second = await middle(page, TAB, 1);
+    await page.mouse.click(second.x, second.y, { button: "right" });
+    await page.waitForSelector(".ge-pop .ge-pop-row");
+    await t.sleep(250);
+    const rows = await sweep(page, page.mouse, ".ge-pop .ge-pop-row", 0, 1);
+    t.check(!clear(rows.lit) && rows.after.fading === 0 && clear(rows.after.fill), "an editor menu's row the pointer leaves for the next: its gray gone at once, no fade", JSON.stringify(rows));
+    await t.press("Escape");
+
+    // The workbench sidebar: the head's rows (自定义页, 更多页面…), a page's row (another document's, not the one open).
+    t.newReport("other", "另一份");
+    await openHome(t);
+    await page.mouse.move(700, 400);
+    await t.sleep(200);
+    // Each the pointer rests on, then leaves for the empty room below the sidebar's rows (or the next one).
+    const away = async (selector, label) => {
+      const at = await middle(page, selector);
+      await page.mouse.move(at.x, at.y);
+      await t.sleep(250);
+      const lit = await left(page, selector);
+      await page.mouse.move(at.x, at.y + 160);
+      const after = await left(page, selector);
+      t.check(!clear(lit.fill) && after.fading === 0 && clear(after.fill), `${label} the pointer leaves: its gray gone at once, no fade`, JSON.stringify({ lit: lit.fill, after }));
+    };
+    await away('.row[data-scope="tree"]:not(.selected)', "a sidebar page row");
+    if (await page.evaluate(() => Boolean(document.querySelector(".sb-act:not(.selected)")))) await away(".sb-act:not(.selected)", "a sidebar head row");
+    await away(".sec-toggle", "a column's title in the sidebar");
   },
 
   // A box selection over a Sheet area never takes its tabs, the area's own controls (the tab row a box
@@ -8497,7 +8963,7 @@ const c = 3;</code></pre></div>
     const sample = await t.page.evaluate(() => document.querySelector(".ge-format .ge-ink-sample")?.className);
     t.check(sample?.includes("doc-text-red") && !sample.includes("doc-highlight"), "the A shows the selection's colors", sample);
     // The format brush remembers both formats set on that selection and puts them on other text.
-    await hoverControl(t, '.ge-format .ge-tool[data-tool="brush"]', 400);
+    await hoverControl(t, '.ge-format .ge-tool[data-tool="brush"]', TIP_SHOWN);
     const tip = await t.page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? "");
     t.check(tip.startsWith("应用格式") && tip.includes("加粗、红色文本"), "the brush's tooltip says what it remembers", tip);
     await select(t, PARAGRAPH, "先理解");
@@ -8720,6 +9186,77 @@ const c = 3;</code></pre></div>
     await client.send("Input.insertText", { text: "你" });
     await t.sleep(200);
     t.check((await line("一二三")) === "<p>一二三<strong>你</strong></p>", "under an input method: the composed text is bold", await line("一二三"));
+  },
+
+  // Chinese typed through an input method in the fields outside a database that list or filter as they are typed in
+  // (looked over with the database's, the user's 2026-11-30): the page icon's picker's filter, the workbench's search,
+  // a page's name typed in the sidebar. Its letters compose in the field one at a time; the word chosen is what it holds.
+  async imeFieldsElsewhere(t) {
+    const { page } = t;
+    const ime = async (label, letters, word) => {
+      const field = await page.evaluate(() => {
+        const node = document.activeElement;
+        if (!node || !/^(INPUT|TEXTAREA)$/.test(node.tagName)) return null;
+        node.__imeProbe = node.value;
+        return { value: node.value };
+      });
+      t.check(Boolean(field), `${label}: a field has the focus`, JSON.stringify(field));
+      if (!field) return;
+      const client = await page.createCDPSession();
+      const seen = [];
+      for (let at = 1; at <= letters.length; at++) {
+        await client.send("Input.imeSetComposition", { text: letters.slice(0, at), selectionStart: at, selectionEnd: at });
+        seen.push(await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null })));
+      }
+      await client.send("Input.insertText", { text: word });
+      await client.detach();
+      await t.sleep(250);
+      const after = await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null }));
+      const steady = seen.every((each, at) => each.kept && each.value === `${field.value}${letters.slice(0, at + 1)}`);
+      t.check(steady && after.kept && after.value === `${field.value}${word}`, `${label}: the letters compose in the field one at a time, the word chosen is what it holds`, JSON.stringify({ was: field.value, seen, after }));
+    };
+
+    // The page icon's picker: its filter.
+    await t.agentEdit((text) => (/class="doc-icon"/.test(text) ? text : text.replace('<header class="doc-header">', '<header class="doc-header"><div class="doc-icon">🎯</div>')));
+    await t.open();
+    const icon = await page.evaluate(() => {
+      const node = document.querySelector("main .doc-header > .doc-icon");
+      node.scrollIntoView({ block: "center" });
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.click(icon.x, icon.y);
+    await page.waitForFunction(() => document.querySelector(".ge-picker .ge-picker-cell[data-emoji]")?.getBoundingClientRect().width > 0, { timeout: 10000, polling: 50 });
+    await page.focus(".ge-picker input");
+    await ime("the icon picker's filter", "huo", "火");
+    await page.keyboard.press("Escape");
+    await t.sleep(200);
+
+    // The workbench: its search, a page's name in the sidebar.
+    t.newReport("other", "另一份");
+    await page.goto(t.home(), { waitUntil: "load" });
+    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    await t.sleep(500);
+    await page.click(".sb-search");
+    await page.waitForSelector(".search-panel input", { timeout: 5000 });
+    await page.focus(".search-panel input");
+    await ime("the workbench's search", "zhong", "中");
+    await page.keyboard.press("Escape");
+    await t.sleep(300);
+    const row = await page.evaluate(() => {
+      const node = document.querySelector('.row[data-scope="tree"]:not(.selected)') ?? document.querySelector('.row[data-scope="tree"]');
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.click(row.x, row.y, { button: "right" });
+    await page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+    await page.evaluate(() => [...document.querySelectorAll(".menu .menu-item")].find((node) => node.textContent.trim() === "重命名")?.click());
+    await page.waitForFunction(() => document.activeElement?.tagName === "INPUT" && document.activeElement.closest(".sidebar"), { timeout: 5000, polling: 50 });
+    await page.evaluate(() => { const input = document.activeElement; input.setSelectionRange(input.value.length, input.value.length); });
+    await ime("a page's name in the sidebar", "gai", "改");
+    await page.keyboard.press("Escape");
+    await t.sleep(200);
+    t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
   // The "/" menu under a Chinese input method (Input.imeSetComposition, as Microsoft Pinyin sends
@@ -12223,7 +12760,7 @@ let b = 2;</code></pre></div></div></div>
     };
     let at = await number("首项");
     await page.mouse.move(at.x, at.y, { steps: 3 });
-    await t.sleep(450);
+    await t.sleep(TIP_SHOWN);
     // Under the pointer the number is shaded the neutral grey of every hover (no blue tint), and 设置编号
     // is the editor's one tooltip (page/tooltip.mjs), not a copy of it.
     const hover = await page.evaluate(() => {
@@ -19964,7 +20501,8 @@ let second = 2;
       method: "POST", headers: { "Content-Type": "application/json", Origin: origin, "X-Gallery-Token": token }, body: JSON.stringify({ slug: "cards" }),
     })).json();
     t.check(answer.ok && /看这张卡片的内容。/.test(answer.text), "its entry: its text alone", JSON.stringify(answer));
-    t.check(/\n\n- 卡片标题\n\n {4}卡片里的话\n\n {4}\*\*卡里的图\*\*\n\n- 入口的字\n\n {4}没有标题的卡片$/.test(answer.text ?? ""), "each card: after the page's blocks, a disclosure of its first heading, written once, or of the words that open it", answer.text);
+    // (A chart with no picture of it, as this route has none, says its data: its JSON, no records of a table, fenced.)
+    t.check(/\n\n- 卡片标题\n\n {4}卡片里的话\n\n {4}\*\*卡里的图\*\*\n\n {4}```json\n {4}\[1\]\n {4}```\n\n- 入口的字\n\n {4}没有标题的卡片$/.test(answer.text ?? ""), "each card: after the page's blocks, a disclosure of its first heading, written once, or of the words that open it", answer.text);
 
     t.exportReport("cards");
     const pictures = await chartPictures(await t.exported("cards"));
@@ -22350,6 +22888,34 @@ let second = 2;
     const nameShown = await look("main figure.doc-file .doc-file-name");
     t.check(/<figure class="doc-file doc-(highlight-blue doc-text-red|text-red doc-highlight-blue)"/.test(fileText) && fileShown.background !== fileBefore.background && fileShown.background !== "rgba(0, 0, 0, 0)" && nameShown.color !== nameBefore.color,
       "a file: a background and a text color written as the kit's classes, its fill and its name's color drawn", JSON.stringify({ text: fileText.slice(0, 600), fileBefore, fileShown, nameBefore, nameShown }));
+    // Its fill is the file's own rectangle, as a text block's is: where its selection lies (the block menu open on it),
+    // as large and as round; and under the pointer its row's fill is that rectangle too.
+    const filled = () => page.evaluate(() => {
+      const figure = document.querySelector("main figure.doc-file");
+      const style = getComputedStyle(figure);
+      const spread = Number(/0px 0px 0px (\d+(?:\.\d+)?)px/.exec(style.boxShadow)?.[1] ?? 0);
+      const box = figure.getBoundingClientRect();
+      const link = figure.querySelector(".doc-file-link");
+      const lit = getComputedStyle(link);
+      const reach = Number(/0px 0px 0px (\d+(?:\.\d+)?)px/.exec(lit.boxShadow)?.[1] ?? 0);
+      return { rect: [box.left - spread, box.top - spread, box.right + spread, box.bottom + spread], corner: parseFloat(style.borderTopLeftRadius) + spread, hover: parseFloat(lit.borderTopLeftRadius) + reach, lit: lit.backgroundColor };
+    });
+    await openBlockMenu(t, "main figure.doc-file", { dy: 10 });
+    const own = await page.evaluate(() => {
+      const halo = document.querySelector(".ge-halo");
+      const box = halo.getBoundingClientRect();
+      return { rect: [box.left, box.top, box.right, box.bottom], corner: parseFloat(getComputedStyle(halo).borderTopLeftRadius) };
+    });
+    const fill = await filled();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const at = await page.evaluate(() => { const box = document.querySelector("main figure.doc-file .doc-file-link").getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    await page.mouse.move(at.x, at.y);
+    await t.sleep(150);
+    const hovered = await filled();
+    await page.mouse.move(5, 5);
+    t.check(own.rect.every((side, index) => Math.abs(side - fill.rect[index]) <= 1) && Math.abs(own.corner - fill.corner) <= 0.5 && hovered.lit !== "rgba(0, 0, 0, 0)" && Math.abs(hovered.hover - fill.corner) <= 0.5,
+      "a file's fill is its own rectangle, where its selection lies, as round; under the pointer its row's fill as round", JSON.stringify({ own, fill, hovered }));
     // A quote, which takes none, has none.
     t.check(!(await body()).includes("<blockquote class="), "a quote takes no color class", await body());
     await checkOverlays(t, "nothing stray");
@@ -24202,7 +24768,7 @@ let second = 2;
     const onBar = await move(rest.grip.left - 10, rest.grip.top + 12);
     t.check(onBar?.over === "add" && onBar.plus && !onBar.bar && onBar.fill === "rgba(0, 0, 0, 0)" && onBar.plusFill === "rgba(0, 0, 0, 0)" && JSON.stringify(onBar.grip) === JSON.stringify(rest.grip),
       "on to the bar: a + with no fill, the grip's fill gone, the grip unmoved", JSON.stringify(onBar));
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     const tip = await page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? null);
     t.check(tip?.startsWith("点击在下方添加块"), "the +'s tooltip", String(tip));
     const back = await move(rest.grip.left + 9, rest.grip.top + 12);
@@ -27201,7 +27767,7 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
 
     // The format bar at the panel level, its tooltip over it, over menus too.
     await select(t, PARAGRAPH, "材料");
-    await hoverControl(t, '.ge-format .ge-tool[data-tool="bold"]', 500);
+    await hoverControl(t, '.ge-format .ge-tool[data-tool="bold"]', TIP_SHOWN);
     const stack = await page.evaluate(() => Object.fromEntries([".ge-format", ".ge-tip"].map((selector) => [selector, document.querySelector(selector) && getComputedStyle(document.querySelector(selector)).zIndex])));
     t.check(stack[".ge-format"] === String(Z.panel) && stack[".ge-tip"] === String(Z.tooltip) && Z.tooltip > Z.menu && Z.menu > Z.panel, "the format bar at the panel level, its tooltip at the tooltip level, over menus", JSON.stringify(stack));
 
@@ -27219,7 +27785,7 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
     await t.sleep(250);
     const bar = await page.evaluate(() => { const node = document.querySelector(".ge-section-bar"); const rect = node?.getBoundingClientRect(); return node && { x: rect.left + 4, title: node.getAttribute("title") }; });
     await page.mouse.move(bar.x, section.y, { steps: 3 });
-    await t.sleep(500);
+    await t.sleep(TIP_SHOWN);
     const tip = await page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? null);
     t.check(bar.title === null && tip === "点击打开分区菜单拖动移动分区", "the section's bar shows the shared tooltip (and has no native title)", JSON.stringify({ bar, tip }));
     await page.mouse.move(8, 8);
@@ -27286,7 +27852,7 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
   // 5px round its rows (9px round, flush) and the card's shadow; opened by the pointer it grows out of its corner by the grip,
   // the "/" menu typed opens at once; closed, the card is gone from the page at once and a picture of it, which no selector of
   // the page reaches, fades out and goes; the format bar a bar (6px padding, 14px round, the lighter shadow) of 8px tools whose
-  // fill fades out over 100ms and comes at once; the bar of the Agent's changes 44px high, 14px round, its buttons 32 and its
+  // fill comes and goes at once (2026-11-30: nothing in a bar or a card fades as the pointer leaves it); the bar of the Agent's changes 44px high, 14px round, its buttons 32 and its
   // switches 26 high, 8px round.
   async editorFinish(t) {
     const { page } = t;
@@ -27342,7 +27908,7 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
       const tool = getComputedStyle(document.querySelector(".ge-format .ge-tool"));
       return { padding: box.paddingTop, radius: box.borderTopLeftRadius, shadow: box.boxShadow, tool: tool.borderTopLeftRadius, fade: tool.transitionDuration };
     });
-    t.check(format.padding === "6px" && format.radius === "14px" && format.shadow === bar && format.tool === "8px" && format.fade.startsWith("0.1s"), "the format bar: 6px round its 8px tools, 14px round, a bar's lighter shadow, a fill fading out over 100ms", JSON.stringify(format));
+    t.check(format.padding === "6px" && format.radius === "14px" && format.shadow === bar && format.tool === "8px" && /^0s(, 0s)*$/.test(format.fade), "the format bar: 6px round its 8px tools, 14px round, a bar's lighter shadow, a fill going at once", JSON.stringify(format));
     await hoverControl(t, '.ge-format .ge-tool[data-tool="bold"]', 150);
     t.check(await page.evaluate(() => getComputedStyle(document.querySelector('.ge-format .ge-tool[data-tool="bold"]')).transitionDuration.startsWith("0s")), "under the pointer its fill comes at once");
     await t.press("Escape");
@@ -28843,14 +29409,14 @@ ${panel}
       await hoverHeading(t, "第一章");
       const { badge } = await badgeOf(t, "第一章");
       await page.mouse.move(badge.x, badge.y, { steps: 2 });
-      await t.sleep(350);
+      await t.sleep(TIP_SHOWN);
       return { at: badge, said: await tip() };
     };
     // `soon`: how long after the event it is looked at (a wheel is heard as it turns; the browser tells of what came under the pointer only after the scroll, a hundred milliseconds on).
     const gone = async (label, what, soon = 120) => {
       await t.sleep(soon);
       const now = await tip();
-      await t.sleep(500);
+      await t.sleep(TIP_SHOWN);
       t.check(now === null && (await tip()) === null, label, JSON.stringify({ now, later: await tip(), what }));
     };
 
@@ -28892,12 +29458,12 @@ ${panel}
     await page.mouse.move(near.x, near.y, { steps: 2 });
     await t.sleep(40);
     await page.mouse.wheel({ deltaY: 60 });
-    await t.sleep(450);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()) === null, "the wheel while the bubble was still to come: it never shows", String(await tip()));
 
     // The format bar's button.
     await select(t, "一甲", "一甲");
-    await hoverControl(t, '.ge-format .ge-tool[data-tool="bold"]', 350);
+    await hoverControl(t, '.ge-format .ge-tool[data-tool="bold"]', TIP_SHOWN);
     t.check((await tip())?.startsWith("加粗"), "the format bar's 加粗: its tooltip", String(await tip()));
     await page.mouse.wheel({ deltaY: 120 });
     await gone("a wheel on it: the bubble goes", null);
@@ -28914,7 +29480,7 @@ ${panel}
     await t.sleep(250);
     const grip = await page.evaluate(() => { const rect = document.querySelector(".ge-handle .ge-grip")?.getBoundingClientRect(); return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null; });
     await page.mouse.move(grip.x, grip.y, { steps: 3 });
-    await t.sleep(350);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip())?.startsWith("拖动以移动"), "the handle's grip: its tooltip", String(await tip()));
     await page.mouse.wheel({ deltaY: -120 });
     await gone("a wheel on it: the bubble goes", null);
@@ -28927,7 +29493,7 @@ ${panel}
       return { x: rect.left - 12, y: rect.top + 12 };
     });
     await page.mouse.move(number.x, number.y, { steps: 3 });
-    await t.sleep(450);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()) === "设置编号", "a list's number: its tooltip", String(await tip()));
     await page.mouse.wheel({ deltaY: 120 });
     await gone("a wheel on it: the bubble goes", null);
@@ -28976,7 +29542,7 @@ ${panel}
     await page.mouse.move(640, 22);
     await t.sleep(450);
     await page.mouse.move(toggle.x, toggle.y, { steps: 2 });
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check(await wbTip(), "a sidebar button at rest: its tooltip");
     await page.mouse.wheel({ deltaY: 80 });
     await t.sleep(120);
@@ -28999,7 +29565,7 @@ ${panel}
       const badge = await frame.evaluate(() => { const rect = document.querySelector(".ge-level")?.getBoundingClientRect(); return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null; });
       if (!badge) throw new Error("no level badge in the frame");
       await page.mouse.move(frameBox.x + badge.x, frameBox.y + badge.y, { steps: 2 });
-      await t.sleep(350);
+      await t.sleep(TIP_SHOWN);
       return frameTip();
     };
     t.check((await rest())?.startsWith("标题"), "a heading's H in the workbench's frame: its tooltip", String(await frameTip()));
@@ -29018,6 +29584,34 @@ ${panel}
     await t.sleep(150);
     t.check((await frameTip()) === null, "the page in the frame scrolls: the bubble goes", String(await frameTip()));
     await page.evaluate(() => document.getElementById("wb-scroller")?.remove());
+  },
+
+  // The editor's tooltip waits its rest (tooltip.mjs, TIP_DELAY of shared/tooltip-delay.mjs, the kit's and the
+  // workbench's wait too; 2026-11-29: at 150ms a bubble came as soon as the pointer crossed a control): the
+  // format bar's 加粗 shows none at 400ms of 500 and its bubble, faded in, by 600; from it straight on to 下划线
+  // the next comes at once, with no fade (warm along a row, TIP_WARM); after a pause off the bar the next waits
+  // its rest again.
+  async editorTooltipDelay(t) {
+    const { page } = t;
+    await t.open();
+    await select(t, PARAGRAPH, "材料");
+    const centre = (name) => page.$eval(`.ge-format .ge-tool[data-tool="${name}"]`, (node) => { const r = node.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const tip = () => page.evaluate(() => { const node = document.querySelector(".ge-tip"); return node ? { text: node.firstChild?.textContent ?? "", instant: node.hasAttribute("data-instant") } : null; });
+    const bold = await centre("bold");
+    const underline = await centre("underline");
+    await page.mouse.move(5, 5);
+    await t.sleep(TIP_WARM + 150);
+    const cold = await tipDelay(t, { target: '.ge-format .ge-tool[data-tool="bold"]', bubble: ".ge-tip", at: bold });
+    const first = await tip();
+    t.check(restedFor(cold) && first?.text === "加粗" && !first.instant, `加粗: none at ${TIP_DELAY - 100}ms of rest, its bubble, faded in, by ${TIP_DELAY + 100}ms`, JSON.stringify({ cold, first }));
+    const warm = await tipDelay(t, { target: '.ge-format .ge-tool[data-tool="underline"]', bubble: ".ge-tip", at: underline });
+    const next = await tip();
+    t.check(warm !== null && warm < 100 && next?.text === "下划线" && next.instant, "straight on to 下划线 (warm along the row): its bubble at once, with no fade", JSON.stringify({ warm, next }));
+    await page.mouse.move(5, 5);
+    await t.sleep(TIP_WARM + 150);
+    t.check((await tip()) === null, "off the bar: no bubble");
+    const again = await tipDelay(t, { target: '.ge-format .ge-tool[data-tool="bold"]', bubble: ".ge-tip", at: bold });
+    t.check(restedFor(again) && (await tip())?.instant === false, "after a pause off the bar: 加粗 waits its rest again", JSON.stringify({ again, tip: await tip() }));
   },
 
   // A heading's words selected by a drag across its triangle (the user's 2026-11-07 第 6 条: pressed
@@ -31562,6 +32156,115 @@ function score(count: number) {
     await checkOverlays(t, "nothing stray at the end");
   },
 
+  // Text selected over a few lines of a table cell is one even blue, as a paragraph's is, whatever the
+  // font (the user's, 2026-11-29: 表格内几行文字选中的时候，蓝色填充背景有水平重叠线). The browser paints a
+  // line's selection over its line and its letters' box together, and where a font's box is taller than
+  // a cell's line (15px text on 20px lines: the serif of 衬线体 with 紧凑) each line's selection reached
+  // into the next one's, the translucent blue twice as deep there. A font made taller than the line stands
+  // for such a font here, and the words are hidden while the pixels are read.
+  async cellSelectionEven(t) {
+    t.newReport("cellsel", "单元格选中");
+    const starter = await t.read("cellsel");
+    const long = "单元格里一句很长的话会自动折行，这一句写得足够长，才能在这一列里折成好几行，拖选这几行看看蓝色的填充之间有没有更深的横线。再多写一些字让它折到第三行、第四行去，每一行之间的填充都应该是同一种蓝色，和段落里选中几行时一样。";
+    const body = `
+    <p id="para">一段正文也写得足够长，让它在阅读宽度里折成三行左右，用来对照：段落里选中几行时，蓝色的填充一行接着一行，均匀没有深色的横线。再多写一些字，让它确实折到第三行去，这样就够了。</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th class="doc-bold doc-highlight-gray">情况</th><th class="doc-bold doc-highlight-gray">内容</th></tr></thead>
+        <tbody>
+          <tr><td>折行</td><td id="wrapped">${long}</td></tr>
+          <tr><td>换行</td><td id="lines">第一行文字在这里<br>第二行文字在这里<br>第三行文字在这里</td></tr>
+          <tr><td>颜色</td><td id="filled" class="doc-highlight-yellow"><strong>${long}</strong></td></tr>
+        </tbody>
+      </table>
+    </div>`;
+    await t.write(starter.replace(/\n[ \t]*<!-- Starter content:[^\n]*-->\n[ \t]*<section\b[^>]*\sdata-doc-placeholder\b[\s\S]*?<\/section>/, body), "cellsel");
+    await t.open("cellsel");
+    const { page } = t;
+    // No dashed frame round the block edited (显示编辑框 off, as a reader has it unless they turn it on): it would cross the pixels read.
+    await page.evaluate(() => { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: false, showChanges: false })); dispatchEvent(new StorageEvent("storage", { key: "gallery:preferences" })); });
+    // A table's font whose box is taller than its line (as a serif's with 紧凑 is): Segoe UI's letters (or
+    // the first of these the system has) with ascent and descent of 1.5em, 22.5px on a 20px line.
+    await page.addStyleTag({ content: `
+      @font-face { font-family: "Gallery Tall Test"; src: local("Segoe UI"), local("Arial"), local("Helvetica"), local("DejaVu Sans"); ascent-override: 110%; descent-override: 40%; line-gap-override: 0%; }
+      main .doc-table { font-family: "Gallery Tall Test", var(--doc-font); }
+      html[data-cell-words-hidden] main :is(p, .doc-table :is(td, th)), html[data-cell-words-hidden] main :is(p, .doc-table :is(td, th)) * { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; }` });
+    await page.evaluate(() => document.fonts.ready);
+    await t.sleep(200);
+    const tall = await page.evaluate(() => {
+      const cell = document.querySelector("#wrapped");
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return { box: range.getClientRects()[0].height, line: parseFloat(getComputedStyle(cell).lineHeight), lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size };
+    });
+    t.check(tall.box > tall.line + 1 && tall.lines >= 3, "the test font's box is taller than a cell's line, over three lines or more", JSON.stringify(tall));
+    // `id`'s words selected (all of them, or up to `upTo`), the words hidden; the colors down one column of
+    // pixels just right of its first letter from above the selection to below it, its rows of blue as
+    // runs of one color, and the fill beside it (the block's own, a little left of its words).
+    const column = async (id, upTo) => {
+      const at = await page.evaluate((id, upTo) => {
+        const host = document.querySelector(`#${id}`);
+        host.scrollIntoView({ block: "center", behavior: "instant" });
+        host.focus();
+        const range = document.createRange();
+        range.selectNodeContents(host);
+        if (upTo) {
+          const text = [...host.childNodes].filter((node) => node.nodeType === 3).at(-1);
+          range.setEnd(text, upTo);
+        }
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        document.documentElement.setAttribute("data-cell-words-hidden", "");
+        const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+        return { x: rects[0].left + 3, top: Math.min(...rects.map((rect) => rect.top)) - 6, bottom: Math.max(...rects.map((rect) => rect.bottom)) + 6, fill: { x: rects[0].left - 6, y: rects[0].top + 3 } };
+      }, id, upTo);
+      await t.sleep(250);
+      const scroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+      const shot = await page.screenshot({ clip: { x: Math.floor(at.fill.x) + scroll.x, y: Math.floor(at.top) + scroll.y, width: Math.ceil(at.x - at.fill.x) + 2, height: Math.ceil(at.bottom - at.top) }, encoding: "base64", captureBeyondViewport: false });
+      const seen = await page.evaluate(async (data, fillAt) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+        const down = Array.from({ length: image.height }, (_, y) => pixel(image.width - 1, y));
+        return { down, fill: pixel(0, fillAt) };
+      }, shot, Math.round(at.fill.y - Math.floor(at.top)));
+      await page.evaluate(() => document.documentElement.removeAttribute("data-cell-words-hidden"));
+      const blue = seen.down.filter(([r, , b]) => b - r > 25);
+      const runs = [];
+      for (const color of seen.down) {
+        const key = color.join(",");
+        if (runs.at(-1)?.key === key) runs.at(-1).rows++;
+        else runs.push({ key, rows: 1 });
+      }
+      return { blue, fill: seen.fill, runs: runs.map(({ key, rows }) => `${key}×${rows}`).join(" | ") };
+    };
+    // The selection blue (35 131 226) at `share` over `fill`, as the browser lays a translucent color over it.
+    const over = (fill, share) => fill.map((channel, index) => Math.round(channel * (1 - share) + [35, 131, 226][index] * share));
+    const near = (a, b, by = 3) => a.every((channel, index) => Math.abs(channel - b[index]) <= by);
+    const even = ({ blue }) => blue.length > 0 && blue.every((color) => near(color, blue[0], 2));
+    for (const [theme, share] of [["light", 0.28], ["dark", 0.45]]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
+      await t.sleep(150);
+      for (const [id, upTo, what] of [["wrapped", 0, "a cell's lines that wrap"], ["lines", 4, "a cell's lines broken by Enter"], ["filled", 0, "a cell with a fill of its own, its words bold"]]) {
+        const seen = await column(id, upTo);
+        t.check(even(seen), `${theme}: ${what} selected are one even blue, no deeper line between two`, seen.runs);
+        t.check(near(seen.blue[0] ?? [], over(seen.fill, share)), `${theme}: ${what} selected are the selection's blue over the cell's fill, as before`, `${seen.blue[0]} over ${seen.fill}`);
+      }
+      const para = await column("para", 0);
+      t.check(even(para) && near(para.blue[0] ?? [], over(para.fill, share)), `${theme}: a paragraph's lines selected as ever`, para.runs);
+    }
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    const kept = await page.evaluate(() => getComputedStyle(document.querySelector("#para"), "::selection").backgroundColor);
+    await page.emulateMediaFeatures([]);
+    t.check(kept === "rgba(35, 131, 226, 0.28)", "a paragraph's selection is the translucent blue it was", kept);
+  },
+
   // Merged cells (shared/table-slots.mjs): two by two cells dragged over, the cells' bar's
   // 合并单元格 makes them one (their words on lines of their own), written as colspan and rowspan, one
   // undo step (undone and done again); Tab goes past it; selected, the bar offers 拆分单元格, which
@@ -32133,6 +32836,219 @@ function score(count: number) {
     }
   },
 
+  // An input method in a code block, as in a paragraph: each change marks the page as waiting to save and
+  // goes into the file by itself and by Ctrl+S (a report from a Mac, 2026-11-29: "纯中文修改/删除没触发保存标记
+  // （按 cmd+S也不会写盘），只有按下 Enter（回车）或 Tab 才会触发写盘"). Pinyin composed key by key (each
+  // key's 229 keydown and its keyup around it, as Chrome sends an input method's keys): put in after a
+  // word, with a letter taken back, over selected words, cancelled over selected words (they go), then
+  // two characters taken by Backspace, and in the code a phrase followed by Enter and one by Tab. Then
+  // two orders of a composition's end the code must not depend on, its events made here: compositionend while the
+  // letters are still there and the words put in after it; the words put in after compositionend by an
+  // input still composing. The code takes the words, never the letters, drawn in its lines again (it
+  // once drew them over the composition as compositionend came). And a composition whose compositionend
+  // never comes: the key after it ends it as compositionend would (marked, saved by itself), and so
+  // does Ctrl+S sent as a key an input method saw (229), which once waited for good.
+  async codeImeSaves(t) {
+    const { page } = await pasteBench(t, `
+    <div class="doc-code"><div class="doc-code-title">score.js</div><pre><code>// 计算总分
+const name = "中文名字";</code></pre></div>
+    <p>段落里的中文内容</p>`);
+    const client = await page.createCDPSession();
+    const key = (type, name, code, keyCode, extra = {}) => client.send("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...extra });
+    const MARKERS = { code: "计", para: "的中文" };
+    const at = await page.evaluate(() => { const rect = document.querySelector("main .doc-code pre").getBoundingClientRect(); return { x: rect.left + 80, y: rect.top + 12 }; });
+    await page.mouse.click(at.x, at.y); // opens the code for editing
+    await t.sleep(300);
+    // The caret right after `word` in the text block of `where`, or `word` selected (`whole`).
+    const place = async (where, word, whole = false) => {
+      const ok = await page.evaluate((marker, word, whole) => {
+        const host = [...document.querySelectorAll("main [data-ge-block]")].find((node) => node.textContent.includes(marker));
+        host.focus();
+        const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          const index = node.data.indexOf(word);
+          if (index < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, whole ? index : index + word.length);
+          range.setEnd(node, index + word.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        }
+        return false;
+      }, MARKERS[where], word, whole);
+      if (!ok) throw new Error(`no ${JSON.stringify(word)} in the ${where}`);
+      await t.sleep(60);
+    };
+    // Pinyin composed step by step (a step shorter than the one before: a letter taken back), then
+    // `word` put in by Space (null: the composition cancelled, its keys only).
+    const compose = async (steps, word, { keyup = true } = {}) => {
+      for (const [index, letters] of steps.entries()) {
+        const back = index > 0 && letters.length < steps[index - 1].length;
+        const code = back ? "Backspace" : `Key${letters.at(-1).toUpperCase()}`;
+        await key("rawKeyDown", "Process", code, 229);
+        await client.send("Input.imeSetComposition", { text: letters, selectionStart: letters.length, selectionEnd: letters.length });
+        await key("keyUp", back ? "Backspace" : letters.at(-1), code, back ? 8 : letters.at(-1).toUpperCase().charCodeAt(0));
+        await t.sleep(30);
+      }
+      if (word !== null) {
+        await key("rawKeyDown", "Process", "Space", 229);
+        await client.send("Input.insertText", { text: word });
+        if (keyup) await key("keyUp", " ", "Space", 32);
+      }
+      await t.sleep(120);
+    };
+    const live = (where) => page.evaluate((marker) => {
+      const host = [...document.querySelectorAll("main [data-ge-block]")].find((node) => node.textContent.includes(marker));
+      return host.textContent.replace(/\n$/, "");
+    }, MARKERS[where]);
+    const filed = async (where) => {
+      const file = await t.read();
+      return where === "code" ? file.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)?.[1] ?? null : file.match(/<p[^>]*>(段[^<]*)<\/p>/)?.[1] ?? null;
+    };
+    // The page waits to save at once, and the file has `expected` after the pause or after Ctrl+S.
+    const saved = async (label, where, expected, how = "pause") => {
+      const marked = await t.state();
+      if (how === "Ctrl+S") await t.combo("Control", "s");
+      await t.settle();
+      const result = { marked, live: await live(where), file: await filed(where) };
+      t.check(marked === "waiting" && result.live === expected && result.file === expected, `${where}: ${label}, saved (${how})`, JSON.stringify(result));
+    };
+
+    const CODE = ["// 计算总分", "const name = \"中文名字\";"];
+    for (const where of ["code", "para"]) {
+      const text = (code, para) => (where === "code" ? code : para);
+      await place(where, "中文");
+      await compose(["z", "zh", "zho", "zhon", "zhong"], "中");
+      await saved("a phrase put in", where, text(`${CODE[0]}\nconst name = "中文中名字";`, "段落里的中文中内容"));
+      await place(where, text("计算", "段落"));
+      await compose(["w", "we", "wen", "wenz", "wen"], "文");
+      await saved("a letter taken back", where, text(`// 计算文总分\nconst name = "中文中名字";`, "段落文里的中文中内容"), "Ctrl+S");
+      await place(where, text("名字", "内容"), true);
+      await compose(["t", "ti"], "标题");
+      await saved("composed over selected words", where, text(`// 计算文总分\nconst name = "中文中标题";`, "段落文里的中文中标题"));
+      await place(where, "标题", true);
+      await compose(["s", "sh", "s", ""], null);
+      await saved("a composition cancelled over selected words (they go)", where, text(`// 计算文总分\nconst name = "中文中";`, "段落文里的中文中"), "Ctrl+S");
+      await place(where, text("计算文", "段落文"));
+      await t.press("Backspace", 2);
+      await saved("two characters taken by Backspace", where, text(`// 计总分\nconst name = "中文中";`, "段里的中文中"));
+    }
+    // In the code, a phrase and Enter after it, a phrase and Tab after it.
+    await place("code", "// 计");
+    await compose(["d", "du", "duan"], "段");
+    await t.press("Enter");
+    await compose(["w", "we", "wei"], "尾");
+    await t.press("Tab");
+    await saved("phrases, Enter and Tab", "code", `// 计段\n尾  总分\nconst name = "中文中";`);
+
+    // Two orders of a composition's end (synthetic events, the text changed here as a browser ending it
+    // so would change it): `endFirst`, compositionend with the letters composed selected, the words put
+    // in their place after it (an input not composing); `late`, compositionend, then the words put in by
+    // an input still composing.
+    const emulate = (order, word, letters, final) => page.evaluate(async (marker, word, order, letters, final) => {
+      const host = [...document.querySelectorAll("main [data-ge-block]")].find((node) => node.textContent.includes(marker));
+      host.focus();
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walker.nextNode());) {
+        const index = node.data.indexOf(word);
+        if (index < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, index + word.length);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        break;
+      }
+      const selection = getSelection();
+      const fire = (type, init = {}) => {
+        const event = type.startsWith("composition") ? new CompositionEvent(type, { bubbles: true, data: init.data ?? "" })
+          : new InputEvent(type, { bubbles: true, cancelable: type === "beforeinput", inputType: init.inputType, data: init.data ?? null, isComposing: init.isComposing ?? false });
+        document.activeElement.dispatchEvent(event);
+      };
+      let composed = null;
+      const put = (text) => {
+        if (!composed) {
+          composed = document.createTextNode(text);
+          selection.getRangeAt(0).insertNode(composed);
+        } else composed.data = text;
+        const caret = document.createRange();
+        caret.setStart(composed, text.length);
+        selection.removeAllRanges();
+        selection.addRange(caret);
+      };
+      fire("compositionstart");
+      for (const text of letters) {
+        fire("compositionupdate", { data: text });
+        fire("beforeinput", { inputType: "insertCompositionText", data: text, isComposing: true });
+        put(text);
+        fire("input", { inputType: "insertCompositionText", data: text, isComposing: true });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      if (order === "endFirst") {
+        const range = document.createRange();
+        range.selectNodeContents(composed);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        fire("compositionend", { data: final });
+        fire("beforeinput", { inputType: "insertFromComposition", data: final });
+        const at = selection.getRangeAt(0);
+        at.deleteContents();
+        const node = document.createTextNode(final);
+        at.insertNode(node);
+        const caret = document.createRange();
+        caret.setStart(node, final.length);
+        selection.removeAllRanges();
+        selection.addRange(caret);
+        fire("input", { inputType: "insertFromComposition", data: final });
+      } else {
+        fire("compositionend", { data: final });
+        put(final);
+        fire("input", { inputType: "insertCompositionText", data: final, isComposing: true });
+      }
+    }, MARKERS.code, word, order, letters, final);
+    const drawn = () => page.evaluate(() => {
+      const host = document.querySelector('main code[data-ge-kind="code"]');
+      const loose = [...host.childNodes].filter((node) => node.nodeType === 3 && node.data !== "\n").length;
+      return { lines: host.querySelectorAll(":scope > .ge-code-line").length, loose };
+    });
+    const CODE_NOW = (more) => `// 计段\n尾  总分\nconst name = "中文中${more}";`;
+    await emulate("endFirst", "中文中", ["j", "ji", "jia"], "甲");
+    await t.sleep(100);
+    await saved("compositionend before the words, put in its letters' place", "code", CODE_NOW("甲"));
+    let lines = await drawn();
+    t.check(lines.lines === 3 && lines.loose === 0, "code: drawn in its lines again", JSON.stringify(lines));
+    await emulate("late", "中文中甲", ["y", "yi"], "乙");
+    await t.sleep(100);
+    await saved("the words put in after compositionend", "code", CODE_NOW("甲乙"));
+    lines = await drawn();
+    t.check(lines.lines === 3 && lines.loose === 0, "code: drawn in its lines again", JSON.stringify(lines));
+
+    // No compositionend at all (kept from the page's listeners here): the Space's keyup ends it.
+    await page.evaluate(() => {
+      window.__swallow = (event) => event.stopImmediatePropagation();
+      window.addEventListener("compositionend", window.__swallow, true);
+    });
+    let before = await live("code");
+    await place("code", "中文中");
+    await compose(["b", "bi", "bin", "bing"], "丙");
+    await saved("a composition with no compositionend, ended by the key after it", "code", before.replace("中文中", "中文中丙"));
+    before = await live("para");
+    await place("para", "段里");
+    await compose(["b", "bi", "bin", "bing"], "丙");
+    await saved("a composition with no compositionend, ended by the key after it", "para", before.replace("段里", "段里丙"));
+    // No keyup either: Ctrl+S sent as a key an input method saw (229) saves it.
+    before = await live("code");
+    await place("code", "中文中丙");
+    await compose(["d", "di", "din", "ding"], "丁", { keyup: false });
+    await key("rawKeyDown", "s", "KeyS", 229, { modifiers: 2 });
+    await key("keyUp", "s", "KeyS", 83, { modifiers: 2 });
+    await page.waitForFunction(() => document.documentElement.getAttribute("data-ge-save") === "saved", { timeout: 5000 }).catch(() => {});
+    await t.sleep(100);
+    const result = { state: await t.state(), file: await filed("code") };
+    t.check(result.state === "saved" && result.file === before.replace("中文中丙", "中文中丙丁"), "code: no compositionend, Ctrl+S as a 229 key: saved", JSON.stringify(result));
+    await page.evaluate(() => window.removeEventListener("compositionend", window.__swallow, true));
+  },
+
   // A folded code block's toolbar (its language and copy) shows only while the pointer is over the
   // block, as an open one's, its turned arrow all the while: on the page
   // being edited and in the exported file, at full width and at 360px (where the toolbar lies over
@@ -32357,8 +33273,8 @@ const c = 3;</code></pre></div>
     // report it cancelled instead): the copy is downloaded.
     await w.frame().evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException("Must be handling a user gesture to show a file picker.", "SecurityError"); }; });
     const copy = await w.command("export", { copy: true });
-    t.check(copy.ok === true && (await t.downloads()).some((name) => /^sample\.v\d+\.html$/.test(name)), "export with copy: true answers once the view copy is made", JSON.stringify({ copy, files: await t.downloads(0) }));
-    const copyName = (await t.downloads(0)).find((name) => /^sample\.v\d+\.html$/.test(name));
+    t.check(copy.ok === true && (await t.downloads()).some((name) => / v\d+\.html$/.test(name)), "export with copy: true answers once the view copy is made", JSON.stringify({ copy, files: await t.downloads(0) }));
+    const copyName = (await t.downloads(0)).find((name) => / v\d+\.html$/.test(name));
     const copied = copyName ? await t.readDownload(copyName) : "";
     t.check(copied.includes("doc-display-button") && !copied.includes(".doc-display { display: none !important; }"), "the copy carries the display settings, its button shown");
     t.check(copied.includes('<style data-doc-kit="styles-inline">') && !/<link\b[^>]*\brel="stylesheet"/.test(copied), "the kit's stylesheet inlined in the copy says whose it is, as an export's does (an import leaves it out)", copied.match(/<style\b[^>]*>/g)?.join(" "));
@@ -34649,18 +35565,17 @@ const c = 3;</code></pre></div>
     t.check(!/DocCharts\.define/.test(inert) && inert.includes('data-doc-chart="dots"') && /<script type="application\/json">/.test(inert), "its own scripts gone, its blocks and its data kept");
   },
 
-  // The offline file's display menu starts with the document's words copied (ui.js; src/transfer/carry.mjs
-  // carries them): 复制为完整文本 and 复制为 Markdown, its first two rows in a section of their own above 外观,
-  // put on the clipboard as gallery read writes them (--format text, --format markdown, without the comment
-  // the command says after it), the file opened from the disk with no network; the row says 已复制 a moment,
-  // then the menu closes. Where the browser keeps the clipboard from the page, the selection's copy; where
-  // neither writes it, a card shows the words selected for the reader's own Ctrl+C.
+  // The offline file's display menu starts with the document's Markdown (ui.js; src/transfer/carry.mjs carries it):
+  // 复制为完整文本 and 导出为 Markdown, its first two rows in a section of their own above 外观. 复制为完整文本 puts on the
+  // clipboard the Markdown gallery read --format markdown writes (without the comment the command says after it),
+  // made the offline file's (carry.mjs offlineMarkdown), the file opened from the disk with no network; the row says
+  // 已复制 a moment, then the menu closes. Where the browser keeps the clipboard from the page, the selection's copy;
+  // where neither writes it, a card shows the Markdown selected for the reader's own Ctrl+C.
   async exportCopyWords(t) {
     const url = t.exportReport();
-    const text = t.gallery("read", "sample", "--format", "text").replace(/\r?\n$/, "");
     const read = t.gallery("read", "sample", "--format", "markdown").replace(/\r?\n\r?\n<!-- gallery read --format markdown[^\n]*\r?\n?$/, "");
-    const markdown = offlineMarkdown(read); // the folder's files by their words alone (carry.mjs offlineMarkdown)
-    t.check(text.length > 200 && markdown.startsWith("# ") && !markdown.includes("<!-- gallery read"), "gallery read gives the words and the Markdown", JSON.stringify([text.slice(0, 60), markdown.slice(-60)]));
+    const markdown = offlineMarkdown(read); // the folder's files by their words alone, a highlight a quote (carry.mjs offlineMarkdown)
+    t.check(markdown.startsWith("# ") && !markdown.includes("<!-- gallery read") && !markdown.includes("<aside>"), "gallery read gives the Markdown", JSON.stringify(markdown.slice(-60)));
     const { reader, heard } = await openOffline(t, url);
     await reader.evaluate(() => {
       window.__copied = [];
@@ -34673,21 +35588,18 @@ const c = 3;</code></pre></div>
     };
     await open();
     const sections = await rows();
-    t.check(JSON.stringify(sections[0]) === JSON.stringify(["复制为完整文本", "复制为 Markdown"]) && sections[1]?.[0] === "外观", "the menu's first two rows, a section of their own above 外观", JSON.stringify(sections));
-    const copy = async (index) => {
-      await reader.evaluate((at) => document.querySelectorAll(".doc-display-item")[at].click(), index);
+    t.check(JSON.stringify(sections[0]) === JSON.stringify(["复制为完整文本", "导出为 Markdown"]) && sections[1]?.[0] === "外观", "the menu's first two rows, a section of their own above 外观", JSON.stringify(sections));
+    const copy = async () => {
+      await reader.evaluate(() => document.querySelector(".doc-display-item[data-doc-copy]").click());
       return reader.evaluate(() => document.querySelector(".doc-display-item.is-done .doc-display-label")?.textContent ?? null);
     };
-    t.check((await copy(0)) === "已复制", "复制为完整文本 says 已复制 on its row");
+    t.check((await copy()) === "已复制", "复制为完整文本 says 已复制 on its row");
     t.check(await waitFor(t, () => reader.evaluate(() => document.querySelector(".doc-display-menu").hidden), 3000), "then the menu closes");
     t.check((await reader.evaluate(() => document.querySelectorAll(".doc-display-label")[0].textContent)) === "复制为完整文本", "the row says what it does again");
-    await open();
-    await copy(1);
     const copied = await reader.evaluate(() => window.__copied);
-    t.check(copied[0] === text, "复制为完整文本: the words gallery read --format text writes", JSON.stringify({ length: [copied[0]?.length, text.length], start: copied[0]?.slice(0, 80) }));
-    t.check(copied[1] === markdown, "复制为 Markdown: the Markdown gallery read --format markdown writes, the folder's files by their words alone", JSON.stringify({ length: [copied[1]?.length, markdown.length], start: copied[1]?.slice(0, 80) }));
+    t.check(copied.length === 1 && copied[0] === markdown, "复制为完整文本: the Markdown gallery read --format markdown writes, made the offline file's", JSON.stringify({ length: [copied[0]?.length, markdown.length], start: copied[0]?.slice(0, 80) }));
 
-    // The browser keeps the clipboard from the page: the selection's copy of the words.
+    // The browser keeps the clipboard from the page: the selection's copy of the Markdown.
     await reader.evaluate(() => {
       navigator.clipboard.writeText = async () => { throw new DOMException("Write permission denied.", "NotAllowedError"); };
       const real = document.execCommand.bind(document);
@@ -34699,21 +35611,100 @@ const c = 3;</code></pre></div>
     });
     await t.sleep(1200);
     await open();
-    t.check((await copy(1)) === "已复制" && (await reader.evaluate(() => window.__selected)) === markdown, "no clipboard for the page: the Markdown selected and copied", String((await reader.evaluate(() => window.__selected))?.length));
-    // Neither: a card with the words selected, for the reader's Ctrl+C.
+    t.check((await copy()) === "已复制" && (await reader.evaluate(() => window.__selected)) === markdown, "no clipboard for the page: the Markdown selected and copied", String((await reader.evaluate(() => window.__selected))?.length));
+    // Neither: a card with the Markdown selected, for the reader's Ctrl+C.
     await reader.evaluate(() => { document.execCommand = () => false; });
     await t.sleep(1200);
     await open();
-    await reader.evaluate(() => document.querySelectorAll(".doc-display-item")[0].click());
+    await reader.evaluate(() => document.querySelector(".doc-display-item[data-doc-copy]").click());
     const card = await reader.waitForSelector("dialog.doc-copy-card[open]", { timeout: 3000 }).then(() => reader.evaluate(() => {
       const field = document.querySelector(".doc-copy-card-text");
       return { value: field.value, selected: field.selectionEnd - field.selectionStart, hint: document.querySelector(".doc-copy-card-hint").textContent, menu: document.querySelector(".doc-display-menu").hidden };
     }), () => null);
-    t.check(card?.value === text && card.selected === text.length && /按 Ctrl\+C 复制/.test(card.hint) && card.menu, "neither: the words shown selected in a card, the menu closed", JSON.stringify(card && { ...card, value: card.value.length }));
+    t.check(card?.value === markdown && card.selected === markdown.length && /按 Ctrl\+C 复制/.test(card.hint) && card.menu, "neither: the Markdown shown selected in a card, the menu closed", JSON.stringify(card && { ...card, value: card.value.length }));
     await reader.keyboard.press("Escape");
     t.check(await waitFor(t, () => reader.evaluate(() => !document.querySelector(".doc-copy-card")), 2000), "Esc closes the card, and it goes");
     t.check(heard.length === 0, "nothing failed or reached the network", JSON.stringify(heard));
     await reader.close();
+  },
+
+  // 导出为 Markdown (ui.js exportMarkdown): the offline file's Markdown, the same 复制为完整文本 puts on the clipboard,
+  // saved as a file named by the document's title and .md: where the browser asks (showSaveFilePicker, offered that
+  // name and .md), in the file the reader picks; a pick cancelled saves nothing; where it does not ask, downloaded
+  // under that name, a title's characters a file's name cannot hold made spaces. The menu closes on the click;
+  // nothing reaches the network.
+  async exportMarkdownFile(t) {
+    const url = t.exportReport();
+    const title = (await t.readJson()).title;
+    const read = t.gallery("read", "sample", "--format", "markdown").replace(/\r?\n\r?\n<!-- gallery read --format markdown[^\n]*\r?\n?$/, "");
+    const markdown = offlineMarkdown(read);
+    t.check(Boolean(title) && markdown.startsWith(`# ${title}\n`), "the Markdown opens with the document's title", JSON.stringify([title, markdown.slice(0, 40)]));
+    const html = await t.exported();
+    const carried = JSON.parse(/<script type="application\/json" data-doc-copy>([^<]*)<\/script>/.exec(html)?.[1] ?? "null");
+    t.check(carried?.markdown === markdown && carried.title === title && !("text" in carried), "the file carries the Markdown alone, and its title", JSON.stringify(carried && Object.keys(carried)));
+    const { reader, heard } = await openOffline(t, url);
+    await reader.evaluate(() => {
+      window.__copied = [];
+      navigator.clipboard.writeText = async (words) => { window.__copied.push(words); };
+    });
+    const open = async (page = reader) => {
+      if (await page.evaluate(() => document.querySelector(".doc-display-menu").hidden)) await page.click(".doc-display-button");
+      await page.waitForSelector(".doc-display-menu:not([hidden])");
+    };
+    await open();
+    t.check((await reader.evaluate(() => document.querySelector(".doc-display-item[data-doc-export-markdown] .doc-display-label")?.textContent ?? null)) === "导出为 Markdown", "its row: 导出为 Markdown");
+    await reader.evaluate(() => document.querySelector(".doc-display-item[data-doc-copy]").click());
+    t.check(await waitFor(t, () => reader.evaluate(() => window.__copied.length === 1), 3000), "复制为完整文本 copied");
+    await t.sleep(1000);
+    // The browser asks where: the name offered, the file written.
+    await open();
+    const saved = await reader.evaluate(() => new Promise((resolve, reject) => {
+      window.showSaveFilePicker = async (options) => {
+        let written = "";
+        return { createWritable: async () => ({ write: async (text) => { written += typeof text === "string" ? text : await text.text(); }, close: async () => resolve({ written, name: options.suggestedName, accept: options.types?.[0]?.accept ?? null }) }) };
+      };
+      const row = document.querySelector(".doc-display-item[data-doc-export-markdown]");
+      if (!row) reject(new Error("no 导出为 Markdown row"));
+      else row.click();
+      setTimeout(() => reject(new Error("nothing was saved")), 5000);
+    })).catch((error) => ({ failed: error.message }));
+    t.check(saved.name === `${title}.md` && JSON.stringify(saved.accept) === JSON.stringify({ "text/markdown": [".md"] }), "the picker offered <title>.md, a Markdown file", JSON.stringify({ ...saved, written: saved.written?.length }));
+    const clipboard = await reader.evaluate(() => window.__copied[0]);
+    t.check(saved.written === markdown && saved.written === clipboard, "the file holds the Markdown 复制为完整文本 copies", JSON.stringify({ length: [saved.written?.length, markdown.length, clipboard?.length], start: saved.written?.slice(0, 80) }));
+    t.check(await waitFor(t, () => reader.evaluate(() => document.querySelector(".doc-display-menu").hidden), 3000), "the menu closed on the click");
+    // A pick cancelled: nothing saved, nothing downloaded.
+    await open();
+    await reader.evaluate(() => {
+      window.showSaveFilePicker = async () => { throw new DOMException("The user aborted a request.", "AbortError"); };
+      document.querySelector(".doc-display-item[data-doc-export-markdown]")?.click();
+    });
+    await t.sleep(800);
+    t.check((await t.downloads(0)).length === 0, "a pick cancelled: no file", JSON.stringify(await t.downloads(0)));
+    // No picker: a download of that name.
+    await open();
+    await reader.evaluate(() => {
+      window.showSaveFilePicker = undefined;
+      document.querySelector(".doc-display-item[data-doc-export-markdown]")?.click();
+    });
+    const names = await t.downloads();
+    const downloaded = names.length === 1 ? await t.readDownload(names[0]) : null;
+    t.check(JSON.stringify(names) === JSON.stringify([`${title}.md`]) && downloaded === markdown, "no picker: downloaded as <title>.md, the same Markdown", JSON.stringify({ names, length: downloaded?.length }));
+    t.check(heard.length === 0, "nothing failed or reached the network", JSON.stringify(heard));
+    await reader.close();
+
+    // A title of characters a file's name cannot hold: each a space, one space between words.
+    const odd = path.join(t.root, "reports", "exports", "odd-title.html");
+    await fs.writeFile(odd, html.replace(/(<script type="application\/json" data-doc-copy>)[^<]*(<\/script>)/, (_, start, end) => `${start}${JSON.stringify({ markdown: "# 第 1/2 周: 汇报?\n\n正文", title: "第 1/2 周: 汇报?" })}${end}`));
+    const before = await t.downloads(0);
+    const second = await openOffline(t, pathToFileURL(odd).href);
+    await second.reader.evaluate(() => { window.showSaveFilePicker = undefined; });
+    await open(second.reader);
+    await second.reader.evaluate(() => document.querySelector(".doc-display-item[data-doc-export-markdown]").click());
+    let oddNames = [];
+    await waitFor(t, async () => (oddNames = (await t.downloads(0)).filter((name) => !before.includes(name))).length > 0, 5000);
+    t.check(JSON.stringify(oddNames) === JSON.stringify(["第 1 2 周 汇报.md"]) && (await t.readDownload(oddNames[0])) === "# 第 1/2 周: 汇报?\n\n正文", "a title's \\ / : * ? \" < > | made spaces in the file's name", JSON.stringify(oddNames));
+    t.check(second.heard.length === 0, "nothing failed there either", JSON.stringify(second.heard));
+    await second.reader.close();
   },
 
   // Leaving a report never asks: what waits is saved first. A conflict held back does not keep the
@@ -35225,7 +36216,7 @@ const c = 3;</code></pre></div>
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   },
 
-  // The workbench's tooltips (components/Tooltip.tsx): 150ms; a menu row's stands beside the menu card at the
+  // The workbench's tooltips (components/Tooltip.tsx): TIP_DELAY (none at 400ms of 500, shown by 600); a menu row's stands beside the menu card at the
   // row's top (not over the rows under it); after a press, the control that comes under the unmoved pointer (the sidebar
   // collapsed or expanded) shows none until the pointer moves into one; a key hides it; a title cut short has the whole
   // title as its tip, one that fits none; within 300ms of a tip going the next control's comes at once, with no fade.
@@ -35235,16 +36226,14 @@ const c = 3;</code></pre></div>
     await openHome(t);
     const tip = () => page.evaluate(() => { const el = document.querySelector(".tip"); const r = el.getBoundingClientRect(); return { shown: el.classList.contains("show"), instant: el.classList.contains("instant"), text: el.textContent, x: Math.round(r.left), y: Math.round(r.top) }; });
     const centre = (selector) => page.evaluate((selector) => { const r = document.querySelector(selector).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
-    const away = async () => { await page.mouse.move(640, 22); await t.sleep(450); };
+    const away = async () => { await page.mouse.move(640, 22); await t.sleep(TIP_WARM + 150); };
     // A menu row's: beside the card, at the row's top.
     await page.click(".sb-foot .ws-btn");
     await page.waitForSelector(".menu.ws-menu .menu-item", { timeout: 5000 });
     await t.sleep(300);
     const row = await page.evaluate(() => { const item = [...document.querySelectorAll(".menu.ws-menu .menu-item")].find((one) => one.textContent.includes("减少通知")); const r = item.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2, top: Math.round(r.top), right: Math.round(document.querySelector(".menu.ws-menu").getBoundingClientRect().right) }; });
-    await page.mouse.move(row.x, row.y);
-    await t.sleep(100);
-    t.check(!(await tip()).shown, "not before 150ms");
-    await t.sleep(150);
+    const rest = await tipDelay(t, { target: ".menu.ws-menu .menu-item", bubble: ".tip.show", at: row });
+    t.check(restedFor(rest), `the pointer must rest first: none at ${TIP_DELAY - 100}ms, shown by ${TIP_DELAY + 100}ms`, String(rest));
     const beside = await tip();
     t.check(beside.shown && beside.x === row.right + 6 && beside.y === row.top, "a menu row's tooltip: 6px right of the menu card, at the row's top", JSON.stringify({ beside, row }));
     await page.keyboard.press("Escape");
@@ -35253,7 +36242,7 @@ const c = 3;</code></pre></div>
     const star = await centre('.tb-right [aria-label="收藏"]');
     const more = await centre('.tb-right [aria-label="操作"]');
     await page.mouse.move(star.x, star.y);
-    await t.sleep(250);
+    await t.sleep(TIP_SHOWN);
     await page.mouse.move(more.x, more.y, { steps: 2 });
     const warm = await tip();
     t.check(warm.shown && warm.instant && warm.text === "更多操作", "within 300ms of a tip going, the next button's comes at once, with no fade", JSON.stringify(warm));
@@ -35276,7 +36265,7 @@ const c = 3;</code></pre></div>
     await away();
     const menu = await centre("#tbMenu");
     await page.mouse.move(menu.x, menu.y);
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await tip()).shown, "moved away and back: its tip comes");
     await page.mouse.down();
     await page.mouse.up();
@@ -35286,13 +36275,13 @@ const c = 3;</code></pre></div>
     // A title cut short: its whole title; one that fits: none.
     const long = await centre('.row[data-id="longone"] .row-title');
     await page.mouse.move(long.x, long.y);
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     const cut = await tip();
     t.check(cut.shown && cut.text === "一个非常非常长的标题用来看侧栏条目被截断以后的提示是不是完整的全文", "a sidebar title cut short: the whole title as its tip", JSON.stringify(cut));
     await away();
     const short = await centre('.row[data-id="sample"] .row-title');
     await page.mouse.move(short.x, short.y);
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check(!(await tip()).shown, "a title that fits: none");
   },
 
@@ -41772,7 +42761,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await w.frame().evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException("Must be handling a user gesture to show a file picker.", "SecurityError"); }; });
     const copy = await w.command("export", { copy: true });
     t.check(copy.ok === true, "the copy is made", JSON.stringify(copy));
-    const name = (await t.downloads()).find((each) => /^sample\.v\d+\.html$/.test(each));
+    const name = (await t.downloads()).find((each) => / v\d+\.html$/.test(each));
     const copied = name ? await t.readDownload(name) : "";
     t.check(copied.includes("到目标页") && !/<a [^>]*href="\.\.\/target/.test(copied), "a link to another document: its words alone", copied.match(/<a [^>]*href="\.\.\/target[^>]*>/)?.[0]);
     t.check(copied.includes('href="#farawayy"') && copied.includes('href="https://example.invalid/page"'), "a link within the page and a web address stay");
@@ -47572,7 +48561,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
 
       row = await rowAt("便条");
       await t.page.mouse.move(row.cx, row.cy, { steps: 2 });
-      await t.sleep(450);
+      await t.sleep(TIP_SHOWN);
       const tip = await t.page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? null);
       t.check((await card()) === null && tip === "写几行字，存在页面里", "a block with no pictures: no card, its description's tooltip as before", JSON.stringify({ card: await card(), tip }));
 
@@ -47909,7 +48898,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       await hoverCard(t, "a");
       const grip = await boxOf(t, ".ge-board-grip");
       await t.page.mouse.move(grip.cx, grip.cy);
-      await t.sleep(500);
+      await t.sleep(TIP_SHOWN);
       const tip = await t.page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? "");
       t.check(tip.includes("拖动以移动") && tip.includes("点击打开菜单"), "the grip's tooltip in the narrow view: it drags, a click opens the menu", tip);
       const { step } = await boardGrid(t);
@@ -47946,7 +48935,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       await hoverCard(t, "b");
       const phoneGrip = await boxOf(t, ".ge-board-grip");
       await t.page.mouse.move(phoneGrip.cx, phoneGrip.cy);
-      await t.sleep(500);
+      await t.sleep(TIP_SHOWN);
       const phoneTip = await t.page.evaluate(() => document.querySelector(".ge-tip")?.textContent ?? "");
       t.check(phoneTip.includes("点击打开菜单") && phoneTip.includes("窗口宽一些才能拖动"), "the grip's tooltip in a phone's room: a click opens the menu, a wider window drags", phoneTip);
       const phoneBefore = await fs.readFile(file, "utf8");
@@ -48447,7 +49436,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.page.mouse.move(third.x, third.y, { steps: 3 });
     t.check((await form()).card, "the pointer on the strip: the card at once");
     t.check(await t.page.evaluate(() => window.__cardFaded), "faded in, never there all at once");
-    await t.sleep(250);
+    await t.sleep(TIP_SHOWN);
     const one = await lit();
     t.check(one.line === 3 && one.index === 3 && one.inView && one.segment, "the line under it lit, its row lit in the card (a blue segment on its guide)", JSON.stringify(one));
     t.check(one.color === "rgb(39, 131, 222)" && one.grown >= 6 && one.thick >= 2.9, "the line blue, longer and thicker", JSON.stringify(one));
@@ -48654,7 +49643,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       });
       await t.page.mouse.move(at.x + 40, at.y, { steps: 4 });
       await t.page.mouse.move(at.x, at.y, { steps: 2 });
-      await t.sleep(350);
+      await t.sleep(TIP_SHOWN);
       return at;
     };
     const before = await state();
@@ -48664,7 +49653,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const grip = await gripAt();
     await t.page.mouse.move(grip.x - 30, grip.y);
     await t.page.mouse.move(grip.x, grip.y, { steps: 3 });
-    await t.sleep(350);
+    await t.sleep(TIP_SHOWN);
     const fullTip = await tip();
     t.check(fullTip?.text === "收起目录" && fullTip.hint === "拖动调整宽度", "the guide's tooltip: 收起目录, and the drag", JSON.stringify(fullTip));
 
@@ -48717,7 +49706,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const shortLook = await t.page.evaluate(() => { const node = document.querySelector(".ge-outline-card-grip"); return { fits: node.hasAttribute("data-fits"), cursor: getComputedStyle(node).cursor }; });
     t.check(shortTip?.text === "展开目录" && shortTip.hint === "页面不够宽，变宽后展开" && !shortLook.fits && shortLook.cursor !== "pointer", "too narrow: the tooltip says why, no hand", JSON.stringify({ shortTip, shortLook }));
     await t.page.mouse.click(short.x, short.y);
-    await t.sleep(400);
+    await t.sleep(TIP_SHOWN);
     const forced = await state();
     t.check(forced.strip && !forced.list && forced.kept === false, "clicked too narrow: still the strip (never forced), the wish to expand kept", JSON.stringify(forced));
     t.check((await tip())?.hint === "页面不够宽，变宽后展开", "and why, after the click", JSON.stringify(await tip()));
@@ -49133,7 +50122,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(cut !== null, "a title cut short", String(cut));
     const spot = await outlineRowAt(t.page, cut);
     await t.page.mouse.move(spot.x, spot.y);
-    await t.sleep(400);
+    await t.sleep(TIP_SHOWN);
     const tip = await t.page.evaluate(() => {
       const box = document.querySelector(".ge-tip")?.getBoundingClientRect();
       const list = document.querySelector(".ge-outline-list").getBoundingClientRect();
@@ -50667,7 +51656,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(JSON.stringify(runs) === JSON.stringify(["h", "", "n"]), "across the line and the gap: the handle, a dwell with no clickable button, then the button", JSON.stringify({ runs, frames: seen.length }));
     const over = await page.evaluate(() => getComputedStyle(document.querySelector(".ge-note-add")).backgroundColor);
     t.check(over !== "rgba(0, 0, 0, 0)", "the grip's fill under the pointer", over);
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await page.evaluate(() => document.querySelector(".ge-tip")?.innerText ?? null)) === "批注", "its tooltip: 批注");
 
     // A pointer trembling on the line leaves what stands where it is.
@@ -51945,7 +52934,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const box = await (await frame.frameElement()).boundingBox();
     const at = { x: box.x + long.erase.left + 12, y: box.y + long.erase.top + 12 };
     await page.mouse.move(at.x, at.y, { steps: 3 });
-    await t.sleep(300);
+    await t.sleep(TIP_SHOWN);
     t.check((await frame.evaluate(() => getComputedStyle(document.querySelector(".ge-note-delete")).backgroundColor)) === "rgba(0, 0, 0, 0)", "under the pointer no fill, as an icon button of the editor's one button look (look.mjs BUTTONS): gray only while it is pressed");
     t.check((await frame.evaluate(() => document.querySelector(".ge-tip")?.innerText ?? null)) === "删除批注", "its tooltip: 删除批注");
 
@@ -55966,12 +56955,12 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
     const card = () => page.evaluate(() => { const node = document.querySelector(".ge-preview"); if (!node) return null; const rect = node.getBoundingClientRect(); const image = node.querySelector("img"); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, src: image?.getAttribute("src") ?? null, natural: image?.naturalWidth ?? 0, width: Math.round(image?.getBoundingClientRect().width ?? 0), says: node.textContent }; });
     let at = await row("指标条");
     await page.mouse.move(at.x, at.y);
-    await t.sleep(350);
+    await t.sleep(TIP_SHOWN);
     const plain = await tip();
     t.check(plain && !plain.img && plain.says === "一排数字和它们的说明" && (await card()) === null, "no pictures: what it is, in words, as a tooltip", JSON.stringify(plain));
     at = await row("计数条");
     await page.mouse.move(at.x, at.y, { steps: 3 });
-    await t.sleep(400);
+    await t.sleep(TIP_SHOWN);
     const shown = await card();
     const theme = await page.evaluate(() => document.documentElement.dataset.docEffectiveTheme);
     t.check(shown?.src?.includes(`/__gallery/components/local/tally/preview-${theme}.webp?v=`) && shown.natural > 0 && shown.width === Math.min(480, shown.natural / 2) && shown.says.includes("读得懂的数字") && (await tip()) === null,
@@ -58093,7 +59082,7 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       const outer = await t.page.$eval("iframe.report-frame:not([data-pending])", (node) => { const r = node.getBoundingClientRect(); return { x: r.left, y: r.top }; });
       const inner = await inPage(() => { const r = document.querySelector('[data-card-id="now"] .doc-net-consent-allow').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
       await t.page.mouse.move(outer.x + inner.x, outer.y + inner.y);
-      await t.sleep(400);
+      await t.sleep(TIP_SHOWN);
       const hint = await inPage(() => ({ tip: document.querySelector(".doc-tip")?.textContent ?? null, title: document.querySelector('[data-card-id="now"] .doc-net-consent-allow').getAttribute("title") }));
       t.check(hint.tip === "api.open-meteo.com\ngeocoding-api.open-meteo.com" && hint.title === null, "the button's hosts in the kit's tooltip, no title", JSON.stringify(hint));
       await t.page.mouse.move(2, 2);
@@ -58164,6 +59153,270 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       await fs.writeFile(marker, settingsBefore);
       await new Promise((resolve) => { site.closeAllConnections?.(); site.close(resolve); });
       await t.restart();
+    }
+  },
+
+  // The weather of both packs (src/packs/gallery/weather/, src/packs/gallery-soft/weather/) on the home page in the
+  // workbench, the server started with GALLERY_TEST_NET (a site of the scenario's answering Open-Meteo), the consent
+  // written: opened the first time, nothing kept, each card says 正在取天气… until its fetch answers, then the
+  // weather. Another document opened and the home page again (the workbench loads it anew, each card mounted anew),
+  // every answer held back 4 s in the page: each card draws the weather it drew last at once, never 正在取天气…, its
+  // head saying 正在更新… where its time was, and once the fetch answers 更新于 and the time again.
+  async weatherKeptWhileUpdating(t) {
+    const root = path.join(t.root, "reports");
+    const answers = {
+      "/https/geocoding-api.open-meteo.com/v1/search": { results: [{ name: "上海", latitude: 31.22222, longitude: 121.45806, country: "中国", admin1: "上海" }] },
+      "/https/api.open-meteo.com/v1/forecast": {
+        current: { time: "2026-11-08T14:00", temperature_2m: 23.4, apparent_temperature: 24.1, relative_humidity_2m: 61, wind_speed_10m: 12.3, weather_code: 2, is_day: 1 },
+        daily: { time: ["2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"], weather_code: [2, 61, 3, 0, 80, 1], temperature_2m_max: [26.2, 21, 19.5, 22.8, 20.1, 21.4], temperature_2m_min: [18.4, 15.1, 14, 13.2, 15.6, 14.8] },
+      },
+    };
+    const site = http.createServer((request, response) => {
+      const known = answers[request.url.split("?")[0]];
+      response.writeHead(known ? 200 : 404, { "content-type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify(known ?? {}));
+    });
+    await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+    const marker = path.join(root, "gallery.json");
+    const settingsBefore = await fs.readFile(marker, "utf8");
+    const ids = ["gallery/weather", "gallery-soft/weather"];
+    // In every page: what each weather face showed, in order (its block, its kind and the words where its time
+    // goes), and every answer of the net held back as long as the workbench's localStorage says (test:net-hold).
+    // A frame's first page keeps the window of the blank document it was made with, which alone ran this: the
+    // page's own document is watched from its DOMContentLoaded, caught on the window before the kit's instances
+    // start on it.
+    await t.page.evaluateOnNewDocument(() => {
+      window.__weatherSeen ??= [];
+      const last = new Map();
+      const look = () => {
+        for (const face of document.querySelectorAll(".gallery-weather-face, .gallery-soft-weather-face")) {
+          const soft = face.classList.contains("gallery-soft-weather-face");
+          const said = `${soft ? "soft" : "plain"}:${face.dataset.kind}:${face.querySelector(soft ? ".gallery-soft-weather-at" : ".gallery-weather-when")?.textContent ?? ""}`;
+          if (last.get(face) !== said) window.__weatherSeen.push(said);
+          last.set(face, said);
+        }
+      };
+      const observer = new MutationObserver(look);
+      const watch = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+      watch();
+      addEventListener("DOMContentLoaded", watch, true);
+      addEventListener("doc-net-fetch", (event) => {
+        let hold = 0;
+        try { hold = Number(localStorage.getItem("test:net-hold")) || 0; } catch {}
+        if (!hold) return;
+        const answer = event.detail.answer;
+        event.detail.answer = (promise) => answer(promise.then((said) => new Promise((resolve) => setTimeout(() => resolve(said), hold))));
+      }, true);
+    });
+    const frame = async () => (await t.page.$("iframe.report-frame:not([data-pending])")).contentFrame();
+    const look = async () => (await frame()).evaluate(() => ({
+      seen: window.__weatherSeen,
+      kinds: [...document.querySelectorAll(".gallery-weather-face, .gallery-soft-weather-face")].map((face) => face.dataset.kind),
+      temperatures: [...document.querySelectorAll(".gallery-weather-temperature, .gallery-soft-weather-temperature")].map((node) => node.textContent),
+      when: [document.querySelector(".gallery-weather-when")?.textContent ?? null, document.querySelector(".gallery-soft-weather-at")?.textContent ?? null],
+      failed: document.querySelectorAll("[data-doc-fallback], .doc-kit-error").length,
+    }));
+    const time = /^更新于 \d\d:\d\d$/;
+    try {
+      await t.restart({ env: { GALLERY_TEST_NET: String(site.address().port) }, between: async () => {
+        for (const id of ids) addShipped(root, shippedBlock(id));
+        const settings = JSON.parse(settingsBefore);
+        settings.components = { ...settings.components, net: { ...settings.components?.net, ...Object.fromEntries(ids.map((id) => [id, ["api.open-meteo.com", "geocoding-api.open-meteo.com"]])) } };
+        await fs.writeFile(marker, `${JSON.stringify(settings, null, 2)}\n`);
+      } });
+      const json = '<script type="application/json">{ "city": "上海", "unit": "℃" }</script>';
+      await boardPage(t, [["plain", 0, 0, 4, 2, "gallery/weather", `<div data-doc-component="gallery/weather">${json}</div>`], ["soft", 4, 0, 4, 2, "gallery-soft/weather", `<div data-doc-component="gallery-soft/weather">${json}</div>`]]);
+      await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+      await t.page.goto(`${t.home()}#@home`, { waitUntil: "load" });
+      await pageReady(t, "home");
+      let now = null;
+      t.check(await waitFor(t, async () => { now = await look(); return now.kinds.length === 2 && now.kinds.every((kind) => kind === "weather") && now.when.every((said) => time.test(said)); }, 10000) && now.failed === 0,
+        "the first time: both cards draw the weather, 更新于 and its time", JSON.stringify(now));
+      t.check(["plain", "soft"].every((card) => now.seen.find((said) => said.startsWith(`${card}:`)) === `${card}:loading:`), "nothing kept yet: each card said 正在取天气… first", JSON.stringify(now.seen));
+
+      // Another document, then the home page again: every answer held back 4 s.
+      await showSample(t);
+      await t.page.evaluate(() => localStorage.setItem("test:net-hold", "4000"));
+      await t.page.evaluate(() => { location.hash = "@home"; });
+      await pageReady(t, "home");
+      now = await look();
+      t.check(now.kinds.every((kind) => kind === "weather") && now.temperatures.length === 2 && now.temperatures.every((said) => /^23°?$/.test(said)) && JSON.stringify(now.when) === '["正在更新…","正在更新…"]',
+        "shown again: each card draws the weather it drew last at once, 正在更新… where its time was", JSON.stringify(now));
+      t.check(now.seen.length > 0 && now.seen.every((said) => !said.includes(":loading:")), "never 正在取天气… the second time", JSON.stringify(now.seen));
+      if (process.env.GALLERY_TEST_SHOTS) {
+        await fs.mkdir(process.env.GALLERY_TEST_SHOTS, { recursive: true });
+        await (await (await frame()).$(".gallery-board")).screenshot({ path: path.join(process.env.GALLERY_TEST_SHOTS, "weather-updating.png") });
+      }
+      t.check(await waitFor(t, async () => { now = await look(); return now.kinds.every((kind) => kind === "weather") && now.when.every((said) => time.test(said)); }, 10000),
+        "the fetch answered: 更新于 and its time again", JSON.stringify(now));
+    } finally {
+      await t.page.evaluate(() => localStorage.removeItem("test:net-hold")).catch(() => {});
+      await fs.rm(path.join(root, "pages", "home"), { recursive: true, force: true });
+      for (const id of ids) await fs.rm(path.join(root, "components", ...id.split("/")), { recursive: true, force: true });
+      await fs.writeFile(marker, settingsBefore);
+      await new Promise((resolve) => { site.closeAllConnections?.(); site.close(resolve); });
+      await t.restart();
+    }
+  },
+
+  // The recently edited cards of both packs (src/packs/gallery/recent/, src/packs/gallery-soft/recent/) on the
+  // home page in the workbench draw each document's icon as the sidebar does: an emoji (Twemoji's picture), a
+  // glyph of the icon tab (masked) and a picture uploaded into its folder, each loaded and seen at its size; the
+  // sidebar's row of each document shows the same.
+  async homeRecentIcons(t) {
+    const root = path.join(t.root, "reports");
+    const documents = [["ri-emoji", "表情图标", "🚀"], ["ri-glyph", "图标库图标", "/icons/airplane_blue.svg"], ["ri-image", "上传的图标", "assets/icon-0123456789ab.png"]];
+    for (const [slug, title] of documents) t.newReport(slug, title);
+    await fs.mkdir(path.join(root, "ri-image", "assets"), { recursive: true });
+    await fs.writeFile(path.join(root, "ri-image", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    // The icon in the document and in its doc.json, as a commit of the page's icon picker writes them.
+    for (const [slug, , icon] of documents) {
+      const file = path.join(root, slug, "doc.json");
+      await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), icon }, null, 2));
+      const markup = icon.startsWith("/icons/") ? `<div class="doc-icon" data-icon="${icon}"></div>` : icon.startsWith("assets/") ? `<div class="doc-icon"><img src="${icon}" alt=""></div>` : `<div class="doc-icon">${icon}</div>`;
+      await t.agentEdit((text) => text.replace(/(<header class="doc-header"[^>]*>\s*)/, `$1${markup}\n      `), slug);
+    }
+    addShipped(root, shippedBlock("recent"));
+    addShipped(root, shippedBlock("gallery-soft/recent"));
+    try {
+      await waitFor(t, async () => (await (await fetch(`${t.home()}__gallery/workspace/components`)).json()).packages.filter(({ id, state }) => ["gallery/recent", "gallery-soft/recent"].includes(id) && state !== "broken").length === 2, 15000);
+      await boardPage(t, [["plain", 0, 0, 4, 6, "gallery/recent"], ["soft", 4, 0, 4, 6, "gallery-soft/recent"]]);
+      await t.page.goto(`${t.home()}#@home`, { waitUntil: "load" });
+      await pageReady(t, "home");
+      // Each card's icon of each document, and the sidebar's row of it: a picture's address, loaded and seen; a
+      // glyph's mask and the color it is drawn in.
+      const look = () => t.page.evaluate((slugs) => {
+        const doc = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument;
+        const view = doc.defaultView;
+        const address = (url) => decodeURIComponent(url.replace(/^url\("|"\)$/g, "").replace(/^[^?]*/, ""));
+        const of = (card, slug) => {
+          const row = doc.querySelector(`[data-card-id="${card}"] [data-focus-key="row:${slug}"]`);
+          const icon = row?.querySelector(".gallery-recent-icon, .gallery-soft-recent-icon");
+          if (!icon) return null;
+          const img = icon.querySelector("img");
+          const box = (img ?? icon).getBoundingClientRect();
+          const before = view.getComputedStyle(icon, "::before");
+          return img
+            ? { kind: "img", loaded: img.complete && img.naturalWidth > 0, src: decodeURIComponent(new URL(img.src).search), seen: box.width >= 14 && box.height >= 14 && view.getComputedStyle(img).visibility !== "hidden" && view.getComputedStyle(img).display !== "none" }
+            : { kind: "mask", src: address(before.maskImage || before.webkitMaskImage || ""), color: before.backgroundColor, seen: parseFloat(before.width) >= 14 && before.content !== "none" };
+        };
+        const sidebar = (slug) => {
+          const icon = document.querySelector(`.row[data-scope="tree"][data-id="${slug}"] .pg-icon > :first-child`);
+          if (!icon) return null;
+          const style = getComputedStyle(icon);
+          return icon.localName === "img" ? { kind: "img", src: decodeURIComponent(new URL(icon.src).search) } : { kind: "mask", src: address(style.maskImage || style.webkitMaskImage || ""), color: style.color };
+        };
+        return {
+          cards: Object.fromEntries(["plain", "soft"].flatMap((card) => slugs.map((slug) => [`${card}:${slug}`, of(card, slug)]))),
+          sidebar: Object.fromEntries(slugs.map((slug) => [slug, sidebar(slug)])),
+        };
+      }, documents.map(([slug]) => slug));
+      // The airplane's blue, light (shared/emoji/icon-value.mjs ICON_COLOR_VALUES.blue).
+      const blue = "rgb(51, 126, 169)";
+      const expected = {
+        "plain:ri-emoji": { kind: "img", loaded: true, src: "?value=🚀&slug=ri-emoji", seen: true },
+        "plain:ri-glyph": { kind: "mask", src: "?value=/icons/airplane_blue.svg&slug=ri-glyph", color: blue, seen: true },
+        "plain:ri-image": { kind: "img", loaded: true, src: "?value=assets/icon-0123456789ab.png&slug=ri-image", seen: true },
+        "soft:ri-emoji": { kind: "img", loaded: true, src: "?value=🚀&slug=ri-emoji", seen: true },
+        "soft:ri-glyph": { kind: "mask", src: "?value=/icons/airplane_blue.svg&slug=ri-glyph", color: blue, seen: true },
+        "soft:ri-image": { kind: "img", loaded: true, src: "?value=assets/icon-0123456789ab.png&slug=ri-image", seen: true },
+      };
+      await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+      let seen = null;
+      t.check(await waitFor(t, async () => JSON.stringify((seen = await look()).cards) === JSON.stringify(expected), 8000), "both recently edited cards show each document's icon: an emoji, a glyph in its color and an uploaded picture, loaded and seen", JSON.stringify(seen.cards));
+      const same = documents.every(([slug]) => ["plain", "soft"].every((card) => {
+        const [shown, side] = [seen.cards[`${card}:${slug}`], seen.sidebar[slug]];
+        return side && shown.kind === side.kind && shown.src === side.src && (shown.kind === "img" || shown.color === side.color);
+      }));
+      t.check(same, "each icon as the sidebar's row draws it: the same picture, the glyph the same mask in the same color", JSON.stringify(seen));
+      if (process.env.GALLERY_TEST_SHOTS) {
+        await fs.mkdir(process.env.GALLERY_TEST_SHOTS, { recursive: true });
+        const frame = await (await t.page.$("iframe.report-frame:not([data-pending])")).contentFrame();
+        await (await frame.$(".gallery-board")).screenshot({ path: path.join(process.env.GALLERY_TEST_SHOTS, "recent-icons.png") });
+      }
+    } finally {
+      await fs.rm(path.join(root, "pages", "home"), { recursive: true, force: true });
+      await fs.rm(path.join(root, "components", "gallery"), { recursive: true, force: true });
+      await fs.rm(path.join(root, "components", "gallery-soft"), { recursive: true, force: true });
+    }
+  },
+
+  // The to-dos cards of both packs (src/packs/gallery/todos/, src/packs/gallery-soft/todos/) on the home page in
+  // the workbench: each document's group under its icon as the sidebar draws it, an emoji (Twemoji's picture), a
+  // glyph of the icon tab masked in the color its value names and a picture uploaded into its folder, each loaded
+  // and seen; the sidebar's row of each document shows the same.
+  async homeTodosIcons(t) {
+    const root = path.join(t.root, "reports");
+    const documents = [["ti-emoji", "表情图标", "🚀"], ["ti-glyph", "图标库图标", "/icons/airplane_blue.svg"], ["ti-image", "上传的图标", "assets/icon-0123456789ab.png"]];
+    for (const [slug, title] of documents) t.newReport(slug, title);
+    await fs.mkdir(path.join(root, "ti-image", "assets"), { recursive: true });
+    await fs.writeFile(path.join(root, "ti-image", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    // The icon in the document and in its doc.json, as a commit of the page's icon picker writes them, and a to-do not done.
+    for (const [slug, title, icon] of documents) {
+      const file = path.join(root, slug, "doc.json");
+      await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), icon }, null, 2));
+      const markup = icon.startsWith("/icons/") ? `<div class="doc-icon" data-icon="${icon}"></div>` : icon.startsWith("assets/") ? `<div class="doc-icon"><img src="${icon}" alt=""></div>` : `<div class="doc-icon">${icon}</div>`;
+      await t.agentEdit((text) => text.replace(/(<header class="doc-header"[^>]*>\s*)/, `$1${markup}\n      `).replace(/(\s*)<\/main>/, `$1  <ul class="doc-todo"><li>${title}的待办</li></ul>$1</main>`), slug);
+    }
+    addShipped(root, shippedBlock("todos"));
+    addShipped(root, shippedBlock("gallery-soft/todos"));
+    try {
+      await waitFor(t, async () => (await (await fetch(`${t.home()}__gallery/workspace/components`)).json()).packages.filter(({ id, state }) => ["gallery/todos", "gallery-soft/todos"].includes(id) && state !== "broken").length === 2, 15000);
+      await boardPage(t, [["plain", 0, 0, 4, 6, "gallery/todos"], ["soft", 4, 0, 4, 6, "gallery-soft/todos"]]);
+      await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+      await t.page.goto(`${t.home()}#@home`, { waitUntil: "load" });
+      await pageReady(t, "home");
+      // Each card's icon of each document's group, and the sidebar's row of it: a picture's address, loaded and
+      // seen; a glyph's mask and the color it is drawn in.
+      const look = () => t.page.evaluate((slugs) => {
+        const doc = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument;
+        const view = doc.defaultView;
+        const address = (url) => decodeURIComponent(url.replace(/^url\("|"\)$/g, "").replace(/^[^?]*/, ""));
+        const of = (card, slug) => {
+          const head = doc.querySelector(`[data-card-id="${card}"] [data-focus-key="doc:${slug}"]`)?.closest(".gallery-todos-group-head, .gallery-soft-todos-group-head");
+          const icon = head?.querySelector(".gallery-todos-icon, .gallery-soft-todos-icon");
+          if (!icon) return null;
+          const img = icon.querySelector("img");
+          const box = (img ?? icon).getBoundingClientRect();
+          const before = view.getComputedStyle(icon, "::before");
+          return img
+            ? { kind: "img", loaded: img.complete && img.naturalWidth > 0, src: decodeURIComponent(new URL(img.src).search), seen: box.width >= 11 && box.height >= 11 && view.getComputedStyle(img).visibility !== "hidden" && view.getComputedStyle(img).display !== "none" }
+            : { kind: "mask", src: address(before.maskImage || before.webkitMaskImage || ""), color: before.backgroundColor, seen: parseFloat(before.width) >= 11 && before.content !== "none" };
+        };
+        const sidebar = (slug) => {
+          const icon = document.querySelector(`.row[data-scope="tree"][data-id="${slug}"] .pg-icon > :first-child`);
+          if (!icon) return null;
+          const style = getComputedStyle(icon);
+          return icon.localName === "img" ? { kind: "img", src: decodeURIComponent(new URL(icon.src).search) } : { kind: "mask", src: address(style.maskImage || style.webkitMaskImage || ""), color: style.color };
+        };
+        return {
+          cards: Object.fromEntries(["plain", "soft"].flatMap((card) => slugs.map((slug) => [`${card}:${slug}`, of(card, slug)]))),
+          sidebar: Object.fromEntries(slugs.map((slug) => [slug, sidebar(slug)])),
+        };
+      }, documents.map(([slug]) => slug));
+      // The airplane's blue, light (shared/emoji/icon-value.mjs ICON_COLOR_VALUES.blue).
+      const blue = "rgb(51, 126, 169)";
+      const expected = Object.fromEntries(["plain", "soft"].flatMap((card) => [
+        [`${card}:ti-emoji`, { kind: "img", loaded: true, src: "?value=🚀&slug=ti-emoji", seen: true }],
+        [`${card}:ti-glyph`, { kind: "mask", src: "?value=/icons/airplane_blue.svg&slug=ti-glyph", color: blue, seen: true }],
+        [`${card}:ti-image`, { kind: "img", loaded: true, src: "?value=assets/icon-0123456789ab.png&slug=ti-image", seen: true }],
+      ]));
+      let seen = null;
+      t.check(await waitFor(t, async () => JSON.stringify((seen = await look()).cards) === JSON.stringify(expected), 8000), "both to-dos cards show each document's icon over its group: an emoji, a glyph in its color and an uploaded picture, loaded and seen", JSON.stringify(seen.cards));
+      const same = documents.every(([slug]) => ["plain", "soft"].every((card) => {
+        const [shown, side] = [seen.cards[`${card}:${slug}`], seen.sidebar[slug]];
+        return shown && side && shown.kind === side.kind && shown.src === side.src && (shown.kind === "img" || shown.color === side.color);
+      }));
+      t.check(same, "each icon as the sidebar's row draws it: the same picture, the glyph the same mask in the same color", JSON.stringify(seen));
+      if (process.env.GALLERY_TEST_SHOTS) {
+        await fs.mkdir(process.env.GALLERY_TEST_SHOTS, { recursive: true });
+        const frame = await (await t.page.$("iframe.report-frame:not([data-pending])")).contentFrame();
+        await (await frame.$(".gallery-board")).screenshot({ path: path.join(process.env.GALLERY_TEST_SHOTS, "todos-icons.png") });
+      }
+    } finally {
+      await fs.rm(path.join(root, "pages", "home"), { recursive: true, force: true });
+      await fs.rm(path.join(root, "components", "gallery"), { recursive: true, force: true });
+      await fs.rm(path.join(root, "components", "gallery-soft"), { recursive: true, force: true });
     }
   },
 
@@ -63006,10 +64259,14 @@ ${rows.map(([task, status]) => `          <tr><td>${task}</td><td>${status}</td>
   ...databaseBodyScenarios,
   // A table or a database wide by its own switch, and what stands beside a wide one (wide-blocks.mjs).
   ...wideBlockScenarios,
+  ...viewCopyScenarios,
+  ...hoverOutScenarios,
   // The scrollbars the kit draws giving way past an end (scroll-squeeze.mjs).
   ...squeezeScenarios,
   // The scrollbars the kit draws: in step with their content, pressed and dragged, as a reader sees them (scrollbars.mjs).
   ...scrollbarScenarios,
+  // 下载为图片, a figure's and a whole block's picture (block-image.mjs).
+  ...blockImageScenarios,
 };
 
 
@@ -63160,6 +64417,43 @@ const diffMarks = (t) => t.page.evaluate(() => {
   };
 });
 const toastText = (t) => t.page.evaluate(() => document.querySelector(".toast.show")?.textContent ?? "");
+// No mark of the Agent's changes on the page itself (diffMarks), within a while.
+async function expectNothingMarked(t, label) {
+  const ok = await waitFor(t, async () => { const now = await diffMarks(t); return now.halos === 0 && now.added.length === 0 && now.words.length === 0 && now.ghosts.length === 0; }, 3000);
+  t.check(ok, label, JSON.stringify(await diffMarks(t)));
+}
+// The page's own marks, within a while: `halos` fills, and words added or none.
+async function expectMarksShown(t, label, { halos, added }) {
+  const ok = await waitFor(t, async () => { const now = await diffMarks(t); return now.halos === halos && (now.added.length > 0) === added; }, 3000);
+  t.check(ok, label, JSON.stringify(await diffMarks(t)));
+}
+// The page as it was before the Agent's changes (changes/before.mjs), its frame shown over the page, or null: its main's
+// paragraphs and items, whether it has the sample's paragraph the Agent adds (added) and the words it changes
+// (other: "页面完整展示"; false where it has "页面集中展示"), the item it deletes (item), what it marks in red
+// (changes/version.mjs: the blocks deleted, its fills and bars, the words taken out, whether the first deleted
+// block is struck through), the theme it shows and its scroll.
+const beforeShown = (t) => t.page.evaluate(() => {
+  const frame = document.querySelector("iframe.ge-changes-before:not([data-pending])");
+  let doc = null;
+  try { doc = frame?.contentDocument; } catch {}
+  const main = doc?.querySelector("main");
+  if (!main || !doc.documentElement.hasAttribute("data-doc-ready")) return null;
+  const view = doc.defaultView;
+  const texts = (selector) => [...main.querySelectorAll(selector)].map((node) => node.textContent.trim());
+  const paragraphs = texts("p");
+  const gone = [...doc.querySelectorAll('[data-ge-hist="gone"]')];
+  return {
+    paragraphs, items: texts("li"),
+    added: paragraphs.includes("Agent 加的一段。"),
+    other: paragraphs.some((words) => words.includes("页面完整展示")) ? true : paragraphs.some((words) => words.includes("页面集中展示")) ? false : null,
+    item: texts("li").some((words) => words.includes("共享默认")),
+    gone: gone.map((node) => node.textContent.trim().slice(0, 12)),
+    fills: doc.querySelectorAll(".ge-diff-gone").length, bars: doc.querySelectorAll(".ge-diff-bar-del").length,
+    taken: view.CSS.highlights.has("ge-diff-taken") ? [...view.CSS.highlights.get("ge-diff-taken")].map((range) => range.toString()) : [],
+    struck: gone[0] ? view.getComputedStyle(gone[0]).textDecorationLine.includes("line-through") : false,
+    theme: doc.documentElement.dataset.docEffectiveTheme ?? null, scrollY: view.scrollY,
+  };
+});
 
 // ---------- 批注 ----------
 // The window widths the scenarios that pin the markers run at, where the page leaves 批注's cards no
@@ -64784,6 +66078,41 @@ async function clickMore(t, name) {
   await clickTool(t, "more");
   await clickControl(t, `.ge-more .ge-more-item[data-tool="${name}"]`);
 }
+
+// How long a tooltip took to show (ms): the pointer moved by the page's mouse from where it is onto `at`, over
+// `target` (a selector), timed in `context` (the page or a frame) from the pointer coming onto the target to the
+// first moment `bubble` (a selector) matches; null when none showed within `within`. The page keeps the time, so
+// how long the test takes to look adds nothing.
+async function tipDelay(t, { context = t.page, target, bubble, at, within = 3000 }) {
+  await context.evaluate((target, bubble) => {
+    window.__tipClock?.stop();
+    const clock = { over: null, shown: null };
+    const on = (event) => {
+      if (clock.over === null && event.target instanceof Element && event.target.closest(target)) clock.over = performance.now();
+    };
+    const seen = new MutationObserver(() => {
+      if (clock.over !== null && clock.shown === null && document.querySelector(bubble)) clock.shown = performance.now();
+    });
+    document.addEventListener("pointerover", on, true);
+    seen.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    clock.stop = () => {
+      document.removeEventListener("pointerover", on, true);
+      seen.disconnect();
+    };
+    window.__tipClock = clock;
+  }, target, bubble);
+  await t.page.mouse.move(at.x, at.y);
+  await context.waitForFunction(() => window.__tipClock.shown !== null, { timeout: within, polling: 20 }).catch(() => null);
+  return context.evaluate(() => {
+    const { over, shown, stop } = window.__tipClock;
+    stop();
+    window.__tipClock = null;
+    return over === null || shown === null ? null : Math.round(shown - over);
+  });
+}
+
+// Whether a tooltip timed by tipDelay waited its rest: none at TIP_DELAY - 100, shown by TIP_DELAY + 100.
+const restedFor = (delay) => delay !== null && delay >= TIP_DELAY - 100 && delay <= TIP_DELAY + 100;
 
 // The pointer resting on a control of the editor's own UI for `ms`.
 async function hoverControl(t, selector, ms) {

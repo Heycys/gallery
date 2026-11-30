@@ -39,6 +39,6 @@ export default {
     // The page's own scrollbar out of sight while details stand at its side (kit/database/peek.js).
     root: { classes: ["doc-peek-side", "doc-peek-gutter"] },
     // What its drawing names in what it draws: its own classes, and the marks of its cells, rows, cards and days.
-    internal: ["doc-database-*", "db-*", "data-placeholder", "data-cell", "data-head", "data-axis", "data-rowid", "data-chip", "data-col", "data-opt", "data-card", "data-day", "data-tok", "data-keep-popovers", "data-doc-keep-popovers", "data-key", "data-layout", "data-scroll", "data-field", "data-for", "data-prop", "data-type", "data-editor", "data-arrow", "data-group", "data-shows"],
+    internal: ["doc-database-*", "db-*", "data-placeholder", "data-cell", "data-head", "data-axis", "data-rowid", "data-chip", "data-col", "data-opt", "data-card", "data-day", "data-tok", "data-keep-popovers", "data-doc-keep-popovers", "data-key", "data-layout", "data-scroll", "data-field", "data-for", "data-prop", "data-type", "data-editor", "data-arrow", "data-group", "data-shows", "data-tool", "data-icon", "data-way"],
   },
 };

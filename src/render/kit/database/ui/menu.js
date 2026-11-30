@@ -85,6 +85,10 @@ export function field({ icon: glyph = null, value = "", placeholder = "", cls = 
 export const MENU_WIDTH = 250;
 /** A formula's editor: its words, the columns and the functions to put in. */
 export const FORMULA_WIDTH = 420;
+/** The options of a select or multi-select to pick from, wherever its value is edited (a table's cell, a record's details). */
+export const PICKER_WIDTH = 240;
+/** Whether a card of `width` is one of the few wider than every menu (a formula's editor, a date's filter): .popover.wide, which the stylesheet lets past MENU_WIDTH. */
+export const isWide = (width) => width > MENU_WIDTH;
 
 // ---------- the stack ----------
 // The cards open, of every database on the page: a press outside closes those that do not hold it, Esc the top one.
@@ -148,7 +152,7 @@ const STOPPED = ["mousedown", "click", "dblclick", "keydown", "contextmenu", "pa
 export function pop(layer, anchor, { build, width = MENU_WIDTH, minWidth, placement = "bottom", align = "start", gap = 4, cls = "", onClose, onRefresh } = {}) {
   if (!opened.has(layer)) opened.set(layer, new Set());
   const open = opened.get(layer);
-  const card = h("div", { class: `popover${cls ? ` ${cls}` : ""}`, style: { top: "-9999px", left: "-9999px", ...(width ? { width: `${width}px` } : {}), ...(minWidth ? { minWidth: `${minWidth}px` } : {}) } });
+  const card = h("div", { class: `popover${cls ? ` ${cls}` : ""}${isWide(width ?? 0) ? " wide" : ""}`, style: { top: "-9999px", left: "-9999px", ...(width ? { width: `${width}px` } : {}), ...(minWidth ? { minWidth: `${minWidth}px` } : {}) } });
   for (const kind of STOPPED) card.addEventListener(kind, (event) => event.stopPropagation());
   let last = null; // the anchor's box last seen (an anchor taken off the page keeps it)
   let shut = false;

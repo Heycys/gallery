@@ -8,7 +8,10 @@
 // fetched until the reader allows them (the kit then shows 允许访问 over the card and starts the block again
 // once the reader says yes). Fetched again as its settings change (`source`) and every 30 minutes; the
 // server keeps an answer a minute and gives what it kept when the network is not there, which the card says
-// by its time (更新于 14:05). What it says while there is nothing to
+// by its time (更新于 14:05). The weather it drew last, of its city in its unit, is kept in its reading state
+// (context.state, this browser's): each time it starts (the page loaded anew: the workbench loads a custom page
+// anew each time it is opened) and each time it fetches again, it draws that at once, its head saying 正在更新…
+// where its time goes until the answer comes, and 正在取天气… only where nothing is kept. What it says while there is nothing to
 // show (no city yet, one not found, waiting for the reader's consent, the network not there, this computer's
 // network setup sending Open-Meteo's names to an address of its own or of a private network, which the
 // server refuses: code "private") is the cards' empty face, a soft disc with a picture over a line and what
@@ -42,6 +45,7 @@ const WORDS = {
     privateHow: "取不到天气",
     failed: "没能取到天气",
     at: (/** @type {string} */ time) => `更新于 ${time}`,
+    updating: "正在更新…",
     feels: (/** @type {string} */ value) => `体感 ${value}`,
     humidity: (/** @type {number} */ value) => `湿度 ${value}%`,
     wind: (/** @type {number} */ value) => `风 ${value} km/h`,
@@ -74,6 +78,7 @@ const WORDS = {
     privateHow: "No weather from there",
     failed: "The weather could not be fetched",
     at: (/** @type {string} */ time) => `Updated ${time}`,
+    updating: "Updating…",
     feels: (/** @type {string} */ value) => `Feels ${value}`,
     humidity: (/** @type {number} */ value) => `Humidity ${value}%`,
     wind: (/** @type {number} */ value) => `Wind ${value} km/h`,
@@ -150,7 +155,8 @@ const degrees = (value) => (typeof value === "number" && Number.isFinite(value) 
  * { kind: "unknown", city } (no such place), { kind: "consent", city }, { kind: "offline", city },
  * { kind: "private", city } (the server refused the address this computer's resolver gave: one of this
  * computer or of a private network, its network setup's doing), { kind: "failed", city }, or
- * { kind: "weather", place, forecast (Open-Meteo's answer), at (when it was fetched, ISO) }. Its head (the city, and when), and either a note (with its line and what to do,
+ * { kind: "weather", place, forecast (Open-Meteo's answer), at (when it was fetched, ISO), updating (true: the weather
+ * drawn last, drawn again while it is fetched anew) }. Its head (the city, and when: 正在更新… while updating), and either a note (with its line and what to do,
  * long and short, for the empty face) or the weather: the sky's picture and words, the temperature, today's
  * range (highest / lowest), its lowest and highest apart, how it feels, the humidity, the wind, the more
  * line's pieces, the temperature now as a number, and the days ahead.
@@ -182,7 +188,7 @@ function faceOf(state, language) {
   const sky = skyOf(current.weather_code, current.is_day !== 0);
   const fetched = typeof state.at === "string" ? new Date(state.at) : null;
   const two = (/** @type {number} */ value) => String(value).padStart(2, "0");
-  head.at = fetched && !Number.isNaN(fetched.getTime()) ? words.at(`${two(fetched.getHours())}:${two(fetched.getMinutes())}`) : "";
+  head.at = state.updating === true ? words.updating : fetched && !Number.isNaN(fetched.getTime()) ? words.at(`${two(fetched.getHours())}:${two(fetched.getMinutes())}`) : "";
   const range = (/** @type {number} */ index) => `${degrees(daily.temperature_2m_max?.[index])} / ${degrees(daily.temperature_2m_min?.[index])}`;
   const feels = typeof current.apparent_temperature === "number" ? words.feels(degrees(current.apparent_temperature)) : null;
   const humidity = typeof current.relative_humidity_2m === "number" ? words.humidity(Math.round(current.relative_humidity_2m)) : null;
@@ -384,6 +390,13 @@ DocKit.component({
       face.replaceChildren(...parts);
       Object.assign(face.dataset, { kind: state.kind, w: String(w), h: String(h), pad });
     };
+    // The weather drawn last ({ city, unit, state }), kept in the instance's reading state: what it draws at once,
+    // 正在更新… in its head, while the same city in the same unit is fetched again.
+    const memory = context.state({ version: 1, defaults: /** @type {{ kept: { city: string, unit: string, state: any } | null }} */ ({ kept: null }) });
+    const keptFor = (/** @type {string} */ city, /** @type {string} */ unit) => {
+      const kept = memory.get("kept", null);
+      return kept?.city === city && kept.unit === unit && kept.state?.kind === "weather" ? kept.state : null;
+    };
     let asked = 0; // the latest load: an earlier one that answers later draws nothing
     const load = async () => {
       const mine = ++asked;
@@ -392,14 +405,17 @@ DocKit.component({
       const city = typeof settings?.city === "string" ? settings.city.trim() : "";
       const unit = settings?.unit === "℉" ? "℉" : "℃";
       if (!city) return draw({ kind: "pick" });
-      draw({ kind: "loading", city });
+      const before = keptFor(city, unit);
+      draw(before ? { ...before, updating: true } : { kind: "loading", city });
       try {
         const found = placeOf((await context.fetch(searchAddress(city, language))).data);
         if (mine !== asked) return;
         if (!found) return draw({ kind: "unknown", city });
         const answer = await context.fetch(forecastAddress(found, unit));
         if (mine !== asked) return;
-        draw({ kind: "weather", city, place: found, forecast: answer.data, at: answer.at });
+        const state = { kind: "weather", city, place: found, forecast: answer.data, at: answer.at };
+        memory.set("kept", { city, unit, state });
+        draw(state);
       } catch (error) {
         if (mine !== asked) return;
         const code = /** @type {DocFetchError} */ (error).code;

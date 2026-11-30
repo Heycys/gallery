@@ -36,7 +36,7 @@ export function createCalendar(store, db) {
     node.addEventListener("click", (event) => {
       event.stopPropagation();
       if (small) undated?.close();
-      db.openRow(row.id);
+      db.pressRow(row.id);
     });
     node.addEventListener("contextmenu", (event) => {
       if (!store.editable) return;

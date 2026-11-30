@@ -10,7 +10,9 @@ import { draftedParts } from "../data-parts.mjs";
 import { lookRow } from "../rows.mjs";
 import { ICONS } from "../../page/menu.mjs";
 import { WIDE, acrossDatabasesLook, databaseWider, wideDatabase } from "../../../shared/table-across.mjs";
+import { iconKind } from "../../../shared/emoji/icon-value.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { picture } from "../icon/page.mjs";
 import { bodiesTooLong, databaseMarkup } from "./index.mjs";
 
 // 多维表格 on the page: what happens in a database is its drawing's (render/kit/database/), and the editor
@@ -32,7 +34,9 @@ import { bodiesTooLong, databaseMarkup } from "./index.mjs";
 // region is no unit of the document's, which no commit writes: its writes are refused (the drawing reads
 // it as read-only and says so). Its block menu has 宽多维表格 (menuItems): its own word over the page's, an attribute
 // of its element (WIDE), where its views are wider than the text and it stands in the body (databaseWider, by the
-// width its drawing says its views take: the kit's database/across.js).
+// width its drawing says its views take: the kit's database/across.js). An option's icon (a board's column head) is
+// picked in the page's icon picker, which its drawing asks for (doc-database-icon), and the pictures of its icons the
+// page does not carry yet are made here too (create: an option's icon).
 
 const HOST = `div.${DATABASE_CLASS}`;
 const PARTS = { columns: ':scope > script[type="application/json"]', records: ":scope > table" };
@@ -125,8 +129,51 @@ export function make({ doc, put, paragraph }) {
   return put(paragraph());
 }
 
-export function create({ active, sourceStep, struct, madeBox = () => null, look, say, refreshState = () => {} }) {
+export function create({ active, sourceStep, struct, madeBox = () => null, look, say, refreshState = () => {}, openMediaPicker = null, assetUrl = (path) => path, importEmoji = null }) {
   addStyle(BODY_EMPTY);
+
+  // ---------- an option's icon ----------
+  // A board's column head's mark pressed (doc-database-icon on the host, `detail.open`: { value, the option's icon or
+  // null; origin, the mark's rect; put(value, picture); choose(value); closed() }) opens the page's icon picker below
+  // it, the one a page's icon is changed by: an emoji, an icon of the 图标 tab, an image uploaded (kept in the
+  // document's folder by the picker) or a custom emoji (copied there first, as the page's icon's: importEmoji);
+  // what is picked is shown (its picture `put` first, as the page's icon's: ../icon/page.mjs picture) and then
+  // chosen, which the drawing writes as any change of its (one step of undo); 移除 chooses none. A value the page
+  // carries no picture of (`detail.need`, an Agent's write taken in) gets one the same way, `put` as it is made.
+  let iconPicker = null; // the picker open for an option's icon
+  const CUSTOM = /^notion:\/\/custom_emoji\/[^/]+\/([^/]+)$/;
+  // The picture of an icon, or null: an image that does not load (a file not there) is none.
+  async function shown(value) {
+    const node = await picture(value, assetUrl).catch(() => null);
+    return node instanceof HTMLImageElement && !node.naturalWidth ? null : node;
+  }
+  async function pickedIcon(request, value) {
+    if (value === null) return request.choose(null);
+    const custom = CUSTOM.exec(value)?.[1];
+    if (custom) {
+      if (!importEmoji) return;
+      try {
+        value = await importEmoji(custom);
+      } catch (error) {
+        return say(error.message || t("无法使用这个自定义表情"));
+      }
+    }
+    if (!iconKind(value)) return say(t("这张图片没能存进文档"));
+    const node = await shown(value);
+    if (node) request.put(value, node);
+    request.choose(value);
+  }
+  function openIcon(request) {
+    iconPicker?.close();
+    iconPicker = openMediaPicker({
+      origin: request.origin, value: request.value,
+      onPick: (value) => { pickedIcon(request, value); },
+      onClose: () => {
+        iconPicker = null;
+        request.closed?.();
+      },
+    });
+  }
   // The databases whose drawing holds back what it has not written yet (doc-holding).
   const held = new Set();
   // The database whose records' bodies a step changes (bodyChange): what its drawing writes meanwhile is part of
@@ -411,6 +458,21 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
           drop(event.target, detail.drop);
           event.preventDefault();
         } else if (bodyChange(event.target, detail)) event.preventDefault();
+      });
+      // What its drawing asks of an option's icon: the picker for it (`open`), pictures of icons it carries none of (`need`).
+      document.addEventListener("doc-database-icon", (event) => {
+        if (!isDatabase(event.target)) return;
+        const detail = event.detail ?? {};
+        if (detail.open && typeof detail.open.choose === "function" && typeof detail.open.put === "function") {
+          if (!active() || heldBy(event.target) !== null || typeof openMediaPicker !== "function") return;
+          event.preventDefault();
+          openIcon(detail.open);
+        } else if (Array.isArray(detail.need) && typeof detail.put === "function") {
+          event.preventDefault();
+          for (const value of detail.need) {
+            if (iconKind(value)) shown(value).then((node) => { if (node) detail.put(value, node); });
+          }
+        }
       });
       document.addEventListener("doc-holding", (event) => {
         if (!isDatabase(event.target)) return;

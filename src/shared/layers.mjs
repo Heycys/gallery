@@ -18,6 +18,8 @@
 //   spin       a link's spinner
 //   guide      the line a resize drags
 //   label      its size label
+//   before     the page of a document under review as it was before the Agent's changes (page/changes/before.mjs),
+//              over the page and all it draws, under the bar that shows it
 //   panel      the format bar, the conflicts, the lost texts
 //   toast      the page's own notice
 //   hint       the bubble that says why a block cannot be edited
@@ -25,7 +27,7 @@
 //   card       a card over the text it belongs to (a formula, a link)
 //   viewer     a window over the whole page (a picture viewed, an embed full screen, the crop)
 //   tooltip    the tooltip, over everything
-const LEVELS = ["checks", "outline", "layer", "marquee", "affordance", "note", "preview", "mark", "spin", "guide", "label", "panel", "toast", "hint", "menu", "card", "viewer", "tooltip"];
+const LEVELS = ["checks", "outline", "layer", "marquee", "affordance", "note", "preview", "mark", "spin", "guide", "label", "before", "panel", "toast", "hint", "menu", "card", "viewer", "tooltip"];
 const TOP = 2147483010;
 
 /** name -> z-index. */

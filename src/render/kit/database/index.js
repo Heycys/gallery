@@ -11,7 +11,7 @@ import { createDatabase } from "./app.js";
 import { followDrag } from "./drag-cursor.js";
 import { createStore } from "./store.js";
 import { WIDE } from "../../../shared/table-across.mjs";
-import { databasePages } from "../../../shared/database.mjs";
+import { databasePages, slotRecord } from "../../../shared/database.mjs";
 import { PROVISIONAL } from "../../../shared/provisional.mjs";
 import { PEEK, SHOWN, SURFACE } from "./peek.js";
 
@@ -35,23 +35,58 @@ function dehydrate(host) {
 
 // Its records' bodies watched: its pages made or taken away (the host's children), a slot made or taken away in
 // them (their children), whoever did it (the page editor's step, its undo, someone else's write); `heard()` then.
-function watchBodies(host, heard) {
+// What a body holds changing besides (typed in, a block made or taken away, its first word making it the file's:
+// PROVISIONAL taken off), or a slot made or taken away: `typed(ids)`, the records', once a frame.
+function watchBodies(host, heard, typed) {
   let pages = null;
-  const inner = new MutationObserver(() => heard());
+  let dirty = new Set();
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    const ids = [...dirty];
+    dirty = new Set();
+    if (ids.length) typed(ids);
+  };
+  const recordOf = (node) => (node?.nodeType === 1 ? slotRecord(node.getAttribute("data-doc-slot")) : null);
+  // The record whose body holds `node`: its slot's, the child of the pages it is in.
+  const holder = (node) => {
+    for (let at = node; at && at !== pages; at = at.parentNode) if (at.parentNode === pages) return recordOf(at);
+    return null;
+  };
+  const inner = new MutationObserver((records) => {
+    let slots = false;
+    for (const record of records) {
+      if (record.target === pages) {
+        if (record.type !== "childList") continue;
+        slots = true;
+        for (const node of [...record.addedNodes, ...record.removedNodes]) {
+          const id = recordOf(node);
+          if (id) dirty.add(id);
+        }
+        continue;
+      }
+      const id = holder(record.target);
+      if (id) dirty.add(id);
+    }
+    if (slots) heard();
+    if (dirty.size && !frame) frame = requestAnimationFrame(flush);
+  });
+  const watch = () => inner.observe(pages, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [PROVISIONAL] });
   const outer = new MutationObserver(() => {
     const now = databasePages(host).pages;
     if (now === pages) return;
     pages = now;
     inner.disconnect();
-    if (pages) inner.observe(pages, { childList: true });
+    if (pages) watch();
     heard();
   });
   outer.observe(host, { childList: true });
   pages = databasePages(host).pages;
-  if (pages) inner.observe(pages, { childList: true });
+  if (pages) watch();
   return () => {
     outer.disconnect();
     inner.disconnect();
+    cancelAnimationFrame(frame);
   };
 }
 
@@ -75,7 +110,7 @@ function mount(host, context) {
   // placed again, past the text or back in it (across.js).
   const widened = new MutationObserver(() => drawing.place());
   widened.observe(host, { attributes: true, attributeFilter: [WIDE] });
-  const unwatch = watchBodies(host, () => drawing.bodies());
+  const unwatch = watchBodies(host, () => drawing.bodies(), (ids) => drawing.bodyWords(ids));
   return {
     update(reason) {
       if (reason === "editable") store.editableChanged();

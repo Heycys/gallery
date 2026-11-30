@@ -47,8 +47,9 @@ for (const value of ["🎯", "/icons/airplane_blue.svg", "/icons/tabler/plane_re
 assert.equal(iconMarkup("/icons/airplane_blue.svg"), '<div class="doc-icon" data-icon="/icons/airplane_blue.svg"></div>');
 
 // The ten icon colors are one table (icon-value.mjs). The picker's (glyphs.mjs) is that table
-// by theme, the browser tab's icon and the glyphs' drawing read it, and the two stylesheets that write it
-// as CSS (the kit's page.css, the workbench's base.css) hold the same values for every color, light and dark.
+// by theme, the browser tab's icon and the glyphs' drawing read it, and the stylesheets that write it
+// as CSS (the kit's page.css, the workbench's base.css, a database's board column icons in database.css) hold the
+// same values for every color, light and dark.
 {
   assert.deepEqual(ICON_COLORS, ["gray", "lightgray", "brown", "yellow", "orange", "green", "blue", "purple", "pink", "red"]);
   for (const color of ICON_COLORS) assert.deepEqual([ICON_COLOR_BY_THEME.light[color], ICON_COLOR_BY_THEME.dark[color]], ICON_COLOR_VALUES[color], color);
@@ -56,8 +57,15 @@ assert.equal(iconMarkup("/icons/airplane_blue.svg"), '<div class="doc-icon" data
     .filter((line) => line.startsWith(`${selector}[data-icon$="_`))
     .map((line) => /_([a-z]+)\.svg"\] \{ color: light-dark\((#[0-9a-fA-F]{6}), (#[0-9a-fA-F]{6})\); \}/.exec(line))
     .map((match) => [match[1], [match[2], match[3]]]));
-  for (const [file, selector] of [["src/render/kit/styles/page.css", ".doc-icon"], ["src/workbench/app/styles/base.css", ".glyph-icon"]]) {
+  for (const [file, selector] of [["src/render/kit/styles/page.css", ".doc-icon"], ["src/workbench/app/styles/base.css", ".glyph-icon"], ["src/render/kit/database/styles/database.css", ".doc-database-app .board-icon"]]) {
     const written = await rules(file, selector);
+    assert.deepEqual(Object.keys(written), ICON_COLORS, `${file} has a rule for each color, in order`);
+    for (const color of ICON_COLORS) assert.deepEqual(written[color].map((value) => value.toUpperCase()), ICON_COLOR_VALUES[color].map((value) => value.toUpperCase()), `${file}: ${color}`);
+  }
+  // The recently edited and to-dos cards of both packs draw a document's glyph in its color as the sidebar does: the same ten, in order.
+  for (const file of ["src/packs/gallery/recent/style.css", "src/packs/gallery-soft/recent/style.css", "src/packs/gallery/todos/style.css", "src/packs/gallery-soft/todos/style.css"]) {
+    const written = Object.fromEntries([...(await fs.readFile(path.join(projectRoot, file), "utf8")).matchAll(/-glyph\[data-icon\$="_([a-z]+)\.svg"\] \{ color: light-dark\((#[0-9a-fA-F]{6}), (#[0-9a-fA-F]{6})\); \}/g)]
+      .map((match) => [match[1], [match[2], match[3]]]));
     assert.deepEqual(Object.keys(written), ICON_COLORS, `${file} has a rule for each color, in order`);
     for (const color of ICON_COLORS) assert.deepEqual(written[color].map((value) => value.toUpperCase()), ICON_COLOR_VALUES[color].map((value) => value.toUpperCase()), `${file}: ${color}`);
   }
@@ -404,4 +412,4 @@ assert.deepEqual(await files.readEmoji(added.entry.url.split("/").pop()), { type
 assert.equal(await files.readEmoji("library.json"), null, "the library's pictures only");
 
 await fs.rm(root, { recursive: true, force: true });
-console.log("Checked page icons: the three kinds of value and their markup, the pictures a preview and an export show them as (an image's served or embedded, a missing one left), the browser tab's image of it, the workbench's images by value, the emoji data (what its generator makes of emojibase-data: every emoji offered with its picture, group and names in both languages, the pack's pictures exactly, no flag, an emoji found however its selectors are written; one the pack lacks left as its character and drawn in the system's font by the icon route; Twemoji on every system), the picker's search (笑 猫 火 心 heart cat fire… best first; an English name holding the word first among equals: thumbs 👍, party 🎉, moon a moon before 🥮; Gallery's everyday emojis between those ranked alike: 爱 ❤️, idea 💡, sad 😢, each listed one offered) and skin tones, the icon check (each failure at its line; one holding no icon says what it holds and the three kinds with an example each, a name its set has not the other set's or names near it), the ten icon colors as one table (the picker's, the drawing's, and the kit's and the workbench's stylesheets holding its values), the 图标 tab's icons (443 pairs and Tabler's 40 numbers, Tabler's in either set, in 12 categories titled in both languages; found by name, set name, search word, digit), and the images kept in a document's folder and the emoji library (by hash, images only, a name once).");
+console.log("Checked page icons: the three kinds of value and their markup, the pictures a preview and an export show them as (an image's served or embedded, a missing one left), the browser tab's image of it, the workbench's images by value, the emoji data (what its generator makes of emojibase-data: every emoji offered with its picture, group and names in both languages, the pack's pictures exactly, no flag, an emoji found however its selectors are written; one the pack lacks left as its character and drawn in the system's font by the icon route; Twemoji on every system), the picker's search (笑 猫 火 心 heart cat fire… best first; an English name holding the word first among equals: thumbs 👍, party 🎉, moon a moon before 🥮; Gallery's everyday emojis between those ranked alike: 爱 ❤️, idea 💡, sad 😢, each listed one offered) and skin tones, the icon check (each failure at its line; one holding no icon says what it holds and the three kinds with an example each, a name its set has not the other set's or names near it), the ten icon colors as one table (the picker's, the drawing's, the kit's, the workbench's and the recently edited and to-dos cards' stylesheets holding its values), the 图标 tab's icons (443 pairs and Tabler's 40 numbers, Tabler's in either set, in 12 categories titled in both languages; found by name, set name, search word, digit), and the images kept in a document's folder and the emoji library (by hash, images only, a name once).");

@@ -226,10 +226,12 @@ const ENGINE_NAMES = {
   "src/editor/page/block-info.mjs": 1,
   "src/editor/page/block-menu/colors.mjs": 2,
   "src/editor/page/block-menu/index.mjs": 16,
+  "src/editor/page/block-picture.mjs": 1, // no component: the page's root (.doc-page), whose data-doc-id the kit keeps a reader's reading state by (render/kit/state.js reportScope)
   "src/editor/page/board/hint.mjs": 1, // no component: an ARIA role, note
   "src/editor/page/board/index.mjs": 2, // no component: the grid's cell and step beside its rect, words that only read like a table's cell and a flowchart's step (the card's instance, a custom block's, is read through components/instances.mjs: the host's own mark, never a selector of the board's)
   "src/editor/page/board/settings.mjs": 2, // no component: an ARIA role, dialog, and the form's own controls (input, select, button)
   "src/editor/page/caret.mjs": 6,
+  "src/editor/page/changes/before.mjs": 3, // no component among them: the kit's page (.doc-page) the frame shows, told from the server's answer, and the page's own body (main), whose blocks are under the frame
   "src/editor/page/changes/index.mjs": 4, // no component among them: the page's own title and body (main), where the server names a block by them, and a table's scope line (data-ge-lead), whose words are its table's as the server reads them
   "src/editor/page/clipboard/import/cards.mjs": 4, // an AI answer's cards: the tags of its HTML (a paragraph, the lists, the blocks no card holds) and the column attributes they map to (2026-11-20)
   "src/editor/page/clipboard/import/html.mjs": 69, // another program's formats and what they map to, kept in one place on purpose; a cell's pictures and its table alone (tableRows, 2026-11-09)
@@ -316,7 +318,8 @@ const ENGINE_NAMES = {
   "src/render/assets.mjs": 4, // the kit's scripts by id, the code block's, the Sheet area's, the formulas' and the database's among them, which stay with the others: the component system moves none of them by default
   "src/render/chart-declarations.mjs": 14, // what the build and the checks read of the reading view, the kit's markup as the shared descriptions say it, no editor component's
   "src/render/component-checks.mjs": 11, // what the build and the checks read of the reading view, the kit's markup as the shared descriptions say it, no editor component's
-  "src/render/database-checks.mjs": 35, // what gallery check notes and reads of a database: its records' bodies (its pages, a slot each, no database in one), its own table's tags (table, tr, th, td, script), its kinds of column (title, text, date…) and its layouts, the format's words, no editor component's
+  "src/render/database-checks.mjs": 36, // what gallery check notes and reads of a database: its records' bodies (its pages, a slot each, no database in one), its own table's tags (table, tr, th, td, script), its kinds of column (title, text, date…) and its layouts, the format's words (an option's field "icon" among them), no editor component's
+  "src/render/database-icons.mjs": 1, // a database's option icons as the build shows them: the kind of an icon's value (an image of the folder), no editor component's
   "src/render/component-runtime.mjs": 1, // no component: esbuild's platform
   "src/render/embeds.mjs": 3, // what the build and the checks read of the reading view, the kit's markup as the shared descriptions say it, no editor component's
   "src/render/emoji.mjs": 5, // the page's icon as the build shows it: the kit's markup, the kind of its value, and data-ge-icon, which the preview writes for the icon's editor to read it back
@@ -334,7 +337,7 @@ const ENGINE_NAMES = {
   "src/transfer/browser.mjs": 8,
   "src/transfer/dom.mjs": 2,
   "src/transfer/import.mjs": 83, // another program's formats and what they map to, kept in one place on purpose; a table cell's pictures as an image's files (tablePictures, 2026-11-09)
-  "src/transfer/markdown.mjs": 14,
+  "src/transfer/markdown.mjs": 13,
   "src/transfer/carry.mjs": 1, // embed, the kind of file own-report.mjs fileKindOf gives an embed's frame: the files an export of embeds written as links leaves out, which it carries for its import
   "src/transfer/own-report.mjs": 8, // an export of this Gallery's taken back: the kinds of file it keeps, the page's tab icon, a Sheet tab's button
   "src/transfer/service.mjs": 2, // no component: the media routes

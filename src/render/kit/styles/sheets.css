@@ -56,9 +56,10 @@
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 100ms ease-in-out;
 }
-.doc-sheet-tab:hover { background: var(--doc-hover); }
+/* Under the pointer its fill comes over 100ms; as the pointer leaves, it goes at once (no fade), so that a row swept
+   across leaves no trail of tabs fading one by one. */
+.doc-sheet-tab:hover { background: var(--doc-hover); transition: background-color 100ms ease-in-out; }
 .doc-sheet-tab:active { background: var(--doc-press); }
 .doc-sheet-tab[aria-selected="true"] { color: var(--doc-text); background: var(--doc-hover); }
 .doc-sheet-tab[aria-selected="true"]:hover { background: light-dark(rgb(33 27 23 / 7.5%), rgb(255 255 255 / 8%)); }

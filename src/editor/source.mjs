@@ -23,7 +23,8 @@
 //   diffRows     what an Agent changed of a report since the baseline, by blocks; changedBlocks
 //                (the same, a block each with its id and first words), textRows (a version's words),
 //                markedVersion (a recent version with what it changed marked in it, for 历史版本), blockChanges
-//                (the same, every block with its words, for gallery history --changes),
+//                (the same, every block with its words, for gallery history --changes), markedBefore (a
+//                review's baseline with what the Agent took out of it marked: the page as it was before),
 //                isNewDocument, rebaseOnto (a commit of the reader's applied to the baseline too),
 //                retitledBase (source/changes.mjs)
 //   halfWritten  the signs that a report's file is half written (an Agent between two edits of one
@@ -45,7 +46,7 @@ export { commitEdits, revertCheck, revertedParts, revertedTexts, revertedUnits }
 export { mergeText } from "./source/merge.mjs";
 export { changeLines, handedInSource, headerChanged, inStep, naturalize, pendingBlockIds, readOnlyTexts, scriptKept, shownSource, writingNotes } from "./source/natural.mjs";
 export { halfWritten } from "./source/whole.mjs";
-export { blockChanges, changedBlocks, diffRows, isNewDocument, markedVersion, rebaseOnto, retitledBase, rowsOf, textRows } from "./source/changes.mjs";
+export { blockChanges, changedBlocks, diffRows, isNewDocument, markedBefore, markedVersion, rebaseOnto, retitledBase, rowsOf, textRows } from "./source/changes.mjs";
 
 /** The splices `parts` makes of the instance `node` of the file `source`, as a commit would write them, or null when none may be. */
 export const partsWritten = (source, node, parts, packages) => FILES.installed.rewrite(source, node, parts, { packages });

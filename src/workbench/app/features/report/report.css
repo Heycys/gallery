@@ -48,3 +48,26 @@ body.card-open .sb-resizer, body.card-open .sb-edge { pointer-events: none; }
 @keyframes card-underlay-fade { from { opacity: 0; } }
 /* 打开的是网页链接时（ReportView.tsx）：文档的那一块不占地方，网页在 .link-view 里 */
 .report-view.off { display: none; }
+
+/* 多维表格的记录详情在侧边打开时借给工作台的工具栏（band.ts）：顶栏这一条的右端，和详情一样宽，接着详情往下，看起来是一整块；
+   底色、左边的线和阴影是页面说的（详情自己的），阴影只往左投在顶栏上，不往下投到报告区里（clip-path 下边不留）；
+   按钮 28px、圆角 7、图标 16px，颜色和按下、移上的灰与详情里自己画的那一条相同（套件的 --doc-menu-icon、--doc-hover、--doc-press）；
+   在顶栏（z-index 5）上面、详情卡片的遮罩（900）下面 */
+.record-band { position: fixed; z-index: 50; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 14px; border-left: 1px solid transparent; clip-path: inset(0 0 0 -64px); font-size: 14px; }
+.record-band[hidden] { display: none; }
+.record-band-btn { flex: none; width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--icoPri); transition: background-color 100ms ease-out; }
+.record-band-btn:hover:not(:disabled) { background: var(--bacIntTra); }
+body:not(.dragging) .record-band-btn:active:not(:disabled) { background: var(--bacPre); }
+.record-band-btn:focus-visible { background: var(--bacTerTra); }
+.record-band-btn:disabled { opacity: .35; cursor: default; }
+.record-band-split { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--borPri); }
+.record-band-gap { flex: 1; }
+.record-band-count { margin-left: 6px; font-size: 12.5px; color: var(--texSec); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.record-band-flag { margin-left: 8px; padding: 2px 8px; border-radius: 10px; font-size: 12px; color: var(--ora-tx); background: color-mix(in srgb, var(--ora-tx) 12%, transparent); white-space: nowrap; }
+/* 详情左边拖宽度的那条边在顶栏这一段（band.ts）：和侧栏的 .sb-resizer 一样，跨在边界上 4px，线 2px、画在详情这一侧、盖住它的细线；
+   从这一块的右边量（--record-band-w 是它的宽，band.ts）：1px 的左线在 2.25 倍下只画 2 个物理像素，从左边量会差 0.11px，和页面那段错开一个物理像素；
+   颜色和侧栏那条显出来的一模一样（--borStrTra 叠在侧栏的暖灰 --sidBac 上，不透明地画在详情的白上）；
+   移上去、拖着、页面里那一段有指针（.lit，页面说的）时 .15s 显出来；和页面里那一段接成一条（页面那段从框顶起） */
+.record-band-edge { position: absolute; top: 0; bottom: 0; right: calc(var(--record-band-w, 0px) - 2px); width: 4px; cursor: col-resize; z-index: 1; }
+.record-band-edge::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: linear-gradient(var(--borStrTra), var(--borStrTra)), var(--sidBac); opacity: 0; transition: opacity .15s; }
+.record-band-edge:hover::after, .record-band-edge.on::after, .record-band-edge.lit::after { opacity: 1; }

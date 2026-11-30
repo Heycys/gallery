@@ -2,21 +2,52 @@
 // records with none only while there are some), each a card per record. A card dragged goes to another column (its
 // value) and, with no sort, to its place among the cards (the records' order), the cards making room as it goes
 // (card-drag.js); a column's head dragged moves the column (the options' order, ui/reorder.js); its name pressed is
-// typed where it stands; its ··· gives the option's menu, its + a new record in it; the round + past the last column
-// a new column (a new option), its name typed at once.
+// typed where it stands; its ··· gives the option's menu, its + a new record at its top, the 新建 at its foot one at
+// its end; the round + past the last column a new column (a new option), its name typed at once. A column is a pale
+// lane of no color, its head a mark of where its option stands among the options (model.js columnMark), its name
+// and its count; its cards white (cards.js boardCard), their gray words drawn again as a record's body is typed in
+// (`bodies`: index.js watches the bodies).
 import { optionName } from "../../../../shared/database.mjs";
 import { nextColor, uid } from "../data/values.js";
+import { createPictures, keepPicture } from "../icons.js";
 import { optionMenu } from "../props.js";
 import { paint } from "../ui/colors.js";
-import { h, kids, toggle } from "../ui/dom.js";
+import { composing, h, kids, toggle } from "../ui/dom.js";
 import { icon } from "../ui/icons.js";
 import { createRail } from "../ui/rail.js";
 import { startReorder } from "../ui/reorder.js";
-import { pill } from "../ui/values.js";
+import { wordsField } from "../ui/words-field.js";
 import { w } from "../words.js";
 import { dragCard } from "./card-drag.js";
-import { card, cardProps } from "./cards.js";
-import { boardColumns, moveOptions } from "./model.js";
+import { boardCard, boardWords, cardProps } from "./cards.js";
+import { boardColumns, columnMark, moveOptions } from "./model.js";
+
+// A column's mark before its name (model.js columnMark), in its option's ink: a dot; or a circle filling up, dashed
+// and empty for the first option, full with a check in the page's ground for the last, a part filled round from the
+// top inside a ring for those between.
+function defaultMark({ dot, part }) {
+  if (dot) return h("span", { class: "board-mark board-dot", "aria-hidden": "true" });
+  let body;
+  if (part <= 0) body = '<circle cx="8" cy="8" r="5.6" pathLength="36" stroke-dasharray="2.2 1.8"/>';
+  else if (part >= 1) body = '<circle cx="8" cy="8" r="6.4" fill="currentColor" stroke="none"/><path class="board-mark-check" d="M5.3 8.2l1.8 1.8 3.6-3.8" stroke-width="1.6"/>';
+  else {
+    const turn = 2 * Math.PI * part;
+    const x = (8 + 3.6 * Math.sin(turn)).toFixed(2);
+    const y = (8 - 3.6 * Math.cos(turn)).toFixed(2);
+    body = `<circle cx="8" cy="8" r="5.6"/><path d="M8 8V4.4A3.6 3.6 0 ${part > 0.5 ? 1 : 0} 1 ${x} ${y}Z" fill="currentColor" stroke="none"/>`;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = `<svg class="board-mark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  return template.content.firstElementChild;
+}
+
+// A column's mark: its option's own icon (`icon`, its picture as the page carries it: ../icons.js), 16px, where it
+// has one the page can show; else the default one above.
+function mark(pictures, gp, option, key) {
+  const picture = option ? pictures.of(option.icon) : null;
+  if (!picture) return defaultMark(columnMark(gp, key));
+  return h("span", { class: "board-mark board-icon", "data-icon": option.icon, "aria-hidden": "true" }, picture);
+}
 
 /** The board view of the store's database for `db`. */
 export function createBoard(store, db) {
@@ -42,6 +73,15 @@ export function createBoard(store, db) {
   let held = false; // a card dragged: the board not drawn meanwhile
   let missed = false; // a change that came while it was held
   let shown = new Map(); // the records each column shows, by its key, as last drawn
+  let picking = null; // the option whose icon's picker is open (the page's: doc-database-icon `open`)
+  let pressedOpen = false; // a press on a mark began while its picker was open: its click only closes it
+  // An icon's picture the page gave (../icons.js): drawn as any change is (update, below).
+  const pictures = createPictures(store.host, () => {
+    const field = board.querySelector(".board-head .th-input");
+    if (naming && field && document.activeElement === field) return;
+    if (held) missed = true;
+    else draw();
+  });
 
   const prop = () => (db.view().boardBy ? store.byId[db.view().boardBy] : null);
   const setOptions = (change) => {
@@ -68,8 +108,8 @@ export function createBoard(store, db) {
     board.scrollLeft = scrolled;
     rail.place();
     edges();
-    // A column just made: its name typed at once.
-    const field = board.querySelector(".board-name-input");
+    // A column just made, or its name pressed: its name typed at once, its words selected.
+    const field = board.querySelector(".board-head .th-input");
     if (field && document.activeElement !== field) {
       field.focus({ preventScroll: true });
       field.select();
@@ -79,10 +119,10 @@ export function createBoard(store, db) {
   function column(gp, opts, group, props, last) {
     const option = opts.find((each) => each.id === group.key);
     const name = option?.name ?? group.label;
-    const head = h("div", { class: `board-head${option ? " movable" : ""}` });
+    const head = h("div", { class: `board-head${option ? " movable" : ""}` }, markOf(gp, option, group.key));
     const col = paint(h("div", { class: `board-col${group.rows.length ? "" : " empty"}${menuOpen === group.key ? " menu-open" : ""}`, "data-col": group.key, "data-opt": option ? option.id : null }, head), option ? option.color : "default");
     if (option && naming === option.id) head.append(nameInput(gp, option));
-    else if (option) head.append(h("span", { class: "board-name", "data-doc-tip": store.editable ? w("点击改名；按住列头可以拖动换位置") : null, on: { click: () => { if (!store.editable) return; naming = option.id; draw(); } } }, pill(option)));
+    else if (option) head.append(h("span", { class: "board-name", "data-doc-tip": store.editable ? w("点击改名；按住列头可以拖动换位置") : null, on: { click: () => { if (!store.editable) return; naming = option.id; draw(); } } }, option.name));
     else head.append(h("span", { class: "group-label" }, group.label));
     head.append(h("span", { class: "group-n" }, String(group.rows.length)), h("span", { class: "grow" }));
     if (store.editable) {
@@ -106,11 +146,11 @@ export function createBoard(store, db) {
       head.append(acts);
     }
     if (option) head.addEventListener("mousedown", (event) => {
-      if (!store.editable || event.target.closest("button, input")) return;
+      if (!store.editable || event.target.closest("button, input, .th-input-wrap")) return;
       const items = () => [...board.querySelectorAll(".board-col[data-opt]")];
       startReorder(event, { axis: "x", index: items().indexOf(col), items, keyOf: (each) => each.dataset.opt, onDrop: (from, to) => setOptions((list) => moveOptions(list, items().map((each) => each.dataset.opt), from, to)) });
     });
-    const cards = h("div", { class: "board-cards" }, group.rows.map((row) => h("div", { class: "card-slot" }, card(store, db, row, props, { onDown: (event, node) => dragCard(event, node, {
+    const cards = h("div", { class: "board-cards" }, group.rows.map((row) => h("div", { class: "card-slot" }, boardCard(store, db, row, props, { onDown: (event, node) => dragCard(event, node, {
       store, db, board, row, prop: gp,
       rowsOf: (key) => shown.get(key) ?? [],
       colorOf: (key) => opts.find((each) => each.id === key)?.color || "default",
@@ -124,22 +164,76 @@ export function createBoard(store, db) {
       draw,
     }) }))));
     col.append(cards);
+    if (store.editable) {
+      const value = gp.type === "checkbox" ? group.key === "yes" : group.key || null;
+      col.append(h("button", { type: "button", class: "board-add", on: { click: () => db.addRow({ [gp.id]: value }, { open: true, after: group.rows.at(-1)?.id }) } }, icon("plus", 14), h("span", null, w("新建"))));
+    }
     if (last && store.editable && gp.type === "select") {
       col.append(h("div", { class: "col-add-zone" }, h("button", { type: "button", class: "end-plus", "aria-label": w("新建分组"), "data-doc-tip": w("新建分组"), on: { click: addGroup } }, icon("plus", 14, { bold: 2.2 }))));
     }
     return col;
   }
 
-  // A group's name edited in its column's head (as a column's in its header: what is typed one step; left empty or
-  // as the name of another, it goes back as it ends).
+  // A column's mark in its head, and where the page takes edits and the column is an option's (the column of no
+  // value is none's, so its mark is no button), a button 更换图标: pressed, the page's icon picker opens below it
+  // (doc-database-icon `open`: the page editor's, the one a page's icon is changed by); what is picked is the
+  // option's `icon` (one write, one step of undo), 移除 takes it away (the default mark again). A press on it starts
+  // no drag of the column (startReorder lets a button be) and types no name; a press while its picker is open
+  // closes it (the page's press outside the picker), the click after it opening nothing.
+  function markOf(gp, option, key) {
+    const shown = mark(pictures, gp, option, key);
+    if (!option || !store.editable) return shown;
+    const button = h("button", { type: "button", class: "board-mark-btn", "aria-label": w("更换图标"), "data-doc-tip": w("更换图标"), on: {
+      pointerdown: () => { pressedOpen = picking === option.id; },
+      click: (event) => {
+        event.stopPropagation();
+        if (pressedOpen) {
+          pressedOpen = false;
+          return;
+        }
+        changeIcon(gp, option, button);
+      },
+    } }, shown);
+    return button;
+  }
+
+  function changeIcon(gp, option, button) {
+    picking = option.id;
+    const detail = { open: {
+      value: typeof option.icon === "string" ? option.icon : null,
+      origin: button.getBoundingClientRect(),
+      // The picture of what is picked, kept before it is chosen, so that the column shows it as it is written.
+      put: (value, nodes) => keepPicture(store.host, value, nodes),
+      choose: (value) => setIcon(gp.id, option.id, value),
+      closed: () => { if (picking === option.id) picking = null; },
+    } };
+    // No page took it (none edits here): nothing opens.
+    if (store.host.dispatchEvent(new CustomEvent("doc-database-icon", { bubbles: true, cancelable: true, detail }))) picking = null;
+  }
+
+  // The icon of option `optionId` of column `propId` made `value` (null: none, the key taken away), one write.
+  function setIcon(propId, optionId, value) {
+    if (!store.editable) return;
+    const now = store.byId[propId]?.options?.find((one) => one.id === optionId);
+    if (!now || (value === null ? now.icon === undefined : now.icon === value)) return;
+    store.commit((d) => ({ ...d, props: d.props.map((each) => (each.id === propId ? { ...each, options: (each.options || []).map((one) => {
+      const kept = { ...one, added: undefined };
+      if (one.id !== optionId) return kept;
+      if (value === null) delete kept.icon;
+      else kept.icon = value;
+      return kept;
+    }) } : each)) }));
+  }
+
+  // A group's name edited where it stands in its column's head, its own words made editable (ui/words-field.js:
+  // nothing moves as it opens, no box of its own); as a column's in its header: what is typed one step; left empty or
+  // as the name of another, it goes back as it ends (Enter, Esc or the focus leaving it).
   function nameInput(gp, option) {
     const orig = option.name;
     const opts = () => prop()?.options || [];
     const taken = (name) => opts().some((each) => each.name === name && each.id !== option.id);
     const setName = (name) => store.commit((d) => ({ ...d, props: d.props.map((each) => (each.id === gp.id ? { ...each, options: (each.options || []).map((one) => ({ ...(one.id === option.id ? { ...one, name } : one), added: undefined })) } : each)) }), `optname-${option.id}`);
-    const input = paint(h("input", { class: "board-name-input", value: option.name, spellcheck: "false", placeholder: w("分组名称") }), option.color);
-    const size = () => { input.size = Math.max(2, [...input.value].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0) + 1); };
-    size();
+    const { element, input } = wordsField(option.name, { label: w("分组名称") });
     let ended = false;
     const end = () => {
       if (ended) return;
@@ -150,11 +244,12 @@ export function createBoard(store, db) {
       naming = null;
       draw();
     };
-    input.addEventListener("mousedown", (event) => event.stopPropagation());
-    input.addEventListener("input", () => {
+    const typed = () => {
       const value = input.value.replace(/[,，、]/g, "");
-      if (value !== input.value) input.value = value;
-      size();
+      if (value !== input.value) {
+        input.value = value;
+        input.setSelectionRange(value.length);
+      }
       // As the format holds a name (what parts names a space: a tab pasted in), so that it reads back as one.
       const name = optionName(value);
       const bad = Boolean(name) && taken(name);
@@ -162,16 +257,17 @@ export function createBoard(store, db) {
       if (bad) input.setAttribute("data-doc-tip", w("已经有一个叫“{0}”的分组了", name));
       else input.removeAttribute("data-doc-tip");
       if (name && !bad) setName(name);
-    });
+    };
+    input.addEventListener("input", (event) => { if (!event.isComposing) typed(); });
+    input.addEventListener("compositionend", typed);
     input.addEventListener("blur", end);
     input.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if ((event.key === "Enter" && !event.isComposing) || event.key === "Escape") {
+      if ((event.key === "Enter" && !composing(event)) || event.key === "Escape") {
         event.preventDefault();
         end();
       }
     });
-    return input;
+    return element;
   }
 
   // The + right of the last column: a new column (a new option), its name typed in its head at once.
@@ -190,10 +286,20 @@ export function createBoard(store, db) {
     element,
     update() {
       // A column's name being typed: what it types is the only change, the field stays as it is.
-      const field = board.querySelector(".board-name-input");
+      const field = board.querySelector(".board-head .th-input");
       if (naming && field && document.activeElement === field) return;
       if (held) missed = true;
       else draw();
+    },
+    /** The bodies of records `ids` typed in (changed by anyone): their cards' gray words drawn again, nothing else. */
+    bodies(ids) {
+      if (held) return void (missed = true);
+      const props = cardProps(store, db.view());
+      for (const id of ids) {
+        const node = board.querySelector(`.card[data-card="${CSS.escape(id)}"]`);
+        const row = node && store.doc.rows.find((each) => each.id === id);
+        if (row) boardWords(store, node, row, props);
+      }
     },
     destroy() {
       rail.destroy();

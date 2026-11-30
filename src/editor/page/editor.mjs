@@ -5,6 +5,7 @@ import { workspaceAddress } from "../../shared/workspace-address.mjs";
 import "../../shared/renamed-storage.mjs";
 import { OUTER, can, captureLayout, editableAhead, firstByAttribute, firstHost, isHost, limitText, markFrames, markKinds, matchesSource, newHost, newMention, ownHTML, plainText, prepareBlock, splitBlock, textEnd, tidyEmptied, unitElement, withLeads } from "./core.mjs";
 import { createBlocks } from "./blocks.mjs";
+import { createBlockPicture } from "./block-picture.mjs";
 import { hiddenByFold, reveal } from "./folded.mjs";
 import { createFlags } from "./flags.mjs";
 import { createFrame } from "./frame.mjs";
@@ -128,11 +129,21 @@ let annotate = null; // 批注 (annotate/), on every page of a session
 let agentChanges = null; // what an Agent changed, under review (changes/), on every page of a session
 let editing = false;
 let composing = false; // an input method is composing
-// A composition ends with compositionend, which Chrome does not always send (a paste over the text
-// being composed): a key, an input, a press or a paste that is no part of one ends it too, so that
-// saving and the format bar never wait on a composition that is over.
+let composedIn = null; // the text block the composition under way began in (compositionstart)
+let composedText = ""; // what it held last (compositionupdate)
+// A composition ends with compositionend, which a browser does not always send (Chrome, for a paste
+// over the text being composed): an input, a press or a paste that is no part of one ends it too, so
+// that saving and the format bar never wait on a composition that is over. So does a key the browser
+// says is no part of one (its keydown or keyup not composing), whatever its key code: 229, a key an
+// input method saw, comes outside a composition too (the first key of the next one; a key whose
+// characters an input method put in at once). A key that ends it so ends it as compositionend would
+// have (endComposition): what it put in is recorded, the page waits to save it, a code block draws it.
 const compositionOver = (event) => {
-  if (composing && !event.isComposing && event.keyCode !== 229) composing = false;
+  if (!composing || event.isComposing) return;
+  composing = false;
+  const host = composedIn;
+  composedIn = null;
+  if (event.type === "keydown" || event.type === "keyup") endComposition(editing && host?.isConnected ? host : null, composedText);
 };
 let pressing = false; // the main button is down on the page (a click or a drag under way)
 let pressedText = null; // the text block a press of the main button came down in (onPointerDown), for the click that ends it
@@ -1197,21 +1208,28 @@ function onInput(event) {
 
 function onCompositionEnd(event) {
   composing = false;
+  composedIn = null;
+  endComposition(editing ? hostOf(event) : null, event.data);
+}
+
+// A composition over in `host` (compositionend, or a key that is no part of it: compositionOver), which
+// put `data` in. A component that draws its text again (a code block's colors) does so once the browser
+// is done with the composition (its `typed`, `composed`): some put the words in after compositionend.
+function endComposition(host, data) {
   settlePads();
-  const host = editing && hostOf(event);
   if (host) {
     if (!typedFor(host)) {
-      formatting.typed(host, event.data);
-      typing.autoSpace(host, event.data); // a menu's query: no space beside it (onInput)
-      if (textFilters(host)) typing.spaces.after(host, "composition", event.data ?? ""); // what the composition stranded, now that it is over
+      formatting.typed(host, data);
+      typing.autoSpace(host, data); // a menu's query: no space beside it (onInput)
+      if (textFilters(host)) typing.spaces.after(host, "composition", data ?? ""); // what the composition stranded, now that it is over
     } else typing.spaces.forget();
-    pageOf(host)?.typed?.(host);
+    pageOf(host)?.typed?.(host, { composed: true });
     // Typed text as a key's is: committed after the reader's pause, not at once. Each phrase put in
     // was once a commit of its own (a file written and a version announced per phrase, about 100ms
     // of the server's and 200–400ms of the page's each); the commit still waits out a composition
     // under way (autosave.mjs blocked()), and the crash buffer still takes the first change at once.
     recordText(host);
-    markdown.typed(host, event.data);
+    markdown.typed(host, data);
     settleMenu();
     typing.updatePlaceholder(host);
     showCaret(); // the browser followed the composition, not the text put in for it (caret.mjs)
@@ -1929,6 +1947,11 @@ function boot() {
     notes: { can: (units) => annotate?.canBlocks(units) ?? false, at: (unit) => annotate?.markerSpot(unit) ?? null, write: (units) => annotate?.annotateBlocks(units) },
     copyLink: SOLO ? null : copyBlockLink, // what ?solo shows (写作偏好) only its dialog opens: no address leads there
     linkAhead: () => holdPages(thisPage),
+    // 下载为图片 (a figure's, a whole block's): what waits saved first, as for 批注's ids.
+    picture: createBlockPicture({ map: MAP, units, say, flush: async () => {
+      checkAll();
+      return (await autosave?.flush()) ?? "nothing";
+    } }),
     shiftHeadings: shiftAllHeadings, // a heading's level badge: 所有标题增大一级, 所有标题减小一级 (fold/)
   });
   resize = createResize({ units, active, look: lookStep, say, settle, owns: (node) => tables?.owns(node) ?? false });
@@ -2000,9 +2023,13 @@ function boot() {
     if (host && textFilters(host) && !typedFor(host)) typing.spaces.before(host, "composition");
     else typing.spaces.forget();
     composing = true;
+    composedIn = host;
+    composedText = "";
     formatting.hide();
     atMenu.follow(); // its hint goes
   }, true);
+  document.addEventListener("compositionupdate", (event) => { composedText = event.data ?? ""; }, true);
+  document.addEventListener("keyup", compositionOver, true); // a composition no compositionend ended: the key after it (compositionOver)
   addEventListener("resize", () => {
     formatting.schedule();
     atMenu.follow();
@@ -2075,9 +2102,13 @@ function boot() {
     if (link) followLink(event, link);
   }, true);
   // Keep the editor UI usable while a modal dialog is open.
+  // What stands at the page's bottom beside its content (the notices, the panel of lost texts, the cards of conflicts) is
+  // the page's beside details at its side (ui.mjs layer's beside).
   new MutationObserver(() => {
     const target = layer();
-    for (const node of [noticeNode(), formatting.node, panelNode(), ...linkNodes(), formulaBoxNode(), panelOpen()?.panel, conflicts?.node(), ...slash.nodes, ...atMenu.nodes, ...blocks.nodes, ...resize.nodes, ...gaps.nodes, ...tables.nodes, ...pageObjects().flatMap((page) => page.nodes ?? [])]) if (node && node.parentNode !== target) target.append(node);
+    const beside = layer({ beside: true });
+    for (const node of [noticeNode(), panelNode(), conflicts?.node()]) if (node && node.parentNode !== beside) beside.append(node);
+    for (const node of [formatting.node, ...linkNodes(), formulaBoxNode(), panelOpen()?.panel, ...slash.nodes, ...atMenu.nodes, ...blocks.nodes, ...resize.nodes, ...gaps.nodes, ...tables.nodes, ...pageObjects().flatMap((page) => page.nodes ?? [])]) if (node && node.parentNode !== target) target.append(node);
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", SURFACE_MARK] }); // a dialog opened, a surface of the document's shown (ui.mjs layer)
   window.addEventListener("doc-source-changed", (event) => autosave?.heard(event.detail?.version ?? null));
   window.addEventListener("doc-assets-changed", () => say(t("页面的样式或编辑器已更新，刷新页面即可看到。"), "note", 6000));

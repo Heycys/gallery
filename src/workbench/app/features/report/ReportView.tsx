@@ -20,6 +20,7 @@ import { openSearch } from '../search/SearchModal';
 import { offerAnnotations, pressAnnotate } from '../annotate/annotate';
 import { askNetConsent } from '../preferences/netConsent';
 import { watchCards } from './cards';
+import { watchBand } from './band';
 import { LinkFrames } from '../link/LinkView';
 import './report.css';
 import { t } from '../../../../shared/i18n/index.mjs';
@@ -571,6 +572,8 @@ function createFrames(view: HTMLDivElement) {
   });
   // 报告页里开着详情卡片时，工作台的侧栏和顶栏也是它的背景（cards.ts）
   const unwatchCards = watchCards();
+  // 报告页里多维表格的记录详情在侧边打开时，它的工具栏画在顶栏这一条里（band.ts）
+  const unwatchBand = watchBand(view);
 
   // 报告页上报的标题或页面图标与列表不同（例如保存了新标题、换了图标）时，重新读取报告列表
   let lastSlug: string | null = null;
@@ -609,6 +612,7 @@ function createFrames(view: HTMLDivElement) {
       unsubTheme();
       unsubTitle();
       unwatchCards();
+      unwatchBand();
       if (next) drop(next);
       next = null;
       if (shown) detachSession(shown.slug);

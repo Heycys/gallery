@@ -16,7 +16,7 @@
 // views and filters and sorts, for this reading alone: nothing is written.
 //
 // Besides the database, the store holds the reader's own state: which view shows, each view's filter bar
-// open or shut and the details' width (context.state, never the file), and for this reading the search,
+// open or shut, the details' width and whether their columns past the sixth show (context.state, never the file), and for this reading the search,
 // the record open in its details, the records kept where they were though a change took them out of the
 // filters (shown faded), and the records put beside another in a sorted view. Whoever draws listens
 // (`listen`): each change says what it touched, so that a cell's change redraws its row alone.
@@ -85,11 +85,11 @@ export function createStore(host, context, layer) {
 
   let state = null;
   try {
-    state = context.state?.({ version: 1, defaults: { view: "", bars: {}, peekWidth: 0, layouts: {} } }) ?? null;
+    state = context.state?.({ version: 1, defaults: { view: "", bars: {}, peekWidth: 0, peekMore: false, layouts: {} } }) ?? null;
   } catch {
     state = null;
   }
-  const reading = { view: state?.get("view", "") ?? "", bars: state?.get("bars", {}) ?? {}, peekWidth: state?.get("peekWidth", 0) ?? 0, layouts: state?.get("layouts", {}) ?? {} };
+  const reading = { view: state?.get("view", "") ?? "", bars: state?.get("bars", {}) ?? {}, peekWidth: state?.get("peekWidth", 0) ?? 0, peekMore: state?.get("peekMore", false) === true, layouts: state?.get("layouts", {}) ?? {} };
 
   // What this reading holds (never written).
   const ui = {

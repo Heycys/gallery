@@ -286,6 +286,7 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
     { id: "by", name: "按状态", layout: "table", groupBy: "status", calc: { hours: "sum" }, showCalc: true },
     { id: "cards", name: "卡片", layout: "gallery", cardSize: "l", hidden: ["hours", "rate"] },
     { id: "pie", name: "占比", layout: "chart", chart: { kind: "donut", x: "status", agg: "sum", y: "hours", color: "green" } },
+    { id: "kanban", name: "看板", layout: "board", boardBy: "status", hidden: ["hours", "rate"] },
   ];
   const bodyRows = ['<tr data-record="plan"><td>写方案</td><td>进行中</td><td>3</td><td>0.5</td><td>先列提纲</td></tr>', '<tr data-record="review"><td>评审</td><td>已完成</td><td>2</td><td>1</td><td></td></tr>', "<tr><td>上线</td><td>进行中</td><td>4</td><td>0</td><td></td></tr>"];
   const pages = '<div class="doc-database-pages"><div data-doc-slot="record:plan"><p>先列提纲</p><ul><li><input type="checkbox"> 提纲</li></ul></div><div data-doc-slot="record:review"><figure class="doc-image"></figure></div></div>';
@@ -295,6 +296,7 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   assert.ok(!told.includes("grouped by 状态 (待开始"), `a group of no record is not drawn, nor said: ${told}`);
   tells("grouped by 状态 (进行中 2: 工时 sum 7; 已完成 1: 工时 sum 2)", "each group's count and totals, as its heading row shows them");
   tells("cards show the title and 状态; large cards", "what its cards show, the title always, and their size");
+  tells("cards show the title with 备注, a body's words under it, and 状态)", "a board's card: the notes and a body's words under its title, said apart");
   tells("donut chart of the sum of 工时 by 状态 in shades of green: ", "a chart's color");
   tells("numbers drawn: 工时 as stars (0 to 5), 进度 as a bar of its percent", "number columns drawn as stars and bars");
   tells("bodies: 2 records (写方案, 评审), 写方案 keeping 备注 too", "the records that have a body, and those keeping their notes beside it");
@@ -324,4 +326,17 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
     assert.ok(failure?.includes(`near line ${lineIn(html, words)}`), `${why}: ${failure}`);
   }
 }
+
+// ---------- an option's icon: a value of no icon's kind noted, the board's columns' icons said ----------
+{
+  const columns = COLUMNS.map((column) => (column.id === "status" ? { ...column, options: [{ name: "待开始", color: "gray", icon: "🚀" }, { name: "进行中", color: "blue", icon: "rocket" }, { name: "已完成", color: "green", done: true, icon: "/icons/airplane_blue.svg" }] } : column));
+  const inner = ok([{ id: "board", name: "看板", layout: "board", boardBy: "status" }], columns);
+  const said = saidOf(inner);
+  assert.equal(said.length, 1, `one note, the icon of no icon's kind: ${said.join(" | ")}`);
+  assert.match(said[0], /option 进行中: "icon": "rocket" is no icon, and its board column shows the default mark/, "rocket noted");
+  const [reading] = databaseReadings(parseReport(page(inner)));
+  assert.ok(reading.includes("看板 (board by 状态: 待开始 0 · 进行中 1 · 已完成 1; icons 待开始 🚀 · 已完成 /icons/airplane_blue.svg;"), `a board's columns' icons said, rocket none: ${reading}`);
+  assert.deepEqual(saidOf(ok([{ id: "board", name: "看板", layout: "board", boardBy: "status" }], COLUMNS.map((column) => (column.id === "status" ? { ...column, options: column.options.map((option) => ({ ...option, icon: "assets/icon-0123456789ab.png" })) } : column)))), [], "an image of the folder: nothing to say");
+}
+
 console.log("Checked what gallery check notes of a database: none on one as the format writes it (every field of a column and a view), the browser scenarios' sample or databases.md's example; a field, a kind, a layout or an id that is none, a view naming a column by its name or naming none, a filter's condition and value of another kind, totals of another kind or hidden, a board, a calendar and a chart of the wrong column or none, a formula naming a column or a function there is not, formulas naming each other round, one that does not read; header cells of no column and columns of no header cell, rows of fewer cells, cells that are no value of their column, options the cells name and the column does not list; what the div holds besides its parts; and the line and column of each problem that makes one read-only, in gallery check's notes; and JSON that does not read failed with the line it stops at (a comma before a closing bracket, two values with no comma, a comment); and the line of information on each database (its records, each view's filters, records shown and their titles, a table's totals, a board's columns, a calendar's days, a chart's numbers and its color, a grouped table's groups with their totals, what a card shows and its size, numbers drawn as bars or stars, how wide it is drawn, the records that have a body) and a body repeating its record's notes.");

@@ -10,7 +10,7 @@ import { addDays, alignOf, editText, friendlyDate, getValue, monthTitle, nextCol
 import { isGridPaste } from "./clipboard.js";
 import { composing, fit, h, kids, pressFirstAsClick } from "./ui/dom.js";
 import { icon } from "./ui/icons.js";
-import { pop } from "./ui/menu.js";
+import { PICKER_WIDTH, pop } from "./ui/menu.js";
 import { pill } from "./ui/values.js";
 import { w } from "./words.js";
 
@@ -287,7 +287,12 @@ function optionEditor(store, { row, prop, place, surface, init, onDone, onGridPa
     mirror.textContent = query;
     pills.classList.toggle("has-range", hi > lo);
     const focused = document.activeElement === input;
-    pills.replaceChildren(...kids(...list.slice(0, at).map(token), tokQ, ...list.slice(at).map((id, index) => token(id, at + index))));
+    // The pills around the typed words drawn anew, the field itself never taken out and put back: moved, it would
+    // lose what an input method is composing in it (the user's 2026-11-30: 输入法会闪一下就没有了).
+    if (tokQ.parentElement !== pills) pills.replaceChildren(tokQ);
+    for (const node of [...pills.children]) if (node !== tokQ) node.remove();
+    tokQ.before(...kids(...list.slice(0, at).map(token)));
+    tokQ.after(...kids(...list.slice(at).map((id, index) => token(id, at + index))));
     if (focused || !done) input.focus({ preventScroll: true });
     picker?.refresh();
   }
@@ -339,7 +344,14 @@ function optionEditor(store, { row, prop, place, surface, init, onDone, onGridPa
     // Taken apart as a file's cell is (a copy of options says ", " between them): a name of a semicolon stays one.
     pasteNames(optionNames(words));
   });
-  input.addEventListener("input", () => {
+  // What an input method composes stays as it has it (the field as wide as it, nothing else drawn) until a word is
+  // chosen: then the words typed are read as ever.
+  input.addEventListener("input", (event) => {
+    if (event.isComposing) mirror.textContent = input.value;
+    else typedNow();
+  });
+  input.addEventListener("compositionend", () => typedNow());
+  function typedNow() {
     const typed = input.value.replace(/\s/g, "");
     if (typed !== input.value) input.value = typed;
     const { lo, hi } = range();
@@ -348,7 +360,7 @@ function optionEditor(store, { row, prop, place, surface, init, onDone, onGridPa
     query = typed;
     lit = 0;
     draw();
-  });
+  }
   input.addEventListener("keydown", (event) => {
     event.stopPropagation();
     if (composing(event)) return;
@@ -382,7 +394,7 @@ function optionEditor(store, { row, prop, place, surface, init, onDone, onGridPa
   picker = pop(store.layer, box, {
     placement: "bottom",
     gap: 4, // clear of the cell's 2px ring (the user's 2026-11-24: flush against it, the card hid half of it)
-    width: Math.max(box.offsetWidth, 240),
+    width: PICKER_WIDTH, // as wide wherever the value is edited (the user's 2026-11-30: a record's details had it as wide as its row)
     cls: "picker below",
     onClose: () => finish(null),
     build: (card) => {

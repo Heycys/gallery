@@ -26,7 +26,7 @@ import { createMediaStore } from "./media-store.mjs";
 import { keepRewrite, takeRewrites } from "./rewrites.mjs";
 import { createSettle, WAIT } from "./settle.mjs";
 import { locateTodos, todoCommit } from "./todos.mjs";
-import { applyEdits, blockChanges, changeLines, changedBlocks, commitEdits, findBlocks, frameOf, handedInSource, hashOf, headerChanged, inStep, instrument, markedVersion, randomBlockId, rebaseOnto, retitledBase, revertCheck, shownSource, textRows } from "./source.mjs";
+import { applyEdits, blockChanges, changeLines, changedBlocks, commitEdits, findBlocks, frameOf, handedInSource, hashOf, headerChanged, inStep, instrument, markedBefore, markedVersion, randomBlockId, rebaseOnto, retitledBase, revertCheck, shownSource, textRows } from "./source.mjs";
 import { EMPTY_STYLE, emptyWordsScript, showEmpty } from "./components/placeholder.mjs";
 import { HOST_NAMES, KIND_NAMES } from "./components/registry.mjs";
 import { TOKENS } from "./page/look.mjs";
@@ -871,7 +871,36 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const report = await readTaken(body.slug, { wait: 0 });
     if (report === null) return [404, { ok: false, reason: "missing" }];
     keepTaken(body.slug, report.source);
-    return [200, { ok: true, ...(await reviews.read(body.slug, report.source)) }];
+    const review = await reviews.read(body.slug, report.source);
+    return [200, { ok: true, ...review, ...(review.pending ? { before: beforeAddress(body.slug, review) } : {}) }];
+  }
+  // The page of a document under review as it was before the Agent's changes (its +N switch off: editor/page/changes/
+  // before.mjs; the preview server's /generated/<slug>.html?present&review=<key>&at=<stamp.version>, ../server/routes.mjs),
+  // its address in the review's `read` answer: a key of the token's for that document (a frame's request carries no
+  // token, as a recent version's: viewKey), and `at` the review and the file it was read of, so that the page loads it
+  // again when either changed. What it opens is the review now, whatever `at` says (reviewShown).
+  const reviewKey = (slug) => createHmac("sha256", token).update(`review\n${slug}`).digest("hex").slice(0, 32);
+  const beforeAddress = (slug, review) => `${base}/generated/${slug}.html?present&review=${reviewKey(slug)}&at=${encodeURIComponent(`${review.stamp}.${review.version}`)}`;
+  /**
+   * The baseline of report `slug`'s review now, as its pages see it, whose page `key` opens (reviewKey), with what the
+   * Agent took out of it marked against the file as the preview takes it (source/changes.mjs markedBefore, for the page
+   * to draw: { text }), or null: a key that is not its, nothing under review. Nothing is written.
+   */
+  async function reviewShown(slug, key) {
+    if (typeof slug !== "string" || !slugPattern.test(slug) || typeof key !== "string") return null;
+    const wanted = Buffer.from(reviewKey(slug));
+    const given = Buffer.from(key);
+    if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+    const report = await readTaken(slug, { wait: 0 });
+    if (report === null) return null;
+    const kept = await reviews.snapshot(slug);
+    if (!kept?.state?.base || typeof kept.base !== "string") return null;
+    try {
+      return markedBefore(kept.base, report.text);
+    } catch (error) {
+      log?.(`changes: ${slug}: the baseline not marked (${error.message})`);
+      return { text: kept.base };
+    }
   }
   // POST /__gallery/edit/changes: `read` (what the page marks: changes.mjs read, of the file as the
   // preview takes it, with no wait for one half written) outside the queue, the rest in it (handleChanges).
@@ -1291,6 +1320,8 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     historyAction,
     /** A recent version whose page a key from the list opens: { source, text, marked }, or null (versionShown: 历史版本's view). */
     versionShown,
+    /** A document's baseline under review, whose page a key from the review's read opens: { text }, or null (reviewShown: the page as it was before the Agent's changes). */
+    reviewShown,
     /**
      * The preview took report `slug`'s file as `source` (a page served, a write announced): kept as a
      * version when it is a write of someone else's (keepTaken); resolves, once that is kept too, with

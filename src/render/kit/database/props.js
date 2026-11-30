@@ -10,8 +10,9 @@ import { swatches } from "./ui/colors.js";
 import { composing, fit, h, kids } from "./ui/dom.js";
 import { icon, typeIcon } from "./ui/icons.js";
 import { moveItem, startReorder } from "./ui/reorder.js";
-import { box, checkItem, field, FORMULA_WIDTH, heading, item, MENU_WIDTH, pageHead, pop, sep, seg } from "./ui/menu.js";
+import { box, checkItem, field, FORMULA_WIDTH, heading, isWide, item, MENU_WIDTH, pageHead, pop, sep, seg } from "./ui/menu.js";
 import { pill } from "./ui/values.js";
+import { wordsField } from "./ui/words-field.js";
 import { w } from "./words.js";
 
 const EDITABLE = ["number", "select", "multi", "formula"];
@@ -45,49 +46,14 @@ const updateProp = (store, id, patch, merge) => store.commit((d) => ({ ...d, pro
 const names = (store, prop) => store.doc.props.some((each) => each.id !== prop.id && each.name === prop.name);
 
 /**
- * A column's name typed where its header (or its label in a record's details) stands: the field lies
- * exactly over its words (the same font, size, spacing and line: a copy of the words no one sees sizes
- * it, so neither the words nor what follows them move as it opens), written a character at a time (one
- * step of undo). Left empty, or with another column's name, it goes back to the name it had as it opened.
+ * A column's name typed where its header (or its label in a record's details) stands: its own words made
+ * editable (ui/words-field.js), so neither the words nor what follows them move as it opens, written a
+ * character at a time (one step of undo). Left empty, or with another column's name, it goes back to the name it had as it opened.
  * `onEnter()` when Enter ends it. Returns { element, input, end() }.
  */
 export function headNameInput(store, prop, { onEnter }) {
   const orig = prop.name;
-  // The field is the name's own words made editable, not an <input>: a browser draws an input's words by a path of
-  // their own, which at some screen scales (125%, 200%, 225%) sets them a device pixel lower than the name's, so
-  // that they moved as the name turned into its field (the user's 2026-11-24). One line: Enter is the caller's, a
-  // line break pasted is a space. `value`, `select()` and `setSelectionRange()` as an input has them.
-  const input = h("span", { class: "th-input", contenteditable: "plaintext-only", spellcheck: "false", role: "textbox", "aria-label": w("属性名称"), "aria-placeholder": w("属性名称") }, orig);
-  const element = h("span", { class: "th-input-wrap" }, input);
-  const caretAt = (start, end = start) => {
-    const words = input.firstChild;
-    const range = document.createRange();
-    if (words) {
-      range.setStart(words, Math.min(start, words.length));
-      range.setEnd(words, Math.min(end, words.length));
-    } else range.selectNodeContents(input);
-    const selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  };
-  Object.defineProperty(input, "value", { get: () => input.textContent, set: (value) => { input.textContent = value; } });
-  input.select = () => caretAt(0, input.textContent.length);
-  input.setSelectionRange = caretAt;
-  // What typing or a paste left: one line of words, no element (the browser's <br> in an emptied field taken out,
-  // so that the placeholder shows: database.css .th-input:empty).
-  const tidy = () => {
-    const words = input.textContent;
-    const flat = words.replace(/[\r\n]+/g, " ");
-    if (flat === words && (input.childNodes.length === 1 && input.firstChild.nodeType === 3 || !words && !input.firstChild)) return;
-    const selection = getSelection();
-    const at = selection.rangeCount && input.contains(selection.focusNode) ? flat.length : null;
-    input.textContent = flat;
-    if (!flat) input.replaceChildren();
-    if (at !== null) caretAt(at);
-  };
-  input.addEventListener("beforeinput", (event) => {
-    if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") event.preventDefault();
-  });
+  const { element, input } = wordsField(orig, { label: w("属性名称") });
   const merge = `rename-${prop.id}`;
   const taken = (name) => store.doc.props.some((each) => each.name === name && each.id !== prop.id);
   const markTaken = () => {
@@ -105,37 +71,14 @@ export function headNameInput(store, prop, { onEnter }) {
   input.addEventListener("input", (event) => {
     // Written a character at a time; what an input method is still composing, once it is chosen (and left as the
     // input method has it until then).
-    if (!event.isComposing) tidy();
     markTaken();
     if (!event.isComposing) rename();
   });
   input.addEventListener("compositionend", () => {
-    tidy();
     markTaken();
     rename();
   });
-  // The first press in the field soon after the click that opened it (and selected its words) is that click's second
-  // to the system, a double click that would select the word again: it puts the caret where it lands, as a click does
-  // (the user's 2026-11-24: the second click "did nothing" now and then).
-  let pressed = false;
-  input.addEventListener("mousedown", (event) => {
-    event.stopPropagation();
-    if (!pressed && event.button === 0 && event.detail > 1) {
-      event.preventDefault();
-      const point = caretFromPoint(event.clientX, event.clientY);
-      input.focus({ preventScroll: true });
-      if (point && input.contains(point.startContainer)) {
-        point.collapse(true);
-        const selection = getSelection();
-        selection.removeAllRanges();
-        selection.addRange(point);
-      }
-    }
-    pressed = true;
-  });
-  input.addEventListener("click", (event) => event.stopPropagation());
   input.addEventListener("keydown", (event) => {
-    event.stopPropagation();
     if (event.key === "Enter" && !composing(event)) {
       event.preventDefault();
       onEnter?.();
@@ -153,16 +96,6 @@ export function headNameInput(store, prop, { onEnter }) {
       store.flush();
     },
   };
-}
-
-// A caret where a point is, as a collapsed range (null where none is there).
-function caretFromPoint(x, y) {
-  if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
-  const at = document.caretPositionFromPoint?.(x, y);
-  if (!at) return null;
-  const range = document.createRange();
-  range.setStart(at.offsetNode, at.offset);
-  return range;
 }
 
 /** A column's name in a field of a menu: saved as the field is left or Enter pressed (one step); left empty or as another column's name, nothing is written. */
@@ -219,7 +152,9 @@ export function propMenu(store, db, { propId, anchor, startPage, inlineName, onI
       const prop = store.byId[propId];
       if (!prop) return void api.close();
       const isTitle = prop.type === "title";
-      node.style.width = `${page === "edit" && prop.type === "formula" ? FORMULA_WIDTH : MENU_WIDTH}px`;
+      const cardWidth = page === "edit" && prop.type === "formula" ? FORMULA_WIDTH : MENU_WIDTH;
+      node.style.width = `${cardWidth}px`;
+      node.classList.toggle("wide", isWide(cardWidth));
       const go = (next) => { page = next; api.rebuild(); };
       // The main page's rows, of the column as it is now.
       function mainRows(prop) {

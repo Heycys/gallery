@@ -68,12 +68,22 @@ export function panelGone(panel) {
   sizes?.unobserve(panel);
   told();
 }
+/**
+ * The room on the page's right that the bottom line leaves out, px: the page's scrollbar room while a detail card holds
+ * the page still (the kit's dialog.css, --doc-page-bar) and the room a database's record details take at its side (the
+ * kit's peek.js, --doc-side-room): the bar, the notices and the panels stand in what is left.
+ */
+export function roomAtRight(root = document.documentElement) {
+  const style = getComputedStyle(root);
+  return (parseFloat(style.getPropertyValue("--doc-page-bar")) || 0) + (parseFloat(style.getPropertyValue("--doc-side-room")) || 0);
+}
+
 const BESIDE = 8; // px between a bottom panel and what stands beside it (the bar of the Agent's changes, a notice)
 const SIDE = 16; // px between the window's side and a panel or what stands beside it
 
 /**
  * Where something `width` wide on the bottom line stands among `panels` (rects, each with left and right) in
- * a page `view` wide less `room` on the right (a detail card holding the page still): the bar of the Agent's
+ * a page `view` wide less `room` on the right (roomAtRight): the bar of the Agent's
  * changes (changes/bar.mjs) and the page's own notice (notices.mjs). { x } its middle in px when it stands
  * beside them, { x: null } when it stands in the middle of the page because no panel is closer than
  * BESIDE to it across, { x: null, blocked: [...] } the panels it has to stand above when no place beside
@@ -101,9 +111,9 @@ export function barPlace(panels, view, room, width) {
 }
 
 export const PANEL_STYLE = `
-  :is(.ge-conflicts, .ge-panel) { position: fixed; bottom: 16px; z-index: ${Z.panel}; box-sizing: border-box; width: min(400px, calc(100vw - 32px)); max-height: min(70vh, 600px); overflow: auto; border-radius: var(--ge-r-card); background: var(--ge-bg); color: var(--ge-tx); box-shadow: var(--ge-shadow-card); font: 13px/1.55 var(--doc-sans-font, var(--doc-font, system-ui, sans-serif)); }
+  :is(.ge-conflicts, .ge-panel) { position: fixed; bottom: 16px; z-index: ${Z.panel}; box-sizing: border-box; width: min(400px, calc(100vw - 32px - var(--doc-page-bar, 0px) - var(--doc-side-room, 0px))); max-height: min(70vh, 600px); overflow: auto; border-radius: var(--ge-r-card); background: var(--ge-bg); color: var(--ge-tx); box-shadow: var(--ge-shadow-card); font: 13px/1.55 var(--doc-sans-font, var(--doc-font, system-ui, sans-serif)); }
   .ge-conflicts { left: 16px; }
-  .ge-panel { right: calc(16px + var(--doc-page-bar, 0px)); } /* in by the page's scrollbar room while a detail card holds the page still (the kit's dialog.css, --doc-page-bar) */
+  .ge-panel { right: calc(16px + var(--doc-page-bar, 0px) + var(--doc-side-room, 0px)); } /* in by the page's scrollbar room while a detail card holds the page still (the kit's dialog.css, --doc-page-bar) and by a database's record details at its side (the kit's peek.js, --doc-side-room) */
   .ge-conflicts[hidden] { display: none; }
   :is(.ge-conflicts-head, .ge-panel-head) { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 10px 6px 16px; background: var(--ge-bg); color: var(--ge-tx2); font-size: 12px; font-weight: 500; }
   :is(.ge-conflicts-head, .ge-panel-head)::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ge-red); }

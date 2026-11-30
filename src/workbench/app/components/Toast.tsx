@@ -9,6 +9,8 @@ interface ToastState { id: number; message: string; action?: string; onAction?: 
 const toastStore = createStore<ToastState>({ id: 0, message: '', visible: false });
 /** 页面底部的面板占到离工作台窗口底多高（px）：提示条站在它上面 8px，工作台自己的提示也一样；和提示分开存，变了不重新计时 */
 const roomStore = createStore<number>(0);
+/** 窗口右边让出去的宽（px）：报告页里多维表格的记录详情在侧边开着时是它的宽（features/report/band.ts），提示条在剩下的宽里居中，不盖在详情上 */
+const asideStore = createStore<number>(0);
 const ABOVE = 8;
 
 /**
@@ -34,6 +36,11 @@ export function setToastRoom(room: number) {
   roomStore.set(room);
 }
 
+/** 窗口右边让出去的宽（没有为 0） */
+export function setToastAside(aside: number) {
+  if (asideStore.get() !== aside) asideStore.set(aside);
+}
+
 /** 收起提示条；给了编号时只收起那一条（已经换成别的提示时不动） */
 export function hideToast(id?: number) {
   toastStore.set(s => (id !== undefined && s.id !== id ? s : { ...s, visible: false }));
@@ -42,6 +49,7 @@ export function hideToast(id?: number) {
 export function ToastHost() {
   const t = useStore(toastStore);
   const room = useStore(roomStore);
+  const aside = useStore(asideStore);
   useEffect(() => {
     if (!t.visible) return;
     const timer = setTimeout(() => toastStore.set(s => ({ ...s, visible: false })), t.duration ?? (t.action ? 5000 : 2200));
@@ -49,7 +57,7 @@ export function ToastHost() {
   }, [t.id, t.visible, t.action, t.duration]);
 
   return (
-    <div className={cls('toast', t.visible && 'show', t.tone === 'error' && 'error', t.tone === 'update' && 'update')} role="status" style={room ? { bottom: room + ABOVE } : undefined}>
+    <div className={cls('toast', t.visible && 'show', t.tone === 'error' && 'error', t.tone === 'update' && 'update')} role="status" style={room || aside ? { ...(room ? { bottom: room + ABOVE } : {}), ...(aside ? { right: aside } : {}) } : undefined}>
       <span>{t.message}</span>
       {/* 收起后（淡出时、之后）按钮还在，但 Tab 走不到、读屏不读、回车也按不到它（inert）：只有显示着的提示条的按钮能按 */}
       {t.action && (

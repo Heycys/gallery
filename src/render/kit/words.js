@@ -71,8 +71,8 @@ const CODE = {
 const DISPLAY = {
   "display": { zh: "显示设置", en: "Display settings" },
   "display-menu": { zh: "文档显示设置", en: "Document display settings" },
-  "copy-text": { zh: "复制为完整文本", en: "Copy as plain text" },
-  "copy-markdown": { zh: "复制为 Markdown", en: "Copy as Markdown" },
+  "copy-text": { zh: "复制为完整文本", en: "Copy the full text" },
+  "export-markdown": { zh: "导出为 Markdown", en: "Export as Markdown" },
   "copy-done": { zh: "已复制", en: "Copied" },
   "copy-retry": { zh: "复制失败，点击重试", en: "Copy failed: click to retry" },
   "copy-by-hand": { zh: "浏览器不让页面写剪贴板：文字已选中，按 {0} 复制", en: "The browser keeps this page from the clipboard: the text is selected, press {0} to copy it" },
@@ -87,6 +87,7 @@ const DISPLAY = {
   "export-view": { zh: "导出当前视图副本", en: "Export a copy of this view" },
   "export-failed": { zh: "导出失败，点击重试", en: "Export failed: click to retry" },
   "html-file": { zh: "HTML 文件", en: "HTML file" },
+  "markdown-file": { zh: "Markdown 文件", en: "Markdown file" },
 };
 
 // tables/sort.js: a sortable table's headers and its status line.

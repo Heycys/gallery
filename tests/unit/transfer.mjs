@@ -12,6 +12,10 @@ import { exportPage, validOptions } from "../../src/transfer/export.mjs";
 import { createEditService } from "../../src/editor/service.mjs";
 import { readOnlyTexts, shownSource } from "../../src/editor/source.mjs";
 import { createTransferService } from "../../src/transfer/service.mjs";
+import { PICTURE_MARK, markedBlock } from "../../src/transfer/picture.mjs";
+import { scan } from "../../src/editor/source/blocks.mjs";
+import { unitHash } from "../../src/editor/source/units.mjs";
+import { hashOf } from "../../src/editor/source/html.mjs";
 import { createZip, openZip, readZip } from "../../src/transfer/zip.mjs";
 import { extOf, kindOf } from "../../src/shared/import-types.mjs";
 import { defaultPreferencesFile, unshownLines } from "../../src/shared/writing-preferences.mjs";
@@ -298,6 +302,35 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert.ok(drawnText.includes("\n甲\n"), drawnText);
   const pictured = await reportMarkdown((await openReport(drawn)).document, { title: "T", chart: () => "FILE/x.png" });
   assert.ok(pictured.includes("**时间线**\n\n![时间线](FILE/x.png)\n\n按周") && pictured.includes("\n![图](FILE/x.png)\n") && pictured.includes("\n![图表](FILE/x.png)"), pictured);
+  // With no picture of it, a chart's data as its JSON holds them (2026-11-30: an offline file's Markdown as full as
+  // the page): records alike a table, a column a key, a cell's | escaped; anything else the JSON as written, fenced;
+  // an empty array none. Pictured, the picture alone.
+  const charted = source.replace("<hr>", `<figure class="doc-figure"><h3>周量</h3><div data-doc-chart="bars"><script type="application/json">[{ "label": "第 1 周", "value": 200 }, { "label": "第|2 周", "value": 238, "note": true }]</script></div><p class="doc-figure-caption">单位：次</p></figure>
+  <figure class="doc-figure"><div data-doc-chart="trend"><script type="application/json">
+      { "labels": ["a", "b"],
+        "series": [{ "name": "API", "values": [1, 2] }] }
+    </script></div></figure>`);
+  const chartedText = await reportMarkdown((await openReport(charted)).document, { title: "T", chart: () => null });
+  assert.ok(chartedText.includes("**周量**\n\n| label | value | note |\n| --- | --- | --- |\n| 第 1 周 | 200 |  |\n| 第\\|2 周 | 238 | true |\n\n单位：次"), chartedText);
+  assert.ok(chartedText.includes('```json\n{ "labels": ["a", "b"],\n  "series": [{ "name": "API", "values": [1, 2] }] }\n```'), chartedText);
+  assert.ok(!drawnText.includes("```json") && !drawnText.includes("| --- |\n\n"), `an empty array: nothing: ${drawnText}`);
+  const chartedPicture = await reportMarkdown((await openReport(charted)).document, { title: "T", chart: () => "FILE/x.png" });
+  assert.ok(chartedPicture.includes("**周量**\n\n![周量](FILE/x.png)\n\n单位：次") && !chartedPicture.includes("| label |") && !chartedPicture.includes("```json"), chartedPicture);
+  // A whole block holding the editor's blocks (a plain <div> around a heading, a paragraph and a table, in a
+  // section) writes those blocks; one of words alone its words. A bookmark the page's description under its link.
+  // A database every column, a formula's worked out, each value as its table view shows it, then a record's body.
+  const pageOf = (main) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="m">${main}</main></body></html>`;
+  const fuller = await reportMarkdown((await openReport(pageOf(`<section class="doc-section"><h2>节</h2><div><h3>小题</h3><p>话</p><div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div></div><div class="kpi"><p>只有字</p><span>和这些</span></div></section>
+  <figure class="doc-bookmark"><a class="doc-bookmark-card" href="https://example.com/"><span class="doc-bookmark-text"><span class="doc-bookmark-title">书签</span><span class="doc-bookmark-description">网页的描述</span></span></a><figcaption>说明</figcaption></figure>
+  <div class="doc-database"><script type="application/json">{"columns":[{"id":"title","name":"任务","type":"title"},{"id":"p","name":"进度","type":"number","numberFormat":{"format":"percent","decimals":0}},{"id":"cost","name":"花费","type":"number","numberFormat":{"format":"cny"}},{"id":"f","name":"剩余","type":"formula","formula":"ROUND(10 * (1 - {p}), 1)"},{"id":"bad","name":"坏","type":"formula","formula":"{p} / 0"},{"id":"c","name":"完成","type":"checkbox"},{"id":"s","name":"状态","type":"select","options":[{"id":"o1","name":"进行中","color":"blue"}]}],"views":[{"id":"v1","name":"表","layout":"table","hidden":["cost"]}]}</script><table><thead><tr><th data-column="title">任务</th><th data-column="p">进度</th><th data-column="cost">花费</th><th data-column="c">完成</th><th data-column="s">状态</th></tr></thead><tbody><tr data-record="r1"><td>甲</td><td>0.6</td><td>1200</td><td>✓</td><td>进行中</td></tr><tr data-record="r2"><td>乙</td><td></td><td></td><td></td><td></td></tr></tbody></table><div class="doc-database-pages"><div data-doc-slot="record:r1"><p>甲的正文</p></div></div></div>`))).document, { title: "T" });
+  assert.equal(fuller, [
+    "# T", "", "## 节", "", "### 小题", "", "话", "", "| 1 | 2 |", "| --- | --- |", "", "只有字 · 和这些", "",
+    "[书签](https://example.com/)", "网页的描述", "", "说明", "",
+    "| 任务 | 进度 | 花费 | 剩余 | 坏 | 完成 | 状态 |", "| --- | --- | --- | --- | --- | --- | --- |", "| 甲 | 60% | ¥1,200.00 | 4 | #错误 | ✓ | 进行中 |", "| 乙 |  |  | 10 | #错误 |  |  |", "", "**甲**", "", "甲的正文",
+  ].join("\n"), "a widget's blocks, a bookmark's description, a database's every column as its view shows it");
+  // A formula in a block the page does not edit (one holding a picture), as in any other: $…$, beside the picture.
+  const locked = await reportMarkdown((await openReport(pageOf('<p><strong>粗</strong> <span class="doc-math-inline">\\(a &lt; b\\)</span> 和图 <img src="assets/p.png" alt="图"></p>'))).document, { title: "T" });
+  assert.equal(locked, "# T\n\n**粗** $a < b$ 和图 ![图](assets/p.png)", "a read-only block's formula");
   // A block of no kind stands apart from the next as any other.
   const marked = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="k"><div data-ge-unit="9"><p>一</p></div>\n<p>二</p></main></body></html>';
   assert.equal(await reportMarkdown((await openReport(marked)).document, { title: "T" }), "# T\n\n一\n\n二", "an empty line after a block no kind marks");
@@ -317,7 +350,8 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ["what a table's lead line says", '<div class="doc-table-meta">范围</div><div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td>1</td></tr></tbody></table></div>', "范围\n\n| 1 |\n| --- |"],
     ["in a section", "<section>节字<p>甲<p>乙</section>", "节字\n\n甲\n\n乙"],
     ["in a column", '<div class="doc-columns"><div class="doc-column"><p>甲<p>乙</div><div class="doc-column"><p>丙</p></div></div>', "甲\n\n乙\n\n丙"],
-    ["in a tab", '<section class="doc-sheet-shell" data-doc-sheets="t"><div class="doc-sheet-tabs"><button class="doc-sheet-tab" type="button" data-sheet-tab="a">页</button></div><div data-doc-sheet="a"><p>甲<p>乙</div></section>', "页\n\n甲\n\n乙"],
+    ["in a tab", '<section class="doc-sheet-shell" data-doc-sheets="t"><div class="doc-sheet-tabs"><button class="doc-sheet-tab" type="button" data-sheet-tab="a">页</button></div><div data-doc-sheet="a"><p>甲<p>乙</div></section>', "**页**\n\n甲\n\n乙"],
+    ["a tab's name a small title, after its emoji, its marks escaped", '<section class="doc-sheet-shell" data-doc-sheets="t"><div class="doc-sheet-tabs"><button class="doc-sheet-tab" type="button" data-sheet-tab="a" data-tab-icon="📊">数_据*</button><button class="doc-sheet-tab" type="button" data-sheet-tab="b">空页</button></div><div data-doc-sheet="a"><p>甲</p></div><div data-doc-sheet="b"></div></section>', "📊 **数\\_据\\***\n\n甲\n\n**空页**"],
     ["in a quote", "<blockquote><p>甲<p>乙</blockquote>", "> 甲\n>\n> 乙"],
     ["a quote of words", "<blockquote>直接的字</blockquote>", "> 直接的字"],
     ["in a list, an entry of it", "<ul><p>字</p><li>项</li></ul>", "- 字\n- 项"],
@@ -794,6 +828,32 @@ ${tail}  <script>
   // An empty page keeps the starter's empty paragraph; an emoji icon comes along.
   const text = await fillReport({ source: starter("空"), nodes: [], icon: "📄" });
   assert.match(text, /<div class="doc-icon">📄<\/div>\n\s*<h1 class="doc-title">空<\/h1>[\s\S]*<p><\/p>/);
+}
+
+// ---------- 下载为图片: the block a page names (picture.mjs markedBlock) ----------
+{
+  const page = (body) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>图</title></head><body><main class="doc-page" data-doc-id="pic"><header class="doc-header"><h1 class="doc-title">图</h1></header>${body}</main></body></html>`;
+  const figure = (title) => `<figure class="doc-figure"><h3>${title}</h3><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg></figure>`;
+  const text = page(`<p>一段</p>${figure("甲")}<p>又一段</p>${figure("乙")}${figure("甲")}`);
+  const version = hashOf(text);
+  const figures = scan(text).units.filter((unit) => unit.kind === "figure").sort((a, b) => a.elStart - b.elStart);
+  assert.equal(figures.length, 3);
+  const markedTitle = (marked) => (marked === null ? null : new RegExp(`<figure class="doc-figure" ${PICTURE_MARK}><h3>([^<]*)</h3>`).exec(marked)?.[1] ?? "marked elsewhere");
+  // The version the page knows: by its place among the figures, whatever hash it says.
+  assert.equal(markedTitle(markedBlock(text, { kind: "figure", index: 1, hash: null, version }, version)), "乙", "the second figure, by its place");
+  assert.equal((markedBlock(text, { kind: "figure", index: 1, hash: null, version }, version).match(new RegExp(PICTURE_MARK, "g")) ?? []).length, 1, "one block marked");
+  assert.equal(markedBlock(text, { kind: "figure", index: 3, hash: null, version }, version), null, "no fourth figure");
+  assert.equal(markedBlock(text, { kind: "database", index: 0, hash: null, version }, version), null, "no block of another kind");
+  // Another version (someone else wrote since): by its hash, one block with it; twins alike, the one at its place.
+  const later = page(`<p>新的一段</p>${figure("丙")}<p>一段</p>${figure("甲")}<p>又一段</p>${figure("乙")}${figure("甲")}`);
+  const now = hashOf(later);
+  assert.equal(markedTitle(markedBlock(later, { kind: "figure", index: 1, hash: unitHash(text, figures[1]), version }, now)), "乙", "moved down by a figure written above it: found by its hash");
+  const twins = scan(later).units.filter((unit) => unit.kind === "figure").sort((a, b) => a.elStart - b.elStart);
+  const twin = markedBlock(later, { kind: "figure", index: 3, hash: unitHash(text, figures[2]), version }, now);
+  assert.equal(twin?.indexOf(PICTURE_MARK) > later.lastIndexOf("乙"), true, "of two alike, the one where the page has it");
+  assert.equal(twins.length, 4);
+  assert.equal(markedBlock(later, { kind: "figure", index: 1, hash: "0000000000000000", version }, now), null, "a hash no block has: none");
+  assert.equal(markedBlock(later, { kind: "figure", index: 1, hash: null, version }, now), null, "another version and no hash: none");
 }
 
 process.env.GALLERY_DEFAULT_WORKSPACE = savedHome;

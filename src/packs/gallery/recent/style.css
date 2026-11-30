@@ -5,7 +5,7 @@
    title and its time at its end, faint; the groups' titles (今天, 昨天, 本周, 更早) small, faint and 600; and
    under them how many more there are, faint. A short card (data-layout "short") lists three, no groups.
    No document: the cards' empty face in the middle. A document's icon as the sidebar draws it (a picture,
-   a glyph masked in the faint color, or a page drawn here). Light and dark. */
+   a glyph masked in the color its value names, or a page drawn here). Light and dark. */
 [data-doc-component="gallery/recent"] {
   font-family: var(--gallery-font);
   font-size: 13px;
@@ -58,8 +58,21 @@
   > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document:focus-visible { outline: 2px solid var(--gallery-accent); outline-offset: -2px; }
   > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-icon { flex: none; display: grid; place-items: center; width: 18px; height: 18px; }
   > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-picture > img { display: block; width: 15px; height: 15px; object-fit: contain; }
-  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph::before { content: ""; width: 15px; height: 15px; background: var(--gallery-faint); -webkit-mask: var(--gallery-recent-icon) center / contain no-repeat; mask: var(--gallery-recent-icon) center / contain no-repeat; }
-  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-icon:empty::before {
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph { color: var(--gallery-faint); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--gallery-recent-icon) center / contain no-repeat; mask: var(--gallery-recent-icon) center / contain no-repeat; }
+  /* A glyph in the color its value names (/icons/airplane_blue.svg), Gallery's ten icon colors, light and dark, as the sidebar draws it. */
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_gray.svg"] { color: light-dark(#55534E, #D3D3D3); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_lightgray.svg"] { color: light-dark(#A6A299, #7F7F7F); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_brown.svg"] { color: light-dark(#9F6B53, #AA755F); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_yellow.svg"] { color: light-dark(#CB912F, #CA8E1B); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_orange.svg"] { color: light-dark(#D9730D, #D87620); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_green.svg"] { color: light-dark(#448361, #2D9964); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_blue.svg"] { color: light-dark(#337EA9, #2E7CD1); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_purple.svg"] { color: light-dark(#9065B0, #8D5BC1); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_pink.svg"] { color: light-dark(#C14C8A, #C94079); }
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-glyph[data-icon$="_red.svg"] { color: light-dark(#D44C47, #CD4945); }
+  /* A document with no icon: a page drawn here. A glyph's span is empty too (its glyph is its ::before), so it is left out. */
+  > .gallery-recent-face > .gallery-recent-list > .gallery-recent-item > .gallery-recent-document > .gallery-recent-icon:empty:not(.gallery-recent-glyph)::before {
     content: "";
     width: 15px;
     height: 15px;

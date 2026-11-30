@@ -45,7 +45,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               without. What is hidden goes from "/", 在下方新建 and the handle's grid and nothing else
 //               (page/offered.mjs); its blocks, its Markdown shortcut and "Blocks at a glance" stay.
 //   units       the unit kinds it defines (blocks the reader selects, moves and deletes):
-//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, fromWords?, replacedByFile?, selectable?, attributes?, read } }
+//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, fromWords?, replacedByFile?, selectable?, picture?, attributes?, read } }
 //               read: how gallery read writes a block of it (src/transfer/read-view.mjs, every kind has
 //               one: tests/unit/read.mjs): { name (what the view calls it), rows(node, view) (the default
 //               view's rows: read-rows.mjs), label?(node) (its name as it shows: 开头概括, 编号列表), title?(node,
@@ -99,12 +99,20 @@ import { t } from "../../shared/i18n/index.mjs";
 //               canHaveChildren: a block right after it goes under it by Tab, so the
 //               keys of a block stand after it as they stand in what it is in (a list: under its last item).
 //               emptyIsNothing: a block of it left empty counts as nothing written, in a container
-//               that says `removedEmpty`. fromWords: a block of it can be made again from its words alone.
+//               that says `removedEmpty`. emptyYields: a block of it the reader made or moved, empty (no
+//               words, no formula, no chip), that someone else's write took out or put back where it was
+//               is no conflict: nothing of the reader's is lost (page/commit.mjs holdsNothing); and
+//               taken out, no change of the Agent's to review (source/changes.mjs diffRows).
+//               fromWords: a block of it can be made again from its words alone.
 //               replacedByFile: a file pasted at the caret in an empty block of it takes the block's place (the
 //               empty text block goes), else it goes after the block (page/clipboard/).
 //               selectable: false, never selected (an icon, the page's or a highlight block's, whose own
 //               controls are its tools): a box selection, ↑/↓ and
 //               Shift+↑/↓, Ctrl+A and select() itself pass over it, and Ctrl+Shift+arrows move no block past it.
+//               picture: its block menu offers 下载为图片 (a PNG of the block as the page shows it:
+//               page/block-picture.mjs), which every whole block offers by its category; `name(element)`, where
+//               given, the words the picture's file is named by after the document's title (a figure's title,
+//               else its caption), "" for none (the block's name then).
 //   boxes       the box kinds it defines (containers whose children are units): { [kind]: { role,
 //               name?, classes?, find?, owner?, takenBy?, also?, except?, leaveByEnter?, endIsPadding?, lead?, controls?, firstLineActs?, firstBlock?, groups?, holdsOne?, emptyIsNothing?, outer?, selectAll? } }, classes being the kit's classes that make an element one
 //               (rank order, as above); the others the server knows by their tag (findUnits). find: where
@@ -802,6 +810,9 @@ export const removedFromAnywhere = (kind) => UNITS[kind]?.removedEmpty === "anyw
 const NOTHING_EMPTY = flagged("emptyIsNothing");
 export const TEXT_BLOCKS = [...new Set(Object.values(BLOCK_TYPES).filter((spec) => NOTHING_EMPTY.has(spec.kind)).map((spec) => spec.tag)), ...Object.values(BOXES).filter((box) => box.emptyIsNothing).flatMap((box) => box.classes.map((rule) => `.${rule.class}`))].join(", ");
 
+/** Whether an empty unit of this kind someone else's write took out or put back raises no card (`emptyYields`). */
+export const emptyYields = (kind) => Boolean(UNITS[kind]?.emptyYields);
+
 /** Whether an empty unit of this kind gives its place to a file pasted at its caret (`replacedByFile`). */
 export const replacedByFile = (kind) => Boolean(UNITS[kind]?.replacedByFile);
 
@@ -838,6 +849,18 @@ export const isBlock = (kind) => UNITS[kind]?.block !== false;
 
 /** Whether a unit of this kind is ever selected (`selectable`: no icon is). */
 export const isSelectable = (kind) => UNITS[kind]?.selectable !== false;
+
+/**
+ * The unit kinds whose block menu offers 下载为图片: every whole block (整体块: a database, a block of the
+ * report's own, a custom block), by its category, and those that say `picture` (a figure).
+ */
+export const PICTURED = new Set(Object.keys(UNITS).filter((kind) => UNIT_CATEGORY[kind] === "whole" || Boolean(UNITS[kind].picture)));
+
+/** The words a block's picture is named by after its document's title: its kind's `picture.name(element)`, "" where it says none. */
+export const pictureName = (kind, element) => {
+  const name = UNITS[kind]?.picture?.name;
+  return typeof name === "function" ? String(name(element) ?? "").replace(/\s+/g, " ").trim() : "";
+};
 
 /** Whether a block straight in a box of this kind may have a block around it (`outer`: none in a detail card's content). */
 export const hasOuter = (boxKind) => BOXES[boxKind]?.outer !== false;

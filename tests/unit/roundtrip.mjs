@@ -341,8 +341,21 @@ async function hostile(exported, importInto) {
 try {
   await roundTrip("lf", { crlf: false });
   await roundTrip("crlf", { crlf: true });
-  // An offline file's 复制为 Markdown: a picture or a file of the document's folder by its words alone, links elsewhere kept.
-  assert.equal(offlineMarkdown("图：\n\n![甲 [x]](assets/ref-a.png){width=50%}\n\n看 [外链](https://example.com/a) 和 [数据表](assets/ref-data.csv)，![](./assets/b.png)。"), "图：\n\n甲 [x]\n\n看 [外链](https://example.com/a) 和 数据表，。");
+  // An offline file's Markdown (复制为完整文本, 导出为 Markdown): a picture the file holds (of the document's folder, or a
+  // data: URL) said where it stands by its alt, a link to a file of the folder by its words alone, links and pictures
+  // elsewhere kept; in an English page's words; a highlight or a callout a quote, as deep as it stands, the blank lines
+  // it starts and ends with dropped, one in a code block left as it is.
+  assert.equal(offlineMarkdown("图：\n\n![甲 \\[x\\]](assets/ref-a.png){width=50%}\n\n看 [外链](https://example.com/a) 和 [数据表](assets/ref-data.csv)，![](./assets/b.png)。![网图](https://example.com/c.png) ![嵌](data:image/png;base64,iVBORw0KGgo=)(注)"),
+    "图：\n\n[图片：甲 \\[x\\]]\n\n看 [外链](https://example.com/a) 和 数据表，[图片]。![网图](https://example.com/c.png) [图片：嵌\\](注)");
+  assert.equal(offlineMarkdown("![A chart](assets/a.png)", { english: true }), "[Image: A chart]");
+  // A link to another document of the workspace (or one of its blocks) by its words alone; a web page's kept.
+  assert.equal(offlineMarkdown("看 [周报](../weekly/doc.html)、[旧的](../old/report.html#b1) 和 [网页](https://example.com/doc.html)。"),
+    "看 周报、旧的 和 [网页](https://example.com/doc.html)。");
+  // An image block whose caption below says what its alt says: its words once, below "[图片]"; another caption its alt kept.
+  assert.equal(offlineMarkdown("![图注 \\[1\\]](assets/a.png){width=50%}\n\n图注 \\[1\\]\n\n- 项\n\n    ![项里的](assets/b.png)\n\n    项里的\n\n![甲](assets/c.png)\n\n乙"),
+    "[图片]\n\n图注 \\[1\\]\n\n- 项\n\n    [图片]\n\n    项里的\n\n[图片：甲]\n\n乙");
+  assert.equal(offlineMarkdown("前\n\n<aside>\n💡 头一行\n\n- 一\n\n<aside>\n里面\n\n</aside>\n\n</aside>\n\n- 项\n\n    <aside>\n\n    项里的\n\n    ```html\n    <aside>\n    ```\n\n    </aside>\n\n```\n<aside>\n```\n后"),
+    "前\n\n> 💡 头一行\n>\n> - 一\n>\n> > 里面\n\n- 项\n\n    > 项里的\n    >\n    > ```html\n    > <aside>\n    > ```\n\n```\n<aside>\n```\n后");
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

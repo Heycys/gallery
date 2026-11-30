@@ -1,14 +1,31 @@
-// A record's details: at the window's right side (the view's 打开记录 侧边) or in its middle over a veil (居中).
-// Its title, each column's value (its label pressed: the column's menu, its name typed where it stands; its
-// value pressed: edited where it stands, as a table's cell is) and its body. No bar of its own: closing it, the
-// record before and after (↑ ↓, and their buttons) and which one it is of how many float at its top right. At
-// the side its left edge is a line that drags to change its width (the reader's own, kept in the page's state)
-// and, pressed without a drag, puts the details away; Esc does too. It stands in the top layer (a popover) so
-// that nothing of the page (the editor's buttons beside a block, an annotation's mark) covers it, under the
-// workbench's top bar and its line as the page is; at the side it slides in from the window's right edge and out
-// again as the workbench's sidebar does (its clock and its curve), the page's own scrollbar out of sight
-// meanwhile, so that the one scrollbar at the window's right is the details' own (the page under it still
-// scrolls by the wheel).
+// A record's details: at the window's right side (the view's 打开记录 侧边: a panel the window's height, a line and
+// a faint shadow at its left, nothing behind it dimmed) or in its middle (居中: a card over a veil). A bar at their
+// top: at the side 收起, 居中打开, the record before and after (↑ ↓) and which one it is of how many, ··· (the
+// record's menu) at its right; in the middle 在侧边打开, ↑ ↓, which one, ··· and 关闭 at its right. Then the
+// title, each column's value (its label pressed: the column's menu, its name typed where it stands; its value
+// pressed: edited where it stands, as a table's cell is) and, under a line, the body. At the side the first six
+// columns show and the others fold under 另外 N 个属性 (open or folded the reader's own, kept in the page's state);
+// in the middle every column shows, in two columns of them where there is room, and so at the side too where the
+// details are TWO wide or wider (the user's 2026-11-29), switching as a drag of their edge goes past it, in the same
+// frame. At the side the left edge drags to change the width (the reader's own too) and, pressed without a drag, puts the details away; Esc does too. The edge
+// is drawn as the workbench's sidebar's is (the user's 2026-11-29: the same gray line, as wide, shown as the pointer
+// comes onto it and while it drags, from the window's top to its bottom): 4px across the details' left edge, fixed
+// against the window, its 2px line inside them over their own line. In the workbench its part over the top bar is
+// the workbench's (doc-record-band's `edge`), the two lit together and either dragged (doc-record-edge: the
+// workbench's pointer on its part, as a hover, a press, a move and a release). The details stand in the top layer (a
+// popover) so that nothing of the page (the editor's buttons beside a block, an annotation's mark) covers them; at
+// the side they slide in from the window's right edge and out again as the workbench's sidebar does (its clock and
+// its curve), the page's own scrollbar out of sight meanwhile, so that the one scrollbar at the window's right is the
+// details' own (the page under it still scrolls by the wheel).
+//
+// In the workbench the details at the side reach the window's top: their bar is lent to whoever shows the page
+// (doc-record-band, cancelable: the page's session hands it to the workbench, which draws it in its top bar, at
+// the details' width over its right end, and says so by cancelling it), and the details start under it at the
+// page's top. What the bar says (its tools, their words, which are off, which one of how many), the details'
+// width, colors and shadow, and their coming and going (told as they start to slide, so that the workbench's part
+// slides in the same frame) are told again as they change; a press on a tool there comes back as
+// doc-record-tool and is run as a press on the bar's own. Nothing takes the bar (a page alone, a presentation, an
+// export): it is drawn in the details at their top.
 //
 // A record's body is the document's own blocks (src/shared/database.mjs: a slot of the database's pages, which
 // the page editor edits as any flow): the details are drawn in the pages element itself, made the details for as
@@ -26,7 +43,7 @@ import { defaultOpen } from "./layouts.js";
 import { headNameInput, newPropMenu, propMenu } from "./props.js";
 import { isInlineEditable, openEditor } from "./editors.js";
 import { attr, fit, h, text, toggle, kids } from "./ui/dom.js";
-import { icon, typeIcon } from "./ui/icons.js";
+import { icon, sharedIcon, typeIcon } from "./ui/icons.js";
 import { anyOpen } from "./ui/menu.js";
 import { valueView } from "./ui/values.js";
 import { w } from "./words.js";
@@ -39,6 +56,12 @@ const DRAG = 3; // px a press on the edge moves before it drags
 const SLIDE = 280; // ms, the workbench's sidebar's (--sbDur)
 const EASE = "cubic-bezier(.32, .72, 0, 1)"; // its curve (--easeSheet)
 const FADE = 120; // ms, the details coming and going for a reader who asks for less motion: their opacity alone
+const FIRST = 6; // the columns the details at the side show before 另外 N 个属性
+// px, the details at the side this wide or wider show every column, two to a row as in the middle: each of the two no
+// narrower than one of the middle's card (780px: 304px with its scrollbar, 310px without; at the side 749px gives
+// as much, its padding 48px a side and its line 1px), so that none of them folds.
+const TWO = 750;
+let peeks = 0; // each database's details their own name among the page's, in what they lend
 /** The mark on the slot of the body shown, and on the pages element while it is the details. */
 export const SHOWN = "data-doc-shown";
 export const PEEK = "data-doc-peek";
@@ -49,24 +72,40 @@ const still = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").
 // The page's own scrollbar while details stand at the side (one of any database of the page): out of sight, its
 // room the page's padding on its right meanwhile (--doc-page-bar, as a detail card's: what is fixed against the
 // window's right side stands where it was), so that nothing of the page moves and the details reach the window's
-// edge, their scrollbar where the page's was. In a sheet the document adopts, so none of it is in the markup.
+// edge, their scrollbar where the page's was. The room the details take on the page's right besides (--doc-side-room,
+// their width): what stands at the page's bottom beside its content (the editor's bar of an Agent's changes, its notices
+// and panels) stands in what is left, not under them (2026-11-29), said again as it changes (doc-side-room: as they come,
+// as a drag of their edge ends, as they start to go, so that what moved aside goes back as they slide away). In a sheet
+// the document adopts, so none of it is in the markup; written only then (a rule on the root restyles the whole page).
 let sides = 0;
 let barSheet = null;
+let pageRoom = 0; // px, the page's scrollbar's
+let sideWidth = 0; // px, the details' at the side
+function writeSheet() {
+  try {
+    if (!barSheet) {
+      barSheet = new CSSStyleSheet();
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, barSheet];
+    }
+    barSheet.replaceSync(`@media screen { :root.doc-peek-side { scrollbar-width: none; --doc-side-room: ${sideWidth}px; } :root.doc-peek-side::-webkit-scrollbar { display: none; } :root.doc-peek-side.doc-peek-gutter { padding-right: ${pageRoom}px; --doc-page-bar: ${pageRoom}px; } }`);
+  } catch {}
+}
 function pageBar(on) {
   const root = document.documentElement;
   sides = Math.max(0, sides + (on ? 1 : -1));
   if (on && sides === 1) {
-    const bar = innerWidth - root.clientWidth;
-    try {
-      if (!barSheet) {
-        barSheet = new CSSStyleSheet();
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, barSheet];
-      }
-      barSheet.replaceSync(`@media screen { :root.doc-peek-side { scrollbar-width: none; } :root.doc-peek-side::-webkit-scrollbar { display: none; } :root.doc-peek-side.doc-peek-gutter { padding-right: ${bar}px; --doc-page-bar: ${bar}px; } }`);
-    } catch {}
+    pageRoom = innerWidth - root.clientWidth;
+    writeSheet();
     root.classList.add("doc-peek-side");
-    root.classList.toggle("doc-peek-gutter", bar > 0);
+    root.classList.toggle("doc-peek-gutter", pageRoom > 0);
   } else if (!on && sides === 0) root.classList.remove("doc-peek-side", "doc-peek-gutter");
+}
+function sideRoom(width) {
+  const room = Math.max(0, Math.round(width));
+  if (room === sideWidth) return;
+  sideWidth = room;
+  writeSheet();
+  dispatchEvent(new Event("doc-side-room"));
 }
 
 /** The details of the record open (store.ui.peek), drawn in the store's layer or in its database's pages: { update(change), destroy() }. */
@@ -78,6 +117,8 @@ export function createPeek(store, db) {
   const leaving = new Set(); // details sliding away: { panel, end }
   let spare = null; // the body the page made for a record with none yet, drawn in its details: { row, record, slot }
   let keeping = null; // the slot details are being drawn in again, which no details sliding away take with them
+  let rowMenu = null; // the record's menu open from the bar's ···
+  const key = `database-${++peeks}`; // what these details are called in what they lend
 
   const order = () => store.rowsOf().rows.map((row) => row.id);
   const modeOf = () => store.view.open || defaultOpen(store.view.layout);
@@ -95,6 +136,24 @@ export function createPeek(store, db) {
     endEdit();
     store.flush();
     store.setUi({ peek: id });
+  }
+
+  // 居中打开 / 在侧边打开: the view's 打开记录 switched, as its settings switch it (written where the reader's changes are).
+  function switchMode() {
+    const next = modeOf() === "side" ? "center" : "side";
+    endEdit();
+    store.flush();
+    db.updateView({ open: next === defaultOpen(store.view.layout) ? undefined : next });
+  }
+
+  // ···: the record's menu (its row's), at the button or where the workbench says its own is; pressed again, closed.
+  function openMore(anchor) {
+    if (rowMenu?.open) {
+      rowMenu.close();
+      rowMenu = null;
+      return;
+    }
+    if (shown) rowMenu = db.openRowMenu(shown.id, anchor) ?? null;
   }
 
   // A popover shown in the top layer (over what was there before it).
@@ -115,21 +174,29 @@ export function createPeek(store, db) {
     keeping = slot;
     for (const each of [...leaving]) if (slot && each.panel === slot.parentElement) each.end();
     keeping = null;
-    const prev = h("button", { type: "button", class: "icon-btn sm", "aria-label": w("上一条（↑）"), "data-doc-tip": w("上一条（↑）") }, icon("chevronUp", 16));
-    const next = h("button", { type: "button", class: "icon-btn sm", "aria-label": w("下一条（↓）"), "data-doc-tip": w("下一条（↓）") }, icon("chevronDown", 16));
+    const side = mode === "side";
+    // The bar's tools: a button each, its icon and its words (a tip, and what it is called), what it does.
+    const tool = (name, glyph, words, run) => {
+      const node = h("button", { type: "button", class: "icon-btn", "aria-label": words, "data-doc-tip": words, data: { tool: name, icon: sharedIcon(glyph) } }, icon(glyph, 16));
+      node.addEventListener("click", () => run(node));
+      return node;
+    };
+    const shut = tool("close", side ? "chevronsRight" : "x", side ? w("收起（Esc）") : w("关闭（Esc）"), () => close());
+    const swap = tool("switch", "arrowsDiagonal", side ? w("居中打开") : w("在侧边打开"), () => switchMode());
+    const prev = tool("prev", "chevronUp", w("上一条（↑）"), () => go(neighbours().prev));
+    const next = tool("next", "chevronDown", w("下一条（↓）"), () => go(neighbours().next));
+    const more = tool("more", "more", w("更多"), (node) => openMore(node));
     const count = h("span", { class: "peek-count num" });
     const flag = h("span", { class: "peek-flag", hidden: true }, w("已不符合当前筛选"));
-    const shut = h("button", { type: "button", class: "icon-btn sm", "aria-label": w("关闭（Esc）"), "data-doc-tip": w("关闭（Esc）") }, icon(mode === "side" ? "chevronRight" : "x", 16));
-    shut.addEventListener("click", () => close());
-    const nav = h("div", { class: "peek-nav" }, flag, shut, prev, next, count);
-    prev.addEventListener("click", () => go(neighbours().prev));
-    next.addEventListener("click", () => go(neighbours().next));
+    const split = h("span", { class: "peek-split", "aria-hidden": "true" });
+    const gap = h("span", { class: "peek-gap" });
+    const nav = h("div", { class: "peek-nav", role: "toolbar" }, ...(side ? [shut, swap, split, prev, next, count, flag, gap, more] : [swap, split, prev, next, count, flag, gap, more, shut]));
     const title = h("textarea", { class: "peek-title", rows: "1", placeholder: w("无标题"), spellcheck: "false" });
     const props = h("div", { class: "peek-props" });
     const sep = h("div", { class: "peek-sep" });
     // Where its body would be, for a record with none that no editor takes edits of: its notes, read only.
     const field = slot ? null : h("div", { class: "peek-body-new" });
-    // What stands still as the details scroll (sticky, the first thing in them): the small bar at their top right, the edge at their left.
+    // What stands still as the details scroll (sticky, the first thing in them): the bar at their top, the edge at their left.
     const pin = h("div", { class: "db-peek-pin" }, nav);
     const chrome = h("div", { class: "db-peek-chrome" }, title, props, sep, field);
     for (const node of [pin, chrome]) node.addEventListener("mousedown", (event) => event.stopPropagation());
@@ -147,17 +214,22 @@ export function createPeek(store, db) {
       panel.prepend(pin, chrome);
       slot.setAttribute(SHOWN, "");
       panel.setAttribute(PEEK, mode);
-      panel.setAttribute(SURFACE, "");
+      // At the side the page beside them is still in sight: what stands at its bottom stays the page's (the editor's SURFACE_SIDE).
+      panel.setAttribute(SURFACE, mode === "side" ? "side" : "");
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", w("记录详情"));
     } else {
       panel = h("div", { class: `peek ${mode}`, role: "dialog", "aria-label": w("记录详情") }, pin, chrome);
     }
+    let edge = null;
     if (mode === "side") {
-      const edge = h("div", { class: "peek-edge", "aria-hidden": "true", "data-doc-tip": w("拖动调整宽度，点击收起") });
-      pin.append(edge);
-      panel.style.width = `${widthOf()}px`;
-      edge.addEventListener("pointerdown", (event) => resize(event, panel, edge));
+      edge = { node: h("div", { class: "peek-edge", "aria-hidden": "true", "data-doc-tip": w("拖动调整宽度，点击收起") }), hover: false, other: false, drag: null };
+      pin.append(edge.node);
+      setWidth(panel, widthOf());
+      edge.node.addEventListener("pointerdown", (event) => resize(event, panel, edge));
+      // The pointer on it told to the workbench, which lights its part with it.
+      edge.node.addEventListener("pointerenter", () => { edge.hover = true; lit(edge); });
+      edge.node.addEventListener("pointerleave", () => { edge.hover = false; lit(edge); });
     }
     if (mode === "center") {
       mask = h("div", { class: "peek-mask" });
@@ -174,17 +246,85 @@ export function createPeek(store, db) {
     }
     if (slot) lift(panel);
     else if (mode === "side") lift(panel);
-    if (mode === "side") pageBar(true);
+    if (mode === "side") {
+      pageBar(true);
+      sideRoom(Math.min(widthOf(), innerWidth));
+    }
     panel.scrollTop = scrolled;
-    shown = { id, mode, slot, root, panel, mask, pin, chrome, title, props, sep, field, prev, next, count, flag };
+    shown = { id, mode, slot, root, panel, mask, pin, nav, chrome, title, props, sep, field, prev, next, count, flag, more, edge, two: false, lent: false };
     wireTitle(shown);
     // One the page could not make a body for yet (a database made a moment ago, its first save on its way): asked again as it is pressed.
     field?.addEventListener("pointerdown", () => { if (store.editable) update(); });
-    if (slide && mode === "side") {
+    const moving = slide && mode === "side" && panel.animate;
+    if (moving) {
       const frames = still() ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: "translateX(100%)", opacity: 0 }, { transform: "none", opacity: 1 }];
-      panel.animate?.(frames, { duration: still() ? FADE : SLIDE, easing: EASE });
+      panel.animate(frames, { duration: still() ? FADE : SLIDE, easing: EASE });
     }
+    // Lent as it starts to slide (in the same task: the workbench's part of it slides from the same frame).
+    if (side) lend(shown, moving ? "in" : null);
   }
+
+  // ---------- the bar lent to the workbench (at the side) ----------
+  // What the bar holds, as data: its tools (name, the shared icon, words, off), its line, which one of how many, the flag, the room before ···.
+  const toolsOf = (nav) => [...nav.children].flatMap((node) => {
+    if (node.hidden) return [];
+    if (node.matches("button")) return [{ tool: node.dataset.tool, icon: node.dataset.icon, words: node.getAttribute("aria-label"), off: node.disabled }];
+    if (node.classList.contains("peek-split")) return [{ split: true }];
+    if (node.classList.contains("peek-gap")) return [{ gap: true }];
+    if (node.classList.contains("peek-flag")) return [{ flag: node.textContent }];
+    return node.textContent ? [{ text: node.textContent }] : [];
+  });
+
+  /**
+   * The details at the side (`part`) told to whoever shows the page, which draws their bar in its top bar where it
+   * takes it: `motion` "in" or "out" as they start to slide (null: at once). Taken, the bar is not drawn in them.
+   * `part` null: they are gone.
+   */
+  let told = null; // what was lent last, but its motion
+  function lend(part, motion = null) {
+    let detail = { key, open: false };
+    if (part) {
+      // Its width as its style says (no layout asked for as it is drawn), no wider than the window.
+      const style = getComputedStyle(part.panel);
+      const width = Math.min(parseFloat(part.panel.style.width) || part.panel.getBoundingClientRect().width, innerWidth);
+      detail = { key, open: true, width, fill: style.backgroundColor, line: style.borderLeftColor, shadow: style.boxShadow, tools: toolsOf(part.nav) };
+      // Its edge, which the workbench draws over its top bar too: lit where the pointer is on the page's part or drags it.
+      if (part.edge) detail.edge = { lit: part.edge.hover || Boolean(part.edge.drag), tip: part.edge.node.getAttribute("data-doc-tip") };
+    }
+    const said = JSON.stringify(detail);
+    if (!motion && said === told) return;
+    told = said;
+    const taken = !dispatchEvent(new CustomEvent("doc-record-band", { cancelable: true, detail: { ...detail, motion: motionOf(motion) } }));
+    if (!part) return;
+    part.lent = taken;
+    toggle(part.pin, "lent", taken);
+  }
+  const motionOf = (motion) => (motion ? { way: motion, duration: still() ? FADE : SLIDE, easing: EASE, fade: still() } : null);
+  // Told again where what it says may have changed (the theme: its colors; the window: its width, by which its values
+  // may stand two to a row or one).
+  const tellAgain = () => {
+    if (shown?.mode === "side") arrange();
+    if (shown?.mode === "side" && shown.lent) lend(shown);
+  };
+  addEventListener("doc-theme-change", tellAgain);
+  addEventListener("resize", tellAgain);
+  // A press on a tool of the bar the workbench draws: as a press on the bar's own (···: its card where the workbench's button is).
+  const onTool = (event) => {
+    const { key: whose, tool: name, anchor } = event.detail ?? {};
+    if (whose !== key || !shown?.lent) return;
+    const node = shown.nav.querySelector(`[data-tool="${CSS.escape(String(name))}"]`);
+    if (!node || node.disabled || node.hidden) return;
+    // The press took no focus (the workbench's button keeps it where it was): the keys after it are the details' (↑ ↓, Esc), as
+    // after a press on the bar's own, not those of what held the focus behind them (a table's cell).
+    const held = document.activeElement;
+    if (held instanceof HTMLElement && held !== document.body && !shown.root.contains(held) && !shown.panel.contains(held)) held.blur();
+    if (name !== "more") {
+      rowMenu?.close();
+      rowMenu = null;
+      node.click();
+    } else if (anchor && Number.isFinite(anchor.left) && Number.isFinite(anchor.bottom)) openMore(anchor);
+  };
+  addEventListener("doc-record-tool", onTool);
 
   /** What the details drew taken off; `slide`: at the side, slid out and faded first; `release`: the body made for a record with none taken away then. */
   function takeDown({ slide = false, release = false } = {}) {
@@ -192,10 +332,21 @@ export function createPeek(store, db) {
     endRename();
     menu?.close();
     menu = null;
+    rowMenu?.close();
+    rowMenu = null;
     if (!shown) return;
     const part = shown;
     shown = null;
+    const sliding = slide && part.mode === "side" && Boolean(part.panel.animate);
+    // The bar lent goes as they do: sliding out from this frame, else at once; the room they took on the page's right is given back now.
+    if (part.lent) lend(null, sliding ? "out" : null);
+    if (part.mode === "side") sideRoom(0);
     const away = () => {
+      // Gone (slid away, or cut short): the workbench's part too, unless newer details at the side lent it again.
+      if (part.lent && !shown?.lent) {
+        told = null;
+        lend(null);
+      }
       if (part.mode === "side") pageBar(false);
       if (part.slot) {
         try {
@@ -219,7 +370,7 @@ export function createPeek(store, db) {
       }
       if (release && spare && spare.slot === part.slot && keeping !== part.slot) letGo();
     };
-    if (!slide || part.mode !== "side" || !part.panel.animate) return away();
+    if (!sliding) return away();
     const frames = still() ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: "none", opacity: 1 }, { transform: "translateX(100%)", opacity: 0 }];
     const motion = part.panel.animate(frames, { duration: still() ? FADE : SLIDE, easing: EASE, fill: "forwards" });
     const entry = { panel: part.panel, end: null };
@@ -335,17 +486,47 @@ export function createPeek(store, db) {
   }
 
   // ---------- its values ----------
+  // Whether details at the side are wide enough for their values two to a row (TWO): their width as their style says
+  // (a drag's, before the reader's width is written), no wider than the window.
+  const twoOf = (part) => part.mode === "side" && Math.min(parseFloat(part.panel.style.width) || widthOf(), innerWidth) >= TWO;
+  // Their values laid out anew where the width took them past TWO, either way (a drag of the edge, the window).
+  function arrange() {
+    if (!shown || twoOf(shown) === shown.two) return;
+    const row = store.doc.rows.find((each) => each.id === shown.id);
+    if (row) drawProps(row);
+  }
+
   function drawProps(row) {
     const { props } = shown;
     // Its notes among its values where it has a body besides them (written so): a column of words as any. Before its
     // first word its body holds them (the page's first paragraph).
     const list = store.doc.props.filter((prop) => prop.type !== "title" && (!prop.notes || (shown.slot && !shown.slot.hasAttribute(PROVISIONAL) && String(row.values[prop.id] ?? "").trim())));
+    // At the side the first six, the others folded under 另外 N 个属性 (the reader's own whether they show); there TWO
+    // wide or wider all of them, two to a row as in the middle.
+    shown.two = twoOf(shown);
+    toggle(props, "two", shown.two);
+    const folded = shown.mode === "side" && !shown.two ? Math.max(0, list.length - FIRST) : 0;
+    const open = folded > 0 && Boolean(store.reading.peekMore);
     const keep = new Map([...props.querySelectorAll(":scope > .peek-prop")].map((node) => [node.dataset.prop, node]));
-    const nodes = list.map((prop) => {
+    const nodes = (folded && !open ? list.slice(0, FIRST) : list).map((prop) => {
       const node = keep.get(prop.id) ?? makeProp(prop.id);
       fillProp(node, prop, row);
       return node;
     });
+    let fold = props.querySelector(":scope > .peek-more");
+    if (folded && !fold) {
+      fold = h("button", { type: "button", class: "peek-more" }, h("span", { class: "peek-more-ic" }), h("span", { class: "peek-more-words" }));
+      fold.addEventListener("click", () => store.setReading({ peekMore: !store.reading.peekMore }));
+    }
+    if (fold) {
+      fold.setAttribute("aria-expanded", String(open));
+      const glyph = fold.firstElementChild;
+      if (glyph.dataset.way !== (open ? "up" : "down")) {
+        glyph.dataset.way = open ? "up" : "down";
+        glyph.replaceChildren(icon(open ? "chevronUp" : "chevronDown", 14));
+      }
+      text(fold.lastElementChild, open ? w("收起 {0} 个属性", folded) : w("另外 {0} 个属性", folded));
+    }
     let add = props.querySelector(":scope > .peek-add");
     if (!add) {
       add = h("button", { type: "button", class: "peek-add" }, icon("plus", 14), w("添加属性"));
@@ -359,8 +540,9 @@ export function createPeek(store, db) {
         } });
       });
     }
-    add.hidden = !store.editable;
-    props.replaceChildren(...kids(...nodes, add));
+    // 添加属性 where every column shows (a column added would stand among those folded).
+    add.hidden = !store.editable || (folded > 0 && !open);
+    props.replaceChildren(...kids(...nodes, folded ? fold : null, add));
   }
 
   function makeProp(id) {
@@ -393,7 +575,7 @@ export function createPeek(store, db) {
     attr(type, "data-doc-tip", store.editable ? w("更改类型") : null);
     if (type.dataset.type !== prop.type) {
       type.dataset.type = prop.type;
-      type.replaceChildren(...kids(typeIcon(prop.type, 15)));
+      type.replaceChildren(...kids(typeIcon(prop.type, 14)));
     }
     if (renaming?.propId !== prop.id) text(label.querySelector(".peek-name") ?? label, prop.name);
     label.setAttribute("data-doc-tip-cut", "");
@@ -474,42 +656,96 @@ export function createPeek(store, db) {
   }
 
   // ---------- its width: its left edge dragged (pressed alone, it puts the details away) ----------
-  function resize(event, panel, edge) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const x0 = event.clientX;
+  // Its width, as its style says (and so its edge's place, --peek-w: fixed against the window, at the details' left).
+  function setWidth(panel, width) {
+    panel.style.width = `${width}px`;
+    panel.style.setProperty("--peek-w", `${width}px`);
+  }
+
+  // The edge lit (.on) while it drags or the workbench's part of it has the pointer; what the workbench lights told again.
+  function lit(edge) {
+    toggle(edge.node, "on", edge.other || Boolean(edge.drag));
+    if (shown?.edge === edge && shown.lent) lend(shown);
+  }
+
+  /**
+   * A drag of the edge begun (by the page's pointer on it, or the workbench's on its part: doc-record-edge): `move(dx)`
+   * the pointer that far right of where it was pressed, `end()` let go, pressed alone putting the details away.
+   */
+  function dragOf(panel, edge) {
     const from = panel.getBoundingClientRect().width;
     let width = from;
     let dragging = false;
     const app = store.layer.parentElement;
-    edge.setPointerCapture?.(event.pointerId);
-    const move = (moved) => {
-      if (!dragging && Math.abs(moved.clientX - x0) < DRAG) return;
-      if (!dragging) {
-        dragging = true;
-        app.classList.add("is-resizing");
-        edge.classList.add("on");
-      }
-      // The edge follows the pointer from where it was pressed: no jump as the drag begins.
-      width = Math.round(Math.max(LEAST, Math.min(maxWidth(), from - (moved.clientX - x0))));
-      panel.style.width = `${width}px`;
+    const drag = {
+      move(dx) {
+        if (edge.drag !== drag) return;
+        if (!dragging && Math.abs(dx) < DRAG) return;
+        if (!dragging) {
+          dragging = true;
+          app.classList.add("is-resizing");
+        }
+        // The edge follows the pointer from where it was pressed: no jump as the drag begins.
+        width = Math.round(Math.max(LEAST, Math.min(maxWidth(), from - dx)));
+        setWidth(panel, width);
+        // Its values two to a row past TWO, one past it back, and the bar lent, in the same task: the workbench's part
+        // of it as wide in the same frame.
+        if (shown?.panel === panel) {
+          arrange();
+          if (shown.lent) lend(shown);
+        }
+      },
+      end() {
+        if (edge.drag !== drag) return;
+        edge.drag = null;
+        app.classList.remove("is-resizing");
+        lit(edge);
+        if (!dragging) {
+          close();
+          return;
+        }
+        store.setReading({ peekWidth: width === WIDTH ? 0 : width });
+      },
     };
-    const up = () => {
-      edge.removeEventListener("pointermove", move);
-      edge.removeEventListener("pointerup", up);
-      edge.removeEventListener("pointercancel", up);
-      app.classList.remove("is-resizing");
-      edge.classList.remove("on");
-      if (!dragging) {
-        close();
-        return;
-      }
-      store.setReading({ peekWidth: width === WIDTH ? 0 : width });
-    };
-    edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", up);
-    edge.addEventListener("pointercancel", up);
+    edge.drag?.end();
+    edge.drag = drag;
+    lit(edge);
+    return drag;
   }
+
+  function resize(event, panel, edge) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const x0 = event.clientX;
+    const node = edge.node;
+    node.setPointerCapture?.(event.pointerId);
+    const drag = dragOf(panel, edge);
+    const move = (moved) => drag.move(moved.clientX - x0);
+    const up = () => {
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", up);
+      node.removeEventListener("pointercancel", up);
+      drag.end();
+    };
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+  }
+
+  // The workbench's part of the edge (over its top bar, doc-record-band's `edge`): the pointer on it lights the page's
+  // part too, and a press, its moves (`dx` from where it was pressed) and its release drag the edge as the page's own.
+  const onEdge = (event) => {
+    const { key: whose, phase, on, dx } = event.detail ?? {};
+    const edge = shown?.edge;
+    if (whose !== key || !edge || !shown.lent) return;
+    if (phase === "hover") {
+      edge.other = Boolean(on);
+      lit(edge);
+    } else if (phase === "press") dragOf(shown.panel, edge);
+    else if (phase === "move" && Number.isFinite(dx)) edge.drag?.move(dx);
+    else if (phase === "release") edge.drag?.end();
+  };
+  addEventListener("doc-record-edge", onEdge);
 
   // ---------- the keys: ↑ ↓ the record before and after, Esc puts it away ----------
   const onKey = (event) => {
@@ -565,7 +801,14 @@ export function createPeek(store, db) {
     part.next.disabled = !next;
     text(part.count, at >= 0 ? `${at + 1} / ${total}` : "");
     part.flag.hidden = !store.rowsOf().stale.has(id);
-    if (part.mode === "side") part.panel.style.width = `${widthOf()}px`;
+    // ···: the record's menu, where the reader's changes are written.
+    part.more.hidden = !editable;
+    if (part.mode === "side") {
+      setWidth(part.panel, widthOf());
+      sideRoom(Math.min(widthOf(), innerWidth));
+      arrange();
+      lend(part);
+    }
     requestAnimationFrame(() => {
       if (shown !== part) return;
       fit(part.title);
@@ -583,6 +826,10 @@ export function createPeek(store, db) {
     },
     destroy() {
       removeEventListener("keydown", onKey);
+      removeEventListener("doc-theme-change", tellAgain);
+      removeEventListener("resize", tellAgain);
+      removeEventListener("doc-record-tool", onTool);
+      removeEventListener("doc-record-edge", onEdge);
       takeDown();
       for (const each of [...leaving]) each.end();
       letGo();

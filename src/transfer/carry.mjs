@@ -18,12 +18,14 @@ import { fileKindOf } from "./own-report.mjs";
 // offlineReports' and exportReports' `carry`), each a <script> of data on a line of its own before </body>,
 // after everything else the export wrote (its pictures made lighter, the links between its pages), so that
 // what it says is the file as written:
-//   the document's words, as gallery read --format text and --format markdown write them (read-view.mjs
-//   wholeReadings), for the display menu's 复制为完整文本 and 复制为 Markdown (kit/ui.js): worked out here,
+//   the document's Markdown, as gallery read --format markdown writes it (read-view.mjs wholeReadings) made
+//   the offline file's (offlineMarkdown), and the title its first line gives it, for the display menu's
+//   复制为完整文本 (on the clipboard) and 导出为 Markdown (a file <title>.md) (kit/ui.js): worked out here,
 //   where the reading of every kind of block (its definition's `read`, a custom block's too) and the whole
 //   file (a Sheet's other tabs, a closed disclosure) are at hand, never again on the page, which holds
-//   neither the editor's reading nor jsdom; plain JSON, a few per cent of a file (the Component Catalog's
-//   45 KB of 1.97 MB), so that the page reads it with no decompression
+//   neither the editor's reading nor jsdom; plain JSON, a few per cent of a file, so that the page reads it
+//   with no decompression. Until 2026-11-30 it held the words as gallery read --format text writes them too
+//   ({ text, markdown }); a file made so keeps the kit it was made with, which reads them
 //   the document as its author wrote it, for an import of the file (carriedOf below, import.mjs carriedPage) to
 //   give back that document, not one worked back from the page: its doc.html's text as the export read it,
 //   its doc.json's title, icon, description and type and the look it shows, and each file of its assets/ the
@@ -100,21 +102,89 @@ export function beforeBodyEnd(html, line) {
   return `${html.slice(0, at)}${line}${html.slice(at)}`;
 }
 
-/** The element of the copies' words: { text, markdown } as JSON a script holds. */
+/** The element of the document's Markdown: { markdown, title (its first line's, what its file is named by) } as JSON a script holds. */
 export const copyElement = (words) => `<script type="application/json" ${COPY_DATA}>${escapeJson(words)}</script>`;
 
 // A link's or a picture's words in Markdown, up to the "](" that ends them, on one line.
 const LINK_WORDS = String.raw`((?:(?!\]\()[^\n])*?)`;
 const FOLDER_FILE = String.raw`\((?:\.\/)?assets\/[^)\s]*\)`;
+// A link to another document of the workspace (its doc.html, or the report.html of one made before 0.1, by its
+// folder; one of its blocks after "#"), which the offline file shows as its words alone.
+const OTHER_DOCUMENT = String.raw`\(\.\.\/[^)\s]*\/(?:doc|report)\.html(?:#[^)\s]*)?\)`;
+// A picture's address the file holds in itself: a file of the folder, or the bytes written into the address.
+const HELD_PICTURE = String.raw`\((?:(?:\.\/)?assets\/[^)\s]*|data:[^)\s]*)\)`;
+// The language of the page's start tag (<html lang="…">), as the kit reads it: English for en and en-…, Chinese else.
+const englishPage = (html) => /^en(?:-|$)/i.test(/<html\b[^>]*?\slang\s*=\s*["']?([^"'\s>]+)/i.exec(html)?.[1] ?? "");
+
+// Each highlight or callout (<aside> … </aside> on lines of their own, as the page export writes them) a quote:
+// its lines after "> " (an empty one ">"), the blank lines it starts and ends with dropped, at the indentation
+// its <aside> stands at (one a list item holds), one inside another a quote in the quote. A fenced code block's
+// lines are its own: an <aside> there is none.
+function asidesQuoted(markdown) {
+  const out = [];
+  const open = []; // the indentation of each <aside> the lines are in, the innermost last
+  let fence = null; // the indentation and the backticks of the code block the lines are in
+  let fresh = false; // no line of the innermost <aside> written yet
+  const quoted = (line) => {
+    for (let at = open.length - 1; at >= 0; at--) {
+      const indent = open[at];
+      const rest = line.startsWith(indent) ? line.slice(indent.length) : line.trimStart();
+      line = `${indent}${rest ? `> ${rest}` : ">"}`;
+    }
+    return line;
+  };
+  const put = (line) => {
+    if (!open.length) return out.push(line);
+    if (fresh && !line.trim()) return;
+    fresh = false;
+    out.push(quoted(line));
+  };
+  for (const line of markdown.split("\n")) {
+    if (fence) {
+      const rest = line.startsWith(fence.indent) ? line.slice(fence.indent.length).trim() : null;
+      if (rest !== null && /^`+$/.test(rest) && rest.length >= fence.marks) fence = null;
+      put(line);
+      continue;
+    }
+    const opening = /^(\s*)(`{3,})/.exec(line);
+    const tag = opening ? null : /^(\s*)<(\/?)aside>$/.exec(line);
+    if (opening) fence = { indent: opening[1], marks: opening[2].length };
+    if (tag && !tag[2]) {
+      open.push(tag[1]);
+      fresh = true;
+    } else if (tag && open.at(-1) === tag[1]) {
+      // The blank lines before its end are none of its.
+      while (!fresh && /^\s*>[\s>]*$/.test(out.at(-1) ?? "") && (out.at(-1).match(/>/g) ?? []).length === open.length) out.pop();
+      open.pop();
+      fresh = false;
+    } else put(line);
+  }
+  return out.join("\n");
+}
+
+// A held picture on a line of its own whose caption, the paragraph after it, says what its alt says (an image
+// block's alt is its caption: writers.mjs image): its alt left empty, so that its words are said once, below it.
+const CAPTIONED_PICTURE = new RegExp(String.raw`^([ \t]*)!\[${LINK_WORDS}\](${HELD_PICTURE}(?:\{[^}\n]*\})?)\n[ \t]*\n\1([^\n]*)$`, "gm");
+const unescaped = (words) => words.replace(/\\(.)/g, "$1").trim();
+const captionsOnce = (markdown) => markdown.replace(CAPTIONED_PICTURE, (line, indent, alt, address, caption) =>
+  (alt.trim() && unescaped(alt) === unescaped(caption) ? `${indent}![]${address}\n\n${indent}${caption}` : line));
+
 /**
- * The Markdown an offline file's 复制为 Markdown puts on the clipboard: gallery read's, but a picture or a
- * link to a file of the document's folder (assets/…), which the file's reader has not (its bytes are in
- * the page, as data: URLs), keeps its words alone (a picture its alt, and the size after it gone), so that
- * nothing copied names a file the reader cannot reach. Links elsewhere stay as they are.
+ * The Markdown an offline file carries (复制为完整文本, 导出为 Markdown): gallery read's, but what its reader has
+ * not and what Markdown says otherwise. A picture whose bytes the file holds (a file of the document's folder,
+ * assets/…, its bytes in the page as a data: URL, or one written as a data: URL) is said where it stands, "[图片：
+ * <its alt>]" ("[Image: …]" on an English page; "[图片]" alone where its caption below says the same), its size
+ * after it gone, so that nothing names a file the reader cannot reach and no picture's bytes fill the text; a link
+ * to a file of the folder, or to another document of the workspace (a file exported alone shows its words; a file
+ * saved from the Markdown has neither beside it), keeps its words alone. A highlight and a callout are quotes (asidesQuoted), as a Markdown
+ * viewer sets them apart. Links elsewhere stay as they are. `english`: the page's language is English.
  */
-export const offlineMarkdown = (markdown) => markdown
-  .replace(new RegExp(String.raw`!\[${LINK_WORDS}\]${FOLDER_FILE}(?:\{[^}\n]*\})?`, "g"), "$1")
-  .replace(new RegExp(String.raw`\[${LINK_WORDS}\]${FOLDER_FILE}`, "g"), "$1");
+export const offlineMarkdown = (markdown, { english = false } = {}) => asidesQuoted(captionsOnce(markdown))
+  .replace(new RegExp(String.raw`!\[${LINK_WORDS}\]${HELD_PICTURE}(?:\{[^}\n]*\})?(\()?`, "g"), (_, alt, after) => {
+    const said = `[${english ? "Image" : "图片"}${alt.trim() ? `${english ? ": " : "："}${alt.trim()}` : ""}`;
+    return after ? `${said}\\](` : `${said}]`; // before a "(", its "]" escaped: no link of the words after it
+  })
+  .replace(new RegExp(String.raw`\[${LINK_WORDS}\](?:${FOLDER_FILE}|${OTHER_DOCUMENT})`, "g"), "$1");
 
 /**
  * The element of what an import gives back: `carried` deflated, in base64, its CARRIED attribute the HMAC of that
@@ -181,8 +251,8 @@ export async function carriedExport({ slug, source, output, copies = [], directo
   const folder = documentDirectory(slug, directory);
   const metadata = readJson(documentFiles(folder).json) ?? {};
   const read = readings ?? (await import("./read-view.mjs")).wholeReadings;
-  const words = await read(source, { slug, root: directory, title: typeof metadata.title === "string" ? metadata.title : null });
-  const shown = beforeBodyEnd(output, copyElement({ text: words.text, markdown: offlineMarkdown(words.markdown) }));
+  const words = await read(source, { slug, root: directory, title: typeof metadata.title === "string" ? metadata.title : null, text: false });
+  const shown = beforeBodyEnd(output, copyElement({ markdown: offlineMarkdown(words.markdown, { english: englishPage(output) }), title: words.title }));
   const doc = {};
   const { title, icon, description, type } = metadata;
   for (const [key, value] of Object.entries({ title, icon, description, type })) if (typeof value === "string") doc[key] = value;

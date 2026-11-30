@@ -62,7 +62,7 @@ export default {
     // the render, src/shared/document-look.mjs; the reader's own 全宽显示 is the same data-doc-width), which
     // a copy of the view keeps, and the reader's own 宽表格 and 宽多维表格 (READER_WIDE); never written in doc.html.
     state: { html: ["data-doc-theme", ...Object.values(LOOK_ATTRIBUTES), ...Object.values(READER_WIDE)] },
-    internal: ["doc-display*", "data-doc-export-copy", "doc-copy-card*", "data-doc-copy", "data-doc-source", "data-theme", "doc-export-id", "doc-reveal", "doc-kit-error", "doc-net-consent*", "data-doc-snapshot", "doc-tip-*",
+    internal: ["doc-display*", "data-doc-export-copy", "data-doc-export-markdown", "doc-copy-card*", "data-doc-copy", "data-doc-source", "data-theme", "doc-export-id", "doc-reveal", "doc-kit-error", "doc-net-consent*", "data-doc-snapshot", "doc-tip-*",
       // A consent bar on a card under 240px of content (runtime/net.js), its line over its button.
       "data-doc-net-narrow",
       // The time an export's snapshot was made (its data-doc-snapshot tag's: render/net-snapshot.mjs), which context.workspace.query answers as `at`.

@@ -1,5 +1,6 @@
 // What the layouts of cards work out before they draw, with no element of the page: a board's columns (its
-// select's options in their order, the records with none in a column of their own, the hidden ones apart), the
+// select's options in their order, the records with none in a column of their own, the hidden ones apart) and what
+// each column's head shows before its name, the
 // options reordered by a column dragged, a card dropped (its cell and its place in one change; where a sort orders
 // the view, the place the sort gives it), a calendar's month (its weeks from Monday) and its records by day.
 // tests/unit/database-layouts.mjs holds them.
@@ -19,6 +20,20 @@ export function boardColumns(rows, prop, byId, hiddenKeys = []) {
   const all = groupRows(rows, prop, byId, true).filter((group) => group.key !== "" || group.rows.length > 0);
   const hide = new Set(hiddenKeys.map((key) => (key === EMPTY_KEY ? "" : key)));
   return { shown: all.filter((group) => !hide.has(group.key)), hidden: all.filter((group) => hide.has(group.key)) };
+}
+
+/**
+ * What a board's column's head shows before its name (board.js): by a single select, how far its option stands among
+ * the options, as a circle filling up (`{ part }`, 0 to 1: the first option 0, the last 1, those between by their
+ * place: of four, 0, 1/3, 2/3 and 1; the column of no value, or of a value that is none of the options, 0; a lone
+ * option 0); by any other column, a dot of its color (`{ dot: true }`).
+ */
+export function columnMark(prop, key) {
+  if (prop?.type !== "select") return { dot: true };
+  const options = prop.options || [];
+  const at = options.findIndex((option) => option.id === key);
+  if (at < 0 || options.length < 2) return { part: 0 };
+  return { part: at / (options.length - 1) };
 }
 
 /** A column's key as a view's boardHidden writes it. */

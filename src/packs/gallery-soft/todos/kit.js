@@ -344,7 +344,8 @@ DocKit.component({
       });
     };
 
-    // A document's icon: its picture from the server's icon route (an emoji too: Twemoji, as the sidebar draws it), a glyph masked, or a page's picture.
+    // A document's icon: its picture from the server's icon route (an emoji too: Twemoji, as the sidebar draws it), a glyph masked in the
+    // color its value names, light or dark as the theme, or a page's picture.
     const iconOf = (/** @type {string} */ slug) => {
       const value = icons.get(slug) ?? null;
       const kind = iconKindOf(value);
@@ -358,6 +359,7 @@ DocKit.component({
       const address = `/__gallery/edit/icon?value=${encodeURIComponent(value)}&slug=${encodeURIComponent(slug)}`;
       if (kind === "glyph") {
         icon.classList.add("gallery-soft-todos-glyph");
+        icon.dataset.icon = value; // its color, which its value names (style.css)
         icon.style.setProperty("--gallery-soft-todos-icon", `url("${address}")`);
         return icon;
       }

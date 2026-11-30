@@ -461,22 +461,28 @@ export async function markdownText(opened, { title, nodes = null }) {
 /**
  * A whole document's words as gallery read writes them (src/cli/read.mjs, with no part asked): `text`, its
  * --format text (the words alone, textLines), and `markdown`, its --format markdown (the export's Markdown,
- * its page blocks by the titles they show: render/page-chips.mjs) without the comment the command says after it.
- * What an offline file carries for its display menu's 复制为完整文本 and 复制为 Markdown (src/transfer/carry.mjs),
- * so that the copy is what the command reads. `slug` and `root`: the document and its workspace (its folder,
- * what its page blocks name); `title`: its doc.json's, else its header's, else the slug.
+ * its page blocks by the titles they show: render/page-chips.mjs) without the comment the command says after it;
+ * `title`, the one its first line gives it.
+ * The Markdown is what an offline file carries for its display menu's 复制为完整文本 and 导出为 Markdown
+ * (src/transfer/carry.mjs, which asks for it alone: `text` false, no `text` worked out), so that what it gives
+ * is what the command reads. `slug` and `root`: the document and its workspace (its folder, what its page
+ * blocks name); `title`: its doc.json's, else its header's, else the slug.
  */
-export async function wholeReadings(source, { slug, root, title = null }) {
+export async function wholeReadings(source, { slug, root, title = null, text: withText = true }) {
   const folder = documentDirectory(slug, root);
-  const opened = await openForReading(source);
-  const model = nodesOf(opened);
-  const text = textLines(model.roots, viewOf(opened, model, { folder, workspace: root })).join("\n");
+  let text;
+  if (withText) {
+    const opened = await openForReading(source);
+    const model = nodesOf(opened);
+    text = textLines(model.roots, viewOf(opened, model, { folder, workspace: root })).join("\n");
+  }
   const { drawPageChips } = await import("../render/page-chips.mjs");
   const drawn = await openForReading(source, { drawn: (shown) => drawPageChips(shown, { slug, mode: "words", reportsDirectory: root }) });
   const drawnModel = nodesOf(drawn);
   const reading = viewOf(drawn, drawnModel, { folder, workspace: root });
   const named = (typeof title === "string" && title.trim()) || (drawnModel.title ? reading.tools.words(drawnModel.title) : "") || slug;
-  return { text, markdown: await markdownText(drawn, { title: named, nodes: null }) };
+  const markdown = await markdownText(drawn, { title: named, nodes: null });
+  return { ...(withText ? { text } : {}), markdown, title: named };
 }
 
 // A node's Markdown as the export writes it (a wrapper's: its blocks').

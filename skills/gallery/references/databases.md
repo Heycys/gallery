@@ -84,6 +84,7 @@ Every column takes `id`, `name`, `type`, and `width` (pixels, 40 or more; else a
 - **Options** (select, multi): `[{ "name": "进行中", "color": "blue" }, …]`, in the order they show (a board's columns, a chart's categories, a sort by the column all follow it).
   - `color` is one of `gray` `brown` `orange` `yellow` `green` `blue` `purple` `pink` `red` (none: no color).
   - `"done": true` on a select's option makes its records done: their titles drawn faded and their dates never shown late (a board's 已完成).
+  - `"icon"` on an option is its own icon, drawn before its name in a board's column head instead of the default mark (a circle filling up by where the option stands among the options): the values a page's icon takes (`gallery set --icon`), an emoji (`"🚀"`), an icon of the 图标 tab in a color (`"/icons/<name>_<color>.svg"`, `"/icons/tabler/<name>_<color>.svg"`) or a picture of the document's folder (`"assets/<file>"`). None: the default mark. The reader changes it by clicking the mark; give one only where the user asks for icons.
   - An option's name holds no comma or `、` (they part the names in a cell).
   - **Ids:** in a new column give an option no `id`: its id is its name. A database whose options have ids (`"id": "s1"`, as the page writes one it renamed) takes a new option with an id of its own or none, either reads. Cells name an option by its name always, views by its name or its id.
   - A cell naming an option the column does not list shows it as a new option of a color picked in turn (`gallery check` notes it); the page writes it into `options` once the reader changes that column.
@@ -92,7 +93,7 @@ Every column takes `id`, `name`, `type`, and `width` (pixels, 40 or more; else a
   - `decimals`: 0 to 6 (none: as many as the value has, money two).
   - `display`: `number`; `bar`, a bar of the value: of a percent's own (write `"format": "percent"` for values from 0 to 1, a progress), else against the column's largest; `stars`, the value as stars out of five (rounded: 3.5 shows four, more than 5 shows five; `decimals` does nothing to them). An empty cell shows no bar and no stars.
   - A formula column has no `numberFormat`: its numbers show as numbers; a bar or stars need a number column.
-- **The notes column:** a `text` column with `"notes": true` is the records' notes: words of several lines (`<br>`), never a column of a view. It has a header cell and a cell in each row like any column. One per database.
+- **The notes column:** a `text` column with `"notes": true` is the records' notes: words of several lines (`<br>`), never a column of a view; a board's card shows them in gray under its title (two lines at most), with the text columns it shows and a record's body's words. It has a header cell and a cell in each row like any column. One per database.
   - A record's details show its notes under its values where it has no body, and the reader's first word there turns them into the body's first paragraph (the notes cell emptied).
   - Where a record has a body and notes, the details show the notes among its values, over the body. Write longer words about a record as its body ([Records' bodies](#records-bodies)).
 - **A formula:** `"formula": "{工时} * 2"` (below).
@@ -280,11 +281,11 @@ A database whose file holds what its format cannot is shown read-only, with a no
 - **Check it:** `gallery check <slug>` (and `gallery export`, so `gallery qa` when it exports) prints, for every database:
   - `fix <slug>: line N: database read-only: …` first, when the page shows it read-only: each problem at its line ([Read-only](#read-only)); fix these before anything else.
   - `note <slug>: line N: database: …`, each at its line, what of it reads otherwise than you wrote it. None stops the export, but each is a database that does not do what you meant: fix each and check again until none is left.
-    - Of its JSON: a view naming a column by its name or naming none, a field or a layout that is none, a filter whose condition or value is not of its column's kind, an option's color that is none, a formula naming a column or a function there is not.
+    - Of its JSON: a view naming a column by its name or naming none, a field or a layout that is none, a filter whose condition or value is not of its column's kind, an option's color or icon that is none, a formula naming a column or a function there is not.
     - Of its table and bodies: a header cell of no column or a column of no header cell, cells that are no value of their column, options the cells name that the column does not list, a body that repeats its record's notes.
   - `database <slug>: line N: …`, always. Read it against what the user asked for: it is how you see a view without a browser. It says:
     - its records and columns, whether the page edits it (`editable`: its file is as the format holds it, so the page takes edits; no browser opened it), and how wide it is drawn where it or the document says wide;
-    - each view: its filters in words and its sorts, how many records it shows and, when it filters them to 12 or fewer, their titles in its order; a table's groups with their counts and a table's totals (with `showCalc`), each group's too, worked out; a board's columns with their counts; a calendar's records with a date and without; a chart's numbers by category and its color; what a card shows (the title, then its columns) and its size;
+    - each view: its filters in words and its sorts, how many records it shows and, when it filters them to 12 or fewer, their titles in its order; a table's groups with their counts and a table's totals (with `showCalc`), each group's too, worked out; a board's columns with their counts and the icons of those that have one; a calendar's records with a date and without; a chart's numbers by category and its color; what a card shows (the title, a board's text columns and notes under it, then its columns) and its size;
     - its number columns drawn as bars or stars, and the records that have a body;
     - each formula's values as the page works them out (`TODAY()` today; every record's where there are 20 or fewer), how many are empty, and its failures or none.
 

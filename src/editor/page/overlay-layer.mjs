@@ -16,9 +16,15 @@ import { addStyle, element } from "./ui.mjs";
 //   viewport  the window (a block that is fixed or sticky, or inside one: a table's sticky header
 //             cell): a fixed layer;
 //   dialog    the open modal dialog holding the block (it is in the top layer, where nothing of
-//             the body shows): a fixed layer inside that dialog, never inside another one; so too
-//             a surface of the document's standing in the top layer (data-doc-surface: a database's
-//             record details showing its body).
+//             the body shows): a fixed layer inside that dialog, never inside another one;
+//   surface   a surface of the document's standing in the top layer (data-doc-surface: a database's
+//             record details showing its body): a layer inside it at its content's origin (absolute:
+//             the surface is positioned), so that what is drawn over its blocks scrolls with them,
+//             slides in and out with the surface and is cut at its edges. A fixed layer there was
+//             placed against the surface while it slid (a transform makes it the containing block of
+//             what is fixed in it) and against the window once it stood, with nothing to say so: the
+//             drawings stood off their blocks by the surface's distance from the window's left, over
+//             the page beside it, until something moved (2026-11-29).
 //
 // Positions are measured against the layer's own rectangle, never worked out from scrollX/scrollY,
 // so they hold whatever the layer's containing block. A box of the page that scrolls by itself (a
@@ -33,6 +39,7 @@ const STYLE = `
   .ge-layer { left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; z-index: ${Z.layer}; }
   .ge-layer[data-context="page"] { position: absolute; }
   .ge-layer[data-context="viewport"], .ge-layer[data-context="dialog"] { position: fixed; }
+  .ge-layer[data-context="surface"] { position: absolute; }
   /* Whatever the tools put in a layer stands where they say; those that declared a position of their own (a relative box) would not, and the layer cannot know which rule a tool wrote them with: !important keeps it one rule. */
   .ge-layer > * { position: absolute !important; }
   /* The handle takes the pointer; a section's bar in its solid strips alone (handle/: across a block placed past the text its dots are the block's). */
@@ -42,10 +49,11 @@ const STYLE = `
 // The coordinate system a block moves in, and the element its layer goes into.
 function contextOf(target) {
   // An open modal dialog, or a surface of the document's in the top layer (a database's record details showing its
-  // body: SURFACE), as one: a layer of its own in it, over what it shows.
+  // body: SURFACE): a layer of its own in it, over what it shows.
   const dialog = target.closest("dialog[open]");
-  const top = dialog?.matches(":modal") ? dialog : target.closest(SURFACE);
-  if (top) return { kind: "dialog", host: top };
+  if (dialog?.matches(":modal")) return { kind: "dialog", host: dialog };
+  const surface = target.closest(SURFACE);
+  if (surface) return { kind: "surface", host: surface };
   for (let node = target; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
     const { position } = getComputedStyle(node);
     if (position === "fixed" || position === "sticky") return { kind: "viewport", host: document.body };

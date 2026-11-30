@@ -53,11 +53,12 @@ import { pageObjects } from "./page-objects.mjs";
  * notes.write(units) the annotation begun.
  * copyLink(unit): 复制块链接, the block menu's (the editor's copyBlockLink), or null for no such row.
  * linkAhead(): a block's menu opens with that row in it: what the click will want is read now.
+ * picture(unit, info): 下载为图片, the block menu's for a figure and a whole block (block-picture.mjs), or null for no such row.
  * slug: the report's (what is folded is kept by report: fold/).
  * shiftHeadings(way): every heading of the document a level larger ("up") or smaller ("down"), the
  * menu of a heading's level badge (fold/; the editor's shiftAllHeadings).
  */
-export function createBlocks({ slug = "", units, boxes, active, struct, look, say, edit, turnInto, convert, turnIntoAll = () => null, convertAll = () => null, below, belowTypes = () => [], add, after = () => false, blank, nest, keepsHandle = () => false, addNear = () => {}, copyLink = () => {}, linkAhead = () => {}, notes, shiftHeadings = () => {} }) {
+export function createBlocks({ slug = "", units, boxes, active, struct, look, say, edit, turnInto, convert, turnIntoAll = () => null, convertAll = () => null, below, belowTypes = () => [], add, after = () => false, blank, nest, keepsHandle = () => false, addNear = () => {}, copyLink = () => {}, linkAhead = () => {}, picture = null, notes, shiftHeadings = () => {} }) {
   const info = createBlockInfo({ units, boxes });
   const menu = createMenu();
   const closeMenu = () => menu.close();
@@ -68,7 +69,7 @@ export function createBlocks({ slug = "", units, boxes, active, struct, look, sa
   const selection = createSelection({ info, active, say, closeMenu, schedule });
   const folds = createFolds({ slug, selection, active, schedule, menu, shift: shiftHeadings });
   const drag = createDrag({ info, selection, struct, say, closeMenu, schedule, folds });
-  const blockMenu = createBlockMenu({ info, menu, selection, remove: (targets) => remove(targets), takenWith: folds.takenWith, turnInto, convert, turnIntoAll, convertAll, below, belowTypes, add, look, copyLink, linkAhead });
+  const blockMenu = createBlockMenu({ info, menu, selection, remove: (targets) => remove(targets), takenWith: folds.takenWith, turnInto, convert, turnIntoAll, convertAll, below, belowTypes, add, look, copyLink, linkAhead, picture });
   const handle = createHandle({ info, active, selection, drag, menu, openMenu: blockMenu.open, drawing: () => marquee.drawing || parts.some((part) => part.busy), schedule, keeps: (node) => keepsHandle(node) || folds.holds(node), aside: folds.holds, add: (target, where) => { selection.clear(); addNear(target, where); }, notes });
   const remove = createDelete({ info, selection, struct, say, closeMenu, forget: () => handle.forget(), folds });
   // What a component makes with these tools (`blockTools`): a Sheet's tabs as pills, a click, a drag, their menu, + (components/sheets/pills.mjs);

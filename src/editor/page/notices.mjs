@@ -1,5 +1,5 @@
 import { Z } from "../../shared/layers.mjs";
-import { PANEL_STYLE, barPlace, onPanels, panelGone, panelRoom, panelShown } from "./panel.mjs";
+import { PANEL_STYLE, barPlace, onPanels, panelGone, panelRoom, panelShown, roomAtRight } from "./panel.mjs";
 import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "./ui.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 import { preference } from "../../shared/preferences.mjs";
@@ -29,8 +29,8 @@ import { routine } from "./quiet.mjs";
 // so that the box has the whole window to be as wide as.
 
 const STYLE = `
-  /* In the middle of the page: the page's scrollbar room off its right while a detail card holds the page still (the kit's dialog.css, --doc-page-bar). */
-  .ge-toast { position: fixed; left: 0; right: var(--doc-page-bar, 0px); bottom: 24px; z-index: ${Z.toast}; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: fit-content; max-width: min(640px, calc(100vw - 32px)); margin: 0 auto; padding: 8px 14px; border-radius: 8px; background: var(--ge-toast-bg); color: #f0efed; box-shadow: var(--ge-shadow); font: 14px/1.45 var(--doc-sans-font, var(--doc-font, system-ui, sans-serif)); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .18s, transform .18s; }
+  /* In the middle of the page: the page's scrollbar room off its right while a detail card holds the page still (the kit's dialog.css, --doc-page-bar), and the room a database's record details take at its side (the kit's peek.js, --doc-side-room). */
+  .ge-toast { position: fixed; left: 0; right: calc(var(--doc-page-bar, 0px) + var(--doc-side-room, 0px)); bottom: 24px; z-index: ${Z.toast}; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: fit-content; max-width: min(640px, calc(100vw - 32px)); margin: 0 auto; padding: 8px 14px; border-radius: 8px; background: var(--ge-toast-bg); color: #f0efed; box-shadow: var(--ge-shadow); font: 14px/1.45 var(--doc-sans-font, var(--doc-font, system-ui, sans-serif)); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .18s, transform .18s; }
   .ge-toast[data-show] { opacity: 1; transform: none; }
   @media (prefers-reduced-motion: reduce) { .ge-toast { transform: none; transition: none; } }
   .ge-toast[data-tone="error"]::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #ff6b6b; }
@@ -52,7 +52,7 @@ let waiting = null; // said in a workbench before the session was there
 function node() {
   if (!toast) {
     addStyle(STYLE);
-    toast = mount(element("div", { class: "ge-toast", role: "status", "aria-live": "polite" }));
+    toast = mount(element("div", { class: "ge-toast", role: "status", "aria-live": "polite" }), { beside: true });
   }
   return toast;
 }
@@ -92,7 +92,7 @@ function place(shown) {
   const rects = (selector) => [...document.querySelectorAll(selector)].map((panel) => panel.getBoundingClientRect()).filter((rect) => rect.height > 0);
   const panels = rects(".ge-conflicts:not([hidden]), .ge-panel");
   const root = document.documentElement;
-  const room = parseFloat(getComputedStyle(root).getPropertyValue("--doc-page-bar")) || 0;
+  const room = roomAtRight(root);
   const width = shown.offsetWidth;
   const { x, blocked = [] } = barPlace(panels, root.clientWidth, room, width);
   const middle = x ?? (root.clientWidth - room) / 2;
@@ -167,7 +167,7 @@ export function showPanel(title) {
   closePanel(false);
   addStyle(PANEL_STYLE);
   panel = mount(element("div", { class: "ge-panel", role: "region", "aria-label": title, hidden: "" },
-    element("div", { class: "ge-panel-head" }, element("span", { text: title }), textButton(t("关闭"), closePanel, { quiet: true }))));
+    element("div", { class: "ge-panel-head" }, element("span", { text: title }), textButton(t("关闭"), closePanel, { quiet: true }))), { beside: true });
   fadeIn(panel);
   panelShown(panel);
 }

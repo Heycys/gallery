@@ -154,6 +154,10 @@ export const EVENTS = {
   "doc-export-copy-done": "导出当前视图副本 finished (ui.js)",
   "doc-table-sort": "a table's sort changed (tables/, on the table)",
   "doc-table-sort-edit": "a press on a header's sort arrow on a page that holds the file's order (html[data-ge-order=file]) asks for the rows in the order it gives (detail.rows, detail.direction; tables/sort.js sends it on the table): the page editor cancels it to say it wrote them as an edit, one undo step",
+  "doc-record-band": "a database's record details at the side ask whoever shows the page to draw their bar in its top bar (kit/database/peek.js sends it, cancelable, as they come, change and go; the page's session hands it to the workbench and cancels it to say the workbench draws the bar)",
+  "doc-side-room": "a database's record details at the page's side took room on its right, gave it back or changed its width (kit/database/peek.js, --doc-side-room on the root): what stands at the page's bottom beside its content is placed again (the editor's bar of an Agent's changes)",
+  "doc-record-tool": "a press on a tool of that bar where the workbench draws it (the page's session sends it, from the workbench's record-tool; peek.js runs it as a press on the bar's own)",
+  "doc-record-edge": "the pointer on the part of the details' edge the workbench draws over its top bar (the page's session sends it, from the workbench's record-edge: a hover, a press, its moves, a release; peek.js lights and drags the edge as by the page's own pointer)",
   "doc-jump-request": "演示视图 asks the kit to go to a block of its own page, a step of the history (runtime/reveal.js listens, editor/page/present-links.mjs sends)",
 };
 

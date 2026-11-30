@@ -42,8 +42,8 @@ const JOBS = {
   import: ({ uploads, scratch }) => importFiles(uploads, scratch),
   /** A Markdown file of the disk made a page ({ file, scratch }, gallery import: import.mjs importMarkdown, the pictures it links to beside it). */
   markdownFile: ({ file, scratch }) => importMarkdown(file, scratch),
-  /** A whole document's words as gallery read writes them ({ source, slug, root, title }: read-view.mjs wholeReadings), for what an export carries (carry.mjs). */
-  readings: async ({ source, slug, root, title }) => (await import("./read-view.mjs")).wholeReadings(source, { slug, root, title }),
+  /** A whole document's words as gallery read writes them ({ source, slug, root, title, text }: read-view.mjs wholeReadings), for what an export carries (carry.mjs). */
+  readings: async ({ source, slug, root, title, text }) => (await import("./read-view.mjs")).wholeReadings(source, { slug, root, title, text }),
   /** A new report with a page in it ({ source, nodes, icon, own }: an own report's page, { text }): import.mjs fillReport. */
   fill: (payload) => fillReport(payload),
 };

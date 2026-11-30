@@ -213,7 +213,7 @@ function made(tag, kind, text) {
 }
 
 // A document's icon, as the sidebar draws it: its picture from the server's icon route, a glyph masked
-// in the muted color, or none (style.css draws a page).
+// in the color its value names, light or dark as the theme, or none (style.css draws a page).
 function iconFor(/** @type {string} */ slug, /** @type {string | null} */ value) {
   const kind = iconKindOf(value);
   const icon = made("span", "icon");
@@ -222,6 +222,7 @@ function iconFor(/** @type {string} */ slug, /** @type {string | null} */ value)
   const address = `/__gallery/edit/icon?value=${encodeURIComponent(value)}&slug=${encodeURIComponent(slug)}`;
   if (kind === "glyph") {
     icon.classList.add("gallery-todos-glyph");
+    icon.dataset.icon = value; // its color, which its value names (style.css)
     icon.style.setProperty("--gallery-todos-icon", `url("${address}")`);
     return icon;
   }

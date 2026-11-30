@@ -100,6 +100,84 @@ const pagesIn = (text) => (/<div class="doc-database-pages">[\s\S]*?\n {6}<\/div
 const rowOf = (text, title) => new RegExp(`<tr[^>]*><td>${title}</td>`).exec(text)?.[0] ?? "";
 
 export const databaseBodyScenarios = {
+  // A board's card shows its record's body's words in gray under its title, and as they are typed in its details:
+  // the card drawn again in place, nothing else of the board; a record of old notes keeps them on its card as its
+  // first word makes them its body's, the words typed after them too, and an undo gives them back (the user's
+  // 2026-11-30: typed in the details, the card did not show it; the notes' gray words went as they were edited).
+  async databaseCardBodyWords(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}`));
+    await t.open();
+    await drawn(t);
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .tab")][1].click());
+    await page.waitForSelector(".doc-database-app .card[data-card]", { timeout: 5000 });
+    await t.sleep(250);
+    // A card's gray words: what stands under its title, and its words' tips.
+    const words = (title) => page.evaluate((title) => {
+      const card = [...document.querySelectorAll(".doc-database-app .card[data-card]")].find((node) => node.querySelector(".card-title")?.textContent === title);
+      const desc = card?.querySelector(":scope > .card-desc");
+      return { card: Boolean(card), words: desc ? desc.textContent : null, tips: desc ? [...desc.querySelectorAll("[data-doc-tip]")].map((node) => node.getAttribute("data-doc-tip")) : [], kept: Boolean(card?.marked), cards: document.querySelectorAll(".doc-database-app .card[data-card]").length };
+    }, title);
+    const mark = () => page.evaluate(() => { for (const card of document.querySelectorAll(".doc-database-app .card[data-card]")) card.marked = true; });
+    let login = await words("登录页改版");
+    let formula = await words("公式引擎");
+    const calendar = await words("日历视图");
+    t.check(login.words === "改版要点\n登录页的正文：先做手机号登录。" && login.tips.join() === "正文", "a body's words under its card's title, a block a line", JSON.stringify(login));
+    t.check(formula.words === "只做四则运算" && formula.tips.join() === "备注" && calendar.words === "月视图\n拖动改日期", "a record's notes there where it has no body; a list's items a line each", JSON.stringify({ formula, calendar }));
+    // Its details opened by a press on its card; a word typed in its body shows on its card at once, before any save.
+    const press = async (title) => {
+      const at = await page.evaluate((title) => {
+        const card = [...document.querySelectorAll(".doc-database-app .card[data-card]")].find((node) => node.querySelector(".card-title")?.textContent === title);
+        card.scrollIntoView({ block: "center" });
+        const box = card.querySelector(".card-title").getBoundingClientRect();
+        return { x: box.left + 10, y: box.top + box.height / 2 };
+      }, title);
+      await page.mouse.click(at.x, at.y);
+      await page.waitForFunction(() => document.querySelector(".doc-database-pages[data-doc-peek] > [data-doc-slot][data-doc-shown]"), { polling: 50, timeout: 5000 });
+      await t.sleep(450);
+    };
+    const close = async () => {
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button, .doc-database-pages[data-doc-peek] .peek-nav button")].find((node) => /关闭|收起/.test(node.getAttribute("aria-label") ?? ""))?.click());
+      await t.sleep(500);
+    };
+    await press("登录页改版");
+    await mark();
+    await t.caret("先做手机号登录", { after: "先做" });
+    await t.type("和邮箱");
+    await t.sleep(150);
+    login = await words("登录页改版");
+    t.check(login.words === "改版要点\n登录页的正文：先做和邮箱手机号登录。" && login.kept && login.cards === 3, "typed in its body: its card's words follow at once, the card the same element (the board not drawn anew)", JSON.stringify(login));
+    // A block made in its body: its own line on the card.
+    await t.press("End");
+    await t.press("Enter");
+    await t.type("再接第三方");
+    await t.sleep(150);
+    login = await words("登录页改版");
+    t.check(login.words === "改版要点\n登录页的正文：先做和邮箱手机号登录。\n再接第三方", "a paragraph made there: a line of its own on its card", JSON.stringify(login));
+    await t.settle();
+    t.check((await t.read()).includes("再接第三方"), "the body's words saved as any block's");
+    await close();
+    // Old notes: the first word typed after them makes them the body's, the card keeping them and the word.
+    await press("公式引擎");
+    await mark();
+    await t.caret("只做四则运算", { where: "end" });
+    await t.type("和括号");
+    await t.sleep(300);
+    formula = await words("公式引擎");
+    t.check(formula.words === "只做四则运算和括号" && formula.tips.join() === "正文", "old notes edited: the card's gray words stay, now its body's, with what was typed", JSON.stringify(formula));
+    await t.settle();
+    const text = await t.read();
+    t.check(/<tr data-record="[^"]+"><td>公式引擎<\/td>[\s\S]*?<td><\/td><\/tr>/.test(text) && pagesIn(text).includes("只做四则运算和括号"), "in the file: the notes' cell empty, the words in the body", rowOf(text, "公式引擎"));
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    formula = await words("公式引擎");
+    t.check(formula.words === "只做四则运算" && formula.tips.join() === "备注", "undone: its notes back on its card", JSON.stringify(formula));
+    await t.settle();
+    await close();
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
   // A box selection in a record's details at the side takes blocks of the body they show alone, none of the page
   // under them; one drawn on the page while they stand there stops at their edge, taking none of the body (the
   // user's 2026-11-24: drawn in the details it took the page's blocks behind them).
@@ -304,13 +382,13 @@ export const databaseBodyScenarios = {
     const pages = pagesIn(text);
     t.check(/<h2[^>]*>要点<\/h2>/.test(pages) && /<ul[^>]*>\s*<li[^>]*>第一项<\/li>\s*<\/ul>/.test(pages) && /class="doc-image/.test(pages), "in the file: the heading, the list and the picture in the body", pages.slice(0, 600));
     // Closed: nothing of the body before its first word stays on the page; another record opened and closed writes nothing.
-    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭/.test(node.getAttribute("aria-label") ?? "")).click());
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭|收起/.test(node.getAttribute("aria-label") ?? "")).click());
     await t.sleep(500);
     const written = await t.read();
     await openRecord(t, 1);
     await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /下一条/.test(node.getAttribute("aria-label") ?? "")).click());
     await t.sleep(400);
-    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭/.test(node.getAttribute("aria-label") ?? "")).click());
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭|收起/.test(node.getAttribute("aria-label") ?? "")).click());
     await t.sleep(600);
     await t.settle();
     const left = await page.evaluate(() => document.querySelectorAll("[data-ge-provisional]").length);
@@ -414,7 +492,7 @@ export const databaseBodyScenarios = {
     await page.click(paragraph);
     await t.type("关了再撤销");
     await t.settle();
-    await nav("关闭");
+    await nav("关闭|收起");
     await t.sleep(500);
     await t.caret("前文");
     await t.combo("Control", "z");
@@ -517,7 +595,7 @@ export const databaseBodyScenarios = {
     await t.combo("Control", "z");
     await t.sleep(400);
     await t.settle();
-    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭/.test(node.getAttribute("aria-label") ?? "")).click());
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => /关闭|收起/.test(node.getAttribute("aria-label") ?? "")).click());
     await t.sleep(500);
 
     // The details at the side: one scrollbar at the window's right, theirs (the page's out of sight), light and dark,
@@ -682,9 +760,754 @@ export const databaseBodyScenarios = {
     const shown = await page.evaluate(() => {
       const pages = document.querySelector(".doc-database-pages[data-doc-peek]");
       const slot = pages?.querySelector("[data-doc-shown]");
-      return { body: slot?.textContent.replace(/\s+/g, " ").trim() ?? null, editable: Boolean(slot?.querySelector("[contenteditable=true]")) };
+      const nav = pages?.querySelector(".peek-nav");
+      return { body: slot?.textContent.replace(/\s+/g, " ").trim() ?? null, editable: Boolean(slot?.querySelector("[contenteditable=true]")), bar: nav ? `${Math.round(nav.getBoundingClientRect().top - pages.getBoundingClientRect().top)}:${getComputedStyle(nav).display}` : null, more: Boolean(nav?.querySelector('[data-tool="more"]:not([hidden])')) };
     });
     t.check(shown.body?.includes("改版要点") && !shown.editable, "the export: the body in the record's details, read only", JSON.stringify(shown));
+    t.check(shown.bar === "0:flex" && !shown.more, "the export: the details' own bar at their top (no workbench to lend it to), no ··· (nothing written)", JSON.stringify(shown));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // A record's details as the user chose them (2026-11-29: 方案 A at the side, 方案 C in the middle), on a page alone:
+  // at the side the first six columns, the others under 另外 N 个属性, which opens and folds them again and is kept
+  // for the next reading; nothing of the page moves as they open; 居中打开 on their bar makes the view open them in the
+  // middle (its 打开记录, in the file), a card 780px wide whose columns stand two to a row, its own bar's 在侧边打开
+  // back to the side; ↓ and the bar's close as before.
+  // The options to pick from are as wide wherever a value is edited (240px: a table's cell, a record's details), and
+  // no card of a database is wider than every menu's 250px but those that say so (a formula's editor, a date's filter):
+  // the user's 2026-11-30, a record's details had the list as wide as its row.
+  async databasePickerWidth(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}`));
+    await t.open();
+    await drawn(t);
+    const cards = () => page.evaluate(() => [...document.querySelectorAll(".popover")].filter((node) => node.isConnected && node.getBoundingClientRect().width > 0).map((node) => ({ picker: node.classList.contains("picker"), wide: node.classList.contains("wide"), width: Math.round(node.getBoundingClientRect().width * 100) / 100 })));
+    await openRecord(t, 0);
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-pages[data-doc-peek] .peek-prop")].find((row) => row.querySelector(".peek-name")?.textContent === "状态").querySelector(".peek-value").click());
+    await page.waitForSelector(".popover.picker", { timeout: 5000 });
+    await t.sleep(200);
+    const side = await cards();
+    t.check(side.some((card) => card.picker && card.width === 240), "the record's details: its options 240px wide, not as wide as its row", JSON.stringify(side));
+    t.check(side.every((card) => card.wide || card.width <= 250), "and no card wider than 250px", JSON.stringify(side));
+    await page.keyboard.press("Escape");
+    await t.sleep(150);
+    await page.keyboard.press("Escape");
+    await t.sleep(450);
+    // A table's cell: its options 240px all the same.
+    const cell = await page.evaluate(() => {
+      const td = document.querySelector('.doc-database-app [data-cell="0-1"]'); // the first row's 状态
+      const rect = td?.getBoundingClientRect();
+      return rect ? { x: rect.left + rect.width - 12, y: rect.top + rect.height / 2, width: rect.width } : null;
+    });
+    t.check(Boolean(cell), "the table's 状态 cell found", JSON.stringify(cell));
+    if (!cell) return;
+    await page.mouse.click(cell.x, cell.y);
+    await t.sleep(150);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".popover.picker", { timeout: 5000 });
+    await t.sleep(200);
+    const table = await cards();
+    t.check(table.some((card) => card.picker && card.width === 240) && table.every((card) => card.wide || card.width <= 250), "a table's cell: its options 240px wide too", JSON.stringify({ table, cell: cell.width }));
+  },
+
+  async databaseRecordLook(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
+    await t.open();
+    await drawn(t);
+    const where = () => page.evaluate(() => {
+      const box = (node) => { const rect = node.getBoundingClientRect(); return [rect.left, rect.top, rect.width].map((each) => Math.round(each * 100) / 100).join(","); };
+      return { head: box(document.querySelector(".doc-database-app .db-head")), first: box(document.querySelector("main p")), scroll: scrollY };
+    });
+    const before = await where();
+    await openRecord(t, 0);
+    t.check(JSON.stringify(await where()) === JSON.stringify(before), "opened at the side: nothing of the page moves", JSON.stringify({ before, after: await where() }));
+    const shown = () => page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const props = [...panel.querySelectorAll(".peek-props > .peek-prop")];
+      const fold = panel.querySelector(".peek-more");
+      return { mode: panel.getAttribute("data-doc-peek"), names: props.map((node) => node.querySelector(".peek-name").textContent), fold: fold?.textContent ?? null, add: Boolean(panel.querySelector(".peek-add:not([hidden])")), columns: new Set(props.map((node) => Math.round(node.getBoundingClientRect().left))).size, width: panel.getBoundingClientRect().width, middle: Math.abs(panel.getBoundingClientRect().left + panel.getBoundingClientRect().width / 2 - innerWidth / 2) };
+    });
+    let now = await shown();
+    t.check(now.mode === "side" && now.names.join(" ") === "状态 负责人 标签 截止日期 估时 进度" && now.fold === "另外 2 个属性" && !now.add && now.columns === 1, "at the side: the first six columns, 另外 2 个属性, no 添加属性 while folded", JSON.stringify(now));
+    await page.evaluate(() => document.querySelector(".doc-database-pages[data-doc-peek] .peek-more").click());
+    await t.sleep(250);
+    now = await shown();
+    t.check(now.names.join(" ") === "状态 负责人 标签 截止日期 估时 进度 已验收 剩余工时" && now.fold === "收起 2 个属性" && now.add, "pressed: every column, 收起 2 个属性, 添加属性 after them", JSON.stringify(now));
+    // Kept for the next reading of the page (the reader's own, nothing in the file).
+    await page.reload({ waitUntil: "load" });
+    await t.ready();
+    await drawn(t);
+    await openRecord(t, 0);
+    now = await shown();
+    t.check(now.fold === "收起 2 个属性" && now.names.length === 8, "kept: opened again after a reload, they still show", JSON.stringify(now));
+    t.check(!(await t.read()).includes("peekMore"), "nothing of it in the file");
+    await page.evaluate(() => document.querySelector(".doc-database-pages[data-doc-peek] .peek-more").click());
+    await t.sleep(250);
+    now = await shown();
+    t.check(now.fold === "另外 2 个属性" && now.names.length === 6, "pressed again: folded", JSON.stringify(now));
+    // ↓ and back with the bar's buttons, as before.
+    const bar = (name) => page.evaluate((name) => document.querySelector(`.doc-database-pages[data-doc-peek] .peek-nav [data-tool="${name}"]`).click(), name);
+    await bar("next");
+    await t.sleep(300);
+    const count = () => page.evaluate(() => `${document.querySelector(".doc-database-pages[data-doc-peek] .peek-count, .doc-database-app .peek .peek-count")?.textContent} ${document.querySelector(".peek-title")?.value}`);
+    t.check((await count()) === "2 / 3 公式引擎", "the bar's ↓: the record after", await count());
+    await bar("prev");
+    await t.sleep(300);
+    // 居中打开: the view opens records in the middle (written into the file, one step), a card 780px wide, two columns of values.
+    await bar("switch");
+    await t.sleep(500);
+    now = await shown();
+    const text = await t.read();
+    t.check(now.mode === "center" && Math.abs(now.width - 780) < 1 && now.middle < 1 && now.columns === 2 && now.names.length === 8 && !now.fold && now.add, "居中打开: in the middle, 780px wide, the values two to a row, every one shown", JSON.stringify(now));
+    await t.settle();
+    t.check(/"id": "v1", "name": "全部任务", "layout": "table", "open": "center"/.test(await t.read()) || /"open":\s*"center"/.test(await t.read()), "the view's 打开记录 written: center", text.slice(text.indexOf('"views"'), text.indexOf('"views"') + 200));
+    const centerBar = await page.evaluate(() => {
+      const panel = document.querySelector('.doc-database-pages[data-doc-peek="center"]');
+      const nav = panel.querySelector(".peek-nav");
+      return { tools: [...nav.children].filter((node) => !node.hidden).map((node) => node.matches("button") ? node.getAttribute("aria-label") : node.classList.contains("peek-split") ? "|" : node.classList.contains("peek-gap") ? "_" : node.textContent.trim()).join(" "), height: nav.getBoundingClientRect().height, veil: Boolean(document.querySelector(".doc-database-app .peek-mask")?.matches(":popover-open")) };
+    });
+    t.check(centerBar.tools === "在侧边打开 | 上一条（↑） 下一条（↓） 1 / 3 _ 更多 关闭（Esc）" && Math.abs(centerBar.height - 50) < 1 && centerBar.veil, "in the middle: its bar 50px high, 在侧边打开 … ··· and 关闭 at its right, over the veil", JSON.stringify(centerBar));
+    // Narrow: one column of values.
+    await page.setViewport({ width: 700, height: 900 });
+    await t.sleep(300);
+    now = await shown();
+    t.check(now.columns === 1, "a narrow window: one column of values", JSON.stringify(now));
+    await page.setViewport({ width: 1280, height: 900 });
+    await t.sleep(300);
+    // 在侧边打开: back at the side, the view's own default again (nothing written for it).
+    await bar("switch");
+    await t.sleep(500);
+    now = await shown();
+    await t.settle();
+    t.check(now.mode === "side" && !/"open":\s*"center"/.test(await t.read()), "在侧边打开: at the side again, the view's open its default", JSON.stringify(now));
+    await bar("close");
+    await t.sleep(500);
+    t.check(!(await page.$(".doc-database-pages[data-doc-peek]")), "收起: put away");
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // The details at the side in the workbench (the user's 2026-11-29: their bar exactly over the top bar, as high): the
+  // page lends their bar to the workbench, which draws it in its top bar at their width over its right end, the same
+  // band to the pixel, the details from the frame's top under it (their own bar left out); nothing of the page moves
+  // as they open; the band's tools are the bar's (↓, ···, 居中打开 and back, 收起), the keys after a press on them the
+  // details'; the band slides in and out with them, and goes with them in the middle; the body edited and saved there.
+  async databaseRecordBand(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
+    await page.goto(t.home(), { waitUntil: "load" });
+    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    // A workspace that opens its home page first: the document by its row.
+    if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
+      await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
+    }
+    await page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
+    await t.sleep(600);
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const where = () => page.evaluate(() => {
+      const doc = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument;
+      const box = (node) => { const rect = node.getBoundingClientRect(); return [rect.left, rect.top, rect.width].map((each) => Math.round(each * 100) / 100).join(","); };
+      return { head: box(doc.querySelector(".doc-database-app .db-head")), first: box(doc.querySelector("main p")), scroll: doc.defaultView.scrollY };
+    });
+    const before = await where();
+    await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
+    await t.sleep(600);
+    const band = () => page.evaluate(() => {
+      const node = document.querySelector(".record-band");
+      const view = document.querySelector("iframe.report-frame:not([data-pending])");
+      const doc = view.contentDocument;
+      const panel = doc.querySelector(".doc-database-pages[data-doc-peek]");
+      if (!node || !panel) return { band: Boolean(node), panel: Boolean(panel) };
+      const b = node.getBoundingClientRect();
+      const bar = document.querySelector(".topbar").getBoundingClientRect();
+      const f = view.getBoundingClientRect();
+      const p = panel.getBoundingClientRect();
+      const nav = panel.querySelector(".peek-nav");
+      return {
+        top: b.top - bar.top, height: b.height - bar.height, meets: b.bottom - f.top, left: b.left - (p.left + f.left), width: b.width - p.width, panelTop: p.top,
+        fill: getComputedStyle(node).backgroundColor === getComputedStyle(panel).backgroundColor,
+        own: getComputedStyle(nav).display,
+        tools: [...node.children].filter((each) => !each.matches(".record-band-edge")).map((each) => each.matches("button") ? each.getAttribute("aria-label") : each.className === "record-band-split" ? "|" : each.className === "record-band-gap" ? "_" : each.textContent).join(" "),
+        title: panel.querySelector(".peek-title").value,
+      };
+    });
+    let now = await band();
+    t.check(Math.abs(now.top) < 1 && Math.abs(now.height) < 1 && Math.abs(now.meets) < 1, "the band: on the top bar, as high, meeting the frame's top", JSON.stringify(now));
+    t.check(Math.abs(now.left) < 1 && Math.abs(now.width) < 1 && Math.abs(now.panelTop) < 1 && now.fill && now.own === "none", "the band: the details' width over the window's right end, their fill; the details from the frame's top, their own bar left out", JSON.stringify(now));
+    t.check(now.tools === "收起（Esc） 居中打开 | 上一条（↑） 下一条（↓） 1 / 3 _ 更多", "the band's tools: the bar's", now.tools);
+    t.check(JSON.stringify(await where()) === JSON.stringify(before), "opened: nothing of the page moves", JSON.stringify({ before, after: await where() }));
+    // The band's ↓, then the key: the record after each time (the press took no focus).
+    await page.evaluate(() => document.querySelector('.record-band [data-tool="next"]').click());
+    await t.sleep(400);
+    now = await band();
+    t.check(now.title === "公式引擎" && now.tools.includes("2 / 3"), "the band's ↓: the record after, the band says 2 / 3", JSON.stringify(now));
+    await page.keyboard.press("ArrowDown");
+    await t.sleep(400);
+    now = await band();
+    t.check(now.title === "日历视图" && now.tools.includes("3 / 3"), "↓ after it: the record after again", JSON.stringify(now));
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await t.sleep(400);
+    // ···: the record's menu in the page, under the band's button; pressed again, closed.
+    await page.evaluate(() => document.querySelector('.record-band [data-tool="more"]').click());
+    await t.sleep(300);
+    const menu = await page.evaluate(() => {
+      const view = document.querySelector("iframe.report-frame:not([data-pending])");
+      const card = view.contentDocument.querySelector(".doc-database-app .popover");
+      const button = document.querySelector('.record-band [data-tool="more"]').getBoundingClientRect();
+      const f = view.getBoundingClientRect();
+      return card ? { words: card.textContent, right: Math.round(card.getBoundingClientRect().right + f.left - button.right) } : null;
+    });
+    await page.evaluate(() => document.querySelector('.record-band [data-tool="more"]').click());
+    await t.sleep(300);
+    t.check(menu?.words === "创建副本删除" && Math.abs(menu.right) < 40 && !(await frame().$(".doc-database-app .popover")), "the band's ···: the record's menu under it, closed by a second press", JSON.stringify(menu));
+    // The body edited in the details and saved, as any block's.
+    await frame().evaluate(() => {
+      const host = [...document.querySelectorAll(".doc-database-pages[data-doc-peek] [data-doc-shown] [data-ge-block], .doc-database-pages[data-doc-peek] [data-doc-shown] [data-ge-new]")].find((node) => node.textContent.includes("先做手机号登录"));
+      host.focus();
+      const range = document.createRange();
+      const text = [...host.childNodes].find((node) => node.nodeType === 3 && node.data.includes("先做"));
+      range.setStart(text, text.data.indexOf("先做") + 2);
+      range.collapse(true);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.keyboard.type("和邮箱");
+    await t.sleep(1500);
+    await frame().waitForFunction(() => document.documentElement.getAttribute("data-ge-save") === "saved", { timeout: 15000 }).catch(() => {});
+    t.check((await t.read()).includes("先做和邮箱手机号登录"), "the body typed in and saved as any block");
+    await page.keyboard.press("Escape");
+    await frame().evaluate(() => document.activeElement?.blur());
+    await t.sleep(200);
+    // 居中打开 on the band: the band goes, the details in the middle (their own bar); 在侧边打开 there: the band back.
+    await page.evaluate(() => document.querySelector('.record-band [data-tool="switch"]').click());
+    await t.sleep(600);
+    const center = await page.evaluate(() => ({ band: Boolean(document.querySelector(".record-band")), mode: document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.querySelector(".doc-database-pages[data-doc-peek]")?.getAttribute("data-doc-peek") }));
+    t.check(!center.band && center.mode === "center", "居中打开 on the band: in the middle, no band", JSON.stringify(center));
+    await frame().evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="switch"]').click());
+    await t.sleep(600);
+    now = await band();
+    t.check(Math.abs(now.left) < 1 && now.own === "none", "在侧边打开: at the side, the band back", JSON.stringify(now));
+    // 收起 on the band: the band and the details slide away together, frame by frame.
+    const watched = page.evaluate(() => new Promise((done) => {
+      const seen = [];
+      const start = performance.now();
+      const tick = () => {
+        const view = document.querySelector("iframe.report-frame:not([data-pending])");
+        const panel = view.contentDocument.querySelector(".doc-database-pages[data-doc-peek]");
+        const node = document.querySelector(".record-band");
+        seen.push(panel && node ? Math.abs(panel.getBoundingClientRect().left + view.getBoundingClientRect().left - node.getBoundingClientRect().left) : panel || node ? -1 : null);
+        if (performance.now() - start < 520) requestAnimationFrame(tick);
+        else done(seen);
+      };
+      requestAnimationFrame(tick);
+    }));
+    await page.evaluate(() => document.querySelector('.record-band [data-tool="close"]').click());
+    const seen = await watched;
+    const moving = seen.filter((each) => typeof each === "number" && each >= 0);
+    t.check(moving.length >= 3 && Math.max(...moving) < 1.5 && !seen.includes(-1) && seen.at(-1) === null, "收起: the band and the details slide away together (within a pixel each frame), then both gone", JSON.stringify(seen));
+    // Esc in the page puts them away too, the band with them.
+    await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[1].click());
+    await t.sleep(600);
+    t.check(await page.evaluate(() => Boolean(document.querySelector(".record-band"))), "opened again: the band");
+    await page.keyboard.press("Escape");
+    await t.sleep(600);
+    t.check(await page.evaluate(() => !document.querySelector(".record-band")), "Esc: the band gone with the details");
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // The edge of the details at the side, which drags their width (the user's 2026-11-29: blue, and none over the top bar;
+  // it is to be the sidebar's gray line, the same, and reach the window's top): 4px across their left edge from the
+  // window's top to its bottom, a 2px line inside them shown as the pointer comes onto it, the sidebar's line's gray,
+  // width, timing and cursor. In the workbench its part over the top bar is the workbench's, meeting the page's part:
+  // the pointer on either lights both, either dragged changes the width, and pressed alone it puts the details away.
+  async databaseRecordEdge(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
+    // The page alone: from the window's top (over the details' own bar) to its bottom.
+    await t.open();
+    await drawn(t);
+    await openRecord(t, 0);
+    const alone = await page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]").getBoundingClientRect();
+      const edge = document.querySelector(".peek-edge");
+      const box = edge.getBoundingClientRect();
+      return { left: box.left - panel.left, width: box.width, top: box.top, bottom: box.bottom - innerHeight, line: getComputedStyle(edge, "::after").width, shown: getComputedStyle(edge, "::after").opacity };
+    });
+    t.check(Math.abs(alone.left + 2) < 0.5 && Math.abs(alone.width - 4) < 0.5 && Math.abs(alone.top) < 0.5 && Math.abs(alone.bottom) < 0.5 && alone.line === "2px" && alone.shown === "0", "the page alone: the edge 4px across the details' left edge, the window's height, its 2px line out of sight at rest", JSON.stringify(alone));
+    // The workbench.
+    await page.goto(t.home(), { waitUntil: "load" });
+    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
+      await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
+    }
+    await page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
+    await t.sleep(600);
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
+    await t.sleep(700);
+    // Where the two parts stand (window coordinates), whether each is lit, the details' width.
+    const now = () => page.evaluate(() => {
+      const view = document.querySelector("iframe.report-frame:not([data-pending])");
+      const f = view.getBoundingClientRect();
+      const doc = view.contentDocument;
+      const panel = doc.querySelector(".doc-database-pages[data-doc-peek]");
+      const mine = doc.querySelector(".peek-edge");
+      const theirs = document.querySelector(".record-band-edge");
+      if (!panel || !mine || !theirs) return { panel: Boolean(panel), mine: Boolean(mine), theirs: Boolean(theirs) };
+      const a = mine.getBoundingClientRect();
+      const b = theirs.getBoundingClientRect();
+      const bar = document.querySelector(".topbar").getBoundingClientRect();
+      const lit = (node, win) => win.getComputedStyle(node, "::after").opacity;
+      return {
+        edge: f.left + panel.getBoundingClientRect().left,
+        width: panel.getBoundingClientRect().width,
+        mine: { left: a.left + f.left, right: a.right + f.left, top: a.top + f.top, bottom: a.bottom + f.top, lit: lit(mine, doc.defaultView) },
+        theirs: { left: b.left, right: b.right, top: b.top, bottom: b.bottom, lit: lit(theirs, window) },
+        bar: { top: bar.top, bottom: bar.bottom }, frame: { top: f.top, bottom: f.bottom },
+      };
+    });
+    let seen = await now();
+    t.check(seen.mine && Math.abs(seen.mine.left - (seen.edge - 2)) < 0.5 && Math.abs(seen.theirs.left - (seen.edge - 2)) < 0.5 && Math.abs(seen.theirs.right - seen.theirs.left - 4) < 0.5, "in the workbench: the edge over the top bar the workbench's, 4px across the details' edge, as the page's part", JSON.stringify(seen));
+    t.check(seen.mine && Math.abs(seen.theirs.top - seen.bar.top) < 0.5 && Math.abs(seen.theirs.bottom - seen.frame.top) < 0.5 && Math.abs(seen.mine.top - seen.frame.top) < 0.5 && Math.abs(seen.mine.bottom - seen.frame.bottom) < 0.5, "the two parts one line: the workbench's from the window's top to the frame's, the page's from there to the bottom", JSON.stringify(seen));
+    // The lines as the sidebar's: its gray, as wide, as quick to show, its cursor.
+    const look = await page.evaluate(() => {
+      const view = document.querySelector("iframe.report-frame:not([data-pending])");
+      const pick = (node, win) => {
+        const line = win.getComputedStyle(node, "::after");
+        return { width: line.width, ink: /rgba?\([^)]*\)/.exec(line.backgroundImage)?.[0] ?? line.backgroundColor, under: line.backgroundColor, transition: line.transitionDuration, cursor: win.getComputedStyle(node).cursor };
+      };
+      const sidebar = document.querySelector(".sb-resizer");
+      const own = pick(sidebar, window);
+      own.ink = getComputedStyle(document.documentElement).getPropertyValue("--borStrTra").trim();
+      own.under = getComputedStyle(document.querySelector(".sb-container")).backgroundColor;
+      return { sidebar: own, page: pick(view.contentDocument.querySelector(".peek-edge"), view.contentWindow), band: pick(document.querySelector(".record-band-edge"), window) };
+    });
+    const norm = (color) => (color.match(/[\d.]+/g) ?? []).map((each) => Math.round(Number(each) * 1000) / 1000).join(",");
+    const same = (one) => one.width === look.sidebar.width && norm(one.ink) === norm(look.sidebar.ink) && one.under === look.sidebar.under && one.transition === look.sidebar.transition && one.cursor === look.sidebar.cursor;
+    t.check(same(look.page) && same(look.band), "both parts' lines the sidebar's: 2px, its gray over its warm gray, shown in .15s, the cursor col-resize", JSON.stringify(look));
+    // The pointer on the workbench's part: both lit; away, neither; on the page's part: both.
+    const midBand = () => ({ x: (seen.theirs.left + seen.theirs.right) / 2, y: (seen.theirs.top + seen.theirs.bottom) / 2 });
+    await page.mouse.move(midBand().x - 60, midBand().y);
+    await page.mouse.move(midBand().x, midBand().y, { steps: 3 });
+    await t.sleep(400);
+    let lit = await now();
+    t.check(lit.mine.lit === "1" && lit.theirs.lit === "1", "the pointer on the workbench's part: both parts lit", JSON.stringify(lit));
+    await page.mouse.move(midBand().x - 120, 400, { steps: 3 });
+    await t.sleep(400);
+    lit = await now();
+    t.check(lit.mine.lit === "0" && lit.theirs.lit === "0", "the pointer away: neither", JSON.stringify(lit));
+    await page.mouse.move(midBand().x, 400, { steps: 3 });
+    await t.sleep(400);
+    lit = await now();
+    t.check(lit.mine.lit === "1" && lit.theirs.lit === "1", "the pointer on the page's part: both parts lit", JSON.stringify(lit));
+    // Dragged by the workbench's part, 100px left: the details 100px wider, both parts with their edge.
+    const was = seen.width;
+    await page.mouse.move(midBand().x, midBand().y, { steps: 3 });
+    await page.mouse.down();
+    await page.mouse.move(midBand().x - 50, midBand().y, { steps: 4 });
+    await page.mouse.move(midBand().x - 100, 300, { steps: 4 });
+    await t.sleep(300);
+    const dragged = await now();
+    t.check(Math.abs(dragged.width - (was + 100)) <= 1 && dragged.mine.lit === "1" && dragged.theirs.lit === "1" && Math.abs(dragged.theirs.left - (dragged.edge - 2)) < 0.5 && Math.abs(dragged.mine.left - (dragged.edge - 2)) < 0.5, "the workbench's part dragged 100px: the details 100px wider, both parts at their edge, lit", JSON.stringify({ was, dragged }));
+    await page.mouse.up();
+    await t.sleep(400);
+    seen = await now();
+    t.check(Math.abs(seen.width - (was + 100)) <= 1, "let go: the details keep the width", JSON.stringify(seen));
+    // Dragged by the page's part, back.
+    await page.mouse.move((seen.mine.left + seen.mine.right) / 2, 500, { steps: 3 });
+    await page.mouse.down();
+    await page.mouse.move((seen.mine.left + seen.mine.right) / 2 + 100, 500, { steps: 5 });
+    await t.sleep(200);
+    const back = await now();
+    await page.mouse.up();
+    await t.sleep(400);
+    t.check(Math.abs(back.width - was) <= 1 && Math.abs(back.theirs.left - (back.edge - 2)) < 0.5, "the page's part dragged back: as wide as before, the workbench's part with it", JSON.stringify(back));
+    // The workbench's part pressed alone: the details put away, its part with them.
+    seen = await now();
+    await page.mouse.move(midBand().x, midBand().y, { steps: 3 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await t.sleep(700);
+    const gone = await page.evaluate(() => ({ band: Boolean(document.querySelector(".record-band")), panel: Boolean(document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.querySelector(".doc-database-pages[data-doc-peek]")) }));
+    t.check(!gone.band && !gone.panel, "the workbench's part pressed alone: the details put away", JSON.stringify(gone));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // The details at the side wide enough (the user's 2026-11-29: then as the middle's card, two columns of values): from
+  // 750px every value shows, two to a row, each column no narrower than one of the middle's card, nothing folded; under
+  // it one column, the first six and 另外 N 个属性. A drag of the edge past it switches in the same step, the details
+  // not drawn anew; the width kept, they open so again.
+  async databaseRecordTwoColumns(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    await openRecord(t, 0);
+    const shown = () => page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const props = [...panel.querySelectorAll(".peek-props > .peek-prop")];
+      return {
+        mode: panel.getAttribute("data-doc-peek"), width: Math.round(panel.getBoundingClientRect().width), count: props.length,
+        columns: new Set(props.map((node) => Math.round(node.getBoundingClientRect().left))).size,
+        column: Math.min(...props.map((node) => node.getBoundingClientRect().width)),
+        fold: panel.querySelector(".peek-more")?.textContent ?? null, same: panel.querySelector(".peek-title").dataset.seen === "1",
+      };
+    });
+    await page.evaluate(() => { document.querySelector(".doc-database-pages[data-doc-peek] .peek-title").dataset.seen = "1"; });
+    let now = await shown();
+    t.check(now.width === 560 && now.columns === 1 && now.count === 6 && now.fold === "另外 2 个属性", "560px wide: one column, the first six, 另外 2 个属性", JSON.stringify(now));
+    const edge = await page.evaluate(() => { const rect = document.querySelector(".peek-edge").getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: 400 }; });
+    await page.mouse.move(edge.x, edge.y);
+    await page.mouse.down();
+    await page.mouse.move(edge.x - 100, edge.y, { steps: 3 });
+    await page.mouse.move(edge.x - 190, edge.y);
+    const wide = await shown();
+    await page.mouse.move(edge.x - 189, edge.y);
+    const under = await shown();
+    await page.mouse.move(edge.x - 200, edge.y);
+    const past = await shown();
+    await page.mouse.up();
+    await t.sleep(300);
+    t.check(wide.width === 750 && wide.columns === 2 && wide.count === 8 && !wide.fold && wide.same, "dragged to 750px: every value, two to a row, nothing folded, in the same step, not drawn anew", JSON.stringify(wide));
+    t.check(under.width === 749 && under.columns === 1 && under.count === 6 && under.fold === "另外 2 个属性" && under.same, "749px: one column again, 另外 2 个属性", JSON.stringify(under));
+    t.check(past.width === 760 && past.columns === 2 && past.count === 8, "760px: two again", JSON.stringify(past));
+    // Kept: opened again after a reload, at 760px, two to a row.
+    await page.reload({ waitUntil: "load" });
+    await t.ready();
+    await drawn(t);
+    await openRecord(t, 0);
+    now = await shown();
+    t.check(now.width === 760 && now.columns === 2 && now.count === 8 && !now.fold, "the width kept: opened again, two to a row", JSON.stringify(now));
+    const side = now.column;
+    // As wide as the middle's columns, or wider.
+    await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="switch"]').click());
+    await t.sleep(500);
+    now = await shown();
+    t.check(now.mode === "center" && now.columns === 2 && side >= now.column - 0.5, "each column at the side no narrower than the middle's", JSON.stringify({ side, center: now }));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // A record's body is a page of its own: a section of the page holding the database is none of its blocks' (2026-11-29:
+  // a paragraph of the body offered 解散所在分区 for the page's section, and the page's section's bar was found at its
+  // edge, which runs through the details). With the details at the side: the body's paragraph's 分区与分栏 › has no
+  // 解散所在分区, nor has a paragraph of a section of the body (none of the body's is dissolved: as ever); the pointer at
+  // the page's section's edge in the details finds no bar, at the body's section's edge its bar, in the details; the
+  // 批注 button beside the body's paragraph 10px right of the body's column. The details put away, the page's
+  // section's bar is the page's as before.
+  async databaseRecordSections(t) {
+    const { page } = t;
+    const body = `<p>正文里的一段，写得长一些，好让它排满一整行，看看右边。</p>
+          <section class="doc-section"><p>正文分区里的一段</p><p>正文分区里的又一段</p></section>`;
+    const fixture = WITH_BODIES.replace("<h2>改版要点</h2>\n          <p>登录页的正文：先做手机号登录。</p>", body);
+    const rest = Array.from({ length: 16 }, (_, at) => `<p>页面分区的后文 ${at + 1}</p>`).join("\n    ");
+    await t.agentEdit(pageOf("任务", `<section class="doc-section"><h2>页面的分区</h2><p>页面分区里的一段</p>\n    ${fixture}\n    ${rest}\n    </section>\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
+    await t.open();
+    await drawn(t);
+    const pageSection = () => page.evaluate(() => { const rect = document.querySelector("main > section.doc-section, main section.doc-section").getBoundingClientRect(); return { right: rect.right, top: rect.top, bottom: rect.bottom }; });
+    await openRecord(t, 0);
+    const panel = () => page.evaluate(() => { const node = document.querySelector(".doc-database-pages[data-doc-peek]"); const rect = node.getBoundingClientRect(); return { left: rect.left, right: rect.right, mode: node.getAttribute("data-doc-peek") }; });
+    const blockIn = (words) => page.evaluate((words) => {
+      const node = [...document.querySelectorAll(".doc-database-pages[data-doc-peek] [data-doc-shown] p")].find((each) => each.textContent.includes(words));
+      const rect = node.getBoundingClientRect();
+      const section = node.closest("section.doc-section")?.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, section: section && { right: section.right, top: section.top, bottom: section.bottom } };
+    }, words);
+    const sectionBar = () => page.evaluate(() => {
+      const node = document.querySelector(".ge-section-bar");
+      if (!node?.isConnected) return null;
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, bottom: rect.bottom, inDetails: Boolean(document.querySelector(".doc-database-pages[data-doc-peek]")?.contains(node)) };
+    });
+    // A block's 分区与分栏 ›, by its handle: its rows, or null where the menu has none.
+    const sectionRows = async (words) => {
+      const at = await blockIn(words);
+      await page.mouse.move(at.left + 20, at.top + 8, { steps: 4 });
+      await t.sleep(400);
+      const handle = await page.evaluate(() => { const node = document.querySelector(".ge-handle"); if (!node?.isConnected) return null; const rect = node.getBoundingClientRect(); return { x: rect.right - 8, y: rect.top + rect.height / 2 }; });
+      if (!handle) return "no handle";
+      await page.mouse.move(handle.x, handle.y, { steps: 3 });
+      await page.mouse.click(handle.x, handle.y);
+      await t.sleep(400);
+      const row = await page.evaluate(() => { const node = [...document.querySelectorAll(".ge-pop-row")].find((each) => each.textContent.includes("分区与分栏")); if (!node) return null; const rect = node.getBoundingClientRect(); return { x: rect.left + 30, y: rect.top + rect.height / 2 }; });
+      let rows = null;
+      if (row) {
+        await page.mouse.move(row.x, row.y, { steps: 3 });
+        await t.sleep(500);
+        rows = await page.evaluate(() => [...[...document.querySelectorAll(".ge-pop")].at(-1).querySelectorAll(".ge-pop-row .ge-pop-label")].map((node) => node.textContent));
+      }
+      for (let tries = 0; tries < 4 && (await page.evaluate(() => document.querySelector(".ge-pop") !== null)); tries++) {
+        await page.keyboard.press("Escape");
+        await t.sleep(150);
+      }
+      return rows;
+    };
+    let rows = await sectionRows("正文里的一段");
+    t.check(Array.isArray(rows) ? !rows.includes("解散所在分区") : rows === null, "the body's paragraph: no 解散所在分区 (the page's section is none of the body's)", JSON.stringify(rows));
+    rows = await sectionRows("正文分区里的一段");
+    t.check(Array.isArray(rows) ? !rows.includes("解散所在分区") : rows === null, "a paragraph of the body's section: no 解散所在分区 either", JSON.stringify(rows));
+    // The pointer at the page's section's right edge, in the details (over their title, and over the body): no bar.
+    const edge = await pageSection();
+    const details = await panel();
+    const title = await page.evaluate(() => { const rect = document.querySelector(".doc-database-pages[data-doc-peek] .peek-title").getBoundingClientRect(); return rect.top + rect.height / 2; });
+    const para = await blockIn("正文里的一段");
+    let found = [];
+    const heights = [title, 250, 400, para.bottom + 4].filter((y) => y > edge.top + 4 && y < edge.bottom - 4);
+    t.check(heights.length >= 2, "the page's section runs down past the details' title (the fixture)", JSON.stringify({ edge, heights }));
+    for (const y of heights) {
+      for (const dx of [2, 6, 10]) {
+        await page.mouse.move(edge.right + dx, y, { steps: 2 });
+        await t.sleep(250);
+        found.push(await sectionBar());
+      }
+    }
+    t.check(edge.right > details.left && found.every((each) => each === null), "the page's section's edge in the details: no bar", JSON.stringify({ edge, details, found }));
+    // At the body's section's right edge: its bar, in the details.
+    const inner = (await blockIn("正文分区里的一段")).section;
+    await page.mouse.move(inner.right + 6, (inner.top + inner.bottom) / 2, { steps: 3 });
+    await t.sleep(300);
+    const own = await sectionBar();
+    t.check(own?.inDetails && Math.abs(own.top - inner.top) <= 2, "the body's section's edge: its bar, in the details", JSON.stringify({ inner, own }));
+    // The 批注 button beside the body's paragraph: 10px right of the body's column.
+    await page.mouse.move(para.right - 30, para.top + 8, { steps: 4 });
+    const note = await page.waitForFunction(() => document.querySelector(".ge-note-add")?.isConnected && document.querySelector(".ge-note-add").getBoundingClientRect().toJSON(), { timeout: 3000 }).then((answer) => answer.jsonValue(), () => null);
+    t.check(note && Math.abs(note.left - (para.right + 10)) <= 1, "the 批注 button beside the body's paragraph 10px right of its column", JSON.stringify({ note, para }));
+    // Put away: the page's section's bar the page's again.
+    await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="close"]').click());
+    await t.sleep(600);
+    await page.mouse.move(edge.right + 6, edge.top + 20, { steps: 3 });
+    await t.sleep(300);
+    const back = await sectionBar();
+    t.check(back && !back.inDetails && Math.abs(back.top - edge.top) <= 2, "the details put away: the page's section's bar at its edge", JSON.stringify({ edge, back }));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // 批注 in a record's body (2026-11-29: its card was drawn under the details, unseen, and the page moved left for it):
+  // the button beside its paragraph starts one, saved on that block (in the record's slot of the file); its card stands
+  // in the details right of the body, over them, and the page does not move; closed, its marker stands in the details'
+  // right gutter, scrolls with them and shows the card again on a rest; words annotated there the same; the details
+  // put away, nothing of them stands on the page; in the middle the same in the card.
+  async databaseRecordNotes(t) {
+    const { page } = t;
+    const long = "登录页的正文：先做手机号登录，再做邮箱登录，最后把第三方登录接上，每一步都要先在灰度里跑一周再放开，这一段写长一些。";
+    const filler = Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ");
+    const after = Array.from({ length: 16 }, (_, at) => `<p>正文后面的一段 ${at + 1}</p>`).join("\n          ");
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES.replace("<p>登录页的正文：先做手机号登录。</p>", `<p>${long}</p>\n          ${after}`)}\n    ${filler}`));
+    await t.open();
+    await drawn(t);
+    const column = () => page.evaluate(() => Math.round((document.querySelector("main.doc-page") ?? document.querySelector("main")).getBoundingClientRect().left * 100) / 100);
+    const before = await column();
+    await openRecord(t, 0);
+    const noteFile = async () => { const text = await t.file("reports/sample/annotations.json"); return text === null ? null : JSON.parse(text); };
+    const until = async (test, timeout = 5000) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await test()) return true; await t.sleep(100); } return false; };
+    // Where things stand: the paragraph, the body's column, the details' inner box, the card and the markers.
+    const seen = () => page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const body = panel?.querySelector(":scope > [data-doc-shown]");
+      const para = body && [...body.querySelectorAll("p")].find((node) => node.textContent.includes("第三方登录"));
+      const box = (node) => { const rect = node.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
+      const onTop = (node) => { const rect = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)); };
+      const card = document.querySelector(".ge-note-card:not([hidden])");
+      const markers = [...document.querySelectorAll(".ge-note-marker")].filter((node) => node.isConnected && node.getClientRects().length);
+      const style = body && getComputedStyle(body);
+      const inner = panel && { left: panel.getBoundingClientRect().left + panel.clientLeft, right: panel.getBoundingClientRect().left + panel.clientLeft + panel.clientWidth, top: panel.getBoundingClientRect().top, bottom: panel.getBoundingClientRect().bottom };
+      return {
+        open: Boolean(panel), mode: panel?.getAttribute("data-doc-peek") ?? null,
+        para: para && { ...box(para), id: para.closest("[data-block-id]")?.getAttribute("data-block-id") ?? null },
+        column: body && { left: body.getBoundingClientRect().left + parseFloat(style.paddingLeft), right: body.getBoundingClientRect().right - parseFloat(style.paddingRight) },
+        inner,
+        card: card && { ...box(card), inPanel: Boolean(panel?.contains(card)), onTop: onTop(card), value: card.querySelector("textarea").value, focus: card.contains(document.activeElement) },
+        markers: markers.map((node) => ({ ...box(node), inPanel: Boolean(panel?.contains(node)), onTop: onTop(node) })),
+      };
+    });
+    // The button beside the paragraph, pressed: a card to write in, over the details, right of the body; the page still.
+    let now = await seen();
+    await page.mouse.move(now.para.right - 30, now.para.top + 10, { steps: 4 });
+    const button = await page.waitForFunction(() => document.querySelector(".ge-note-add")?.isConnected && document.querySelector(".ge-note-add").getBoundingClientRect().toJSON(), { timeout: 3000 }).then((found) => found.jsonValue(), () => null);
+    t.check(Boolean(button), "the 批注 button beside the body's paragraph", JSON.stringify(now.para));
+    await page.mouse.move(button.left + 12, button.top + 12, { steps: 3 });
+    await page.mouse.click(button.left + 12, button.top + 12);
+    await t.sleep(300);
+    await page.keyboard.type("正文这段要补上灰度的数字");
+    await t.sleep(400);
+    now = await seen();
+    const inside = (box) => box && box.left >= now.column.left - 1 && box.right <= now.inner.right + 0.5 && box.top >= now.inner.top - 0.5 && box.bottom <= now.inner.bottom + 0.5;
+    t.check(now.card?.inPanel && now.card.onTop && now.card.focus && now.card.value === "正文这段要补上灰度的数字" && inside(now.card), "its card in the details, over them, right of the body's column, inside them, being written", JSON.stringify(now));
+    t.check(Math.abs((await column()) - before) < 0.5, "the page did not move for it", JSON.stringify({ before, after: await column() }));
+    t.check(await until(async () => (await noteFile())?.items?.[0]?.text === "正文这段要补上灰度的数字"), "saved (annotations.json)", JSON.stringify(await noteFile()));
+    let saved = (await noteFile()).items[0];
+    // Enter: closed into its marker, in the details' right gutter, over them.
+    await page.keyboard.press("Enter");
+    await t.sleep(400);
+    // The body edited (a word added to its heading) and saved: the file names the paragraph's block as the annotation
+    // does, in the record's slot.
+    const edited = await page.evaluate(() => {
+      const heading = document.querySelector(".doc-database-pages[data-doc-peek] [data-doc-shown] h2");
+      const host = heading.matches("[data-ge-block]") ? heading : heading.querySelector("[data-ge-block]") ?? heading;
+      host.focus();
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return document.activeElement === host;
+    });
+    await page.keyboard.type("一");
+    await t.settle();
+    const slot = /<div data-doc-slot="record:login">[\s\S]*?<\/div>/.exec(await t.read())?.[0] ?? "";
+    const held = /<p data-block-id="([^"]+)">登录页的正文/.exec(slot)?.[1] ?? null;
+    t.check(edited && saved.anchor.kind === "blocks" && saved.anchor.blocks.length === 1 && held && saved.anchor.blocks[0] === held && slot.includes("改版要点一"), "on the paragraph's block: the file holds that block, named so, in the record's slot", JSON.stringify({ anchor: saved.anchor, held, slot: slot.slice(0, 400) }));
+    await page.evaluate(() => document.activeElement?.blur());
+    await t.sleep(300);
+    now = await seen();
+    now = await seen();
+    const marker = now.markers[0];
+    t.check(!now.card && now.markers.length === 1 && marker.inPanel && marker.onTop && Math.abs(marker.left - (now.column.right + 10)) <= 1 && Math.abs((marker.top + marker.bottom) / 2 - (now.para.top + 13)) < 14, "Enter: its marker in the details' right gutter by the paragraph, over them", JSON.stringify(now));
+    // The details scrolled: the marker with the paragraph.
+    await page.evaluate(() => document.querySelector(".doc-database-pages[data-doc-peek]").scrollBy(0, 40));
+    await t.sleep(300);
+    const scrolled = await seen();
+    t.check(Math.abs((scrolled.markers[0]?.top - scrolled.para.top) - (marker.top - now.para.top)) <= 1 && Math.abs(scrolled.para.top - (now.para.top - 40)) <= 1, "the details scrolled: the marker moves with the paragraph", JSON.stringify({ before: [marker.top, now.para.top], after: [scrolled.markers[0]?.top, scrolled.para.top] }));
+    // Resting on the marker: its card again, in the details.
+    await page.mouse.move(scrolled.markers[0].left + 12, scrolled.markers[0].top + 12, { steps: 4 });
+    t.check(await until(() => page.evaluate(() => document.querySelector(".ge-note-card:not([hidden]) textarea")?.value === "正文这段要补上灰度的数字"), 3000), "resting on the marker shows its card");
+    now = await seen();
+    t.check(now.card?.inPanel && now.card.onTop && inside(now.card), "that card in the details, over them", JSON.stringify(now));
+    await page.mouse.move(5, 5, { steps: 3 });
+    await t.sleep(600);
+    // Words of the body annotated by the keys: saved on them, its card by them in the details.
+    await page.evaluate(() => {
+      const para = [...document.querySelectorAll(".doc-database-pages[data-doc-peek] [data-doc-shown] p")].find((node) => node.textContent.includes("第三方登录"));
+      const text = [...para.childNodes].find((node) => node.nodeType === 3 && node.data.includes("第三方登录"));
+      para.focus();
+      const range = document.createRange();
+      range.setStart(text, text.data.indexOf("第三方登录"));
+      range.setEnd(text, text.data.indexOf("第三方登录") + 5);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.keyboard.down("Control");
+    await page.keyboard.down("Alt");
+    await page.keyboard.press("KeyM");
+    await page.keyboard.up("Alt");
+    await page.keyboard.up("Control");
+    await t.sleep(300);
+    await page.keyboard.type("第三方先放下一期");
+    await t.sleep(400);
+    now = await seen();
+    t.check(now.card?.inPanel && now.card.onTop && now.card.focus && inside(now.card), "words of the body annotated: their card in the details, over them", JSON.stringify(now));
+    t.check(await until(async () => (await noteFile())?.items?.length === 2), "saved too", JSON.stringify(await noteFile()));
+    saved = (await noteFile()).items.find((item) => item.text === "第三方先放下一期");
+    t.check(saved?.anchor.kind === "text" && saved.anchor.quote === "第三方登录" && saved.anchor.blocks[0] === now.para.id, "on those words of the paragraph's block", JSON.stringify(saved));
+    await page.keyboard.press("Enter");
+    await t.sleep(400);
+    now = await seen();
+    t.check(now.markers.length === 2 && now.markers.every((each) => each.inPanel && each.onTop), "two markers in the details", JSON.stringify(now.markers));
+    t.check(Math.abs((await column()) - before) < 0.5, "the page still where it was", JSON.stringify({ before, after: await column() }));
+    // Put away: nothing of them on the page.
+    await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="close"]').click());
+    await t.sleep(600);
+    now = await seen();
+    t.check(!now.open && now.markers.length === 0 && !now.card && Math.abs((await column()) - before) < 0.5, "the details put away: no marker nor card on the page, the page where it was", JSON.stringify(now));
+    // In the middle: the same in the card.
+    await openRecord(t, 0);
+    await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="switch"]').click());
+    await t.sleep(600);
+    now = await seen();
+    t.check(now.mode === "center" && now.markers.length === 2 && now.markers.every((each) => each.inPanel && each.onTop && Math.abs(each.left - (now.column.right + 10)) <= 1), "in the middle: the markers in the card's right gutter, over it", JSON.stringify(now));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // The 批注 button beside a block of a record's body (the user's 2026-11-29: it stood by the caret at a line's end, over
+  // the words): in the details' right gutter, 10px right of the body's column, as the page's stands right of the page's,
+  // over none of the words, at the side and in the middle.
+  async databaseRecordNoteButton(t) {
+    const { page } = t;
+    const long = "登录页的正文：先做手机号登录，再做邮箱登录，最后把第三方登录接上，每一步都要先在灰度里跑一周再放开，这一段写得长一些好排满一行。";
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES.replace("登录页的正文：先做手机号登录。", long)}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    await openRecord(t, 0);
+    const measure = () => page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const para = [...panel.querySelectorAll("[data-doc-shown] p")].find((node) => node.textContent.includes("第三方登录"));
+      const range = document.createRange();
+      range.selectNodeContents(para);
+      const words = [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.toJSON());
+      const box = para.getBoundingClientRect().toJSON();
+      const inner = panel.getBoundingClientRect().left + panel.clientLeft + panel.clientWidth;
+      return { words, box, inner, mode: panel.getAttribute("data-doc-peek") };
+    });
+    const pointAt = async () => {
+      const { box } = await measure();
+      await page.mouse.move(box.right - 30, box.top + 10, { steps: 4 });
+      return page.waitForFunction(() => document.querySelector(".ge-note-add")?.isConnected && document.querySelector(".ge-note-add").getBoundingClientRect().toJSON(), { timeout: 3000 }).then((found) => found.jsonValue(), () => null);
+    };
+    for (const mode of ["side", "center"]) {
+      if (mode === "center") {
+        await page.mouse.move(5, 5);
+        await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="switch"]').click());
+        await t.sleep(600);
+      }
+      const note = await pointAt();
+      const { words, box, inner, mode: shown } = await measure();
+      const over = note ? words.filter((rect) => rect.left < note.right && rect.right > note.left && rect.top < note.bottom && rect.bottom > note.top) : [];
+      t.check(shown === mode && note && over.length === 0 && Math.abs(note.left - (box.right + 10)) <= 1 && note.right <= inner, `${mode}: the 批注 button 10px right of the body's column, inside the details, over none of the words`, JSON.stringify({ shown, note, box: { right: box.right, top: box.top }, inner, over }));
+    }
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // The details at the side in the workbench with an Agent's changes marked (2026-11-29): what the editor draws over
+  // the body in them (its fills and bars) stands on the body's blocks, in the details, none of it reaching over their
+  // left edge onto the page (it stood off by their distance from the frame's left once they had slid in, until
+  // something moved); the bar of the Agent's changes stands whole left of them, in the middle of what is left of the
+  // page (--doc-side-room), not under them; the details put away, it is back in the middle of the page.
+  async databaseRecordSideRoom(t) {
+    const { page } = t;
+    const filler = Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ");
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${filler}`));
+    await page.goto(t.home(), { waitUntil: "load" });
+    await page.evaluate(() => localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: true, showChanges: true })));
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
+      await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
+    }
+    const ready = () => page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
+    await ready();
+    await t.sleep(600);
+    // The Agent adds a paragraph to the first record's body and changes the page's first paragraph.
+    await t.agentEdit((text) => text.replace(/(<p[^>]*>登录页的正文：[^<]*<\/p>)/, "$1\n          <p>Agent 加在正文里的一段。</p>").replace("<p>前文</p>", "<p>前文，Agent 改过。</p>"));
+    await page.waitForFunction(() => {
+      const doc = document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument;
+      return doc?.querySelector(".ge-changes:not([hidden])") && doc.querySelector(".doc-database-app .db-head") && doc.documentElement.hasAttribute("data-ge-editing");
+    }, { polling: 100, timeout: 20000 });
+    // The workbench loaded again: the page draws the changes under review as it starts (nothing arriving, nothing lit).
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => {
+      const doc = document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument;
+      return doc?.querySelector(".ge-changes:not([hidden])") && doc.querySelector(".doc-database-app .db-head") && doc.documentElement.hasAttribute("data-ge-editing");
+    }, { polling: 100, timeout: 20000 });
+    await t.sleep(800);
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    // Opened by its button (no pointer moving after it, nothing else on the page changing).
+    await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
+    await t.sleep(900);
+    const seen = () => frame().evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const edge = panel ? panel.getBoundingClientRect().left : innerWidth;
+      // What is drawn in the details stands over them (the top layer); the page's own marks stand under them, hidden there.
+      const marks = [...document.querySelectorAll('[data-ge-overlay="changes"]')].filter((node) => panel?.contains(node)).map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
+      const across = marks.filter((rect) => rect.left < edge - 0.5).map((rect) => `${Math.round(rect.left)}-${Math.round(rect.right)}`);
+      const para = [...document.querySelectorAll(".doc-database-pages [data-doc-shown] p")].find((node) => node.textContent.includes("Agent 加在正文里"));
+      const own = para?.getBoundingClientRect();
+      const on = own ? marks.some((rect) => Math.abs(rect.top - own.top) < 8 && rect.left <= own.left + 1 && rect.right >= own.right - 1) : false;
+      const bar = document.querySelector(".ge-changes:not([hidden])")?.getBoundingClientRect();
+      const room = getComputedStyle(document.documentElement).getPropertyValue("--doc-side-room").trim();
+      return { open: Boolean(panel), edge: Math.round(edge), marks: marks.length, across, on, bar: bar ? { left: Math.round(bar.left), right: Math.round(bar.right), middle: Math.round((bar.left + bar.right) / 2) } : null, width: document.documentElement.clientWidth, room };
+    });
+    let now = await seen();
+    t.check(now.open && now.marks > 0 && now.across.length === 0, "the side details open: no mark of the Agent's changes reaches over their left edge", JSON.stringify(now));
+    t.check(now.on, "the paragraph the Agent added to the body: its fill on it, in the details", JSON.stringify(now));
+    t.check(now.bar && now.bar.right <= now.edge && now.bar.left >= 0 && Math.abs(now.bar.middle - now.edge / 2) <= 2, "the bar of the Agent's changes: whole, left of the details, in the middle of what is left of the page", JSON.stringify(now));
+    await page.keyboard.press("Escape");
+    await t.sleep(900);
+    now = await seen();
+    t.check(!now.open && now.bar && Math.abs(now.bar.middle - now.width / 2) <= 2 && !now.room, "put away: the bar back in the middle of the page, no room taken", JSON.stringify(now));
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 };

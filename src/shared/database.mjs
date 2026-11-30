@@ -12,7 +12,7 @@
 //   </div>
 //
 // The JSON holds what each column is (its id, name, type, options and their colors, the option that
-// counts as done, a number's format, its alignment and width, a formula) and the views; the records
+// counts as done, an option's icon, a number's format, its alignment and width, a formula) and the views; the records
 // are the table's rows, a cell a value, each cell's column the header's data-column, the header's
 // words its name. A value is written as a reader reads it: words as they are, a number as its value
 // (0.6: its format is how it shows), an option by its name, several by their names apart by ", ", a
@@ -64,6 +64,17 @@ export const RECORD_ATTRIBUTE = "data-record";
 
 /** The class of the element after a database's table holding its records' bodies, a slot each. */
 export const PAGES_CLASS = "doc-database-pages";
+
+/**
+ * The class of the element a page shows a database's option icons by: the picture of each value its options' `icon`
+ * says, a span each (data-icon its value), straight in the database after its parts. The render puts it in
+ * (src/render/database-icons.mjs: a picture of each icon the file says) and the page editor adds to it (an icon picked
+ * on the page); it is none of the file's: no write of the database carries it, and an import of an export takes it out.
+ */
+export const ICONS_CLASS = "doc-database-icons";
+
+/** The icons the options of `columns` (readDatabase's) say, each once in their order: the words of each that is a string. */
+export const optionIcons = (columns) => [...new Set(columns.flatMap((column) => (column.options ?? []).map((option) => option.icon)).filter((icon) => typeof icon === "string" && icon !== ""))];
 
 /** What a record's id may be: letters, digits, "-" and "_", 64 at most. */
 export const RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -267,6 +278,9 @@ function columnOf(given, at) {
       name: optionName(option.name),
       color: OPTION_COLORS.includes(option.color) ? option.color : "default",
       ...(type === "select" && option.done === true ? { done: true } : {}),
+      // Its own icon, drawn before its name in a board's column head: kept as written whatever it is, so that
+      // a value the kit draws no picture of (none of an icon's kinds) is written back as it was.
+      ...(option.icon !== undefined ? { icon: structuredClone(option.icon) } : {}),
     })).filter((option) => !seen.has(option.id) && seen.add(option.id));
   }
   if (type === "number") {
@@ -521,6 +535,7 @@ function writtenColumn(column) {
       name: optionName(option.name),
       color: option.color,
       ...(option.done && column.type === "select" ? { done: true } : {}),
+      ...(option.icon !== undefined ? { icon: structuredClone(option.icon) } : {}),
     }));
   }
   if (column.type === "number" && column.numberFormat) {
@@ -967,8 +982,8 @@ export function cleanDatabase(root, doc) {
 // ---------- a new one ----------
 
 const NEW = {
-  zh: { title: "名称", status: "状态", date: "日期", options: ["待开始", "进行中", "已完成"] },
-  en: { title: "Name", status: "Status", date: "Date", options: ["Not started", "In progress", "Done"] },
+  zh: { title: "名称", status: "状态", date: "日期", options: ["待开始", "进行中", "评审中", "已完成"] },
+  en: { title: "Name", status: "Status", date: "Date", options: ["Not started", "In progress", "In review", "Done"] },
 };
 
 /** A new database's columns and view in `language` ("zh" or "en"), the words of the file it goes into, and its rows. */
@@ -976,7 +991,7 @@ export function newDatabase(language = "zh", rowCount = 3) {
   const said = NEW[language] ?? NEW.zh;
   const columns = [
     { id: "title", name: said.title, type: "title", width: 240 },
-    { id: "status", name: said.status, type: "select", width: 140, options: said.options.map((name, at) => ({ id: ["todo", "doing", "done"][at], name, color: ["gray", "blue", "green"][at], ...(at === 2 ? { done: true } : {}) })) },
+    { id: "status", name: said.status, type: "select", width: 140, options: said.options.map((name, at) => ({ id: ["todo", "doing", "review", "done"][at], name, color: ["gray", "blue", "purple", "green"][at], ...(at === 3 ? { done: true } : {}) })) },
     { id: "date", name: said.date, type: "date", width: 140 },
   ];
   return { columns, rows: Array.from({ length: rowCount }, (_, at) => ({ id: `r${at + 1}`, values: { title: "", status: null, date: null } })), views: [{ id: "v1", name: "", layout: "table", ...structuredClone(VIEW_DEFAULTS) }] };

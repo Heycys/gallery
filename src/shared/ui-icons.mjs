@@ -15,6 +15,10 @@ export const UI_ICONS = {
   chevronLeft: { box: 16, body: '<path d="m9.75 4.25-3.75 3.75 3.75 3.75"/>' },
   chevronDown: { box: 16, body: '<path d="m4.25 6.25 3.75 3.75 3.75-3.75"/>' },
   chevronUp: { box: 16, body: '<path d="m4.25 9.75 3.75-3.75 3.75 3.75"/>' },
+  // Two chevrons to the right (a record's details at the side put away) and two arrows apart along a
+  // diagonal (the details moved between the side and the middle).
+  chevronsRight: { box: 16, body: '<path d="m3.75 4.25 3.75 3.75-3.75 3.75M8.5 4.25l3.75 3.75-3.75 3.75"/>' },
+  arrowsDiagonal: { box: 16, body: '<path d="M9.5 3.25h3.25V6.5M6.5 12.75H3.25V9.5M12.5 3.5 9 7M3.5 12.5 7 9"/>' },
   more: { box: 20, fill: true, body: '<circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/>' },
   handle: { box: 20, fill: true, body: '<circle cx="7.5" cy="4" r="1.25"/><circle cx="12.5" cy="4" r="1.25"/><circle cx="7.5" cy="10" r="1.25"/><circle cx="12.5" cy="10" r="1.25"/><circle cx="7.5" cy="16" r="1.25"/><circle cx="12.5" cy="16" r="1.25"/>' },
   close: { box: 20, body: '<path d="m5.5 5.5 9 9M14.5 5.5l-9 9"/>' },

@@ -154,8 +154,10 @@ export const exportPackagesOf = (html) => OWN_METAS.exec(html)?.[2] ?? "";
 
 // What an export carries besides the page, each a <script> of data on a line of its own before </body>
 // (src/transfer/carry.mjs writes both; neither runs):
-//   COPY_DATA, the document's words as gallery read writes them, { text, markdown } in JSON (its "<" escaped):
-//   what the display menu's 复制为完整文本 and 复制为 Markdown put on the clipboard (ui.js)
+//   COPY_DATA, the document's Markdown as gallery read writes it, made the offline file's, and the title its first
+//   line gives it, { markdown, title } in JSON (its "<" escaped): what the display menu's 复制为完整文本 puts on the
+//   clipboard and 导出为 Markdown saves as a file named by that title (ui.js); a file made before 2026-11-30 holds
+//   { text, markdown }, which the kit it carries reads
 //   CARRIED, the document as its author wrote it, for an import of the file to give it back as it was
 //   (src/transfer/carry.mjs carriedOf, import.mjs carriedPage): JSON, deflated (raw) and in base64, of { v: CARRIED_VERSION,
 //   file (the sha256 of the export's text without this line: an export changed after it was made carries a

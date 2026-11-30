@@ -50,6 +50,17 @@ const STYLE = `
   html[data-ge-tpress] :is(.ge-tcol, .ge-trows, .ge-tgrip, .ge-tplus, .ge-tgrow) { pointer-events: none; }
   /* A cell has square corners and no fill under the pointer, hovered or edited (selected cells have the table tools' frame). */
   [data-ge-editing] [data-ge-kind="cell"][contenteditable="true"] { --ge-text-radius: 0px; --ge-text-tint: none; }
+  /* A cell's words selected are the selection's blue as it lies on the cell's fill (its own color's, else the table's),
+     opaque. The browser paints a line's selection over its line and its letters' box together, and where a font's box is
+     taller than a cell's line (15px words on 20px lines: the serif of 衬线体 with 紧凑, any font whose ascent and descent
+     pass 4/3 of its size), each line's reached into the next one's: the translucent blue twice as deep there, a darker
+     line between every two lines selected (the user's, 2026-11-29). An opaque color laid twice is that color, and the
+     words are drawn after every line's fill. Its shares are --ge-select's (look.mjs: 28%, 45% dark); what paints a fill of
+     its own in a cell (inline code, a highlight's words) keeps the translucent blue over it, a chip its own (chip-fills.mjs). */
+  :is(td, th)[data-ge-kind="cell"] { --ge-cell-select: light-dark(color-mix(in srgb, var(--ge-select-blue) 28%, var(--doc-fill, var(--doc-table-fill))), color-mix(in srgb, var(--ge-select-blue) 45%, var(--doc-fill, var(--doc-table-fill)))); }
+  :is(td, th)[data-ge-kind="cell"]::selection, :is(td, th)[data-ge-kind="cell"] ::selection { background-color: var(--ge-cell-select); }
+  :is(td, th)[data-ge-kind="cell"] :where(code, mark, span[class*="doc-highlight-"])::selection,
+  :is(td, th)[data-ge-kind="cell"] :where(code, mark, span[class*="doc-highlight-"]) ::selection { background-color: var(--ge-select); }
 `;
 const MAX_PASTE = 5000; // cells a paste may fill (a table's limit: components/table/file.mjs)
 const same = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1];

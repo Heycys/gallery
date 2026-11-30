@@ -16,6 +16,7 @@ import { attr, h, keyed, text, toggle, kids } from "./ui/dom.js";
 import { icon } from "./ui/icons.js";
 import { anyOpen, closeAll, heading, item, pop, refreshAll, sep } from "./ui/menu.js";
 import { moveItem, startReorder } from "./ui/reorder.js";
+import { wordsField } from "./ui/words-field.js";
 import { makeView } from "./views.js";
 import { w } from "./words.js";
 
@@ -52,6 +53,9 @@ export function createDatabase(store) {
       store.flush();
       store.setUi({ peek: null });
     },
+    // What a press on a record (its card, its line, its item, its row's 打开) does: its details opened, or closed where
+    // they are its own already (the user's 2026-11-29: 点击打开子页面后，再点击一次，就是自动关闭子页面).
+    pressRow: (id) => (store.ui.peek === id ? db.closePeek() : db.openRow(id)),
     openRowMenu,
     closeMenus: () => closeAll(store.layer),
     addRow: (prefill, options) => store.addRow(prefill, options),
@@ -137,11 +141,11 @@ export function createDatabase(store) {
     const glyph = tab.querySelector(".tab-icon");
     if (glyph.dataset.layout !== view.layout) {
       glyph.dataset.layout = view.layout;
-      glyph.replaceChildren(...kids(icon(view.layout, 15)));
+      glyph.replaceChildren(...kids(icon(view.layout, 20)));
     }
     if (renaming?.id !== view.id) {
       const name = tab.querySelector(".tab-name") ?? h("span", { class: "tab-name" });
-      if (!name.isConnected) tab.querySelector(".tab-input")?.replaceWith(name);
+      if (!name.isConnected) tab.querySelector(".th-input-wrap")?.replaceWith(name);
       text(name, viewName(view));
     }
   }
@@ -185,17 +189,18 @@ export function createDatabase(store) {
     });
   }
 
-  // A tab's name typed where it stands: written a character at a time (one step of undo), Esc giving back what it was.
+  // A tab's name typed where it stands, its own words made editable (ui/words-field.js: nothing moves as it opens, no
+  // box of its own): written a character at a time (one step of undo), Esc giving back what it was.
   function rename(id) {
     const tab = tabs.querySelector(`[data-key="${CSS.escape(id)}"]`);
     const view = store.doc.views.find((each) => each.id === id);
     if (!tab || !view) return;
     if (id !== store.view.id) switchView(id);
     const merge = `view-name-${id}`;
-    const input = h("input", { class: "tab-input", value: view.name ?? "", placeholder: layoutLabel(view.layout), spellcheck: "false" });
+    const { element, input } = wordsField(view.name ?? "", { label: layoutLabel(view.layout) });
     renaming = { id, input, orig: view.name ?? "" };
     const name = tab.querySelector(".tab-name");
-    name.replaceWith(input);
+    name.replaceWith(element);
     const write = () => {
       const now = store.doc.views.find((each) => each.id === id);
       if (now && input.value.trim() !== (now.name ?? "")) store.updateView(id, { name: input.value.trim() }, merge);
@@ -208,16 +213,13 @@ export function createDatabase(store) {
       }
       renaming = null;
       store.flush();
-      input.replaceWith(name);
+      element.replaceWith(name);
       drawHead();
     };
     input.addEventListener("input", (event) => { if (!event.isComposing) write(); });
     input.addEventListener("compositionend", write);
-    input.addEventListener("mousedown", (event) => event.stopPropagation());
-    input.addEventListener("click", (event) => event.stopPropagation());
     input.addEventListener("blur", () => end(true));
     input.addEventListener("keydown", (event) => {
-      event.stopPropagation();
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") { event.preventDefault(); input.blur(); }
       if (event.key === "Escape") { event.preventDefault(); end(false); }
@@ -366,9 +368,10 @@ export function createDatabase(store) {
     if (!view.filters.some((filter) => store.byId[filter.prop]) && !view.sorts.some((sort) => store.byId[sort.prop])) store.setBarOpen(false);
   }
 
+  // A record's menu (its row's handle, a record's details' ···): the card, or null where nothing is written.
   function openRowMenu(rowId, anchor) {
-    if (!store.editable) return;
-    pop(store.layer, anchor, {
+    if (!store.editable) return null;
+    return pop(store.layer, anchor, {
       width: 200,
       build: (card, api) => card.append(...kids(
         item({ icon: "copy", label: w("创建副本"), onClick: () => { api.close(); store.duplicateRow(rowId); } }),
@@ -474,6 +477,8 @@ export function createDatabase(store) {
     place,
     /** Its records' bodies changed (a slot made or taken away): the record open drawn again around its own. */
     bodies: () => peek.bodies(),
+    /** The bodies of records `ids` typed in, made or taken away: what the view shows of them drawn again (a board's cards' gray words). */
+    bodyWords: (ids) => current?.view.bodies?.(ids),
     destroy() {
       stop();
       removeEventListener("resize", onResize);

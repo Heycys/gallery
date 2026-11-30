@@ -131,6 +131,7 @@ const SECTION_LINES = '<path d="M3.25 5.25h13.5M3.25 9.75h9"/>';
 export const ICONS = {
   plus: svg(UI_ICONS.plus.body),
   copy: svg(UI_ICONS.copy.body),
+  download: svg(UI_ICONS.download.body), // 下载为图片 (the block menu's), the workbench's download
   trash: svg(UI_ICONS.trash.body),
   outer: svg('<rect x="3.25" y="3.25" width="13.5" height="13.5" rx="2.5" stroke-dasharray="2.2 2.2"/><rect x="6.5" y="6.5" width="7" height="7" rx="1.25"/>'),
   section: svg(`${SECTION_LINES}<path d="M14.5 12v5M12 14.5h5"/>`),

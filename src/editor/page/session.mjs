@@ -9,14 +9,15 @@ import { still } from "./ui.mjs";
 // A message counts only from the parent window, of this exact origin and protocol. A command names the
 // report it is meant for: one for another report (the iframe went to another page meanwhile) is
 // refused. Every command gets exactly one reply, once it is done. Besides the editor's commands the
-// session itself answers five: `theme` (show the report light or dark, or as the reader chose, without
+// session itself answers six: `theme` (show the report light or dark, or as the reader chose, without
 // storing it), `look` (show the document in a look, 字体与布局: { look }, src/shared/document-look.mjs; the
 // workbench writes it into doc.json), `keys` (key combinations to hand to the workbench when the page does not use them),
-// `scroll-top` (back to the top when scrolled down) and `close-card` (the detail card on top closes as a
+// `scroll-top` (back to the top when scrolled down), `record-tool` and `record-edge` (below) and `close-card` (the detail card on top closes as a
 // press on its backdrop closes it: the workbench asks on a press on its own bars, or Esc there, while
 // the page says a card is open, `card` in what it sends). A card stands in the middle of the
 // workbench's window, not of the frame (centreCards, below). A block's 允许访问 (doc-net-consent, the kit's)
-// is sent as `consent`.
+// is sent as `consent`. The bar of a database's record details at the side is handed to the workbench's top
+// bar (doc-record-band, below), a press on its tools coming back as `record-tool`, the pointer on its edge there as `record-edge`.
 
 /** A page opened in a frame on its own (?solo), not as the workbench's report: no session, its own notices. */
 export const SOLO = new URLSearchParams(location.search).has("solo");
@@ -95,6 +96,21 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     event.preventDefault();
     send("consent", { block, hosts: Array.isArray(hosts) ? hosts : [] });
   });
+  // A database's record details at the side lend their bar (the kit's peek.js, doc-record-band, as they come,
+  // change and go): handed to the workbench as an event on this frame's element (gallery-record-band, its detail
+  // a copy of the workbench's own), there and then, not as a message, so that the workbench's part of the bar
+  // slides in, grows as the details are dragged wider and goes in the same frame as the details do; cancelled
+  // where the workbench cancelled it (it draws the bar in its top bar, and the details leave theirs out). A press
+  // on a tool there comes back as the command `record-tool`.
+  addEventListener("doc-record-band", (event) => {
+    try {
+      const frame = window.frameElement;
+      const outer = frame?.ownerDocument.defaultView;
+      if (!outer) return;
+      const detail = outer.JSON.parse(JSON.stringify(event.detail ?? {}));
+      if (!frame.dispatchEvent(new outer.CustomEvent("gallery-record-band", { bubbles: true, cancelable: true, detail }))) event.preventDefault();
+    } catch { /* a frame of another origin's page, or one taken away: the details keep their bar */ }
+  });
   const own = {
     async theme({ theme = null }) {
       if (theme !== null && theme !== "light" && theme !== "dark") return { ok: false, reason: "theme" };
@@ -127,6 +143,22 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     // A press on the workbench's own bars, or Esc there, while a detail card is open.
     async "close-card"() {
       return { ok: true, closed: modals.closeTop() };
+    },
+    // A press on a tool of a record's details' bar the workbench draws (gallery-record-band above): `key` says
+    // whose details, `tool` which, `anchor` the workbench's button in this frame's coordinates (a card opened from it).
+    async "record-tool"({ key, tool, anchor = null }) {
+      if (typeof key !== "string" || typeof tool !== "string") return { ok: false, reason: "tool" };
+      const box = anchor && ["left", "top", "right", "bottom"].every((side) => Number.isFinite(anchor[side])) ? { left: anchor.left, top: anchor.top, right: anchor.right, bottom: anchor.bottom } : null;
+      dispatchEvent(new CustomEvent("doc-record-tool", { detail: { key, tool, anchor: box } }));
+      return { ok: true };
+    },
+    // The pointer on the part of a record's details' edge the workbench draws over its top bar (gallery-record-band's
+    // `edge`): `hover` (`on`: it came onto it or left it), `press`, `move` (`dx`: px right of where it was pressed)
+    // and `release`, the details' edge lit and dragged as by the page's own pointer on it.
+    async "record-edge"({ key, phase, on = false, dx = 0 }) {
+      if (typeof key !== "string" || !["hover", "press", "move", "release"].includes(phase) || !Number.isFinite(dx)) return { ok: false, reason: "edge" };
+      dispatchEvent(new CustomEvent("doc-record-edge", { detail: { key, phase, on: Boolean(on), dx } }));
+      return { ok: true };
     },
   };
   const all = { ...commands, ...own };

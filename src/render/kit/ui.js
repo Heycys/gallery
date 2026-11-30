@@ -95,8 +95,8 @@ import { sayDisplay as say } from "./words.js";
   };
 
   // The display settings (styles/controls.css): one quiet button at the top right,
-  // opening a menu of the reader's choices for this report: in an offline file first its words copied
-  // (复制为完整文本, 复制为 Markdown: below), then its look (the system's, light or dark), full width and
+  // opening a menu of the reader's choices for this report: in an offline file first its Markdown copied
+  // or saved (复制为完整文本, 导出为 Markdown: below), then its look (the system's, light or dark), full width and
   // 宽表格 (wide tables past the text), and a copy of the view as it is now. The menu is made once and only hidden, so
   // the copy's hook is always there (the preview's workbench session clicks it).
   const display = document.createElement("div");
@@ -161,27 +161,29 @@ import { sayDisplay as say } from "./words.js";
   // the report's source is never changed by it. The preview's workbench session uses the hook.
   exportButton.dataset.docExportCopy = "";
 
-  // The document's words, as gallery read writes them (--format text, --format markdown), which an offline
-  // file carries (src/transfer/carry.mjs: worked out where the file was made, from its doc.html, every kind
-  // of block read by its own rule, a Sheet's other tabs and a closed disclosure with the rest): put on the
-  // clipboard as they are. The file writes them at its end, after this script: read once the page is parsed
-  // (takeWords); a page that carries none (the preview, a copy made of it) shows neither row.
-  let copyWords = null;
-  const copyItems = [["text", icons.copy, say("copy-text")], ["markdown", icons.markdown, say("copy-markdown")]].map(([kind, icon, label]) => {
-    const item = menuItem("menuitem", icon, label);
-    item.dataset.docCopy = kind;
-    return item;
-  });
-  const copySection = menuSection(null, ...copyItems);
+  // The document's Markdown, as gallery read --format markdown writes it, made the offline file's, which an offline
+  // file carries (src/transfer/carry.mjs: worked out where the file was made, from its doc.html, every kind of block
+  // read by its own rule, a Sheet's other tabs and a closed disclosure with the rest): 复制为完整文本 puts it on the
+  // clipboard as it is, 导出为 Markdown saves it as a file, <title>.md (exportMarkdown). The file writes it at its
+  // end, after this script: read once the page is parsed (takeWords); a page that carries none (the preview, a copy
+  // made of it) shows neither row.
+  let copyWords = null; // the Markdown, or null
+  let copyTitle = ""; // the title its first line gives it, which its file is named by
+  const copyItem = menuItem("menuitem", icons.copy, say("copy-text"));
+  copyItem.dataset.docCopy = "markdown";
+  const markdownItem = menuItem("menuitem", icons.markdown, say("export-markdown"));
+  markdownItem.dataset.docExportMarkdown = "";
+  const copySection = menuSection(null, copyItem, markdownItem);
   copySection.hidden = true;
   function takeWords() {
     try {
       const words = JSON.parse(document.querySelector(`script[${COPY_DATA}]`)?.textContent ?? "null");
-      copyWords = typeof words?.text === "string" && typeof words.markdown === "string" ? words : null;
+      copyWords = typeof words?.markdown === "string" ? words.markdown : null;
+      copyTitle = typeof words?.title === "string" ? words.title : "";
     } catch {
       copyWords = null;
     }
-    copySection.hidden = !copyWords;
+    copySection.hidden = copyWords === null;
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", takeWords, { once: true });
   else takeWords();
@@ -230,9 +232,17 @@ import { sayDisplay as say } from "./words.js";
     databasesItem.setAttribute("aria-checked", String(root.getAttribute(DATABASES) === "wide"));
   }
 
+  // A title as a file's name, as an export names its file: no \ / : * ? " < > | or control characters, one
+  // space between words, 100 characters at most.
+  const fit = (text) => String(text ?? "").replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100).trim();
+  // A view copy's name: the document's title (fit), then " v<n>"; with no title, the file's own name,
+  // percent-decoded, less a version it has (an earlier copy's " v2" or ".v2").
   function reportFileName() {
-    const name = (location.pathname.split("/").pop() || `${reportId}.html`).replace(/\.html$/i, "");
-    return name.replace(/\.v\d+$/i, "");
+    const title = fit(document.title);
+    if (title) return title;
+    let name = location.pathname.split("/").pop() || `${reportId}.html`;
+    try { name = decodeURIComponent(name); } catch { /* a name that is no percent-encoding is kept as it is */ }
+    return fit(name.replace(/\.html?$/i, "").replace(/[ .]v\d+$/i, "")) || reportId;
   }
 
   function copyLiveFormValues(source, clone) {
@@ -400,7 +410,7 @@ import { sayDisplay as say } from "./words.js";
   }
 
   async function exportCurrentReport() {
-    const filename = `${reportFileName()}.v${(displayState.get("exportVersion", 0) || 0) + 1}.html`;
+    const filename = `${reportFileName()} v${(displayState.get("exportVersion", 0) || 0) + 1}.html`;
     let handle;
     // Ask for the destination during the click gesture, before loading preview assets.
     if (typeof globalThis.showSaveFilePicker === "function") {
@@ -421,13 +431,45 @@ import { sayDisplay as say } from "./words.js";
       await writable.close();
       return true;
     }
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    download(new Blob([html], { type: "text/html;charset=utf-8" }), filename);
+    return true;
+  }
+
+  // A file the browser saves where it saves downloads.
+  function download(blob, filename) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // 导出为 Markdown: the Markdown the file carries as a file of its own, named by the document's title (its first
+  // line's, which the file carries; else the page's, as a view copy is named: reportFileName) and ".md", the
+  // characters a file's name cannot hold taken out as for a view copy (fit): saved where the reader picks, where
+  // the browser asks (showSaveFilePicker, asked during the click), else downloaded. False when the reader cancels.
+  async function exportMarkdown() {
+    const filename = `${fit(copyTitle) || reportFileName()}.md`;
+    let handle;
+    if (typeof globalThis.showSaveFilePicker === "function") {
+      try {
+        handle = await globalThis.showSaveFilePicker({
+          id: "markdown-export",
+          suggestedName: filename,
+          types: [{ description: say("markdown-file"), accept: { "text/markdown": [".md"] } }],
+        });
+      } catch (error) {
+        if (error?.name === "AbortError") return false;
+      }
+    }
+    if (handle) {
+      const writable = await handle.createWritable();
+      await writable.write(copyWords);
+      await writable.close();
+      return true;
+    }
+    download(new Blob([copyWords], { type: "text/markdown;charset=utf-8" }), filename);
     return true;
   }
 
@@ -449,8 +491,8 @@ import { sayDisplay as say } from "./words.js";
   function closeMenu({ focusButton = false } = {}) {
     if (menu.hidden) return;
     menu.hidden = true;
-    if (exportButton.classList.contains("is-failed")) showExport(false);
-    copyItems.forEach((item) => (item.classList.contains("is-done") || item.classList.contains("is-failed")) && showCopy(item, null));
+    for (const item of [exportButton, markdownItem]) if (item.classList.contains("is-failed")) showExport(item, false);
+    if (copyItem.classList.contains("is-done") || copyItem.classList.contains("is-failed")) showCopy(null);
     menuButton.setAttribute("aria-expanded", "false");
     if (focusButton) menuButton.focus();
   }
@@ -545,16 +587,16 @@ import { sayDisplay as say } from "./words.js";
     dispatchEvent(new Event("doc-layout-change"));
   });
 
-  // A copy that failed for a reader who asked for it (their click or key, not the workbench's hook, which
-  // says so itself) is told on its row: the menu opens again with the row saying it failed, in the
-  // danger's color, for a few seconds or until the menu closes; a press on it tries again.
-  const exportLabel = exportButton.querySelector(".doc-display-label");
-  let failedTimer = 0;
-  function showExport(failed) {
-    clearTimeout(failedTimer);
-    exportButton.classList.toggle("is-failed", failed);
-    exportLabel.textContent = say(failed ? "export-failed" : "export-view");
-    if (failed) failedTimer = setTimeout(() => showExport(false), 6000);
+  // A copy of the view or a Markdown file that failed for a reader who asked for it (their click or key, not
+  // the workbench's hook, which says so itself) is told on its row: the menu opens again with the row saying
+  // it failed, in the danger's color, for a few seconds or until the menu closes; a press on it tries again.
+  const exportWords = new Map([[exportButton, "export-view"], [markdownItem, "export-markdown"]]);
+  const failedTimers = new Map();
+  function showExport(item, failed) {
+    clearTimeout(failedTimers.get(item));
+    item.classList.toggle("is-failed", failed);
+    item.querySelector(".doc-display-label").textContent = say(failed ? "export-failed" : exportWords.get(item));
+    if (failed) failedTimers.set(item, setTimeout(() => showExport(item, false), 6000));
   }
 
   // The words on the clipboard: the browser's clipboard first (a file opened from the disk has it too, a
@@ -597,34 +639,47 @@ import { sayDisplay as say } from "./words.js";
     field.focus();
     field.select();
   }
-  const copyTimers = new WeakMap();
-  function showCopy(item, how) {
-    clearTimeout(copyTimers.get(item));
-    const label = item.querySelector(".doc-display-label");
-    const icon = item.querySelector(".doc-display-icon");
-    const kind = item.dataset.docCopy;
-    item.classList.toggle("is-done", how === "done");
-    item.classList.toggle("is-failed", how === "failed");
-    label.textContent = how === "done" ? say("copy-done") : how === "failed" ? say("copy-retry") : kind === "text" ? say("copy-text") : say("copy-markdown");
-    icon.innerHTML = how === "done" ? icons.done : kind === "text" ? icons.copy : icons.markdown;
-    if (how) copyTimers.set(item, setTimeout(() => {
+  let copyTimer = 0;
+  function showCopy(how) {
+    clearTimeout(copyTimer);
+    copyItem.classList.toggle("is-done", how === "done");
+    copyItem.classList.toggle("is-failed", how === "failed");
+    copyItem.querySelector(".doc-display-label").textContent = say(how === "done" ? "copy-done" : how === "failed" ? "copy-retry" : "copy-text");
+    copyItem.querySelector(".doc-display-icon").innerHTML = how === "done" ? icons.done : icons.copy;
+    if (how) copyTimer = setTimeout(() => {
       if (how === "done") closeMenu();
-      showCopy(item, null);
-    }, how === "done" ? 900 : 6000));
+      showCopy(null);
+    }, how === "done" ? 900 : 6000);
   }
-  copyItems.forEach((item) => item.addEventListener("click", async () => {
-    if (!copyWords) return; // a page that carries none: its rows stand hidden, a click (a script's) does nothing
-    const text = copyWords[item.dataset.docCopy];
-    if (await writeClipboard(text)) return showCopy(item, "done");
-    showCopy(item, null);
+  copyItem.addEventListener("click", async () => {
+    if (copyWords === null) return; // a page that carries none: its rows stand hidden, a click (a script's) does nothing
+    const text = copyWords;
+    if (await writeClipboard(text)) return showCopy("done");
+    showCopy(null);
     closeMenu();
     try {
       copyByHand(text);
     } catch {
-      showCopy(item, "failed");
+      showCopy("failed");
       openMenu(false);
     }
-  }));
+  });
+  markdownItem.addEventListener("click", async (event) => {
+    if (copyWords === null || markdownItem.disabled) return;
+    closeMenu();
+    markdownItem.disabled = true;
+    try {
+      await exportMarkdown();
+    } catch (error) {
+      console.error("Unable to export the Markdown", error);
+      if (event.isTrusted) {
+        showExport(markdownItem, true);
+        openMenu(false);
+      }
+    } finally {
+      markdownItem.disabled = false;
+    }
+  });
 
   // Each copy ends with a "doc-export-copy-done" event, { ok } or { ok: false, reason }: the
   // preview's workbench session answers its export command with it.
@@ -642,7 +697,7 @@ import { sayDisplay as say } from "./words.js";
       exportButton.disabled = false;
     }
     if (outcome.reason === "error" && event.isTrusted) {
-      showExport(true);
+      showExport(exportButton, true);
       openMenu(false);
     }
     dispatchEvent(new CustomEvent("doc-export-copy-done", { detail: outcome }));

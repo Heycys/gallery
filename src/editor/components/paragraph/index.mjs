@@ -39,7 +39,7 @@ export default {
   name: "paragraph",
   listed: () => t("文本"), hideable: false,
   units: {
-    paragraph: { name: t("文本"), match: [{ rank: 180, tag: "p" }], colors: ["text", "background"], toggles: ALIGN_TOGGLES, emptyIsNothing: true, fromWords: true, replacedByFile: true, read: READ },
+    paragraph: { name: t("文本"), match: [{ rank: 180, tag: "p" }], colors: ["text", "background"], toggles: ALIGN_TOGGLES, emptyIsNothing: true, emptyYields: true, fromWords: true, replacedByFile: true, read: READ },
   },
   types: {
     paragraph: {

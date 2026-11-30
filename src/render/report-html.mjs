@@ -5,6 +5,7 @@ import { COMPONENTS } from "../shared/components/index.mjs";
 import { withLook } from "../shared/document-look.mjs";
 import { reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
 import { documentLook } from "../shared/workspace-look.mjs";
+import { embedDatabaseIcons } from "./database-icons.mjs";
 import { embedIcon } from "./emoji.mjs";
 import { embedFrames } from "./embeds.mjs";
 import { embedFiles } from "./files.mjs";
@@ -43,7 +44,7 @@ export function untitledTitle(html) {
  * packages it has instances of after them (withPackageTags: a kit's file their manifests name is one
  * it needs), the look the document shows on its <html> (its doc.json's `look` over its workspace's
  * default, gallery.json's: shared/workspace-look.mjs documentLook; the attributes the kit's tokens read,
- * shared/document-look.mjs; what the file writes of them taken off, those files being their one home), and the page's icon, its image blocks' pictures, its file blocks' files, its embeds' frames and then every other reference
+ * shared/document-look.mjs; what the file writes of them taken off, those files being their one home), and the page's icon, its databases' option icons (database-icons.mjs, whatever `files` says, as the page's icon), its image blocks' pictures, its file blocks' files, its embeds' frames and then every other reference
  * to a file of its folder (a picture in a table cell, a link, a CSS background…) are put in (`mode`
  * "preview" serves them from the report's folder, "export" embeds them as data: URLs;
  * render/emoji.mjs, images.mjs, files.mjs, embeds.mjs, asset-references.mjs), and last its page blocks
@@ -60,7 +61,7 @@ export function untitledTitle(html) {
 export function renderReportHtml(html, { slug, mode = "export", files = true, reportsDirectory, kit, catalog }) {
   const { html: tagged, removed } = withShownTags(html, { reportsDirectory, kit, catalog, describe: mode === "preview" });
   const options = { slug, mode, ...(reportsDirectory ? { reportsDirectory } : {}) };
-  const shown = embedIcon(withLook(tagged, documentLook(slug, reportsDirectory ?? defaultReportsDirectory)), options);
+  const shown = embedDatabaseIcons(embedIcon(withLook(tagged, documentLook(slug, reportsDirectory ?? defaultReportsDirectory)), options), options);
   const embedded = files ? embedReferences(embedFrames(embedFiles(embedImages(shown, options), options), options), options) : shown;
   return { html: untitledTitle(drawPageChips(embedded, options)), removed };
 }

@@ -30,9 +30,19 @@ export function bar(ratio, label) {
     h("span", { class: "bar-label num" }, label));
 }
 
+/** A bar drawn small: a 14px ring filled round from the top as far as `ratio` (0 to 1), its words beside it. */
+export function ring(ratio, label) {
+  const part = Math.max(0, Math.min(1, ratio));
+  const round = 2 * Math.PI * 5;
+  const node = h("span", { class: `ring${part >= 1 ? " full" : ""}` }, h("span", { class: "ring-label num" }, label));
+  node.insertAdjacentHTML("afterbegin", `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke-width="1.8" aria-hidden="true"><circle class="ring-track" cx="7" cy="7" r="5"/><circle class="ring-fill" cx="7" cy="7" r="5" stroke-dasharray="${(round * part).toFixed(2)} ${round.toFixed(2)}" transform="rotate(-90 7 7)"/></svg>`);
+  return node;
+}
+
 /**
- * A record's value of `prop` as `surface` shows it ("table", "card", "peek", "list", "calendar"), or null
- * for nothing (an empty value; "空白" in the details). `max`: the largest of the column's numbers (a bar's whole).
+ * A record's value of `prop` as `surface` shows it ("table", "card", "board": a board's card, "peek", "list",
+ * "calendar"), or null for nothing (an empty value; "空白" in the details). `max`: the largest of the column's numbers
+ * (a bar's whole). On a board's card a bar is drawn as a ring.
  */
 export function valueView(store, row, prop, surface, max) {
   const value = getValue(row, prop, store.byId);
@@ -46,7 +56,7 @@ export function valueView(store, row, prop, surface, max) {
     case "number": {
       const format = prop.numberFormat;
       const label = formatNumber(value, format);
-      if (format?.display === "bar") return bar(format.format === "percent" ? value : value / Math.max(max || value || 1, 1e-9), label);
+      if (format?.display === "bar") return (surface === "board" ? ring : bar)(format.format === "percent" ? value : value / Math.max(max || value || 1, 1e-9), label);
       if (format?.display === "stars") return stars(value);
       return h("span", { class: "v-num num" }, label);
     }

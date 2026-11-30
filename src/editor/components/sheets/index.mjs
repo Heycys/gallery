@@ -102,9 +102,10 @@ export default {
       clipboard: {
         kind: "tabs", claims: SHEETS.match,
         holds: (block) => (block.tabs ?? []).flatMap((tab) => tab.blocks),
+        // Each tab's name, its emoji (data-tab-icon, or null) and its panel's blocks.
         read: (unit, { plain, unitsOf }) => [...unit.querySelectorAll(SHEETS.tabs)].map((tab) => {
           const panel = panelFor(tab);
-          return { name: plain(tab.querySelector('[data-ge-kind="tab"]') ?? tab), units: panel ? unitsOf(panel) : [] };
+          return { name: plain(tab.querySelector('[data-ge-kind="tab"]') ?? tab), icon: tab.getAttribute("data-tab-icon"), units: panel ? unitsOf(panel) : [] };
         }),
         // Each tab's name, emoji and blocks; its page.mjs makes it again.
         describe(node, { isHost, holding }) {

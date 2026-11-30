@@ -130,7 +130,19 @@
   > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-icon { display: grid; place-items: center; flex: none; width: 16px; height: 16px; font-size: 12px; line-height: 1; }
   > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-icon > :is(svg, img) { display: block; width: 14px; height: 14px; object-fit: cover; border-radius: 3px; }
   > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-plain { color: var(--soft-faint); }
-  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph::before { content: ""; width: 14px; height: 14px; background: var(--soft-muted); -webkit-mask: var(--gallery-soft-todos-icon) center / contain no-repeat; mask: var(--gallery-soft-todos-icon) center / contain no-repeat; }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph { color: var(--soft-muted); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph::before { content: ""; width: 14px; height: 14px; background: currentColor; -webkit-mask: var(--gallery-soft-todos-icon) center / contain no-repeat; mask: var(--gallery-soft-todos-icon) center / contain no-repeat; }
+  /* A glyph in the color its value names (/icons/airplane_blue.svg), Gallery's ten icon colors, light and dark, as the sidebar draws it. */
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_gray.svg"] { color: light-dark(#55534E, #D3D3D3); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_lightgray.svg"] { color: light-dark(#A6A299, #7F7F7F); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_brown.svg"] { color: light-dark(#9F6B53, #AA755F); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_yellow.svg"] { color: light-dark(#CB912F, #CA8E1B); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_orange.svg"] { color: light-dark(#D9730D, #D87620); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_green.svg"] { color: light-dark(#448361, #2D9964); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_blue.svg"] { color: light-dark(#337EA9, #2E7CD1); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_purple.svg"] { color: light-dark(#9065B0, #8D5BC1); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_pink.svg"] { color: light-dark(#C14C8A, #C94079); }
+  > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-glyph[data-icon$="_red.svg"] { color: light-dark(#D44C47, #CD4945); }
   > .gallery-soft-todos-face > .gallery-soft-todos-list > .gallery-soft-todos-group > .gallery-soft-todos-group-head > .gallery-soft-todos-doc {
     min-width: 0;
     margin: 0;
