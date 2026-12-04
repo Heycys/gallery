@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { buildSkill, packageSkill, SKILL_FILES, skillRange } from "../../src/cli/package-skill.mjs";
 import { kindOf, targetsOf } from "../../src/cli/skill.mjs";
-import { recordOf } from "../../src/cli/skill-record.mjs";
-import { skillLine } from "../../src/cli/updates.mjs";
+import { recordOf, SKILL_LIST, skillListOf } from "../../src/cli/skill-record.mjs";
+import { followedLine, newerLine, skillLine } from "../../src/cli/updates.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { readZip } from "../../src/transfer/zip.mjs";
 
@@ -26,8 +26,13 @@ import { readZip } from "../../src/transfer/zip.mjs";
 // <workspace>/.gallery/old-skill-<date>[-n]/ (a digest of each folder before and after), the other
 // skill left, one Gallery skill in the folder. Which agents: those whose home is there, else Claude
 // Code's; --agent one; --project the project's folders; --dir alone, and never with them; gallery
-// --version saying nothing of the skills it wrote, and of one made older a line it answers. And
-// skill:package's ZIP holds gallery/ and the skill's files alone, its SKILL.md saying the range.
+// --version saying nothing of the skills it wrote, and of one made older a line it answers (run from this
+// checkout, which writes no skill). And skill:package's ZIP holds gallery/ and the skill's files alone,
+// its SKILL.md saying the range. Then gallery --version as an installed package runs it: the skills that
+// are no project's (the agents' homes, a folder --dir wrote outside a git work tree) brought to its version
+// by itself and said, a project's asked about, a newer one left, nothing written by npx or with the update
+// machinery off, a failed write keeping the old skill, npm's newer version one question for the command and
+// the skills; the list of skill folders skill install keeps in GALLERY_DATA_DIR, struck off when gone.
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "skill-install-"));
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
@@ -35,7 +40,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.j
 const { range } = skillRange(version);
 let round = 0;
 
-/** A fresh home (HOME, USERPROFILE, CLAUDE_CONFIG_DIR, CODEX_HOME under it: `agents` the ones made) and workspace. */
+/** A fresh home (HOME, USERPROFILE, CLAUDE_CONFIG_DIR, CODEX_HOME under it: `agents` the ones made), data and cache folders (GALLERY_DATA_DIR: its list of skill folders) and workspace. */
 function setting({ agents = [] } = {}) {
   const base = path.join(temp, `run-${++round}`);
   const home = path.join(base, "home");
@@ -45,7 +50,7 @@ function setting({ agents = [] } = {}) {
   if (agents.includes("claude")) fs.mkdirSync(claude);
   if (agents.includes("codex")) fs.mkdirSync(codex);
   const workspace = path.join(base, "workspace");
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1" };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_DATA_DIR: path.join(base, "data"), GALLERY_CACHE_DIR: path.join(base, "cache") };
   return { base, home, claude, codex, workspace, env };
 }
 const gallery = (args, { env, cwd = temp }) => {
@@ -227,7 +232,7 @@ try {
     assert.deepEqual(versionLines(both.env), [version], "the skills installed are this version's");
     const claudeSkill = path.join(both.claude, "skills", "gallery");
     fs.writeFileSync(path.join(claudeSkill, "SKILL.md"), fs.readFileSync(path.join(claudeSkill, "SKILL.md"), "utf8").replace(recordOf(version), recordOf("0.0.1")));
-    assert.deepEqual(versionLines(both.env), [version, skillLine(claudeSkill, "0.0.1", version, false)]);
+    assert.deepEqual(versionLines(both.env), [version, skillLine({ folder: claudeSkill, made: "0.0.1", where: "home" }, version)], "run from this checkout, which carries no packaged skill: asked about");
     assert.equal(gallery(["skill", "install"], { env: both.env }).code, 0);
     assert.deepEqual(versionLines(both.env), [version], "gallery skill install brought it to this version");
     const none = setting();
@@ -258,7 +263,154 @@ try {
       assert.deepEqual([wrong.code, wrong.stderr.split(/\r?\n/).filter(Boolean)], [2, [said, "Usage: gallery skill install [--agent claude|codex] [--project] [--dir <path>]   (gallery skill --help says more)"]], args.join(" "));
     }
   }
+
+  // ---------- gallery --version from an installed package: the skills follow it ----------
+  // An installed package stands in for npm's: the files --version loads (the dispatcher, the usage,
+  // ./updates.mjs, ./update-fetch.mjs and the small modules they load) beside a package.json of
+  // @heycys/gallery, release.json and the skill/ npm run release:build writes (buildSkill), run as
+  // node <package>/src/cli/gallery.mjs --version; under an _npx folder, as npx runs it. The update
+  // cache is fresh (no check starts) and says `latest`; GALLERY_DATA_DIR, the agents' homes and HOME are
+  // the run's own (setting).
+  {
+    const installedAt = (folder) => {
+      for (const file of ["src/cli/gallery.mjs", "src/cli/usage.mjs", "src/cli/usage-sections.mjs", "src/cli/updates.mjs", "src/cli/update-fetch.mjs", "src/cli/skill-record.mjs", "src/cli/skill-write.mjs", "src/shared/user-directory.mjs", "src/shared/versions.mjs", "src/shared/files.mjs"]) {
+        fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+        fs.copyFileSync(path.join(projectRoot, file), path.join(folder, file));
+      }
+      write(path.join(folder, "package.json"), JSON.stringify({ name: "@heycys/gallery", version, type: "module" }));
+      write(path.join(folder, "release.json"), "{}\n");
+      buildSkill(path.join(folder, "skill"), { version });
+      return path.join(folder, "src", "cli", "gallery.mjs");
+    };
+    const cli = installedAt(path.join(temp, "installed", "node_modules", "@heycys", "gallery"));
+    const npxCli = installedAt(path.join(temp, "npm-cache", "_npx", "0a1b2c", "node_modules", "@heycys", "gallery"));
+    const registry = "http://127.0.0.1:9/"; // nothing listens: the cache is fresh, nothing asks it
+    const on = { GALLERY_NO_UPDATE_CHECK: "", CI: "", NO_UPDATE_NOTIFIER: "", GALLERY_REGISTRY: registry };
+    const cached = (env, latest) => write(path.join(env.GALLERY_CACHE_DIR, "update-check.json"), JSON.stringify({ checked: Date.now(), registry, latest }));
+    const versionRun = (env, { cwd = temp, from = cli, extra = {} } = {}) => {
+      const result = spawnSync(process.execPath, [from, "--version"], { cwd, env: { ...env, ...on, ...extra }, encoding: "utf8" });
+      assert.equal(result.stderr, "", "--version says nothing on stderr");
+      return result.stdout.split(/\r?\n/).filter(Boolean);
+    };
+    const older = "0.0.9";
+    const madeOlder = (folder, made = older) => buildSkill(folder, { version: made });
+    const recordIn = (folder) => /This skill is Gallery (\S+)'s/.exec(fs.readFileSync(path.join(folder, "SKILL.md"), "utf8"))?.[1] ?? null;
+    const left = (folder) => fs.readdirSync(path.dirname(folder)).filter((name) => name.startsWith(".gallery-skill-"));
+
+    // Claude Code's skill made by an older Gallery, Codex's saying no version (made before the packager
+    // wrote one), the current folder's project skill older too: the agents' two brought to this version by
+    // --version itself (the package's skill, file for file, no folder of the swap left), each said; the
+    // project's asked about alone, left as it was.
+    const run = setting({ agents: ["claude", "codex"] });
+    const claudeSkill = path.join(run.claude, "skills", "gallery");
+    const codexSkill = path.join(run.codex, "skills", "gallery");
+    const project = path.join(run.base, "project");
+    const projectSkill = path.join(project, ".claude", "skills", "gallery");
+    madeOlder(claudeSkill);
+    madeOlder(codexSkill);
+    write(path.join(codexSkill, "SKILL.md"), fs.readFileSync(path.join(codexSkill, "SKILL.md"), "utf8").replace(recordOf(older), "This skill needs it"));
+    madeOlder(projectSkill);
+    const projectBefore = digest(projectSkill);
+    cached(run.env, version);
+    const followed = versionRun(run.env, { cwd: project });
+    assert.deepEqual(followed, [
+      version,
+      followedLine({ folder: claudeSkill, made: older }, version),
+      followedLine({ folder: codexSkill, made: null }, version),
+      skillLine({ folder: projectSkill, made: older, where: "cwd" }, version),
+    ], followed.join("\n"));
+    assert.equal(followed[1], `技能：已把 ${claudeSkill} 从 Gallery ${older} 更新到 ${version}（之后新开的 Agent 会话才读到新技能）`);
+    assert.equal(followed[2], `技能：已把 ${codexSkill} 从旧版 Gallery（没写版本）更新到 ${version}（之后新开的 Agent 会话才读到新技能）`);
+    assert.equal(followed[3], `技能：${projectSkill} 是 Gallery ${older} 的，比这个 gallery ${version} 旧；问用户要不要把它更新到 ${version}，同意后运行 gallery skill install --project（之后新开的 Agent 会话才读到新技能）`);
+    assert.deepEqual([digest(claudeSkill), digest(codexSkill)], [digest(expected), digest(expected)], "the agents' skills as the package carries it");
+    assert.deepEqual([...left(claudeSkill), ...left(codexSkill)], [], "no folder of the swap left beside them");
+    assert.deepEqual(digest(projectSkill), projectBefore, "the project's skill left as it was");
+    assert.deepEqual(versionRun(run.env, { cwd: project }), [version, followed[3]], "once: the next run has the project's alone to ask about");
+    assert.deepEqual(versionRun(run.env), [version], "elsewhere, nothing");
+
+    // A skill newer than this gallery is left alone (its own bootstrap asks for the newer gallery).
+    madeOlder(claudeSkill, "99.0.0");
+    const newerBefore = digest(claudeSkill);
+    assert.deepEqual(versionRun(run.env), [version], "a newer skill: nothing said");
+    assert.deepEqual(digest(claudeSkill), newerBefore, "a newer skill left as it was");
+
+    // With the update machinery turned off (GALLERY_NO_UPDATE_CHECK, CI, NO_UPDATE_NOTIFIER), and run by
+    // npx (a temporary copy of Gallery), nothing is written: the older skill is asked about.
+    madeOlder(claudeSkill);
+    const olderBefore = digest(claudeSkill);
+    for (const off of [{ GALLERY_NO_UPDATE_CHECK: "1" }, { CI: "true" }, { NO_UPDATE_NOTIFIER: "1" }]) {
+      assert.deepEqual(versionRun(run.env, { extra: off }), [version, skillLine({ folder: claudeSkill, made: older, where: "home" }, version)], JSON.stringify(off));
+    }
+    assert.deepEqual(versionRun(run.env, { from: npxCli }), [version, skillLine({ folder: claudeSkill, made: older, where: "home" }, version, true)], "by npx: asked, in the npx form");
+    assert.ok(versionRun(run.env, { from: npxCli })[1].endsWith(`同意后运行 npx -y @heycys/gallery@^${version} skill install（之后新开的 Agent 会话才读到新技能）`));
+    assert.deepEqual(digest(claudeSkill), olderBefore, "nothing written with the machinery off, nor by npx");
+
+    // A write that fails (Windows: a process whose current folder is in the skill, which keeps the folder
+    // from being renamed; elsewhere: a skills folder that cannot be written) keeps the old skill whole,
+    // leaves nothing beside it, and falls back to the question.
+    const blocked = process.platform === "win32"
+      ? spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: path.join(claudeSkill, "references"), stdio: "ignore" })
+      : null;
+    if (!blocked) fs.chmodSync(path.dirname(claudeSkill), 0o555);
+    try {
+      if (blocked || process.getuid?.() !== 0) {
+        assert.deepEqual(versionRun(run.env), [version, skillLine({ folder: claudeSkill, made: older, where: "home" }, version)], "a skill that cannot be written: asked about");
+        assert.deepEqual(digest(claudeSkill), olderBefore, "the old skill whole");
+        assert.deepEqual(left(claudeSkill), [], "no copy left beside it");
+      }
+    } finally {
+      if (blocked) {
+        blocked.kill();
+        await new Promise((resolve) => blocked.once("exit", resolve));
+      } else fs.chmodSync(path.dirname(claudeSkill), 0o755);
+    }
+
+    // npm has a newer Gallery: the skills older than this gallery are brought to it first, then one
+    // question for the user names the gallery command and every skill older than npm's version (the
+    // project's among them, its own question folded in), with what to run after their yes.
+    cached(run.env, "9.0.0");
+    const told = versionRun(run.env, { cwd: project });
+    const followers = [
+      { folder: claudeSkill, project: false, where: "home" },
+      { folder: codexSkill, project: false, where: "home" },
+      { folder: projectSkill, project: true, where: "cwd" },
+    ];
+    assert.deepEqual(told, [version, followedLine({ folder: claudeSkill, made: older }, version), newerLine("9.0.0", version, { followers })], told.join("\n"));
+    assert.equal(told[2], `新版本：npm 上有 Gallery 9.0.0，这个 gallery 是 ${version}；问用户要不要把 gallery 命令和技能（${claudeSkill}、${codexSkill}、${projectSkill}）一起更新到 9.0.0，同意后运行 npm i -g @heycys/gallery@^9.0.0，再运行 gallery --version 和 gallery skill install --project 更新技能（之后新开的 Agent 会话才读到新技能）`);
+    assert.equal(versionRun(run.env, { from: npxCli, cwd: project }).at(-1), `新版本：npm 上有 Gallery 9.0.0，这个 gallery 是 ${version}；问用户要不要把技能（${claudeSkill}、${codexSkill}、${projectSkill}）更新到 9.0.0，同意后运行 npx -y @heycys/gallery@^9.0.0 skill install 和 npx -y @heycys/gallery@^9.0.0 skill install --project（之后新开的 Agent 会话才读到新技能）`, "by npx: the skills alone, in the npx form");
+    cached(run.env, version);
+
+    // The folders gallery skill install wrote are on a list in the user's data folder (GALLERY_DATA_DIR):
+    // a skill written with --dir (for another agent) is found and kept up to date as the agents' own;
+    // one in a git work tree, or written by --project, is a project's and asked about (--dir names it);
+    // a listed folder that is gone or holds another skill now is struck off, quietly.
+    const listFile = path.join(run.env.GALLERY_DATA_DIR, SKILL_LIST);
+    const listed = () => skillListOf(fs.existsSync(listFile) ? fs.readFileSync(listFile, "utf8") : null);
+    const other = path.join(run.base, "other-agent", "skills", "gallery");
+    const repository = path.join(run.base, "repository");
+    fs.mkdirSync(path.join(repository, ".git"), { recursive: true });
+    const inGit = path.join(repository, "agent", "skills", "gallery");
+    for (const target of [other, inGit]) assert.equal(gallery(["skill", "install", "--dir", target], { env: run.env }).code, 0);
+    assert.equal(gallery(["skill", "install", "--project", "--agent", "claude"], { env: run.env, cwd: project }).code, 0);
+    assert.deepEqual(listed(), [{ folder: other, project: false }, { folder: inGit, project: false }, { folder: projectSkill, project: true }], "each folder written, on the list");
+    for (const folder of [other, inGit, projectSkill]) madeOlder(folder);
+    const fromList = versionRun(run.env);
+    assert.deepEqual(fromList, [
+      version,
+      followedLine({ folder: other, made: older }, version),
+      skillLine({ folder: inGit, made: older, where: "recorded" }, version),
+      skillLine({ folder: projectSkill, made: older, where: "recorded" }, version),
+    ], fromList.join("\n"));
+    assert.ok(fromList[2].endsWith(`同意后运行 gallery skill install --dir ${inGit}（之后新开的 Agent 会话才读到新技能）`), fromList[2]);
+    assert.deepEqual([digest(other), recordIn(inGit), recordIn(projectSkill)], [digest(expected), older, older], "the other agent's brought to this version; the projects' left");
+    assert.deepEqual(versionRun(run.env, { cwd: project }), [version, skillLine({ folder: projectSkill, made: older, where: "cwd" }, version), fromList[2]], "from the project's folder, its --project form");
+    fs.rmSync(other, { recursive: true });
+    write(path.join(inGit, "SKILL.md"), skillMd("something-else"));
+    assert.deepEqual(versionRun(run.env), [version, skillLine({ folder: projectSkill, made: older, where: "recorded" }, version)], "a folder gone, another skill: nothing said of them");
+    assert.deepEqual(listed(), [{ folder: projectSkill, project: true }], "both struck off the list");
+    assert.deepEqual(skillListOf('{ "skills": [{ "folder": "relative" }, 3, { "folder": null }] }'), [], "a list entry that is not one is left out");
+  }
 } finally {
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
 }
-console.log("Checked gallery skill install: the skill SKILL_FILES make (and skill:package's ZIP of it), written into --dir, again unchanged, over an older Gallery skill replaced; a folder of something else, a git checkout and an older skill whose server runs refused with nothing changed; older skills in Claude Code's folder (one under the old name) moved whole into the workspace's .gallery/ after their documents, recent versions and exports were copied; the agents' folders (homes there, CLAUDE_CONFIG_DIR, ~/.claude, --agent, --project), gallery --version finding the skills written this version's and one made older said, and the command line.");
+console.log("Checked gallery skill install: the skill SKILL_FILES make (and skill:package's ZIP of it), written into --dir, again unchanged, over an older Gallery skill replaced; a folder of something else, a git checkout and an older skill whose server runs refused with nothing changed; older skills in Claude Code's folder (one under the old name) moved whole into the workspace's .gallery/ after their documents, recent versions and exports were copied; the agents' folders (homes there, CLAUDE_CONFIG_DIR, ~/.claude, --agent, --project), gallery --version finding the skills written this version's and one made older said, and the command line; gallery --version from an installed package bringing the agents' older skills and a listed folder's to its version (said; the project's and a git work tree's asked about; a newer one, npx, the machinery off and a failed write leaving them as they were), npm's newer version one question naming the skills, the list of skill folders kept and struck off.");

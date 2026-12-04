@@ -2,7 +2,7 @@
 
 The rules behind the blocks of [example-report.html](example-report.html), which shows each block once.
 
-Write the document as an ordinary web page, with a class only where HTML has no element. `gallery export` rewrites in `doc.html` what the kit has a block for as the kit's markup and gives every block its `data-block-id`; `gallery check <slug>` lists what it would rewrite and changes nothing.
+Write the document as an ordinary web page, with a class only where HTML has no element. `gallery export` rewrites in `doc.html` what the kit has a block for as the kit's markup and gives every block its `data-block-id`; `gallery check <slug>` reads it so and changes nothing.
 
 The kit's names are `doc-*` classes, `data-doc-*` attributes, `--doc-*` custom properties and `Doc*` globals. The older `report-*`, `data-report-*`, `--report-*` and `Report*` forms are still read: the checks name them by their new names, and the tools write them as the new ones (a 写作偏好 written before may still name them: they are the same blocks).
 
@@ -107,7 +107,7 @@ The blocks HTML has no element for, written with the kit's classes as the exampl
 
 **Sheet tabs** (选项卡): a part split into pages. Write `<section data-doc-sheets="<name>">` holding a `<section>` per tab and nothing else, each of no attribute (no `id`, no `class`) and starting with a heading (`<h2>`–`<h4>`) that is the tab's name, its blocks after it; the tools write the kit's area of it (`section.doc-sheet-shell`, a row of `button.doc-sheet-tab` and a `div[data-doc-sheet]` per tab, their keys made). Give each area of a report a name of its own (one is made when you leave it out). A panel holds any blocks, headings and chart cards included. In an area the file holds as the kit's, a new tab is a button in its row and a panel of the same key.
 
-**Detail card** (详情卡片): a term's details over the page, opened by a link in the text; its `<dialog>` stands right after the link's paragraph, its id letters, digits, `-` and `_`, a letter first, and no other element's, and it starts with a plain `<h3>` of its title, the blocks after it (with no title, it starts with its blocks). `gallery qa` opens each one and checks it; its pictures show the blocks in it that changed, and `--tiles` the whole card.
+**Detail card** (详情卡片): a term's details over the page, opened by a link in the text; its `<dialog>` stands right after the link's paragraph, its id letters, digits, `-` and `_`, a letter first, and no other element's, and it starts with a plain `<h3>` of its title, the blocks after it (with no title, it starts with its blocks). `gallery check` opens one holding a card or whole block it pictures.
 
 **A link to another document** of the workspace is an ordinary relative link between the two files, by the other's folder name (its slug, which `gallery list` prints; `gallery list <address>` for an address the user gave you), not a title or a server's address: `<a href="../<slug>/doc.html">its title</a>`, `…/doc.html#<block id>` for one of its blocks, `<a href="#<block id>">` for a block of this document (the ids are the blocks' `data-block-id`). A click goes there inside Gallery, and an export of the two together links their files; a link to a document left out of an export keeps its words. The editor's page block is the same link shown with the document's icon and title (`<a class="doc-link-mention" href="../<slug>/doc.html"><span class="doc-link-mention-icon"></span>its title</a>`, written exactly so). `gallery check` notes a link to a document or a block that is not there. A slug shaped `doc-` and eight lowercase letters or digits (`doc-tacti90g`) is the workbench's page id: choose a slug of words.
 
@@ -122,7 +122,7 @@ A figure the reader looks at as one picture, with a title, is a card: `<figure c
 - **A whole block** (整体块): a layout of your own that is no figure (a strip of metrics, a comparison panel), a class of your own styled in the page's `<style>`, outside a card.
 - A diagram, scan or photo is a picture ([Pictures](#pictures)).
 
-The card draws the frame and the surface once: draw no second outer box inside it. Before you write or redraw a chart or a drawing, or add rows or columns to a table one is drawn from, read [charts-and-figures.md](charts-and-figures.md): how a type is defined and what `draw` is given, colors, labels and ticks at 360px, a chart drawn from a table, and what `gallery qa` flags in a drawing. Changing a chart's numbers or labels needs none of it.
+The card draws the frame and the surface once: draw no second outer box inside it. Before you write or redraw a chart or a drawing, or add rows or columns to a table one is drawn from, read [charts-and-figures.md](charts-and-figures.md): how a type is defined and what `draw` is given, colors, labels and ticks at 360px, a chart drawn from a table, and what `gallery check` flags in a drawing. Changing a chart's numbers or labels needs none of it.
 
 ## Do not write
 

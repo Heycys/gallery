@@ -13,6 +13,10 @@
   background: var(--popBac); border-radius: var(--r-card); box-shadow: var(--shadowCard);
   font-size: 14px; line-height: 1.2; user-select: none;
   animation: menu-in var(--menuIn) var(--easeOut);
+  /* 卡片一直放在自己的合成层里，不是只在 140ms 的出现动画里：动画一结束层就撤掉的话，卡片重画一遍，字落到整像素的位置上，
+     往下 / 往右跳 0.3 到 0.5 像素（图标是矢量，不跳），打开菜单的头一下，一列图标旁边的字就跟着抖一下（2026-12-04，用户报的）。
+     层留着，字从头到尾是同一张画，出现动画和停下来之后一个样 */
+  will-change: transform;
   outline: none; /* 菜单自己拿焦点收键盘（MenuList） */
 }
 /* 用键盘打开的：不做动画，马上在那里（lib/menuMotion.ts） */

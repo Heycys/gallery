@@ -27,9 +27,10 @@ import { renderTex, unread } from "../../page/tex.mjs";
 // An empty one's look (every empty block's gray bar, the block itself: served empty, then its chip
 // empty) is served with the page: ../placeholder.mjs.
 const STYLE = `
-  /* The editor's tints are inset shadows over the block (as editor.mjs's over text in a component), never its background: what a block paints of its own
-     says whether its fill is a box's (overlay-layer.mjs boxRadius), so a selected formula is filled as text whatever the pointer does, an empty one as its bar. */
-  [data-ge-editing] .doc-math-block[data-ge-kind="tex"] { border-radius: 10px; cursor: pointer; caret-color: transparent; outline: none; box-shadow: inset 0 0 0 100vmax transparent; transition: box-shadow 20ms ease-in; }
+  /* The editor's tints are inset shadows over the block (as editor.mjs's over text in a component), never its background, so that what it
+     paints of its own stays the same whatever the pointer does; the block declares their box (--doc-box-radius), which its blue selected lies
+     on as they do, 10px round (overlay-layer.mjs ownBoxOf: the user's of 2026-12-05), an empty one's its bar's. */
+  [data-ge-editing] .doc-math-block[data-ge-kind="tex"] { --doc-box-radius: 10px; border-radius: 10px; cursor: pointer; caret-color: transparent; outline: none; box-shadow: inset 0 0 0 100vmax transparent; transition: box-shadow 20ms ease-in; }
   /* Not an empty one, whose bar has a hover of its own (placeholder.mjs), nor one whose box is open. */
   [data-ge-editing] .doc-math-block[data-ge-kind="tex"]:not([data-ge-math-edit], :has(> .ge-math-chip:empty)):hover { box-shadow: inset 0 0 0 100vmax var(--ge-hover); }
   /* The box open on a formula tints its block, over the bar of an empty one or of one that does not read
@@ -39,11 +40,13 @@ const STYLE = `
   [data-ge-editing] .doc-math-block .ge-math-chip { display: block; }
   [data-ge-editing] .doc-math-block .ge-math-message { color: var(--ge-tx2); font-size: 14px; }
   /* A formula in the text is one piece of it: plain as the page shows it, a light fill under the
-     pointer, around all of it (chip-fills.mjs), the page's box open or not (not a formula block's chip,
-     whose block takes the fill, nor an empty chip, gray already, nor a formula the report drew itself:
-     data-ge-own). As heavy as a selected chip's fill there, which comes after it and goes over it. */
+     pointer (--ge-chip-hover), which the text's chip fills lay on its box, the box its tint while the
+     page's box is open and its blue selected take too (chip-fills.mjs); one the line wraps, on each piece of
+     it here (not a formula block's chip, whose block takes the fill, nor an empty chip, gray already, nor a
+     formula the report drew itself: data-ge-own). */
+  [data-ge-editing] .doc-math-inline[data-ge-atom] { --ge-chip-hover: color-mix(in srgb, var(--doc-text, #000) 6%, transparent); }
   [data-ge-editing] [data-ge-atom] .katex { border-radius: 4px; box-decoration-break: clone; }
-  [data-ge-editing] [data-ge-atom]:not(.ge-math-chip, [data-ge-empty], [data-ge-own], [data-ge-formula-edit]):hover .katex { background: color-mix(in srgb, var(--doc-text, #000) 6%, transparent); }
+  [data-ge-editing] [data-ge-atom]:not(.ge-math-chip, [data-ge-empty], [data-ge-own], [data-ge-formula-edit]):hover .katex { background: var(--ge-chip-hover); }
 `;
 const style = () => addStyle(STYLE);
 

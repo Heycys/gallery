@@ -9,6 +9,7 @@ import { inStepLines } from "../../src/cli/hand-in.mjs";
 import { createEditService } from "../../src/editor/service.mjs";
 import { changeLines, findBlocks, findUnits, handedInSource, inStep, instrument, naturalize, readOnlyTexts, shownSource, writingNotes } from "../../src/editor/source.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
+import { texParts } from "../../src/editor/components/math/index.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { imageFailures } from "../../src/render/images.mjs";
 import { COLUMN_GAP, READING_WIDTH } from "../../src/shared/media.mjs";
@@ -263,22 +264,38 @@ ${mainOf(result.text)}`);
   assert.deepEqual(readOnlyTexts(text), [9, 10, 11, 12, 13].map((line) => `line ${line}: <p>: ${form}`));
 }
 
-// A display formula alone in its paragraph but for a bare < or > in its TeX (which may open a tag, so
-// it is no formula: texSource) is said so, apart from one among words; \lt or &lt; is a formula.
+// A display formula alone in its paragraph (a class-less div, a run of loose words) with a bare < or >
+// in its TeX that the parser read as text (p < 0.05, a > b, x<1) is a formula block all the same, the
+// two written &lt; and &gt; as the formula editor writes them (texSource takes no bare one): the text
+// KaTeX reads unchanged (\text{x > 0} and \>, a medium space, as written; \gt would break both). One
+// whose < opened a tag (x<y: the tag <y) is no text alone: it stays, and the note says to write \lt
+// there, apart from a formula among words. Found on a 360px phone: kept a paragraph, a long one had no
+// frame to scroll in and the page scrolled sideways (a real Agent's draft, 2026-12-04).
 {
-  const { text } = natural(String.raw`    <p>\[ p < 0.05 \]</p>
+  const { text, changes } = natural(String.raw`    <p>\[ p < 0.05 \]</p>
     <p>$$ a > b $$</p>
     <p>\[ x<y \]</p>
     <p>\[ p \lt 0.05 \]</p>
     <p>\[ p &lt; 0.05 \]</p>
-    <p>小于 \[ p < 0.05 \] 时</p>`);
-  const angled = "the formula holds a bare < or >: write \\lt / \\gt (or &lt; / &gt;)";
+    <p>小于 \[ p < 0.05 \] 时</p>
+    <div>\[ \text{x > 0} \iff x<1 \quad a \> b \]</div>
+    <section><p>前文</p>
+      \[ \lvert \bar Y_A - \bar Y_B \rvert > 1.96 \]
+    </section>`);
+  const main = mainOf(text);
+  for (const block of [String.raw`<div class="doc-math-block">\[ p &lt; 0.05 \]</div>`, String.raw`<div class="doc-math-block">$$ a &gt; b $$</div>`,
+    String.raw`<div class="doc-math-block">\[ \text{x &gt; 0} \iff x&lt;1 \quad a \&gt; b \]</div>`,
+    String.raw`<div class="doc-math-block">\[ \lvert \bar Y_A - \bar Y_B \rvert &gt; 1.96 \]</div>`]) assert.ok(main.includes(block), `${block}\n${main}`);
+  assert.ok(main.includes(String.raw`<p>\[ x<y \]</p>`), "the one whose < opened a tag as written");
+  assert.deepEqual(changes.filter((change) => change.rule === "display formula").map((change) => [change.line, change.note]), [[9], [10], [12], [13], [15], [17]].map(([line]) => [line, undefined]), "a display formula each, nothing to note");
   assert.deepEqual(readOnlyTexts(text), [
-    `line 9: <p>: ${angled}`, `line 10: <p>: ${angled}`, `line 11: <p>: ${angled}`,
+    "line 11: <p>: a < in the formula opens a tag (a<b): write \\lt (or &lt;) there",
     "line 11: <p>: an element not closed in the file (the parser closed it)", // <y \]</p> opened an element
     "line 14: <p>: a display formula (\\[…\\] or $$…$$) amid the words: give it a paragraph of its own",
   ]);
-  assert.equal(findBlocks(text).filter((block) => block.kind === "tex").length, 2, "\\lt and &lt; make formula blocks");
+  const formulas = findBlocks(text).filter((block) => block.kind === "tex");
+  assert.equal(formulas.length, 6, "each a formula block the editor edits");
+  assert.deepEqual(formulas.map((block) => texParts(text.slice(block.innerStart, block.innerEnd)).tex), ["p < 0.05", "a > b", "p \\lt 0.05", "p < 0.05", "\\text{x > 0} \\iff x<1 \\quad a \\> b", "\\lvert \\bar Y_A - \\bar Y_B \\rvert > 1.96"], "its TeX as written");
 }
 
 // Nothing the author wrote goes silently. A span's style is the kit's only when every declaration is
@@ -1722,10 +1739,10 @@ ${main}`);
       `title ${where}: <title> and report.json's title written as its h1 says it: "新标题"`,
       `icon ${where}: report.json's icon written as its header has it: "🎯"`,
     ]);
-    // gallery check, which writes nothing: what the export will write.
+    // gallery check, which writes nothing and runs before no export: where report.json differs from the page, with the
+    // gallery set that writes both (a <title> not the h1's is not said).
     assert.deepEqual(inStepLines(path.join(directory, "report.html"), { title: { from: "新标题", to: "新标题", page: true }, icon: { from: "🎯", to: null } }, { pending: true }), [
-      `title ${where}: <title> not as its h1 says it yet ("新标题"): the export writes it`,
-      `icon ${where}: report.json's icon not as its header has it yet (none): the export writes it`,
+      `icon ${where}: report.json's icon is not the page's header's (none): the page holds the icon and report.json follows it: gallery set ${path.basename(directory)} --icon … writes both`,
     ]);
     // The Agent's page with no icon in its header: report.json's stays, and the export says so.
     await fsp.writeFile(path.join(directory, "report.html"), html.replace('<div class="doc-icon">🎯</div>', "").replace("<title>旧标题", "<title>新标题"));
@@ -1734,7 +1751,7 @@ ${main}`);
     assert.equal(JSON.parse(await fsp.readFile(path.join(directory, "report.json"), "utf8")).icon, "🎯", "report.json's icon left as it is");
     const said = [`icon ${where}: report.json has the icon "🎯" and the page's header none: write it there (<div class="doc-icon">…</div> before the h1) or take "icon" out of report.json (the export leaves report.json's as it is)`];
     assert.deepEqual(inStepLines(path.join(directory, "report.html"), missing), said);
-    assert.deepEqual(inStepLines(path.join(directory, "report.html"), missing, { pending: true }), said);
+    assert.deepEqual(inStepLines(path.join(directory, "report.html"), missing, { pending: true }), [said[0].replace(" (the export leaves report.json's as it is)", "")]);
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
   }

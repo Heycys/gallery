@@ -35,11 +35,11 @@ async function skillIn(home, version) {
   return directory;
 }
 
-/** An environment with the agents' homes and the update cache of the test's own, the cache holding `latest` (checked just now), or none. */
+/** An environment with the agents' homes, the update cache and the data folder (its list of skill folders) of the test's own, the cache holding `latest` (checked just now), or none. */
 async function environment(name, { latest = null, off = true } = {}) {
   const base = folder(name);
   const env = {
-    CLAUDE_CONFIG_DIR: path.join(base, "claude"), CODEX_HOME: path.join(base, "codex"), GALLERY_CACHE_DIR: path.join(base, "cache"),
+    CLAUDE_CONFIG_DIR: path.join(base, "claude"), CODEX_HOME: path.join(base, "codex"), GALLERY_CACHE_DIR: path.join(base, "cache"), GALLERY_DATA_DIR: path.join(base, "data"),
     GALLERY_REGISTRY: registry, GALLERY_NO_UPDATE_CHECK: off ? "1" : "", CI: "", NO_UPDATE_NOTIFIER: "", GALLERY_BROWSER: process.execPath,
   };
   await fs.mkdir(env.CLAUDE_CONFIG_DIR, { recursive: true });
@@ -131,7 +131,8 @@ try {
     const newer = await examine({ version: VERSION, workspace, env, cwd: root, browser: { path: "/x/chrome" } });
     assert.equal(byId(newer.checks).gallery.status, "problem");
     assert.equal(byId(newer.checks).gallery.latest, "9.0.0");
-    assert.equal(newer.next, "问过用户后运行 npm i -g @heycys/gallery@^9.0.0，再运行 gallery skill install，然后开一个新的会话");
+    // The skill goes along (gallery --version brings it to the new version by itself, as its 新版本 line has it run).
+    assert.equal(newer.next, "问过用户后运行 npm i -g @heycys/gallery@^9.0.0，再运行 gallery --version 更新技能，然后开一个新的会话");
     await skillIn(claude, OLD);
     const first = await examine({ version: VERSION, workspace, env, cwd: root, browser: { path: "/x/chrome" } });
     assert.equal(first.next, "运行 gallery skill install，然后开一个新的会话", "the skill first: one step, the order of the problems");
@@ -377,12 +378,12 @@ try {
     const mended = await gallery(["--workspace", workspace, "check", "hidden"], env);
     assert.equal(mended.code, 0, mended.stdout + mended.stderr);
 
-    // doc.json's title and icon follow the page: gallery check says so as a document with a title of its own in doc.json alone is written over by the export.
+    // doc.json's title and icon follow the page: gallery check says so, with the gallery set that writes both (no export runs after it to mend doc.json).
     const json = path.join(workspace, "good", "doc.json");
     await fs.writeFile(json, JSON.stringify({ ...JSON.parse(await fs.readFile(json, "utf8")), title: "手改的标题" }, null, 2));
     const retitled = await gallery(["--workspace", workspace, "check", "good"], env);
-    assert.equal(retitled.code, 0, "a note, not a failure: the export mends it");
-    assert.ok(retitled.stdout.includes("doc.json's title not as its h1 says it yet") && retitled.stdout.includes("change it with gallery set good --title … (it writes both), for what is put in doc.json alone is written over by the export"), retitled.stdout);
+    assert.equal(retitled.code, 0, "a note, not a failure");
+    assert.ok(retitled.stdout.includes("doc.json's title is not the page's h1") && retitled.stdout.includes("the page holds the title and doc.json follows it: gallery set good --title … writes both") && !retitled.stdout.split(/\r?\n/).find((line) => line.startsWith("title ")).includes("export"), retitled.stdout);
   }
   console.log("Checked gallery doctor: each check (Node, Gallery and npm's newer one from the cache, the skills older or newer, the workspace written or not and never made, the browser), one next step by the order of the problems, the exit code, --json; and the 需要处理 line the other commands end with: said once when a skill is older, never for a newer one on npm (gallery --version and doctor say that), none under GALLERY_NO_UPDATE_CHECK, with --json, help, --version, doctor or a wrong command line; and gallery check failing a made-up block id, an id moved onto a list item's paragraph and a folder marked \"instructions\": true, each with how to mend it, and noting that doc.json's title follows the page.");
 } finally {

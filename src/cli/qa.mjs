@@ -1523,9 +1523,12 @@ export const findingKey = (finding) => `${finding.kind}|${JSON.stringify(finding
  * each other panel of a Sheet in it shown, `<width>-card<i>-sheet<j>-<n>.png` ({ tile, card: { number: i,
  * label, part: "" or "sheet<j>-" } }). The Sheets in a detail card are looked at while it is open,
  * those of the page before the cards. `whole`: the ids of the whole blocks, `drawn` those of the figure
- * cards, whose words measure() reads.
+ * cards, whose words measure() reads. `only` (gallery check's look, src/cli/check-look.mjs: a Set of block
+ * ids, or null for the whole page): the findings of those blocks alone (an element in one of them) and of the
+ * page as a whole that none anchors (its errors, its requests), and of the Sheet panels and detail cards only
+ * those holding one of them shown.
  */
-export async function lookAt(browser, file, look, { out, tiles = false, blocks = [], around = new Map(), held = new Map(), whole = [], drawn = [], known = null }) {
+export async function lookAt(browser, file, look, { out, tiles = false, blocks = [], around = new Map(), held = new Map(), whole = [], drawn = [], known = null, only = null }) {
   const { width, height = 900, label = String(width) } = typeof look === "number" ? { width: look } : look;
   const named = label.replace("×", "x"); // in a file's name
   // A reader's first visit: no reading state kept. A browser that does not open a tab is waited for TIMEOUT ms, not for ever.
@@ -1675,6 +1678,7 @@ export async function lookAt(browser, file, look, { out, tiles = false, blocks =
       .filter(({ kind }) => !(finding.measured && ["table-columns", "table-rows"].includes(kind)))
       .map(({ kind, note }) => ({ ...finding, kind, what: `the kit notes ${note}` }))));
     for (const finding of own) {
+      if (only && !finding.anchor?.blocks?.some((id) => only.has(id))) continue; // another block's (`only`)
       const key = finding.shot === null ? null : `${finding.kind}|${finding.shot}|${finding.what}`;
       const before = key && ofElements.get(key);
       if (!before) {
@@ -1781,9 +1785,15 @@ export async function lookAt(browser, file, look, { out, tiles = false, blocks =
     };
     // Each Sheet not shown at first and in no detail card, shown in turn (the Sheets it is in first)
     // and looked at.
+    // With `only`, whether the element `scope` finds holds one of those blocks (a Sheet panel or a detail card
+    // that holds none is not shown).
+    const holds = async (scope) => !only || page.evaluate((selector, ids) => {
+      const root = document.querySelector(selector);
+      return Boolean(root) && [...root.querySelectorAll("[data-block-id]")].some((node) => ids.includes(node.getAttribute("data-block-id")));
+    }, scope, [...only]);
     let sheetsShown = 0;
     for (const sheet of prepared.sheets) {
-      if (sheet.shown || !sheet.panel || sheet.card !== null) continue;
+      if (sheet.shown || !sheet.panel || sheet.card !== null || !(await holds(`[data-qa-panel="${sheet.index}"]`))) continue;
       state = `Sheet ${quote(sheet.label, 24)}`;
       if (await lookAtSheet(sheet)) sheetsShown += 1;
     }
@@ -1796,6 +1806,7 @@ export async function lookAt(browser, file, look, { out, tiles = false, blocks =
     for (const card of prepared.cards) {
       state = `detail card ${quote(card.label, 24)}`;
       const scope = `[data-qa-card="${card.index}"]`;
+      if (!(await holds(scope))) continue;
       if (card.chain.length) await page.evaluate(showSheet, card.chain);
       for (const outer of card.within) await page.evaluate(openCard, outer);
       if (!(await page.evaluate(openCard, card.index))) {
@@ -1810,7 +1821,7 @@ export async function lookAt(browser, file, look, { out, tiles = false, blocks =
       await pictureHeld(scope, `card${card.index + 1}`, 0);
       if (tiles) await tileCard(card);
       for (const sheet of prepared.sheets) {
-        if (sheet.card !== card.index || sheet.shown || !sheet.panel) continue;
+        if (sheet.card !== card.index || sheet.shown || !sheet.panel || !(await holds(`[data-qa-panel="${sheet.index}"]`))) continue;
         state = `detail card ${quote(card.label, 24)}, Sheet ${quote(sheet.label, 24)}`;
         if (await lookAtSheet(sheet, card)) sheetsShown += 1;
       }

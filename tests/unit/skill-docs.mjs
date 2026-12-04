@@ -317,10 +317,13 @@ assert.deepEqual(problems, [], problems.join("\n"));
 // the skill's rewrite of 2026-11-11 the section is short, the decision tree of the install being
 // gallery doctor's: it has the Agent ask before it installs anything (unless the user already said to),
 // install the range with npm, fall back to npx where that cannot be done, install nothing over a newer
-// gallery (this skill is the older one), tell the user in the task of a 技能 / 新版本 line of gallery --version
-// with the command it names (the user's of 2026-11-13: told of an update in time, choosing whether to take it;
-// doctor, which these lines once sent the Agent to, only said them again), run gallery doctor for a 需要处理
-// line and do what its last 下一步 line says, and update nothing without the user's yes.
+// gallery (this skill is the older one), tell the user of a 技能 line saying gallery --version updated a
+// skill (the user's of 2026-12-05: the skill follows the gallery by itself), ask the one question another
+// 技能 line or a 新版本 line words, in the task, and run what it names on a yes (the user's of 2026-11-13:
+// told of an update in time, choosing whether to take it; of 2026-12-05: one question for the gallery and
+// the skills together; doctor, which these lines once sent the Agent to, only said them again), and update
+// nothing without the user's yes. What a 需要处理 line asks (gallery doctor, then its last 下一步 line) is
+// the legend's (What the commands print, below), said once.
 const { version } = JSON.parse(read("package.json"));
 const { range, takes } = skillRange(version);
 assert.deepEqual(skillRange("0.1.0"), { range: "^0.1.0", takes: "0.1.0 or a later 0.1.x" });
@@ -330,7 +333,7 @@ assert.equal(withRange(skill, version), skill, `SKILL.md's first section does no
 const bootstrap = sectionOf(skill, BOOTSTRAP);
 assert.ok(bootstrap && bootstrap.from === skill.split("\n").findIndex((line) => /^## /.test(line)), `SKILL.md's first section is "${BOOTSTRAP}"`);
 assert.ok(bootstrap.text.includes(recordOf(version)) && recordedVersion(skill) === version, `SKILL.md's first section says ${recordOf(version)}: package.json's version (npm run skill:package would write it)`);
-for (const said of [`@heycys/gallery\` ${range}`, takes, "Run `gallery --version`", "ask the user (no need when they already said to install)", `npm i -g @heycys/gallery@${range}`, `npx -y @heycys/gallery@${range} doctor`, "`需要处理：…`", `\`${SKILL_LINE}…\``, "this skill is older than the gallery", `\`${NEWER_LINE}…\``, "tell the user in this task, with the command the line names", "A command printing `需要处理：…`: run `gallery doctor` and do what its last `下一步：` line says", "tell the user once, and update nothing without their yes unless they already said to", "`gallery *`", "`gallery.cmd *`", "Chrome or Edge", "--workspace", "cloud sandbox"]) {
+for (const said of [`@heycys/gallery\` ${range}`, takes, "Run `gallery --version`", "ask the user (no need when they already said to install)", `npm i -g @heycys/gallery@${range}`, `npx -y @heycys/gallery@${range} doctor`, `\`${SKILL_LINE}已把…\` updated a skill to match it: tell the user`, `Another \`${SKILL_LINE}…\` (a skill older than the gallery)`, `\`${NEWER_LINE}…\` (npm has a newer one, the skills along) words one question: ask it in this task; on a yes run what it names`, "tell the user once, and update nothing without their yes unless they already said to", "`gallery *`", "`gallery.cmd *`", "Chrome or Edge", "--workspace", "cloud sandbox"]) {
   assert.ok(bootstrap.text.includes(said), `SKILL.md's first section says ${said}`);
 }
 // A gallery older than the range is installed (after asking, unless the user already said to); a newer
@@ -346,7 +349,7 @@ assert.ok(bytesOf("SKILL.md") <= 15_000, `SKILL.md is ${bytesOf("SKILL.md")} byt
 assert.ok((skill.match(/never/gi) ?? []).length <= 10, `SKILL.md has ${(skill.match(/never/gi) ?? []).length} "never": at most 10, the rules that need judgment; what a tool checks or fixes is its check's to say`);
 {
   const steps = sectionOf(skill, "## Workflow").text.split("\n").filter((line) => /^\d+\. /.test(line));
-  assert.deepEqual(steps.map((line) => /^\d+\. \*\*([^*]+)\*\*/.exec(line)?.[1]), ["Read the rules:", "Create it, send the address.", "Write `doc.html`.", "Export and check.", "Hand over"], "the workflow is five steps");
+  assert.deepEqual(steps.map((line) => /^\d+\. \*\*([^*]+)\*\*/.exec(line)?.[1]), ["Read the rules:", "Create it, send the address.", "Write `doc.html`.", "Check.", "Hand over"], "the workflow is five steps");
   assert.ok(bytesOf("SKILL.md") + bytesOf("references/writing-html.md") <= 40_000, `the reading before a new document: SKILL.md ${bytesOf("SKILL.md")} + writing-html.md ${bytesOf("references/writing-html.md")} bytes, within 40 KB`);
   assert.ok(skill.includes("(it shows every block once; do not read it through)"), "the example report is opened for the markup of one block, not read through");
 }
@@ -418,7 +421,7 @@ for (const said of ["`Agent 自用`", "Exit 1 is a problem to fix in the block",
 // something of the Agent start with 交给用户, 下一步, 问题, 提示 or 需要处理, each saying what to do,
 // with the exit codes and --json; the table of every line of every command is gone.
 const printed = sectionOf(skill, "## What the commands print")?.text ?? "";
-for (const said of ["`交给用户：` or `交给用户（…）：` an address or file for the user: copy it whole into your message", "`下一步：` do it", "`问题：` fails: fix each, run the command again (checks mark each `FAIL`, a pass `OK`)", "`提示：` advice, not a failure", "`需要处理：` something outside the document", "`gallery doctor`", "Exit codes: 0 done, 1 something to fix, 2 a mistake in the command, 3 (and qa's 4) `UNVERIFIED`: not looked at, or in part", "take `--json`", "`gallery help <command> [<subcommand>]`"]) assert.ok(printed.includes(said), `SKILL.md's legend of the fixed words says ${said}`);
+for (const said of ["`交给用户：` or `交给用户（…）：` an address or file for the user: copy it whole into your message", "`下一步：` do it", "`问题：` fails: fix each, run the command again (checks mark each `FAIL`, a pass `OK`)", "`提示：` advice, not a failure", "`需要处理：` something outside the document", "run `gallery doctor` and do what its last `下一步：` line says", "Exit codes: 0 done, 1 something to fix, 2 a mistake in the command, 3 (and qa's 4) `UNVERIFIED`: not looked at, or in part", "take `--json`", "`gallery help <command> [<subcommand>]`"]) assert.ok(printed.includes(said), `SKILL.md's legend of the fixed words says ${said}`);
 assert.ok(!skill.includes("| Line | Means |") && !skill.includes("Not opened yet"), "SKILL.md holds no table of the lines of the commands");
 // What to read, and what to read again, is the Agent's (the user's of 2026-11-13: "现在的 agent 自己都会知道该不该读，读什么"):
 // no 重读 line and no rule to re-read a file or a part before an edit, in SKILL.md or a reference; the commands
@@ -427,18 +430,21 @@ for (const [name, body] of [["SKILL.md", skill], ...fs.readdirSync(placeOf("refe
   assert.ok(!/重读|re-read|read again first|Re-read/.test(body), `${name} asks no re-read: the Agent decides what to read again`);
 }
 assert.ok(skill.includes("whole, for a new document") && skill.includes("**What to read:** for words or numbers changed in place, nothing more"), "writing-html.md is read whole for a new document; a revision reads what its change needs");
-// Step 4 (the user's of 2026-11-13): qa exports first, so no export of its own before it; the review 写作偏好 may ask
-// for comes first, where new documents and revisions both pass, so that one qa checks what it changed; an UNVERIFIED
-// line is done as it says, nothing installed; the offline file made after the last edit only when one is handed over.
-const step4 = skill.slice(skill.indexOf("4. **Export and check.**"), skill.indexOf("5. **Hand over**"));
-assert.ok(step4.includes("First, do the review 写作偏好 asks for, if it asks for one.") && step4.includes("`gallery qa <slug>` exports first whenever `doc.html` changed") && !/gallery export <slug>` writes/.test(step4), `SKILL.md's step 4 has qa export first, the review before it: ${step4}`);
+// Step 4 (the user's of 2026-12-04: "agent要做的只有直接修改底稿就结束了…gallery自己检查有报错反馈没有就可以"; and of
+// the same day, "改图了或者新建了卡片块、整体块都默认让agent看图，其他不用"): one end command, gallery check, for a new
+// document and a revision alike, in the same message as the last write (the runs of 0.4.2: qa was a fifth of a small edit's
+// time, the rest round trips), a write that failed there written and checked again; its pictures of the cards and whole
+// blocks added or changed opened and judged; no export and no qa unless the user asks; the review 写作偏好 may ask for first;
+// an UNVERIFIED line done as it says, nothing installed.
+const step4 = skill.slice(skill.indexOf("4. **Check.**"), skill.indexOf("5. **Hand over**"));
+assert.ok(step4.includes("First, do the review 写作偏好 asks for, if it asks for one.") && step4.includes("Then `gallery check <slug>`, in the same message as your last write") && step4.includes("a write there that failed: fix it, write again, check again") && step4.includes("Text alone opens no browser") && !step4.includes("exports first"), `SKILL.md's step 4 ends with gallery check, the review before it: ${step4}`);
 assert.ok(step4.includes("do what its line says, installing nothing and taking no pictures of your own unless the user asks") && !step4.includes("run qa once more"), "an UNVERIFIED line is done as it says, nothing installed");
 assert.ok(!skill.includes("Before you hand over, do the review") && !skill.includes("Export again after the last source edit") && !skill.includes("byte-identical"), "no review after qa, no export after every last edit");
-// qa: run it, fix each FAIL, run it again; open only the pictures of its 要看的图（N 张）list, one for each place
-// flagged, none when none is listed (the user's 2026-11-13: a dozen pictures opened for each change); the words are the
-// output's (gallery qa prints 要看的图（N 张）： and 不用看：). No look of the Agent's own at three widths, and no list of
-// the pictures opened in the handoff; the handoff gives the address, the offline file only when the user asks for one.
-assert.ok(skill.includes("Run `gallery qa <slug>`, fix each `FAIL`") && skill.includes("and run it again until nothing fails") && skill.includes("Its `要看的图（N 张）：` list has a picture of each place it flagged, for when a finding's words are not enough; nothing else needs a look"), "SKILL.md says what to do with qa");
+// gallery check: fix each FAIL, run it again; open the pictures its look lines list (the blocks added or changed, two
+// each), judge, fix and run it again, an unchanged block not pictured again; done at its 下一步; an export or gallery qa
+// only when the user asks. No look of the Agent's own at three widths, and no list of the pictures opened in the
+// handoff; the handoff gives the address, the offline file only when the user asks for one.
+assert.ok(step4.includes("Fix each `FAIL` and run it again until nothing fails") && step4.includes("Open each picture its `look` lines list and judge the block as a reader sees it") && step4.includes("a block you did not change is not pictured again") && step4.includes("Done when its `下一步：` says hand over. Only when the user asks: a file, `gallery export <slug>`") && step4.includes("`gallery qa <slug>`"), "SKILL.md says what to do with gallery check, and when export and qa run");
 assert.ok(!skill.includes("1024, 736 and 360px") && !skill.includes("the pictures you opened") && !skill.includes("Fix what reads badly though nothing flagged it"), "no pictures of the Agent's own, none named in the handoff");
 const handoff = sectionOf(skill, "## Handoff")?.text ?? "";
 assert.ok(handoff.includes("the document's address") && handoff.includes("only when they ask for a file to send or keep") && !skill.includes("交给用户（离线文件）"), "the handoff gives the address; the offline file when asked");
@@ -450,7 +456,7 @@ assert.ok(skill.includes("a mechanical fix (a number, a typo, a script or a styl
 const organizing = sectionOf(skill, "## Organizing documents")?.text ?? "";
 for (const said of ["**Delete** with `gallery trash <entry>…`", "the documents under a trashed one move up", "not by removing folders", "`gallery trash restore`", "`gallery trash empty` deletes for good: only when the user explicitly asks", "`gallery duplicate <document>`", "`gallery copy <document> --to <workspace>`", "Reorder, rename or trash pages only when asked"]) assert.ok(organizing.includes(said), `SKILL.md's Organizing documents says ${said}`);
 const revising = sectionOf(skill, "## Revising a document")?.text ?? "";
-for (const said of ["`gallery status` first", "ask the user to settle them before you change the file", "`gallery notes <slug>` lists them", "`gallery notes done <slug> <id>…`", "`gallery notes remove` only when the user asks", "`gallery revert <slug>`", "`gallery history <slug>`", "`gallery history <slug>`'s `--restore` brings back", "Gallery keeps the version before your change by itself", "(a conflict or unsaved changes come as a `问题：` line)", "an id stays on its own element, not moved from an item or a container onto a paragraph in it", "a deleted id is not reused"]) assert.ok(revising.includes(said), `SKILL.md's Revising a document says ${said}`);
+for (const said of ["`gallery status` once, right before you write", "Not for a target named in words", "**Later in the same conversation**", "no `gallery --version`, `list`, references or preferences again: find the words in `doc.html` (one search), edit, `gallery check <slug>`, a short handoff", "ask the user to settle them before you change the file", "`gallery notes <slug>` lists them", "`gallery notes done <slug> <id>…`", "`gallery notes remove` only when the user asks", "`gallery revert <slug>`", "`gallery history <slug>`", "`gallery history <slug>`'s `--restore` brings back", "Gallery keeps the version before your change by itself", "(a conflict or unsaved changes come as a `问题：` line)", "an id stays on its own element, not moved from an item or a container onto a paragraph in it", "a deleted id is not reused"]) assert.ok(revising.includes(said), `SKILL.md's Revising a document says ${said}`);
 assert.ok(!skill.includes("gallery open <slug> --no-browser"), "no gallery open before a revision: the server keeps the version before an outside change by itself");
 const using = itemOf(read("references/building-blocks.md"), "Use it where the user asked", flow)?.text ?? "";
 for (const said of ["goes in the handoff and in writing.md, not in the document", "step 6 tries the block there", "`gallery block check <id> --documents`", "It writes no document."]) assert.ok(using.includes(said), `building-blocks.md's step on using a block says ${said}`);

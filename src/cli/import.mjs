@@ -201,7 +201,7 @@ export async function run(argv) {
   // it, the first of them to send the user that address (server-process.mjs nextLine).
   const preview = await previewOfNew(first.slug, { skipped: previewSkipped(options), command: `gallery import ${name}` });
   console.log(nextLine(preview, next));
-  console.log(`提示：when they are written, run gallery qa ${made.join(" ")} (it exports first)`);
+  console.log(`提示：when they are written, run gallery check ${made.join(" ")}`);
   // The browser opened at the first document with --open, as gallery new opens it (browserLine), the address last.
   const browser = open ? await browserLine(preview, options) : null;
   if (browser) console.log(browser);

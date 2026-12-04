@@ -92,6 +92,8 @@ const STYLE = `
   .ge-link-mark { position: fixed; left: 0; top: 0; z-index: ${Z.mark}; pointer-events: none; background: var(--ge-select); }
   /* A link in editable text is one to click on, where the browser shows a text cursor. */
   [data-ge-editing] a[href] { cursor: pointer; }
+  /* A page block's gray under the pointer (the kit's, mention.css), which the text's chip fills lay on its box, the box its blue selected takes too (chip-fills.mjs). */
+  [data-ge-editing] .doc-link-mention[data-ge-atom][href]:not([href^="http" i]) { --ge-chip-hover: rgb(148 148 148 / 15%); }
   .ge-link[data-entry] { width: auto; padding: 4px; }
   .ge-link-open { display: flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 9px 0 7px; border: 0; border-radius: var(--ge-r-ctl); background: transparent; color: inherit; font: inherit; cursor: pointer; }
   .ge-link-open svg { display: block; width: 20px; height: 20px; fill: none; stroke: var(--ge-ico); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }

@@ -537,7 +537,7 @@ export function createWorkspaceService({ unified = false, edits, reports, report
     },
     // 设置 › 组件列表: the workspace's packages and the built-in blocks, each with its switches.
     components: async () => [200, { ok: true, ...components.read() }],
-    // 复制本地路径 (?slug=): where the document's doc.html (an old one's report.html) is on this
+    // 复制底稿路径 (?slug=): where the document's doc.html (an old one's report.html) is on this
     // computer, as the system writes a path (backslashes on Windows), for the reader to hand an Agent.
     // With &kind=page, a custom page's page.html (the page's ⋯ menu: its file is the one an Agent edits).
     async source(query) {
@@ -1063,13 +1063,14 @@ export function createWorkspaceService({ unified = false, edits, reports, report
       return [200, { ok: true, ...(await frameableOf(address.value.url)) }];
     },
     // Reveal a registered storage folder or one of its documents in the system file manager.
-    async reveal({ entry, ws, page, preference }) {
+    async reveal({ entry, ws, page, preference, doc }) {
       const ids = registeredIds();
       let target = null;
       if (typeof preference === 'string') {
         try { target = await preferenceFile(preference); } catch { return failure(404, 'missing', '找不到这个文件夹'); }
       }
       else if (typeof page === "string") target = slugPattern.test(page) ? pageFiles(page, reportsDirectory).folder : null;
+      else if (typeof doc === "string") target = slugPattern.test(doc) ? path.dirname(path.resolve(filesOf(doc).html)) : null; // a document of this workspace (its sidebar row's menu)
       else if (typeof entry === "string" && draftOf(entry)) target = (await draftFacts(entry, ids)).folder;
       else if (ws === selfId) target = path.resolve(reportsDirectory); // this workspace's own column
       else if (typeof ws === "string") target = workspaceOf(ws, ids).root ?? null;

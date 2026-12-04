@@ -295,7 +295,7 @@ Gallery skill, which the command installs.
 ## Requirements
 
 Node.js 22.13 or newer (https://nodejs.org, the LTS) on macOS, Linux or Windows. Edit in desktop Chrome, Edge or Safari on macOS.
-\`gallery qa\` needs Chrome or Microsoft Edge.
+\`gallery check\` pictures new or changed charts and layouts in Chrome or Microsoft Edge, and \`gallery qa\` needs one.
 
 ## Install
 
@@ -318,7 +318,8 @@ gallery help                       # every command
 \`\`\`
 
 With an agent: install the skill, then ask it to use Gallery (\`$gallery\` in Codex). It creates the document,
-gives you the address to watch and edit it, writes, checks it with \`gallery qa\` and hands you the exported file.
+gives you the address to watch and edit it, writes, and checks it with \`gallery check\`; ask it for the offline file
+when you want one, or export it yourself from the workbench.
 
 Documents live in a workspace: \`Gallery\` in your Documents folder (\`~/Documents/Gallery\`; on Windows the one
 Explorer shows, OneDrive's when OneDrive backs it up) unless you name another (\`--workspace <dir>\`, the
@@ -326,8 +327,9 @@ Explorer shows, OneDrive's when OneDrive backs it up) unless you name another (\
 (\`<slug>/doc.html\`, \`doc.json\`), the deliverables are in \`exports/\`, and Gallery keeps its own state in \`.gallery/\`.
 
 The server listens on 127.0.0.1 only, reusing its last port or trying 8080–8099, one per Gallery data directory; \`gallery stop\` stops it. After
-upgrading, run \`gallery open\` once (the server of the version before stops by itself and the new one starts) and
-\`gallery skill install\` again (the skill of the new version). From the older Gallery skill (the whole tools in the
+upgrading, run \`gallery open\` once (the server of the version before stops by itself and the new one starts); the
+skills \`gallery skill install\` wrote follow at the next \`gallery --version\`, which an agent runs at the start of each
+task (a project's skill, which it only asks about: \`gallery skill install --project\` again). From the older Gallery skill (the whole tools in the
 agent's skills folder), \`gallery skill install\` copies its documents into the workspace and moves it out of the
 skills folder, never deleting it.
 

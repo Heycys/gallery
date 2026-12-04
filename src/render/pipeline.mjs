@@ -488,6 +488,19 @@ export async function offlineCustomPage(html, { catalog }) {
   });
 }
 
+/**
+ * Document `slug`'s page as gallery check looks at it (src/cli/check-look.mjs): `html`, its text as the check
+ * reads it (natural HTML the kit's, every block given an id in memory), rendered and made one file as an export
+ * makes it (its pictures and files embedded, the kit's scripts and styles and its packages' inlined, the
+ * export's policy), but nothing written: it says no sha256 of a doc.html (it is no export), its pictures stay as
+ * they are, and it carries nothing. `workspace(slug)`: what one whose blocks read the workspace embeds of it,
+ * offlineReports'.
+ */
+export async function lookPage(slug, html, { directory = reportsDirectory, workspace = null } = {}) {
+  const rendered = renderReportHtml(html, { slug, reportsDirectory: directory }).html;
+  return inlineReport(slug, rendered, await loadInlineSources(), null, null, directory, await workspaceOf(workspace, slug, rendered, null));
+}
+
 // A saved report's source held to what makes a component valid (componentFailures, as gallery check
 // holds it) and what any export needs (exportFailures; not TypeScript, nor the other authoring
 // checks): { html, sha256: of the file's bytes }; one that fails is an error, `reason` "check", with
@@ -718,7 +731,8 @@ export function notesOf(report, options) {
  * reads, "chart <slug>: …", and what each database holds and shows, "database <slug>: …", information (an export's notes once listed chart readings first and a
  * local path last, both "note": the Agent read past the one it had to change; and a report as it
  * should be, the skill's example among them, printed a note there was nothing to do about).
- * `options`: notesByKind's (`copies`).
+ * `options`: notesByKind's (`copies`). Returns how many lines of each it printed, { fix, notes }, for the
+ * line a command ends with (gallery check's doneLine).
  */
 export function reportNotes(reports, options) {
   const kinds = reports.map((report) => [report.slug, notesByKind(report, options)]);
@@ -726,6 +740,7 @@ export function reportNotes(reports, options) {
   for (const [slug, { notes }] of kinds) for (const note of notes) console.log(`note ${slug}: ${note}`);
   for (const [slug, { readings }] of kinds) for (const reading of readings) console.log(`chart ${slug}: ${reading}`);
   for (const [slug, { databases }] of kinds) for (const reading of databases) console.log(`database ${slug}: ${reading}`);
+  return { fix: kinds.reduce((sum, [, { fix }]) => sum + fix.length, 0), notes: kinds.reduce((sum, [, { notes }]) => sum + notes.length, 0) };
 }
 
 /**

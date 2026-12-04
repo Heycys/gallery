@@ -7,8 +7,8 @@ import { ALIASES, COMMANDS, OVERVIEW, USAGE, helpText } from "./usage.mjs";
 // <command> [options]`, one module a command (./<command>.mjs, its `run(argv, context)`), loaded only
 // when it is the one run, so that help reads nothing but this file, ./usage.mjs (and ./usage-sections.mjs,
 // the usage of the commands with subcommands) and package.json, and --version those and ./updates.mjs
-// (what it says after the version: a skill older than this gallery,
-// a newer Gallery on npm, from a cache it never waits for). Before a command is loaded its workspace
+// (what it says after the version: a skill older than this gallery, brought to its version or left to
+// the user, a newer Gallery on npm, from a cache it never waits for). Before a command is loaded its workspace
 // is found (shared/workspace.mjs: --workspace
 // <dir>, which every command takes, anywhere before "--"; init's own <dir>; else GALLERY_WORKSPACE, the
 // nearest gallery.json up, else Gallery in the user's Documents folder) and set as GALLERY_WORKSPACE,
@@ -179,12 +179,12 @@ export async function main(argv = process.argv.slice(2)) {
   });
   const read = readCommandLine(argv);
   if (read.version) {
-    // The version first, alone on its line (scripts read it); then what is newer, when anything is (./updates.mjs).
+    // The version first, alone on its line (scripts read it); then the skills it brought to its version and what is newer, when anything is (./updates.mjs).
     const version = versionOf();
     console.log(version);
     try {
       const { versionNotes } = await import("./updates.mjs");
-      for (const line of versionNotes(version)) console.log(line);
+      for (const line of await versionNotes(version)) console.log(line);
     } catch {}
     return;
   }

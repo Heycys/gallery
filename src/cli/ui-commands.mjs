@@ -38,7 +38,8 @@ export const UI_COMMANDS = [
   { labels: ["历史版本"], command: "history", holds: ["gallery history", "--restore", "--changes"] },
   { labels: ["移动到"], command: "move", holds: ["--under", "--column"] },
   { labels: ["重命名"], command: "set", holds: ["--title"], also: [{ command: "page", holds: ["gallery page set"] }, { command: "link", holds: ["gallery link set"] }, { command: "column", holds: ["rename"] }] },
-  { labels: ["更换图标"], command: "set", holds: ["--icon"], also: [{ command: "page", holds: ["gallery page set", "--icon"] }, { command: "link", holds: ["gallery link set", "--icon"] }] },
+  // 更换图标 is no menu item any more (2026-12-05: a row's icon is itself the button that opens the picker, so no row menu holds it):
+  // the commands that do it are gallery set --icon, gallery page set --icon and gallery link set --icon.
   { labels: ["收藏", "取消收藏"], command: "favorite", holds: ["gallery favorite", "--off"] },
   // gallery export's --allow-images and --embeds-as-links are the command's alone, for a program that publishes the
   // offline file on another platform (skills/gallery/references/extensions.md): the dialog has neither, and its route widens nothing.
@@ -52,7 +53,7 @@ export const UI_COMMANDS = [
   // blocks by the titles they show, the links as the file has them, not the server's addresses); an Agent reads the
   // default view instead, every block of the page with its line and id.
   { labels: ["复制页面内容"], command: "read", holds: ["gallery read", "--format", "markdown"] },
-  { labels: ["复制本地路径", "复制网址"], none: HANDOVER },
+  { labels: ["复制底稿路径", "复制本地路径", "复制网址"], none: HANDOVER },
   { labels: ["在文件夹中显示", "在浏览器中打开"], none: "打开用户电脑上的文件管理器或浏览器，给用户自己看的" },
   { labels: ["从文档树移除"], command: "workspaces", holds: ["--hide", "--doc"] },
   { labels: ["修改网址…"], command: "link", holds: ["gallery link set", "--url"] },

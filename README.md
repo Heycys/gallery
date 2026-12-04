@@ -62,7 +62,7 @@ The second command installs the companion skill into Claude Code (`~/.claude/ski
 
 1. The agent reads your standing writing preferences (the workspace's `preferences/`), runs `gallery new` to create the document, and sends you its local address.
 2. Once the page is open in your browser, whatever the agent saves appears on it right away. You can write, rearrange, or select some text and leave a note at any time.
-3. When the document is done, the agent runs `gallery export` to write a single file, checks the layout of the result itself with `gallery qa`, and hands the document to you.
+3. When the document is done, the agent checks it with `gallery check`, looks at the pictures it takes of any new or changed charts and layouts, and hands the document to you. It writes the single offline file with `gallery export` when you ask for one.
 
 **Other ways to start:**
 

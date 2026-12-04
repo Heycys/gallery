@@ -130,12 +130,13 @@ export async function run(argv) {
   // The next steps as SKILL.md's workflow has them: the address sent to the user (when the last line
   // gives it: server-process.mjs nextLine; what follows it starts with what to write, and names no
   // reference, SKILL.md's step 4 naming them), the writing (写作偏好 read first, as the line above says),
-  // then gallery qa, which exports first (every block given its id) and looks. The line says what the
+  // then gallery check, which ends the writing (its cards and whole blocks looked at in a browser, nothing
+  // exported: an export is the user's to ask for). The line says what the
   // check fails on, and what the user sees of the writing: the write that replaces the starter is no
   // change, every write after it is shown as the Agent's changes (docs/editor.md "Agent's changes":
   // nothing lasts between writes since 2026-11-13). How many writes is the Agent's to choose.
   console.log(nextLine(preview, "replace the starter section with the document, as ordinary HTML (gallery check fails while the starter section remains). The write that replaces the starter is not marked; every write after it is shown to the user as your changes (「Agent 已修改」)."));
-  console.log(`提示：when it is written, run gallery qa ${slug} (it exports first)`);
+  console.log(`提示：when it is written, run gallery check ${slug}`);
   // The browser opened at the address (--open alone) before it is said, so that the address stays the last line.
   const browser = open ? await browserLine(preview, options) : null;
   if (browser) console.log(browser);

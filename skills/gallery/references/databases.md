@@ -278,7 +278,7 @@ A database whose file holds what its format cannot is shown read-only, with a no
   - its records' bodies, each under its record's title;
   - its JSON as the file has it, each line at its line in `doc.html` too (find a column or a view there by its id).
 - **As data:** `--format json` gives, under the block's `data`, `columns`, `views` (as read, with their defaults), `records` (each the cells' words by column id), `rows` (each the values by column id: an option by its id, a number as a number), `readOnly` and `problems`. A question about its data needs nothing more: answer from what `gallery read` prints, the database alone by `--block`.
-- **Check it:** `gallery check <slug>` (and `gallery export`, so `gallery qa` when it exports) prints, for every database:
+- **Check it:** `gallery check <slug>` (and `gallery export`) prints, for every database:
   - `fix <slug>: line N: database read-only: …` first, when the page shows it read-only: each problem at its line ([Read-only](#read-only)); fix these before anything else.
   - `note <slug>: line N: database: …`, each at its line, what of it reads otherwise than you wrote it. None stops the export, but each is a database that does not do what you meant: fix each and check again until none is left.
     - Of its JSON: a view naming a column by its name or naming none, a field or a layout that is none, a filter whose condition or value is not of its column's kind, an option's color or icon that is none, a formula naming a column or a function there is not.
@@ -289,5 +289,5 @@ A database whose file holds what its format cannot is shown read-only, with a no
     - its number columns drawn as bars or stars, and the records that have a body;
     - each formula's values as the page works them out (`TODAY()` today; every record's where there are 20 or fewer), how many are empty, and its failures or none.
 
-  `gallery qa <slug>` then looks at the page: it counts the databases it saw, and its `charts` are figures (`data-doc-chart`), not a database's chart views. It does not open each view or a record's details.
+  A database added or changed is a whole block: `gallery check` also pictures it as the page opens (its first view). It does not open each view or a record's details.
 - A reader's change in the page is written into the file as they make it: `gallery read` or the file shows it. Before you change a database the user has open, `gallery status` says whether their edits are saved.

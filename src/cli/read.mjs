@@ -56,7 +56,7 @@ export async function elsewhereNamed(name) {
     } catch {}
   }
   if (!ws) {
-    // A path: a document's doc.html or folder (复制本地路径).
+    // A path: a document's doc.html or folder (复制底稿路径).
     if (!path.isAbsolute(name.replace(/^["']|["']$/g, "")) && !/^file:\/\//i.test(name)) return null;
     const found = await findDraft(name);
     if (found.kind === "draft") return { root: found.root ?? found.parent, slug: found.slug, block: null };

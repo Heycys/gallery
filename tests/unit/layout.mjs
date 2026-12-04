@@ -2,7 +2,7 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { layoutNotes } from "../../src/render/layout-notes.mjs";
-import { holdRanges, holdRuns, startSpacing, tieClosing, untie } from "../../src/render/kit/runtime/spacing.js";
+import { holdRanges, holdRuns, markRoom, startSpacing, tieClosing, untie } from "../../src/render/kit/runtime/spacing.js";
 import { holdsLongRun, longRuns } from "../../src/shared/long-runs.mjs";
 
 // Layout notes (src/render/layout-notes.mjs): body text straight in the page is legal, and gets no
@@ -77,6 +77,10 @@ assert.deepEqual(layoutNotes(page(`<p style="color: red">红字。</p>`)), [], "
   const html = a.querySelector(".katex-html");
   assert.deepEqual([...html.children].map((node) => node.className), ["katex-base", "doc-math-break", "katex-base", "doc-math-break", "katex-base"], "a break between each two boxes, none after the last");
   assert.equal(tieClosing(b.querySelector(".doc-math-inline"))?.lastChild.data, ",", "a Latin comma");
+  // The least room its marks take, which a piece of the formula wider than its line leaves them (styles/math.css):
+  // never more than they take (a Chinese mark half an em, as a line's end may set it; a figure or a dash half; any other a quarter).
+  assert.deepEqual([...document.querySelectorAll(".doc-math-tie")].map((held) => held.style.getPropertyValue("--doc-math-marks")), ["1.5em", "0.25em"], "the dash, the figure and the mark; the comma");
+  assert.deepEqual(["。", "）。", "),", "%", ""].map(markRoom), [0.5, 1, 0.5, 0.5, 0]);
   for (const held of document.querySelectorAll(".doc-math-tie")) untie(held);
   assert.deepEqual([a, b].map((p) => p.innerHTML), written, "untied, as written: no breaks left");
 }

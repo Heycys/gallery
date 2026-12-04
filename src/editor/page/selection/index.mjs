@@ -148,7 +148,8 @@ export function createSelection({ info, active, say, closeMenu, schedule }) {
 
   // The fills made to match the selection now: those of blocks no longer selected (or no longer on
   // the page) go at once; each selected block shown gets its fill where it is (or the blocks in it do:
-  // filledOn), reaching past it as reachOf says, never into a neighbour's (roomOf). One that cannot be drawn takes all the
+  // filledOn): on the box it shows of its own, where its gray under the pointer and its color lie (overlay-layer.mjs
+  // ownBoxOf), or, a block of text, past it as reachOf says, never into a neighbour's (roomOf). One that cannot be drawn takes all the
   // fills down (said once): better none than one in the wrong place. A kind whose own tools show it selected
   // (UNFILLED_ALONE: the image with its picture, its corner grips and toolbar) draws no fill selected alone (the user, 2026-11-09: no pale
   // blue over a picture clicked); among other blocks it is filled as they are.

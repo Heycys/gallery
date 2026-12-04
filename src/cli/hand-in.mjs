@@ -167,24 +167,30 @@ export function idLines(file, given, count = given?.length ?? 0, { pending = fal
 /**
  * What a hand-in wrote of the report's name and icon (natural.mjs inStep): <title> and report.json's
  * title as its h1 says it, report.json's icon as its header has it; and that report.json's icon was
- * left as it is when the page shows none. `pending`: what an export will write (gallery check, which
- * writes nothing).
+ * left as it is when the page shows none. `pending`: gallery check's, which writes nothing and runs before no
+ * export (2026-12-04: an export is the user's to ask for): only where report.json differs from the page, each
+ * with the gallery set that writes both (a <title> not the h1's is no business of the Agent's: nothing).
  */
 export function inStepLines(file, { title = null, icon = null } = {}, { pending = false } = {}) {
   const where = shown(path.dirname(file));
   const json = metadataName(file);
-  const said = (what, as, value) => (pending ? `${what} not ${as} yet (${value}): the export writes ${what.includes(" and ") ? "them" : "it"}` : `${what} written ${as}: ${value}`);
+  const said = (what, as, value) => `${what} written ${as}: ${value}`;
   const lines = [];
-  // What gallery check adds when it is doc.json that differs from the page: the page is the title (an
-  // export writes the page's over doc.json's), and gallery set changes both.
   const slug = path.basename(path.dirname(file));
-  const rename = (field) => (pending ? `; the page holds the ${field} and ${json} follows it: change it with gallery set ${slug} --${field} … (it writes both), for what is put in ${json} alone is written over by the export` : "");
+  if (pending) {
+    // What gallery check says when it is doc.json that differs from the page (the workbench's tree shows doc.json's):
+    // the page holds the title and the icon, and gallery set writes both.
+    if (title && typeof title.from === "string" && title.from !== title.to) lines.push(`title ${where}: ${json}'s title is not the page's h1 (${JSON.stringify(title.to)}): the page holds the title and ${json} follows it: gallery set ${slug} --title … writes both`);
+    if (icon?.missing) lines.push(`icon ${where}: ${json} has the icon ${JSON.stringify(icon.from)} and the page's header none: write it there (<div class="doc-icon">…</div> before the h1) or take "icon" out of ${json}`);
+    else if (icon && icon.from !== icon.to) lines.push(`icon ${where}: ${json}'s icon is not the page's header's (${icon.to === null ? "none" : JSON.stringify(icon.to)}): the page holds the icon and ${json} follows it: gallery set ${slug} --icon … writes both`);
+    return lines;
+  }
   if (title) {
     const differs = typeof title.from === "string" && title.from !== title.to;
     const written = [...(title.page ? ["<title>"] : []), ...(differs ? [`${json}'s title`] : [])];
-    if (written.length) lines.push(`title ${where}: ${said(written.join(" and "), "as its h1 says it", JSON.stringify(title.to))}${differs ? rename("title") : ""}`);
+    if (written.length) lines.push(`title ${where}: ${said(written.join(" and "), "as its h1 says it", JSON.stringify(title.to))}`);
   }
   if (icon?.missing) lines.push(`icon ${where}: ${json} has the icon ${JSON.stringify(icon.from)} and the page's header none: write it there (<div class="doc-icon">…</div> before the h1) or take "icon" out of ${json} (the export leaves ${json}'s as it is)`);
-  else if (icon) lines.push(`icon ${where}: ${said(`${json}'s icon`, "as its header has it", icon.to === null ? "none" : JSON.stringify(icon.to))}${typeof icon.to === "string" && icon.from !== icon.to ? rename("icon") : ""}`);
+  else if (icon) lines.push(`icon ${where}: ${said(`${json}'s icon`, "as its header has it", icon.to === null ? "none" : JSON.stringify(icon.to))}`);
   return lines;
 }

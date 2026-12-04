@@ -20,11 +20,11 @@ export const ICONS = {
   // 网页链接（侧栏里没有图标的链接、「在浏览器中打开」）：Lucide 的 globe；新建栏：Lucide 的 list-plus
   web: globe,
   columnAdd: '<svg viewBox="0 0 24 24" class="lu"><path d="M11 12H3"/><path d="M16 6H3"/><path d="M16 18H3"/><path d="M18 9v6"/><path d="M21 12h-6"/></svg>',
-  // 复制本地路径（一份文档的）：Lucide 的 file-code；在文件夹中显示：Lucide 的 folder-open；
+  // 复制底稿路径（一份文档的）：Lucide 的 file-code；在文件夹中显示：Lucide 的 folder-open；
   // 复制本地路径（一栏的）、添加其他 Gallery 项目…里的工作区：Lucide 的 folder（合着的，和同一个菜单里「在文件夹中显示」的开着的文件夹分得开）
   folderClosed: '<svg viewBox="0 0 24 24" class="lu"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.68-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
   fileCode: '<svg viewBox="0 0 24 24" class="lu"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/></svg>',
-  // 添加其他 Gallery 项目…：一个文件夹，右下角一个加号（自绘，20 格）；和「复制本地路径」的文件图标分得开
+  // 添加其他 Gallery 项目…：一个文件夹，右下角一个加号（自绘，20 格）；和「复制底稿路径」的文件图标分得开
   folderAdd: '<svg viewBox="0 0 20 20"><path d="M10 15.75H4.75a1.5 1.5 0 0 1-1.5-1.5V5.75a1.5 1.5 0 0 1 1.5-1.5h3.19a1.5 1.5 0 0 1 1.1.48l.84.92a1.5 1.5 0 0 0 1.1.48h4.27a1.5 1.5 0 0 1 1.5 1.5V9"/><path d="M15 12v5M12.5 14.5h5"/></svg>',
   folder: '<svg viewBox="0 0 24 24" class="lu"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
   page: '<svg viewBox="0 0 24 24" class="lu page-outline"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></svg>',

@@ -19,7 +19,7 @@ import '../preferences/preferences.css';
 import './history.css';
 
 /**
- * 历史版本（文档的「···」菜单：侧栏条目的和顶栏的「更多操作」，docs/workbench.md「History」）：一份文档存下的版本
+ * 历史版本（文档顶栏的「更多操作」里；侧栏条目的菜单里没有，用户 2026-12-05；docs/workbench.md「History」）：一份文档存下的版本
  * （编辑服务的 history/<slug>/，docs/editor.md "Recent versions"），最新的在前。对话框的外壳同组件列表（preferences.css 的 pref-*）；
  * 左边是选中那一版排好的页面（列表给的 view 地址：那一版用和编辑区同一套套件、样式、字体与布局、自定义块渲染，像演示视图那样
  * 没有编辑器、不能编辑、不连实时事件、什么也不写，routes.mjs versionScript），一选中就显示：新的一张在原位置看不见地载入，

@@ -85,7 +85,7 @@ slug, link or address (gallery help says how), and must be there, not in the tra
 holds none.
 Then says where it went (Placed it …), where it wrote (the workspace), where the user's writing preferences are (写作偏好,
 <home>/preferences/, to read first: 通用写作.md made from Gallery's default when there are none yet) and
-the next steps (下一步：, the first: send the user the address now; 提示： gallery qa, which exports first), and last starts the one Gallery
+the next steps (下一步：, the first: send the user the address now; 提示： gallery check once it is written), and last starts the one Gallery
 server (or uses the one running: it runs on after this command) and prints the address to give the user,
 as gallery open does. It opens no browser: the user opens the address you send (--open opens the
 default browser at the document, and says whether it did). In a workspace other than the
@@ -151,16 +151,26 @@ saves in its queue first. A server npm run dev runs (Gallery's own development) 
 Exits 0 when it stopped or none runs, 1 when it could not be stopped.`,
 
   check: `Usage: gallery check [<slug>...] [--allow-failures]
-Checks each named document (none named: every document of the workspace) on its own.
+Checks each named document (none named: every document of the workspace) on its own: the command that ends
+an Agent's writing, of a new document or a revision alike.
 ${NAMED}
-Reads it as its preview shows it (natural HTML made the kit's in memory) and writes nothing: what the export will
-write as the kit's markup is printed by line, and the blocks it will give an id (each at its line
-when they are ten at most); first, once, what the preview wrote as the kit's markup when the reader
-edited the document, and the 批注 it deleted because their words are gone. Problems to act on first
-("fix") come before the others ("note").
+Reads it as its preview shows it (natural HTML made the kit's in memory) and writes nothing of it: no export,
+no block id. First, once, what the preview wrote as the kit's markup when the reader edited the document, and
+the 批注 it deleted because their words are gone. Problems to act on first ("fix") come before the others ("note").
+Of each document named that passes, the cards and whole blocks (a figure or chart, a picture, a file, a
+bookmark, an embedded page, a layout of the document's own, a database, a custom block's instance) added or
+changed since the last look are opened in Chrome or Edge at 1024 and 360px: what fails there (a chart that drew
+nothing, its text cut or outside its card, a picture that did not load, the page wider than the window) is a
+failure, what may matter (words cut or over each other in a block) a 提示 line, and a picture of each block at
+each width is listed under look, for you to open and judge (kept in <workspace>/.gallery/qa/<slug>/look/). A
+change of text alone (text, headings, lists, quotes, formulas, code, tables) opens no browser. A block once
+looked at is not looked at again until it changes (nor one gallery qa's last look saw as it is). No browser:
+an UNVERIFIED line, once, and no failure.
+It ends with what to do next: open the pictures listed, or, with nothing failed, hand the document over (no
+export or gallery qa unless the user asks).
 It also holds a document to what must stay whole in it, each failure saying how to mend it: a
 data-block-id that is not an id Gallery made (eight lowercase letters and digits, a letter first: only
-Gallery makes one, so take the attribute off and let gallery export give the block one), an id moved
+Gallery makes one, so take the attribute off: Gallery gives the block one when it needs it), an id moved
 off a list item onto the paragraph in it (put it back on the <li>), and a folder of the workspace whose
 doc.json says "instructions": true (that marks the 写作偏好 page, which hides the folder from Gallery:
 take it out; naming such a folder, or naming none, checks it). A doc.json title or icon that is not the
@@ -234,7 +244,9 @@ Exits 1 when a document fails, unless --allow-failures; 2 for options that do no
 Looks at each named document's export (<workspace>/exports/<slug>.html; one with none yet, or one not
 made from its doc.html and its custom blocks as they are now, is exported first, as gallery
 export does, unless --no-export) as a reader's browser shows it: Chrome or Edge, headless, at 1024, 736 and 360px wide
-and in a laptop's 1024×768 window, every disclosure open, each Sheet and detail card shown in turn.
+and in a laptop's 1024×768 window, every disclosure open, each Sheet and detail card shown in turn: the whole
+document's look, for when the user asks for one (on a phone, the full layout). Writing ends with gallery check,
+which looks at the cards and whole blocks added or changed itself.
 ${NAMED}
 Each finding is said with its place in the document's file (doc.html:<line>, report.html:<line> in
 an older document): fail (errors, broken pictures, charts that drew nothing, the page wider than the
@@ -805,9 +817,9 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery sandbox [start|list|env|stop]               test in an isolated Gallery instance
   gallery preview <page.html> [--open] [--shots <dir>] build an interactive UI preview
   gallery preferences list|on|off                    discover or manage writing preferences
-  gallery check [<slug>...]                          check documents (none named: all)
+  gallery check [<slug>...]                          check documents, pictures of new or changed cards (none named: all)
   gallery export <slug>... [--format pdf|markdown]   write <workspace>/exports/<slug>.html (.pdf, .md)
-  gallery qa <slug>... [--blocks a,b] [--tiles]      look at exports in Chrome or Edge; lists the pictures to open
+  gallery qa <slug>... [--blocks a,b] [--tiles]      the whole export in Chrome or Edge at every width, when asked
   gallery list [<words>...] | --tree [<slug>] [--json]  the documents, those the words name, or the tree
   gallery list <words>... --all                      search the documents of every workspace of this machine
   gallery read <slug> [--outline|--block <id>|--section <id>]  a document, every block with its line and id (writes nothing)
@@ -846,4 +858,4 @@ gallery --version prints the version first, then a line for each installed Galle
 gallery (技能：…, with the gallery skill install that updates it) and one when npm has a newer Gallery
 (新版本：…), which a cache knows: checked in the background once a day, never waited for;
 GALLERY_NO_UPDATE_CHECK=1 (or CI, NO_UPDATE_NOTIFIER) turns that check off. No other command says them.
-Edit in desktop Chrome, Edge or Safari on macOS. gallery qa needs Chrome or Edge. Node 22.13 or newer.`;
+Edit in desktop Chrome, Edge or Safari on macOS. gallery check's pictures and gallery qa need Chrome or Edge. Node 22.13 or newer.`;

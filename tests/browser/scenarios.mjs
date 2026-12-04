@@ -22,6 +22,7 @@ import { scrollbarScenarios } from "./scrollbars.mjs";
 import { blockImageScenarios } from "./block-image.mjs";
 import { smallUiScenarios } from "./small-ui.mjs";
 import { review1204Scenarios } from "./review-1204.mjs";
+import { phoneWidthScenarios } from "./phone-width.mjs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -2645,7 +2646,7 @@ export const scenarios = {
       const inline = paragraph.querySelector(".katex");
       const display = document.querySelector("main .doc-math-block");
       const drawing = (formula) => {
-        const rects = [...formula.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+        const rects = [...formula.querySelectorAll(".katex-base")].map((base) => { const rect = base.getBoundingClientRect(), pad = getComputedStyle(base); return { left: rect.left + parseFloat(pad.paddingLeft), top: rect.top + parseFloat(pad.paddingTop), right: rect.right - parseFloat(pad.paddingRight), bottom: rect.bottom - parseFloat(pad.paddingBottom) }; }); // inside the padding a piece takes to scroll in (styles/math.css)
         return box({ left: Math.min(...rects.map((r) => r.left)), top: Math.min(...rects.map((r) => r.top)), right: Math.max(...rects.map((r) => r.right)), bottom: Math.max(...rects.map((r) => r.bottom)) });
       };
       const highlight = CSS.highlights.get(red ? "ge-diff-taken" : "ge-diff-add");
@@ -4195,7 +4196,8 @@ export const scenarios = {
       menu: [...document.querySelectorAll(".nmedia-menu-tab")].map((tab) => tab.textContent),
     }));
     t.check(opened.placeholder === "添加图片" && JSON.stringify(opened.menu) === JSON.stringify(["上传", "链接"]), "a placeholder, its 上传 / 链接 menu open below it", JSON.stringify(opened));
-    // Selected, its fill wraps the gray bar as a code block's (6px out, 16px round), then its menu again.
+    // Selected, its fill lies on the gray bar, 10px round as the bar, where its gray under the pointer lies (the user's of
+    // 2026-12-05: 6px out and 16px round, it was another box than the gray), then its menu again.
     await t.press("Escape");
     const bar = await page.evaluate(() => document.querySelector("main figure.doc-image > .ge-image-empty").getBoundingClientRect().toJSON());
     await drawBox(t, { x: bar.left - 40, y: bar.top + 6 }, { x: bar.left + 60, y: bar.bottom - 6 });
@@ -4204,7 +4206,7 @@ export const scenarios = {
       const halo = document.querySelector(".ge-halo")?.getBoundingClientRect();
       return halo && { sides: [block.left - halo.left, block.top - halo.top, halo.right - block.right, halo.bottom - block.bottom].map(Math.round), radius: parseFloat(getComputedStyle(document.querySelector(".ge-halo")).borderTopLeftRadius) };
     });
-    t.check(wrap?.sides.every((side) => side === 6) && wrap.radius === 16, "the placeholder selected: its fill round, as a code block's", JSON.stringify(wrap));
+    t.check(wrap?.sides.every((side) => side === 0) && wrap.radius === 10, "the placeholder selected: its fill on its bar, its corners", JSON.stringify(wrap));
     await t.press("Escape");
     await page.click("main figure.doc-image > .ge-image-empty");
     await page.waitForSelector(".nmedia-menu", { visible: true, timeout: 5000 });
@@ -5345,8 +5347,8 @@ export const scenarios = {
       }, selector);
       await t.press("Escape");
     }
-    t.check(wraps.file?.sides.every((side) => side === 4) && wraps.file.radius === 14 && wraps.bookmark?.sides.every((side) => side === 6) && wraps.bookmark.radius === 16,
-      "their selection wraps them round: a bookmark's as a code block's (6px out, 16px round), a file's row 4px out", JSON.stringify(wraps));
+    t.check(wraps.file?.sides.every((side) => side === 0) && wraps.file.radius === 10 && wraps.bookmark?.sides.every((side) => side === 0) && wraps.bookmark.radius === 10,
+      "their selection lies on them, where their gray under the pointer does: a file's row, a bookmark's card, 10px round", JSON.stringify(wraps));
     // Two files one after the other: their fills (each selected from its handle) stay apart.
     const fillOf = async (index) => {
       await openBlockMenu(t, index === 0 ? "main figure.doc-file" : "main figure.doc-file + figure.doc-file", { dy: 6 });
@@ -19895,9 +19897,9 @@ let second = 2;
   },
 
   // A selected block's fill has the block's own corners however many are selected (overlay-layer.mjs
-  // boxRadius, reachOf): a flowchart selected among other blocks (a box over them) is filled round as
-  // its cards are, as a highlight block, a callout and a code block are, a paragraph's fill a text
-  // block's; the same as each alone.
+  // ownBoxOf, reachOf): a flowchart selected among other blocks (a box over them) is filled round as
+  // its cards are, on its box, as a highlight block, a callout (square) and a code block are, a paragraph's
+  // fill a text block's; the same as each alone.
   async groupFillCorners(t) {
     const { page } = t;
     await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
@@ -19918,7 +19920,7 @@ let second = 2;
     const kinds = await page.evaluate(() => window.__gallerySelected().map((node) => node.localName + (node.className ? `.${node.className}` : "")));
     const together = await fills();
     t.check(kinds.length === 6 && kinds[1] === "ol.doc-flow", "a box over them selects the six", JSON.stringify(kinds));
-    t.check(JSON.stringify(together) === JSON.stringify(["4px", "12px", "16px", "6px", "16px", "4px"]), "each fill its block's corners: the flowchart's its cards' (8px and 4px past them)", JSON.stringify(together));
+    t.check(JSON.stringify(together) === JSON.stringify(["4px", "8px", "10px", "0px", "10px", "4px"]), "each fill its block's corners, on its box: the flowchart's its cards'", JSON.stringify(together));
     await page.keyboard.press("Escape");
     // Each alone: the same corners (the flowchart selected by 选中外层 from a step's menu).
     const alone = [];
@@ -23812,7 +23814,7 @@ let second = 2;
     }
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
 
-    // Selected from its handle: its fill 6px past it on every side, 6px round; with the paragraph
+    // Selected from its handle: its fill on its square box (overlay-layer.mjs ownBoxOf); with the paragraph
     // before it, theirs apart.
     await openBlockMenu(t, "main > .doc-callout", { dy: 10 });
     const icon = await page.evaluate(() => document.querySelector('.ge-pop .ge-type[aria-label="提示块"] svg')?.innerHTML ?? null);
@@ -23825,13 +23827,13 @@ let second = 2;
       const h = halo?.getBoundingClientRect();
       return h && { sides: [block.left - h.left, block.top - h.top, h.right - block.right, h.bottom - block.bottom].map(Math.round), radius: parseFloat(getComputedStyle(halo).borderTopLeftRadius), corners: getComputedStyle(callout).borderTopLeftRadius };
     });
-    t.check(wrap?.sides.every((side) => side === 6) && wrap.radius === 6 && wrap.corners === "0px", "selected: its fill 6px past its square box, 6px round", JSON.stringify(wrap));
+    t.check(wrap?.sides.every((side) => side === 0) && wrap.radius === 0 && wrap.corners === "0px", "selected: its fill on its square box, square", JSON.stringify(wrap));
     await page.keyboard.down("Shift");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.up("Shift");
     await t.sleep(100);
     const fills = await page.evaluate(() => [...document.querySelectorAll(".ge-halo")].map((halo) => { const r = halo.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), parseFloat(getComputedStyle(halo).borderTopLeftRadius)]; }).sort((a, b) => a[0] - b[0]));
-    t.check(fills.length === 2 && fills[0][1] < fills[1][0] && fills[0][2] === 4 && fills[1][2] === 6, "with the paragraph before it: a text block's fill and its own, apart", JSON.stringify(fills));
+    t.check(fills.length === 2 && fills[0][1] < fills[1][0] && fills[0][2] === 4 && fills[1][2] === 0, "with the paragraph before it: a text block's fill and its own, apart", JSON.stringify(fills));
     await page.keyboard.press("Escape");
 
     // 颜色 ›: no 默认背景, 蓝色背景 ringed for none.
@@ -24846,9 +24848,10 @@ let second = 2;
     await checkOverlays(t, "nothing stray");
   },
 
-  // A selected block's fill: the same reach on every side, 2px around text, 6px around a
-  // block of its own rounded box (a code block, a highlight block), its corners concentric with the
-  // block's (its radius + 6). The frame of what is being edited stands where the fill does.
+  // A selected block's fill: 2px around text on every side, 4px round; on the box of a block of its own
+  // rounded box (a code block, a highlight block), its corners (overlay-layer.mjs ownBoxOf: the user's of
+  // 2026-12-05, a ring 6px past it was another box than its own). The frame of the text being edited stands
+  // where the fill does.
   async selectionFill(t) {
     const { page } = t;
     await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
@@ -24880,7 +24883,7 @@ let second = 2;
     }
     const even = (fill, reach) => fill && fill.sides.every((side) => side === reach);
     t.check(even(seen.text, 2) && seen.text.radius === 4, "around text: 2px on every side, 4px round", JSON.stringify(seen.text));
-    t.check(["code", "panel"].every((name) => seen[name]?.own > 0 && even(seen[name], 6) && seen[name].radius === seen[name].own + 6), "around a rounded block: 6px on every side, concentric corners", JSON.stringify(seen));
+    t.check(["code", "panel"].every((name) => seen[name]?.own > 0 && even(seen[name], 0) && seen[name].radius === seen[name].own), "a rounded block: on its box, its corners", JSON.stringify(seen));
     // The frame of the text being edited lines up with the fill.
     await t.caret("一段文字");
     await t.sleep(200);
@@ -24906,11 +24909,11 @@ let second = 2;
   // Disclosures and code blocks one after another (the user's five closed disclosures, selected
   // together, their fills overlapping into darker bands): a group gap apart, code blocks as
   // disclosures (8px), their title rows 5px above and below their words (36px), in the editor and
-  // exported. Selected together, no two fills overlap (overlay-layer.mjs roomOf, reachOf): each is
-  // even all round, the smaller room of the two above and below and the same at its sides, 3px for
-  // blocks 8px apart (the first and the last of the run too), so two fills keep a hairline apart; its
-  // corners the block's 10px and that reach (13px, a circle); with room all round, 6px. A block
-  // selected alone is filled as in the group, and the frame of its title edited stands where that fill does.
+  // exported. Selected together, no two fills overlap: each lies on its block's box, its corners 10px
+  // (overlay-layer.mjs ownBoxOf), the blocks' gap between two. A block selected alone is filled as in the
+  // group. The frame of its title edited stands past the box, even all round (roomOf, reachOf): the smaller
+  // room of the two above and below and the same at its sides, 3px for blocks 8px apart, so two frames would
+  // keep a hairline apart; its corners the block's 10px and that reach (13px, a circle).
   async fillsApart(t) {
     const { page } = t;
     const details = (n) => `<details class="doc-details"><summary><span class="doc-details-summary-label">折叠 ${n}</span></summary><div class="doc-details-content"><p>内容 ${n}</p></div></details>`;
@@ -24941,7 +24944,7 @@ let second = 2;
     // A box over the five of a kind: each fill against its block, and the fills against each other.
     const fills = () => page.evaluate(() => window.__gallerySelected().map((node) => {
       const b = node.getBoundingClientRect();
-      const halo = [...document.querySelectorAll(".ge-halo")].find((fill) => { const f = fill.getBoundingClientRect(); return f.left < b.left && f.right > b.right && f.top <= b.top && f.bottom >= b.bottom; });
+      const halo = [...document.querySelectorAll(".ge-halo")].find((fill) => { const f = fill.getBoundingClientRect(); return f.left <= b.left + 0.5 && f.right >= b.right - 0.5 && f.top <= b.top + 0.5 && f.bottom >= b.bottom - 0.5; });
       const f = halo?.getBoundingClientRect();
       return f && { sides: [b.left - f.left, b.top - f.top, f.right - b.right, f.bottom - b.bottom].map(Math.round), top: f.top, bottom: f.bottom, corners: halo.style.borderRadius };
     }));
@@ -24956,15 +24959,15 @@ let second = 2;
       await drawBox(t, { x: at.x, y: at.y }, { x: at.x2, y: at.y2 });
       return fills();
     };
-    const apart = (seen) => seen.length === 5 && seen.every(Boolean) && seen.slice(1).every((fill, index) => fill.top - seen[index].bottom >= 1 && fill.top - seen[index].bottom <= 2);
-    const reaches = (seen) => seen.every((fill) => fill.sides.every((side) => side === 3)); // even all round: the first and the last as the ones between, the sides as above and below
-    const concentric = (seen) => seen.every((fill) => fill.corners === `${10 + fill.sides[1]}px`); // round: the block's 10px and the reach above and below
+    const apart = (seen) => seen.length === 5 && seen.every(Boolean) && seen.slice(1).every((fill, index) => fill.top - seen[index].bottom >= 7);
+    const reaches = (seen) => seen.every((fill) => fill.sides.every((side) => side === 0)); // on its box, the first and the last as the ones between
+    const concentric = (seen) => seen.every((fill) => fill.corners === "10px"); // the block's own corners
     const stacks = {};
     for (const [name, selector] of [["disclosures", "main > .doc-details"], ["codes", "main > .doc-code"]]) {
       stacks[name] = await boxOver(selector);
-      t.check(apart(stacks[name]), `five ${name} selected together: no two fills overlap, each a hairline (1–2px) from the next`, JSON.stringify(stacks[name]));
-      t.check(reaches(stacks[name]), `five ${name}: 3px all round each, the first and the last too (a fill is even: the smaller room of its two, at its sides as well)`, JSON.stringify(stacks[name].map((fill) => fill.sides)));
-      t.check(concentric(stacks[name]), `five ${name}: round corners, the block's 10px and the 3px it reaches above and below`, JSON.stringify(stacks[name].map((fill) => fill.corners)));
+      t.check(apart(stacks[name]), `five ${name} selected together: no two fills overlap, the blocks' gap between them`, JSON.stringify(stacks[name]));
+      t.check(reaches(stacks[name]), `five ${name}: each on its box, the first and the last too`, JSON.stringify(stacks[name].map((fill) => fill.sides)));
+      t.check(concentric(stacks[name]), `five ${name}: the block's own corners, 10px`, JSON.stringify(stacks[name].map((fill) => fill.corners)));
       await checkOverlays(t, `five ${name}: the fills where they belong`, { halos: 5 });
       await t.press("Escape");
     }
@@ -24980,7 +24983,7 @@ let second = 2;
       const f = document.querySelector(".ge-frame")?.getBoundingClientRect();
       return f && [block.left - f.left, block.top - f.top, f.right - block.right, f.bottom - block.bottom].map(Math.round);
     });
-    t.check(JSON.stringify(frame) === JSON.stringify(stacks.disclosures[2].sides), "the frame of its title edited stands where its fill does", JSON.stringify({ frame, fill: stacks.disclosures[2].sides }));
+    t.check(JSON.stringify(frame) === JSON.stringify([3, 3, 3, 3]), "the frame of its title edited stands past its box, 3px all round (the smaller room of its two, at its sides as well)", JSON.stringify({ frame, fill: stacks.disclosures[2].sides }));
     await checkOverlays(t, "nothing stray");
     await page.goto(t.exportReport(), { waitUntil: "load" });
     await page.waitForSelector("[data-doc-ready]", { timeout: 15000 });
@@ -25103,25 +25106,35 @@ let second = 2;
   },
 
   // An inline formula's fill is one rectangle around all of it, however tall it is, under the pointer and
-  // while its box is open (the formula's inline box is a narrow strip through a fraction's middle), and
-  // moves nothing: the line stays as high, the words beside it where they are, nothing in the file. It goes
-  // with what the box draws, and the box stands clear of all of it.
+  // while its box is open (the formula's inline box is a narrow strip through a fraction's middle; the fill is
+  // the box chip-fills.mjs lays behind it, its line's height and its drawing), and moves nothing: the line
+  // stays as high, the words beside it where they are, nothing in the file. It goes with what the box draws,
+  // and the box stands clear of all of it.
   async formulaHover(t) {
     const { page } = t;
-    const body = `<p>分数 <span class="doc-math-inline">\\(\\frac{a+b}{c+d}\\)</span> 矩阵 <span class="doc-math-inline">\\(\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}\\)</span> 求和 <span class="doc-math-inline">\\(\\displaystyle\\sum_{i=1}^{n} x_i\\)</span> 平的 <span class="doc-math-inline">\\(x\\)</span> 结尾</p><p>下一段</p>`;
+    const body = `<p>分数 <span class="doc-math-inline">\\(\\frac{a+b}{c+d}\\)</span> 矩阵 <span class="doc-math-inline">\\(\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}\\)</span> 求和 <span class="doc-math-inline">\\(\\displaystyle\\sum_{i=1}^{n} x_i\\)</span> 平的 <span class="doc-math-inline">\\(x\\)</span> 结尾</p><p>下一段 <span class="doc-math-inline">\\(y\\)</span> 的字</p>`;
     await t.agentEdit(pageOf("公式", body));
     await t.open();
     const original = await t.read();
+    // The formula's fill: the box chip-fills.mjs lays behind it (its ::after), and its color.
     const read = (index) => page.evaluate((index) => {
       const chip = document.querySelectorAll("main .doc-math-inline")[index];
-      const fill = chip.querySelector(".katex");
-      const style = getComputedStyle(fill);
-      const box = fill.getBoundingClientRect();
-      const drawn = [...chip.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+      const style = getComputedStyle(chip, "::after");
+      const own = chip.getBoundingClientRect();
+      const inset = (side) => parseFloat(style[side]) || 0;
+      const box = style.content === "none" ? own : { top: own.top + inset("top"), bottom: own.bottom - inset("bottom"), left: own.left + inset("left"), right: own.right - inset("right"), height: own.height - inset("top") - inset("bottom") };
+      const painted = style.content === "none" ? "rgba(0, 0, 0, 0)" : style.backgroundColor;
+      // What each of KaTeX's boxes draws: its content box (the padding a piece has, to take in what KaTeX draws
+      // past it as it scrolls when wider than its line, is given back by its margin: styles/math.css).
+      const drawn = [...chip.querySelectorAll(".katex-base")].map((base) => {
+        const rect = base.getBoundingClientRect();
+        const pad = getComputedStyle(base);
+        return { top: rect.top + parseFloat(pad.paddingTop), bottom: rect.bottom - parseFloat(pad.paddingBottom), left: rect.left + parseFloat(pad.paddingLeft), right: rect.right - parseFloat(pad.paddingRight) };
+      });
       const line = document.querySelector("main p");
       const words = document.createRange();
       words.selectNodeContents([...line.childNodes].at(-1));
-      return { painted: style.backgroundColor, radius: style.borderTopLeftRadius,
+      return { painted, radius: style.borderTopLeftRadius, top: box.top, bottom: box.bottom,
         covers: drawn.every((rect) => rect.top >= box.top - 0.6 && rect.bottom <= box.bottom + 0.6 && rect.left >= box.left - 0.6 && rect.right <= box.right + 0.6),
         tall: Math.round(box.height), lines: Math.round(line.getBoundingClientRect().height), next: Math.round(line.nextElementSibling.getBoundingClientRect().top * 10) / 10, end: Math.round(words.getBoundingClientRect().left * 10) / 10 };
     }, index);
@@ -25134,37 +25147,40 @@ let second = 2;
     const rest = await read(0);
     t.check(rest.painted === "rgba(0, 0, 0, 0)", "no fill away from the pointer", JSON.stringify(rest));
     const seen = [];
-    for (const index of [0, 1, 2, 3]) {
+    for (const index of [0, 1, 2, 3, 4]) {
       const at = await center(index);
       await page.mouse.move(at.x, at.y, { steps: 3 });
       await t.sleep(100);
       seen.push(await read(index));
     }
     t.check(seen.every((fill) => fill.painted !== "rgba(0, 0, 0, 0)" && fill.covers), "under the pointer the fill covers all of each formula", JSON.stringify(seen));
-    t.check(seen.every((fill) => fill.radius === "4px") && seen[1].tall > 60 && seen[3].tall < 32, "with its radius, as tall as the formula is", JSON.stringify(seen));
+    t.check(seen.every((fill) => fill.radius === "4px") && seen[1].tall > 60 && seen[4].tall < 32, "with its radius, as tall as its line (a line a tall formula made as tall as the formula is)", JSON.stringify(seen));
+    t.check(seen.slice(0, 4).every((fill) => Math.abs(fill.top - seen[0].top) < 0.5 && Math.abs(fill.bottom - seen[0].bottom) < 0.5), "every formula of a line as high as that line, as the words selected on it are", JSON.stringify(seen));
     t.check(seen.every((fill) => fill.lines === rest.lines && fill.next === rest.next && fill.end === rest.end), "and moves nothing: the line, the next block, the words", JSON.stringify({ rest, seen }));
     await page.mouse.move(5, 5);
     await t.sleep(100);
 
     // While its box is open: the same, following what is drawn; the box clear of the whole formula.
-    const at = await center(0);
+    const at = await center(4);
     await page.mouse.click(at.x, at.y);
     await page.waitForSelector(".ge-fx-input", { visible: true, timeout: 5000 });
     await t.sleep(150);
     await page.mouse.move(5, 5);
     await t.sleep(100);
-    const edited = await read(0);
+    const edited = await read(4);
     const room = await page.evaluate(() => {
       const panel = document.querySelector(".ge-fx-body").getBoundingClientRect();
-      const drawn = [...document.querySelectorAll("main .doc-math-inline")][0].querySelector(".katex").getBoundingClientRect();
-      return panel.top - drawn.bottom;
+      const chip = [...document.querySelectorAll("main .doc-math-inline")][4];
+      const fill = getComputedStyle(chip, "::after");
+      const drawn = Math.max(chip.querySelector(".katex").getBoundingClientRect().bottom, chip.getBoundingClientRect().bottom - (parseFloat(fill.bottom) || 0));
+      return panel.top - drawn;
     });
     t.check(edited.painted !== "rgba(0, 0, 0, 0)" && edited.covers, "its box open, the formula tinted all over", JSON.stringify(edited));
     t.check(room >= 5, "and the box stands clear of all of it", String(room));
     await t.combo("Control", "a");
     await t.type("\\frac{1}{\\frac{1}{\\frac{1}{x}}}");
     await t.sleep(150);
-    const taller = await read(0);
+    const taller = await read(4);
     t.check(taller.covers && taller.tall > edited.tall, "what is typed drawn taller, the tint follows", JSON.stringify({ edited, taller }));
     await t.press("Escape");
     await t.sleep(150);
@@ -25205,15 +25221,15 @@ let second = 2;
       probe.remove();
       const p = document.querySelector("main p");
       const fills = [...p.querySelectorAll("[data-ge-atom]")].map((chip) => {
-        const owner = chip.querySelector(".katex") ?? chip;
+        const owner = chip; // its fill, the box chip-fills.mjs lays behind it
         const box = owner.getBoundingClientRect();
         const fill = getComputedStyle(owner, "::after");
         const inset = (side) => parseFloat(fill[side]) || 0;
         const area = { top: box.top + inset("top"), bottom: box.bottom - inset("bottom"), left: box.left + inset("left"), right: box.right - inset("right") };
-        const drawn = [...chip.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+        const drawn = [...chip.querySelectorAll(".katex-base")].map((base) => { const rect = base.getBoundingClientRect(), pad = getComputedStyle(base); return { left: rect.left + parseFloat(pad.paddingLeft), top: rect.top + parseFloat(pad.paddingTop), right: rect.right - parseFloat(pad.paddingRight), bottom: rect.bottom - parseFloat(pad.paddingBottom) }; }); // inside the padding a piece takes to scroll in (styles/math.css)
         const inner = chip.querySelector(".katex-html *, span") ?? chip;
         const room = parseFloat(getComputedStyle(chip).marginLeft);
-        return { filled: fill.backgroundColor === color, corners: getComputedStyle(owner).borderTopLeftRadius, painted: getComputedStyle(inner, "::selection").backgroundColor, ...area,
+        return { filled: fill.backgroundColor === color, corners: fill.borderTopLeftRadius, painted: getComputedStyle(inner, "::selection").backgroundColor, ...area,
           margins: box.left - area.left >= room - 0.6 && area.right - box.right >= room - 0.6, covers: drawn.every((rect) => rect.top >= area.top - 0.6 && rect.bottom <= area.bottom + 0.6) };
       });
       const words = document.createRange();
@@ -25239,7 +25255,7 @@ let second = 2;
     }
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
     t.check(seen.light.color !== seen.dark.color && seen.light.fills.every((fill) => fill.filled) && seen.dark.fills.every((fill) => fill.filled), "every chip held is filled, in both themes", JSON.stringify(seen.dark.fills));
-    t.check(seen.light.fills.every((fill) => fill.corners === "0px" && fill.covers), "one rectangle around all of it", JSON.stringify(seen.light.fills));
+    t.check(seen.light.fills.every((fill) => fill.corners === "0px" && fill.covers), "one rectangle around all of it, square where the selection goes on past it", JSON.stringify(seen.light.fills));
     t.check(seen.light.fills.every((fill) => fill.bottom - fill.top >= seen.light.lineHeight - 0.6), "a line high at the least, as the words beside it", JSON.stringify(seen.light));
     const reach = (side) => seen.light.fills.map((fill) => fill[side]);
     t.check(Math.max(...reach("top")) - Math.min(...reach("top")) < 1.5 && Math.max(...reach("bottom")) - Math.min(...reach("bottom")) < 1.5, "all of them as high as the line a tall formula made, as the words are", JSON.stringify(seen.light.fills));
@@ -25259,7 +25275,8 @@ let second = 2;
     await t.sleep(600);
     t.check(t.posts.length === posts && (await t.read()) === original && (await t.state()) === "saved", "and no save: the file as it was", t.posts.slice(posts).join());
 
-    // Across blocks the strips take in a tall formula.
+    // Across blocks a chip held is filled as in a block (a tall formula all of it), and no strip of the
+    // page's lies over a chip (no stripes of its pieces).
     const from = await page.evaluate(() => { const rect = document.querySelector("main p").getBoundingClientRect(); return { x: rect.left + 60, y: rect.bottom - 10 }; });
     const to = await page.evaluate(() => { const rect = document.querySelectorAll("main p")[2].getBoundingClientRect(); return { x: rect.left + 40, y: rect.top + rect.height / 2 }; });
     await page.mouse.move(from.x, from.y);
@@ -25269,14 +25286,23 @@ let second = 2;
     await page.mouse.up();
     await t.sleep(150);
     const across = await page.evaluate(() => {
-      const chip = document.querySelectorAll("main p")[1].querySelector("[data-ge-atom]");
-      const drawn = [...chip.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+      const probe = document.body.appendChild(Object.assign(document.createElement("div"), { style: "background: var(--ge-select); position: fixed" }));
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const tall = document.querySelectorAll("main p")[1].querySelector("[data-ge-atom]");
+      const owner = tall;
+      const box = owner.getBoundingClientRect();
+      const fill = getComputedStyle(owner, "::after");
+      const inset = (side) => parseFloat(fill[side]) || 0;
+      const area = { top: box.top + inset("top"), bottom: box.bottom - inset("bottom") };
+      const drawn = [...tall.querySelectorAll(".katex-base")].map((base) => { const rect = base.getBoundingClientRect(), pad = getComputedStyle(base); return { left: rect.left + parseFloat(pad.paddingLeft), top: rect.top + parseFloat(pad.paddingTop), right: rect.right - parseFloat(pad.paddingRight), bottom: rect.bottom - parseFloat(pad.paddingBottom) }; }); // inside the padding a piece takes to scroll in (styles/math.css)
+      const chips = [...document.querySelectorAll("main p")].slice(0, 2).flatMap((p) => [...p.querySelectorAll("[data-ge-atom]")]);
       const strips = [...document.querySelectorAll(".ge-cross-layer > span")].map((strip) => strip.getBoundingClientRect());
-      // A line of each of the three blocks, and the five chips of the first two.
-      return { covered: drawn.every((rect) => strips.some((strip) => strip.top <= rect.top + 1 && strip.bottom >= rect.bottom - 1 && strip.left <= rect.left + 1 && strip.right >= rect.right - 1)), strips: strips.length };
+      const over = chips.filter((chip) => [...chip.getClientRects()].some((rect) => rect.width > 2 && strips.some((strip) => strip.left < rect.right - 1 && strip.right > rect.left + 1 && strip.top < rect.bottom - 1 && strip.bottom > rect.top + 1)));
+      return { filled: fill.backgroundColor === color, covered: drawn.every((rect) => rect.top >= area.top - 0.6 && rect.bottom <= area.bottom + 0.6), over: over.length, strips: strips.length };
     });
-    t.check(across.covered, "across blocks a strip over all of a tall formula", JSON.stringify(across));
-    t.check(across.strips === 3 + 5, "and none but the lines' and the chips' own: no stripes of its pieces", JSON.stringify(across));
+    t.check(across.filled && across.covered, "across blocks a chip held is filled as in a block, all of a tall formula", JSON.stringify(across));
+    t.check(across.strips > 0 && across.over === 0, "and no strip of the page's over a chip: no stripes of its pieces", JSON.stringify(across));
     await page.keyboard.press("ArrowLeft");
     await t.sleep(100);
 
@@ -25395,7 +25421,7 @@ let second = 2;
       const chips = [...p.querySelectorAll("[data-ge-atom]")];
       const wrapped = chips.filter((chip) => chip.getClientRects().length > 1);
       const fills = chips.filter((chip) => chip.getClientRects().length === 1).map((chip) => {
-        const owner = chip.querySelector(".katex") ?? chip;
+        const owner = chip; // its fill, the box chip-fills.mjs lays behind it
         const box = owner.getBoundingClientRect();
         const fill = getComputedStyle(owner, "::after");
         const inset = (side) => parseFloat(fill[side]) || 0;
@@ -25495,8 +25521,9 @@ let second = 2;
 
   // A selected formula block's fill whatever the pointer does (it was boxed, 5px and 15px corners,
   // while the pointer was on it, the editor's hover tint taken for a box of its own, and text once
-  // the pointer left): a formula is filled as text, 2px, 4px round;
-  // an empty one, a gray bar that says it is a box (placeholder.mjs), as a box. The box drawn ends
+  // the pointer left): on the box its tint lies on under the pointer, 10px round, which the block
+  // declares (components/math/page.mjs; the user's of 2026-12-05: it was filled as text, 2px past it, 4px
+  // round, another box than its gray); an empty one on its gray bar (placeholder.mjs), as round. The box drawn ends
   // on the block, the pointer is moved off it and back, the page scrolled a pixel each time so the
   // fill is drawn again.
   async formulaFill(t) {
@@ -25542,10 +25569,10 @@ let second = 2;
       await t.press("Escape");
     }
     const same = ({ on, off, back }) => [on, off, back].every((fill) => fill?.count === 1 && JSON.stringify(fill.sides) === JSON.stringify(on.sides) && fill.radius === on.radius) && on.hovered && !off.hovered && back.hovered;
-    t.check(same(seen.formula) && seen.formula.on.sides.every((side) => side === 2) && seen.formula.on.radius === 4,
-      "a formula block selected: 2px all round, 4px round (as text), with the pointer on it, off it and back", JSON.stringify(seen.formula));
-    t.check(same(seen.empty) && seen.empty.on.radius === 10 + seen.empty.on.sides[1] && seen.empty.on.sides.every((side) => side === seen.empty.on.sides[1] && side > 2),
-      "an empty formula block selected: filled as its box (concentric), with the pointer on it, off it and back", JSON.stringify(seen.empty));
+    t.check(same(seen.formula) && seen.formula.on.sides.every((side) => side === 0) && seen.formula.on.radius === 10,
+      "a formula block selected: on its box, 10px round, where its gray lies, with the pointer on it, off it and back", JSON.stringify(seen.formula));
+    t.check(same(seen.empty) && seen.empty.on.radius === 10 && seen.empty.on.sides.every((side) => side === 0),
+      "an empty formula block selected: on its bar, its corners, with the pointer on it, off it and back", JSON.stringify(seen.empty));
     // Still tinted under the pointer, as a shadow over it: a formula by its own tint, an empty one by its bar's alone (not the two).
     t.check(seen.formula.on.tint && !seen.formula.off.tint && !seen.formula.on.painted && !seen.empty.on.tint && seen.empty.on.painted,
       "under the pointer a formula is tinted (a shadow, not its background), an empty one by its bar alone", JSON.stringify({ formula: seen.formula, empty: seen.empty }));
@@ -26128,6 +26155,485 @@ let second = 2;
     await t.settle();
     text = await file();
     t.check(text === tight(` <p>第一段文字，用来试按住拖动选择。</p> <p>第二段文字。</p> <ul> <li>列表第一项</li> <li>列表 ab段文字。</li> </ul> </main>`), "keys typed replace it: the paragraph's rest joins the item", text);
+    await checkOverlays(t, "nothing stray");
+  },
+
+  // Every fill of a thing is one box, and a chip's lies on its line as the words' strip does (the user's of
+  // 2026-12-05: the blue over a formula stood a hair above or below the words selected beside it, and a
+  // formula block's blue was another rounded box than its gray). A chip (a formula, a page block, a link
+  // shown with its icon): its gray under the pointer and its blue selected alone the same box, 4px round;
+  // with words beside it selected, its blue as high as their strip, row for row of the screen's pixels, in a
+  // paragraph, a list item, a heading (whose leading Chrome splits unevenly: the room above its letters
+  // rounded down to a pixel), a callout, a table cell, light and dark, in a block and across blocks, at 100%
+  // and on a screen scaled to 125% (a browser laid out at that scale: t.withScale; an emulated scale lays out
+  // in CSS pixels). A block with a box of its own: its blue selected on that box, its corners, where its
+  // gray under the pointer lies (a formula block's tint, an empty block's bar, a file's row, a colored file's
+  // color, a bookmark's card), and on the box of one without one (a code block, a callout, a highlight block,
+  // a disclosure, a card, a table's frame, a flowchart's step); text as before, 2px past it.
+  async fillsAlign(t) {
+    const formula = (tex) => `<span class="doc-math-inline">\\(${tex}\\)</span>`;
+    const pageLink = '<a class="doc-link-mention" href="../target/doc.html"><span class="doc-link-mention-icon"></span>目标页</a>';
+    const web = '<a class="doc-link-mention" href="https://example.com/"><span class="doc-link-mention-icon"></span>链接</a>';
+    const BLOCKS = [
+      ["formula", `<div class="doc-math-block">\\[\\frac{a+b}{c+d} = \\sum_{i=1}^{n} x_i\\]</div>`, true],
+      ["empty formula", `<div class="doc-math-block">\\[\\]</div>`, true],
+      ["empty image", `<figure class="doc-image"></figure>`, true],
+      ["file", `<figure class="doc-file"><a class="doc-file-link" href="assets/a.csv" download="a.csv"><span class="doc-file-name">a.csv</span><span class="doc-file-size">1 KiB</span></a></figure>`, true],
+      ["colored file", `<figure class="doc-file doc-highlight-blue"><a class="doc-file-link" href="assets/b.csv" download="b.csv"><span class="doc-file-name">b.csv</span><span class="doc-file-size">2 KiB</span></a></figure>`, true],
+      ["bookmark", `<figure class="doc-bookmark"><a class="doc-bookmark-card" href="https://example.com/"><span class="doc-bookmark-text"><span class="doc-bookmark-title">书签</span><span class="doc-bookmark-description">说明</span><span class="doc-bookmark-url"><span class="doc-bookmark-href">https://example.com/</span></span></span></a></figure>`, true],
+      ["code", `<pre><code class="language-js">const a = 1;</code></pre>`, false],
+      ["callout", `<div class="doc-callout"><p>提示块里的字</p></div>`, false],
+      ["highlight", `<aside><p>高亮块里的字</p></aside>`, false],
+      ["disclosure", `<details><summary>折叠的标题</summary><p>折叠的内容</p></details>`, false],
+      ["card", `<figure class="doc-figure"><h3>卡片</h3><div>卡片的内容</div></figure>`, false],
+      ["table", `<table><thead><tr><th>甲</th></tr></thead><tbody><tr><td>乙</td></tr></tbody></table>`, false],
+      ["flowchart step", `<ol class="doc-flow"><li>第一步</li><li>第二步</li></ol>`, false],
+    ];
+    await t.agentEdit(pageOf("对齐", `<p>上面一行的字。</p>
+      <p>母行数，${formula("k")} 是其中属于所求一类的行数，${formula("\\hat p = k/n")}，${formula("z = 1.96")}。区间</p>
+      <ul><li>列表项，${formula("\\hat p = k/n")} 的字</li></ul>
+      <h2>标题 ${formula("\\hat p = k/n")} 的字</h2>
+      <div class="doc-callout"><p>提示 ${formula("\\hat p = k/n")} 的字</p></div>
+      <p>页面 ${pageLink} 和链接 ${web} 的字</p>
+      <table><thead><tr><th>列</th><th>值</th></tr></thead><tbody><tr><td>格子 ${formula("x^2")} 字</td><td>二</td></tr></tbody></table>
+      <p>下面一行的字。</p>
+      ${BLOCKS.map(([, html]) => html).join("\n      ")}
+      <p>结尾一段。</p>`));
+    await t.page.evaluateOnNewDocument(() => { try { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: false, showChanges: false })); } catch {} });
+    await t.open();
+    // [the words its block starts with, which of its chips, across blocks too (a table's cell: in it alone), gray under the pointer]
+    const CHIPS = [["母行数", 0, true, true], ["母行数", 1, true, true], ["母行数", 2, true, true], ["列表项", 0, true, true], ["标题", 0, true, true], ["提示", 0, true, true], ["页面", 0, true, true], ["页面", 1, true, false], ["格子", 0, false, true]];
+    const HOST = (marker) => `[...document.querySelectorAll("main [contenteditable=true]")].find((node) => node.textContent.trim().startsWith(${JSON.stringify(marker)}))`;
+    const chipAt = (marker, index) => `${HOST(marker)}.querySelectorAll("[data-ge-atom]")[${index}]`;
+    // A chip's fill (its ::after: chip-fills.mjs), in the window, its corners and color; null when it has none.
+    const fillOf = (pg, marker, index) => pg.evaluate(`(() => {
+      const chip = ${chipAt(marker, index)};
+      const fill = getComputedStyle(chip, "::after");
+      if (fill.content === "none" || fill.backgroundColor === "rgba(0, 0, 0, 0)") return null;
+      const box = chip.getBoundingClientRect();
+      const inset = (side) => parseFloat(fill[side]) || 0;
+      return { top: box.top + inset("top"), bottom: box.bottom - inset("bottom"), left: box.left + inset("left"), right: box.right - inset("right"), corners: fill.borderRadius, color: fill.backgroundColor };
+    })()`);
+    const letGo = async (pg) => {
+      await pg.keyboard.press("ArrowLeft");
+      await pg.evaluate(() => getSelection().removeAllRanges());
+      await pg.mouse.move(3, 3);
+      await t.sleep(150);
+    };
+    // The browser's selection in its block from three characters before the chip to three after it (or the chip alone).
+    const selectAt = (pg, marker, index, alone = false) => pg.evaluate(`(() => {
+      const host = ${HOST(marker)};
+      const chip = ${chipAt(marker, index)};
+      chip.scrollIntoView({ block: "center" });
+      host.focus();
+      const range = document.createRange();
+      const before = chip.previousSibling;
+      const after = chip.nextSibling;
+      if (!${alone} && before?.nodeType === 3) range.setStart(before, Math.max(0, before.data.length - 3)); else range.setStartBefore(chip);
+      if (!${alone} && after?.nodeType === 3) range.setEnd(after, Math.min(after.data.length, 3)); else range.setEndAfter(chip);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    })()`);
+    // Pressed in the block before the chip's, dragged past the chip.
+    const dragTo = async (pg, marker, index) => {
+      const at = await pg.evaluate(`(() => {
+        const host = ${HOST(marker)};
+        const chip = ${chipAt(marker, index)};
+        chip.scrollIntoView({ block: "center" });
+        const hosts = [...document.querySelectorAll("main [contenteditable=true]")];
+        const range = document.createRange();
+        range.selectNodeContents(hosts[hosts.indexOf(host) - 1]);
+        const last = [...range.getClientRects()].filter((rect) => rect.width > 0).at(-1);
+        const rect = chip.getBoundingClientRect();
+        return { from: { x: last.right - 20, y: (last.top + last.bottom) / 2 }, to: { x: rect.right + 24, y: (rect.top + rect.bottom) / 2 } };
+      })()`);
+      await pg.mouse.move(at.from.x, at.from.y);
+      await pg.mouse.down();
+      await pg.mouse.move(at.to.x, at.to.y, { steps: 12 });
+      await t.sleep(120);
+      await pg.mouse.up();
+      await t.sleep(200);
+    };
+    // The first and last row of the selection's blue (device pixels) in each column of the chip's line, the
+    // chip's columns and those of the words selected beside it; whether they are all the same.
+    const rows = async (pg, marker, index, across) => {
+      const at = await pg.evaluate(`(() => {
+        const chip = ${chipAt(marker, index)};
+        const fill = getComputedStyle(chip, "::after");
+        const box = chip.getBoundingClientRect();
+        const top = box.top + (parseFloat(fill.top) || 0);
+        const bottom = box.bottom - (parseFloat(fill.bottom) || 0);
+        const middle = (top + bottom) / 2;
+        let words = [];
+        if (${across}) words = [...document.querySelectorAll(".ge-cross-layer > span")].map((strip) => strip.getBoundingClientRect()).filter((strip) => strip.top < middle && strip.bottom > middle);
+        else for (const node of [chip.previousSibling, chip.nextSibling]) {
+          if (node?.nodeType !== 3) continue;
+          const range = getSelection().getRangeAt(0).cloneRange();
+          const part = document.createRange();
+          part.selectNodeContents(node);
+          if (part.compareBoundaryPoints(Range.START_TO_START, range) < 0) part.setStart(range.startContainer, range.startOffset);
+          if (part.compareBoundaryPoints(Range.END_TO_END, range) > 0) part.setEnd(range.endContainer, range.endOffset);
+          words.push(...[...part.getClientRects()].filter((rect) => rect.width > 2 && rect.top < middle && rect.bottom > middle));
+        }
+        const clip = { x: Math.floor((box.left - 70) / 4) * 4, y: Math.floor((top - 6) / 4) * 4 };
+        return { clip: { x: clip.x + scrollX, y: clip.y + scrollY, width: Math.ceil((box.width + 140) / 4) * 4, height: Math.ceil((bottom - clip.y + 6) / 4) * 4 }, origin: clip, chip: [box.left + 2, box.right - 2], words: words.map((rect) => [rect.left + 2, rect.right - 2]) };
+      })()`);
+      const data = await pg.screenshot({ clip: at.clip, encoding: "base64" });
+      return pg.evaluate(async (data, at) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const canvas = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+        const context = canvas.getContext("2d");
+        context.drawImage(img, 0, 0);
+        const pixels = context.getImageData(0, 0, img.width, img.height).data;
+        const scale = img.width / at.clip.width;
+        const seen = { chip: [], words: [] };
+        for (let x = 0; x < img.width; x++) {
+          const cx = at.origin.x + (x + 0.5) / scale;
+          const kind = cx >= at.chip[0] && cx <= at.chip[1] ? "chip" : at.words.some(([left, right]) => cx >= left && cx <= right) ? "words" : null;
+          if (!kind) continue;
+          let first = null;
+          let last = null;
+          for (let y = 0; y < img.height; y++) {
+            const i = (y * img.width + x) * 4;
+            if (pixels[i + 2] - pixels[i] >= 20 && pixels[i + 2] >= 100) { first ??= y; last = y; }
+          }
+          if (first !== null && last - first > 8) seen[kind].push([first, last]);
+        }
+        // The band most of its columns show (a letter's ink at the band's very edge hides a pixel or two of it in a
+        // column), and none past the words' (a fill a pixel off the strip shows in every column of it).
+        const most = (bands) => { const counts = new Map(); for (const band of bands) counts.set(band.join("-"), (counts.get(band.join("-")) ?? 0) + 1); return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
+        const chip = most(seen.chip);
+        const words = most(seen.words);
+        const [top, bottom] = (words ?? "0-0").split("-").map(Number);
+        return { chip, words, same: chip !== null && chip === words && seen.chip.every(([first, last]) => first >= top && last <= bottom) && seen.words.every(([first, last]) => first >= top && last <= bottom) };
+      }, data, at);
+    };
+    // The chips of the page `pg`, light and dark: in a block and across blocks, their blue as high as the words'.
+    const lineUp = async (pg, label) => {
+      for (const theme of ["light", "dark"]) {
+        await pg.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
+        await t.sleep(150);
+        for (const across of [false, true]) {
+          const off = [];
+          for (const [marker, index, crosses] of CHIPS) {
+            if (across && !crosses) continue;
+            if (across) await dragTo(pg, marker, index);
+            else await selectAt(pg, marker, index);
+            await t.sleep(150);
+            const seen = await rows(pg, marker, index, across);
+            if (!seen.same) off.push({ at: `${marker} ${index}`, ...seen });
+            await letGo(pg);
+          }
+          t.check(off.length === 0, `${label}, ${theme}, ${across ? "across blocks" : "in a block"}: each chip's blue as high as the words' strip beside it, to the pixel`, JSON.stringify(off));
+        }
+      }
+      await pg.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    };
+
+    // Under the pointer and selected alone: one box, 4px round.
+    const boxes = [];
+    for (const [marker, index, , gray] of CHIPS.filter(([, , , gray]) => gray)) {
+      const center = await t.page.evaluate(`(() => { const chip = ${chipAt(marker, index)}; chip.scrollIntoView({ block: "center" }); const rect = chip.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: (rect.top + rect.bottom) / 2 }; })()`);
+      await t.page.mouse.move(center.x, center.y, { steps: 2 });
+      await t.sleep(150);
+      const hovered = await fillOf(t.page, marker, index);
+      await t.page.mouse.move(3, 3);
+      await selectAt(t.page, marker, index, true);
+      await t.sleep(150);
+      const alone = await fillOf(t.page, marker, index);
+      await letGo(t.page);
+      boxes.push({ chip: `${marker} ${index}`, gray, hovered, alone });
+    }
+    const same = (a, b) => a && b && ["top", "bottom", "left", "right"].every((side) => Math.abs(a[side] - b[side]) < 0.01) && a.corners === b.corners;
+    t.check(boxes.every(({ hovered, alone }) => same(hovered, alone) && hovered.corners === "4px" && hovered.color !== alone.color), "a chip's gray under the pointer and its blue selected alone: one box, 4px round", JSON.stringify(boxes));
+    await lineUp(t.page, "100%");
+
+    // Blocks: each selected by its handle, its blue on its box, where its gray under the pointer lies.
+    const blocks = async (pg, label) => {
+      const off = [];
+      for (const [name, , gray] of BLOCKS) {
+        const index = BLOCKS.findIndex(([each]) => each === name);
+        const target = name === "flowchart step" ? "main ol.doc-flow > li" : null;
+        const box = await pg.evaluate((index, count, target) => {
+          const units = [...document.querySelector("main").children].filter((node) => node.hasAttribute("data-ge-unit"));
+          const block = target ? document.querySelector(target) : units[units.length - 1 - count + index]; // the blocks, then the last paragraph
+          block.scrollIntoView({ block: "center" });
+          window.__block = block;
+          const style = getComputedStyle(block);
+          const rect = block.getBoundingClientRect();
+          // Its own box as the browser draws it: its edges on the screen's pixels, out to a solid shadow it paints (a colored file's color).
+          const spread = style.boxShadow === "none" ? 0 : Math.max(0, ...style.boxShadow.split(/,(?![^(]*\))/).filter((part) => !/inset/.test(part)).map((part) => { const n = [...part.matchAll(/(-?[\d.]+)px/g)].map((m) => parseFloat(m[1])); return n[0] === 0 && n[1] === 0 && n[2] === 0 ? n[3] ?? 0 : 0; }));
+          const radius = parseFloat(style.getPropertyValue("--doc-box-radius")) || parseFloat(style.borderTopLeftRadius) || 0;
+          const snap = (value) => Math.floor(value * devicePixelRatio + 0.5 + 1e-3) / devicePixelRatio;
+          return { kind: block.getAttribute("data-ge-unit-kind"), left: snap(rect.left - spread), top: snap(rect.top - spread), right: snap(rect.right + spread), bottom: snap(rect.bottom + spread), radius: radius + spread, x: rect.left + 4, y: rect.top + Math.min(10, rect.height / 2) };
+        }, index, BLOCKS.length, target);
+        // Its gray: what the pointer over its middle lights up in it (a background, a shadow), out to that shadow's spread.
+        let lit = null;
+        if (gray) {
+          const before = await pg.evaluate(() => [window.__block, ...window.__block.querySelectorAll("*")].map((node) => { const s = getComputedStyle(node); return `${s.backgroundColor}|${s.boxShadow}`; }));
+          const middle = await pg.evaluate(() => { const r = window.__block.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; });
+          await pg.mouse.move(middle.x, middle.y, { steps: 3 });
+          await t.sleep(200);
+          lit = await pg.evaluate((before) => {
+            const nodes = [window.__block, ...window.__block.querySelectorAll("*")];
+            const node = nodes.find((each, at) => { const s = getComputedStyle(each); return `${s.backgroundColor}|${s.boxShadow}` !== before[at]; });
+            if (!node) return null;
+            const s = getComputedStyle(node);
+            const r = node.getBoundingClientRect();
+            const spread = s.boxShadow === "none" ? 0 : Math.max(0, ...s.boxShadow.split(/,(?![^(]*\))/).filter((part) => !/inset/.test(part)).map((part) => { const n = [...part.matchAll(/(-?[\d.]+)px/g)].map((m) => parseFloat(m[1])); return n[0] === 0 && n[1] === 0 && n[2] === 0 ? n[3] ?? 0 : 0; }));
+            return { left: r.left - spread, top: r.top - spread, right: r.right + spread, bottom: r.bottom + spread, radius: parseFloat(s.borderTopLeftRadius) + spread };
+          }, before);
+          await pg.mouse.move(3, 3);
+          await t.sleep(100);
+        }
+        // Selected from its handle.
+        let blue = null;
+        for (const [x, y] of [[box.x, box.y], [box.x - 20, box.y]]) {
+          await pg.mouse.move(x, y, { steps: 3 });
+          await t.sleep(250);
+          const handle = await pg.evaluate(() => { const grip = document.querySelector(".ge-handle .ge-grip"); if (!grip?.getClientRects().length) return null; const r = grip.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+          if (!handle) continue;
+          await pg.mouse.move(handle.x, handle.y, { steps: 2 });
+          await pg.mouse.down();
+          await pg.mouse.up();
+          await t.sleep(250);
+          await pg.keyboard.press("Escape");
+          await t.sleep(150);
+          blue = await pg.evaluate(() => {
+            if (!(window.__gallerySelected?.() ?? []).includes(window.__block)) return null;
+            const halo = [...document.querySelectorAll(".ge-halo")].find((node) => node.getClientRects().length > 0);
+            const r = halo?.getBoundingClientRect();
+            return r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom, radius: parseFloat(getComputedStyle(halo).borderTopLeftRadius) };
+          });
+          await pg.keyboard.press("Escape");
+          await t.sleep(100);
+          if (blue) break;
+        }
+        const near = (a, b, by) => a && b && ["left", "top", "right", "bottom"].every((side) => Math.abs(a[side] - b[side]) <= by) && Math.abs(a.radius - b.radius) < 0.01;
+        const onBox = near(blue, box, 0.01);
+        const onGray = !gray || near(blue, lit, 0.5);
+        if (!onBox || !onGray) off.push({ name, box, lit, blue });
+      }
+      t.check(off.length === 0, `${label}: each block selected is filled on its own box, its corners, where its gray under the pointer lies`, JSON.stringify(off));
+    };
+    await blocks(t.page, "100%");
+
+    // On a screen at 125%, laid out at that scale: the same, a line ending halfway into a pixel.
+    await t.withScale(1.25, async (scaled) => {
+      t.check(await scaled.evaluate(() => devicePixelRatio) === 1.25, "a browser at 125% (what this is about)");
+      await lineUp(scaled, "125%");
+      await blocks(scaled, "125%");
+    });
+    await checkOverlays(t, "nothing stray");
+  },
+
+  // Text selected across blocks looks as the same text selected in one block does: the browser's look,
+  // piece by piece of the text, a line high, a space past a line it goes on from, with the gaps the
+  // browser leaves (inline code's room beside its words), a chip held whole filled as in a block (the
+  // user's of 2026-12-04: the page drew one strip over each line, gaps filled, so text looked one way
+  // in a block and another across blocks), light and dark. Going across turns no rule over the whole
+  // page on (its restyle, 120ms on a page of formulas and code, stalled the drag as it crossed), Chrome's
+  // caret is not shown meanwhile, and every frame of the crossing shows the selection.
+  async crossSelectLook(t) {
+    const { page } = t;
+    // No dashed frame around the text edited: the block that has the focus is another in the two looks.
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: false, showChanges: false })); } catch {} });
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    const code = (words) => `<code>${words}</code>`;
+    const formula = (tex) => `<span class="doc-math-inline">\\(${tex}\\)</span>`;
+    const pool = (n) => `<strong>候选池 ${n}（模型分差密集）</strong>：M1–M5 的得分挤在 ${code("25.0%–25.8%")} 之间，这 5 个模型内部两两配对共有 ${formula("\\binom{5}{2}")} = 10 对，分差全都小于 ${code("1")} 分，受评测波动影响只排对了 ${code("5")} 对（${code("5/10 = 50%")}）；只有 M6（${code("28.8%")}）与前 5 个模型拉开了 ${code("3")} 分以上。合起来 15 对里排对 10 对，${formula("\\bar{A} = 66.7\\%")}。`;
+    await t.agentEdit(pageOf("选区的样子", `<p>开头一段。</p>
+      <ul><li>${pool(1)}</li></ul>
+      <ul><li>${pool(2)}</li></ul>
+      <p>The quick brown fox jumps over the lazy dog while ${code("npm run build")} prints its lines, and the rest of this sentence goes on long enough to wrap onto a second line.</p>
+      <p>${pool(3)}</p>
+      <p>结尾一段。</p>`));
+    await t.open();
+    // Blocks: 0 开头, 1 and 2 the items, 3 the English paragraph, 4 the paragraph of the end, 5 结尾.
+    const box = (block) => page.evaluate((block) => document.querySelectorAll("main li, main > p")[block].getBoundingClientRect().toJSON(), block);
+    // The text node of block `block` holding `words` (not in a chip) and the offset of its character `index`.
+    const point = (block, words, index) => page.evaluate((block, words, index) => {
+      const host = document.querySelectorAll("main li, main > p")[block];
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const found = node.data.indexOf(words);
+        if (found < 0 || node.parentElement.closest("[data-ge-atom]")) continue;
+        const range = document.createRange();
+        range.setStart(node, found + index);
+        range.setEnd(node, found + index + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      }
+      return null;
+    }, block, words, index);
+    // The browser's selection in block `block`, from its start to before the character `index` of `words` (or to its end).
+    const inBlock = (block, words = null, index = 0) => page.evaluate((block, words, index) => {
+      const host = document.querySelectorAll("main li, main > p")[block];
+      host.focus();
+      let end = [host, host.childNodes.length];
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node && words; node = walker.nextNode()) {
+        if (node.data.includes(words) && !node.parentElement.closest("[data-ge-atom]")) { end = [node, node.data.indexOf(words) + index]; break; }
+      }
+      getSelection().setBaseAndExtent(host, 0, ...end);
+    }, block, words, index);
+    const letGo = async () => {
+      await page.keyboard.press("ArrowLeft");
+      await page.evaluate(() => getSelection().removeAllRanges());
+      await t.sleep(250);
+    };
+    // Which pixels of a box show the selection's blue (bluer than red by 20, blue past 100: its fill on
+    // the page, on inline code and a chip, light and dark; not the words), read from a screenshot.
+    const blueOf = async (area) => {
+      const scroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+      const data = await page.screenshot({ clip: { x: area.left + scroll.x, y: area.top + scroll.y, width: area.width, height: area.height }, encoding: "base64" });
+      return page.evaluate(async (data) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const canvas = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+        const context = canvas.getContext("2d");
+        context.drawImage(img, 0, 0);
+        const pixels = context.getImageData(0, 0, img.width, img.height).data;
+        let mask = "";
+        for (let index = 0; index < pixels.length; index += 4) mask += pixels[index + 2] - pixels[index] >= 20 && pixels[index + 2] >= 100 ? "1" : "0";
+        return { width: img.width, height: img.height, mask, scale: devicePixelRatio };
+      }, data);
+    };
+    const around = (rect) => ({ left: rect.left - 8, top: rect.top - 2, width: rect.width + 16, height: rect.height + 4 });
+    // The pixels one of two looks shows blue with none of the other's blue a pixel from it, or the other
+    // way, of those either shows blue (`skip`: pixels left out): an edge shaded a little otherwise, a
+    // pixel off, is the same look; inline code's room filled, or a strip short of a line's end, is not.
+    const differ = (a, b, skip = () => false) => {
+      const near = (look, x, y, value) => {
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (look.mask[(y + dy) * look.width + x + dx] === value) return true;
+        return false;
+      };
+      let union = 0;
+      let off = 0;
+      for (let y = 1; y < a.height - 1; y++) {
+        for (let x = 1; x < a.width - 1; x++) {
+          if (skip(x, y)) continue;
+          const index = y * a.width + x;
+          if (a.mask[index] === "1" || b.mask[index] === "1") union++;
+          if (a.mask[index] !== b.mask[index] && !near(b, x, y, a.mask[index])) off++;
+        }
+      }
+      return { off, union, share: +(off / Math.max(union, 1)).toFixed(4) };
+    };
+
+    const boxes = await Promise.all([0, 1, 2, 3, 4, 5].map(box));
+    // The last line of item 2 ends past its last character: the selection across goes on past the block,
+    // a space more there, which one in the block does not; that part is left out of its comparison.
+    const lastEnd = await page.evaluate(() => {
+      const host = document.querySelectorAll("main li, main > p")[2];
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      return { right: Math.max(...rects.map((rect) => rect.right)), top: Math.max(...rects.map((rect) => rect.top)) - 6 };
+    });
+    const looks = {};
+    for (const theme of ["light", "dark"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
+      await t.sleep(150);
+      await inBlock(2);
+      await t.sleep(250);
+      const itemIn = await blueOf(around(boxes[2]));
+      await letGo();
+      await inBlock(4, "合起来", 5);
+      await t.sleep(250);
+      const endIn = await blueOf(around(boxes[4]));
+      await letGo();
+      // Across: from the first item to the same place in the paragraph of the end.
+      const from = await point(1, "得分挤在", 2);
+      const to = await point(4, "合起来", 5);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 14 });
+      await t.sleep(100);
+      const held = await page.evaluate(() => ({
+        crossing: document.documentElement.hasAttribute("data-ge-cross"),
+        hold: document.documentElement.hasAttribute("data-ge-cross-held"),
+        selecting: getComputedStyle(document.querySelectorAll("main li, main > p")[3].firstChild.parentElement).userSelect,
+        caret: getComputedStyle(document.activeElement).caretColor,
+      }));
+      await page.mouse.up();
+      await t.sleep(300);
+      const ends = await page.evaluate(() => [...(CSS.highlights.get("ge-cross") ?? [])].at(-1)?.toString().slice(-6));
+      const itemAcross = await blueOf(around(boxes[2]));
+      const endAcross = await blueOf(around(boxes[4]));
+      const left = around(boxes[2]);
+      looks[theme] = {
+        ends,
+        held,
+        item: differ(itemIn, itemAcross, (x, y) => y / itemIn.scale + left.top >= lastEnd.top && x / itemIn.scale + left.left > lastEnd.right - 1),
+        end: differ(endIn, endAcross),
+      };
+      if (theme === "light") {
+        // Inline code's room beside its words: no blue in a block, nor across.
+        const room = await page.evaluate(() => {
+          const code = document.querySelectorAll("main li, main > p")[4].querySelector("code");
+          const rect = code.getBoundingClientRect();
+          const padding = parseFloat(getComputedStyle(code).paddingLeft);
+          return { x: rect.left + padding / 2, y: (rect.top + rect.bottom) / 2, padding };
+        });
+        const pixel = (look, area) => look.mask[Math.round((room.y - area.top) * look.scale) * look.width + Math.round((room.x - area.left) * look.scale)];
+        looks.room = { padding: room.padding, inBlock: pixel(endIn, around(boxes[4])), across: pixel(endAcross, around(boxes[4])) };
+      }
+      await letGo();
+    }
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    t.check(looks.light.ends?.endsWith("合起来 1") && looks.dark.ends?.endsWith("合起来 1"), "dragged across to the same place (what this is about)", JSON.stringify(looks.light.ends));
+    for (const theme of ["light", "dark"]) {
+      t.check(looks[theme].end.share < 0.01 && looks[theme].item.share < 0.01, `${theme}: the same passage, the same look in a block and across blocks (the pixels of the blue one shows and the other not, of all blue)`, JSON.stringify(looks[theme]));
+      t.check(looks[theme].held.crossing && !looks[theme].held.hold && looks[theme].held.selecting !== "none" && looks[theme].held.caret === "rgba(0, 0, 0, 0)", `${theme}: going across holds nothing over the whole page, Chrome's caret not shown`, JSON.stringify(looks[theme].held));
+    }
+    t.check(looks.room.padding > 3 && looks.room.inBlock === "0" && looks.room.across === "0", "inline code's room beside its words: no blue across blocks, as in a block", JSON.stringify(looks.room));
+
+    // Every frame the browser draws as the drag crosses from the first item into the second shows the
+    // selection in the first: no frame without it, none with much less of it.
+    const a = boxes[1];
+    const start = await point(1, "得分挤在", 2);
+    const into = await point(2, "得分挤在", 2);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 200, a.bottom - 8, { steps: 6 });
+    await t.sleep(100);
+    const cdp = await page.createCDPSession();
+    const frames = [];
+    cdp.on("Page.screencastFrame", ({ data, sessionId }) => {
+      frames.push(data);
+      cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+    });
+    await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(start.x + 200 + (into.x - start.x - 200) * step / 8, a.bottom - 8 + (into.y - a.bottom + 8) * step / 8);
+      await t.sleep(40);
+    }
+    await t.sleep(200);
+    await cdp.send("Page.stopScreencast").catch(() => {});
+    await cdp.detach().catch(() => {});
+    await page.mouse.up();
+    const counts = [];
+    for (const data of frames) {
+      counts.push(await page.evaluate(async (data, a) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const scale = img.width / innerWidth;
+        const canvas = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+        const context = canvas.getContext("2d");
+        context.drawImage(img, 0, 0);
+        const pixels = context.getImageData(Math.round(a.left * scale), Math.round(a.top * scale), Math.round(a.width * scale), Math.round(a.height * scale)).data;
+        let blue = 0;
+        for (let index = 0; index < pixels.length; index += 4) if (pixels[index + 2] - pixels[index] >= 20 && pixels[index + 2] >= 100) blue++;
+        return blue;
+      }, data, a));
+    }
+    t.check(frames.length >= 2 && Math.min(...counts) > 0.6 * Math.max(...counts), "every frame of the crossing shows the selection in the block it began in", JSON.stringify(counts));
+    await letGo();
     await checkOverlays(t, "nothing stray");
   },
 
@@ -38959,8 +39465,8 @@ return delta;</code></pre>
     }, KEY);
   },
 
-  // The top bar's 更多操作 opens with 复制页面内容 and 复制本地路径 (复制底稿路径 until 2026-11-09); the latter copies the report's
-  // report.html as this computer writes its path (the server's answer), and says so with 减少通知 on
+  // The top bar's 更多操作 opens with 复制页面内容 and 复制底稿路径 (复制本地路径 from 2026-11-09 to 2026-12-04); the latter copies the report's
+  // report.html as this computer writes its path (the server's answer), and says so (已复制底稿路径) with 减少通知 on
   // too (a copy asked for from a menu).
   async workbenchCopyPath(t) {
     await openHome(t);
@@ -38974,11 +39480,147 @@ return delta;</code></pre>
     await t.page.waitForSelector(".menu-item", { timeout: 5000 });
     const rows = await t.page.evaluate(() => [...document.querySelectorAll(".menu-item .mi-label")].map((label) => label.textContent));
     await t.press("Escape");
-    t.check(JSON.stringify(rows.slice(0, 3)) === JSON.stringify(["复制页面内容", "复制本地路径", "演示视图"]), "复制页面内容 first, 复制本地路径 second, the rest after them", JSON.stringify(rows));
-    await topbarMenu(t, "复制本地路径");
+    t.check(JSON.stringify(rows.slice(0, 3)) === JSON.stringify(["复制页面内容", "复制底稿路径", "演示视图"]), "复制页面内容 first, 复制底稿路径 second, the rest after them", JSON.stringify(rows));
+    await topbarMenu(t, "复制底稿路径");
     let copied = null;
-    const said = await waitFor(t, async () => (copied = await t.page.evaluate(() => window.__copied)) !== null && /已复制本地路径/.test(await toastText(t)), 15000);
+    const said = await waitFor(t, async () => (copied = await t.page.evaluate(() => window.__copied)) !== null && /已复制底稿路径/.test(await toastText(t)), 15000);
     t.check(said && copied === path.resolve(t.root, "reports", "sample", "doc.html") && (path.sep !== "\\" || copied.includes("\\")), "the document's report.html as this computer writes its path, said even with 减少通知", `${copied} ${await toastText(t)}`);
+  },
+
+  // The document menus in groups (the user's words of 2026-12-04, and of 12-05: no head, no 更换图标, no 历史版本 in a sidebar row's menu;
+  // and again of 12-05: a document's row the same as a draft's, so that they line up, and no foot). A sidebar row's ··· (and its right click) is
+  // 收藏 / 复制页面内容, 复制底稿路径 / 重命名, 创建副本, 移动到 / 在新标签页打开, 在文件夹中显示 / 移至回收区, no grey head on top (the row is
+  // right there), no foot (上次编辑, the words: the top bar's), the same list for a document of this workspace and for a draft of another
+  // (rowMenuEntries); the top bar's 更多操作 keeps its head, groups and foot (复制页面内容, 复制底稿路径 / 演示视图, 历史版本, 在新标签页打开 /
+  // 导入, 导出 / 移至回收区); a draft not found has only what can work, its lines never doubled nor first nor last. 复制底稿路径 (复制本地路径 until then: a page's and a column's keep that name) copies the document's doc.html and says
+  // 已复制底稿路径; 复制页面内容 from a row copies that document's Markdown, a draft's too. No 导出为 Markdown (cancelled).
+  // GALLERY_TEST_SHOTS=<folder> keeps a picture of a document row's menu (row2-document-menu.png), a draft row's (row2-draft-menu.png) and
+  // of the top bar's (topbar-menu.png).
+  async documentMenuGroups(t) {
+    const shots = process.env.GALLERY_TEST_SHOTS || null;
+    t.newReport("menu2", "菜单二");
+    const other = otherWorkspace(t, "menus2/outputs/gallery", "项目戊", [["notes", "戊的笔记"]]);
+    const ghost = "~ws-0a0b0c/ghost"; // a workspace on no registry: a draft not found
+    const notes = other.entry("notes");
+    await fs.writeFile(path.join(t.root, "reports", ".gallery", "outline.json"), `${JSON.stringify({ version: 2, children: { "": ["sample", "menu2", ghost] }, groups: [{ id: "docs" }, { id: other.id, workspace: other.id, children: { "": [notes] } }] })}\n`);
+    const rowOf = (entry) => `.row[data-scope="tree"][data-id="${entry}"]`;
+    const shape = () => t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-head, .menu .menu-item, .menu .menu-sep, .menu .menu-foot")].map((node) => {
+      if (node.classList.contains("menu-head")) return `head:${node.textContent}`;
+      if (node.classList.contains("menu-sep")) return "sep";
+      if (node.classList.contains("menu-foot")) return "foot";
+      return `${node.getAttribute("role") === "menuitemcheckbox" ? "switch" : "item"}:${node.querySelector(".mi-label")?.textContent}`;
+    }));
+    const shoot = async (name) => {
+      if (!shots) return;
+      await fs.mkdir(shots, { recursive: true });
+      await t.sleep(400); // the menu's opening transition done
+      const box = await t.page.evaluate(() => { const rect = document.querySelector(".menu").getBoundingClientRect(); return { left: rect.left, right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight }; });
+      const x = name.startsWith("topbar") ? Math.max(0, box.left - 320) : 0;
+      const right = name.startsWith("topbar") ? box.width : Math.min(box.width, box.right + 24);
+      await t.page.screenshot({ path: path.join(shots, `${name}.png`), clip: { x, y: 0, width: right - x, height: Math.min(box.height, box.bottom + 24) }, captureBeyondViewport: false });
+    };
+    const close = async () => {
+      await t.press("Escape");
+      await t.page.waitForFunction(() => !document.querySelector(".menu"), { timeout: 3000 }).catch(() => {});
+    };
+    // A row's menu by its ··· button, or by a right click; its lines and rows as shape() reads them.
+    const rowMenuShape = async (entry, how = "button", name = null) => {
+      if (how === "button") await t.page.evaluate((selector) => document.querySelector(`${selector} .row-act[aria-label="更多操作"]`).click(), rowOf(entry));
+      else {
+        const at = await t.page.evaluate((selector) => { const rect = document.querySelector(selector).getBoundingClientRect(); return { x: rect.left + 40, y: rect.top + rect.height / 2 }; }, rowOf(entry));
+        await t.page.mouse.click(at.x, at.y, { button: "right" });
+      }
+      await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+      const items = await shape();
+      if (name) await shoot(name);
+      return items;
+    };
+    const choose = (label) => t.page.evaluate((label) => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === label).click(), label);
+    const stubClipboard = () => t.page.evaluate(() => {
+      window.__copied = null;
+      navigator.clipboard.write = async (items) => { window.__copied = await (await items[0].getType("text/plain")).text(); };
+      navigator.clipboard.writeText = async (text) => { window.__copied = text; };
+    });
+    const copied = async (said) => {
+      let text = null;
+      const ok = await waitFor(t, async () => (text = await t.page.evaluate(() => window.__copied)) !== null && said.test(await toastText(t)), 15000);
+      return { ok, text, toast: await toastText(t) };
+    };
+    try {
+      await openHome(t);
+      // A document's row: the groups, no head, no 更换图标 (its icon is the button), no 历史版本 (the top bar's), no foot, no 导出为 Markdown,
+      // and a draft's row the same (one list, so that the two line up).
+      const groups = ["item:收藏", "sep", "item:复制页面内容", "item:复制底稿路径", "sep", "item:重命名", "item:创建副本", "item:移动到", "sep", "item:在新标签页打开", "item:在文件夹中显示", "sep", "item:移至回收区"];
+      const byButton = await rowMenuShape("menu2", "button", "row2-document-menu");
+      t.check(JSON.stringify(byButton) === JSON.stringify(groups), "a document's row ···: 收藏 / 复制页面内容, 复制底稿路径 / 重命名, 创建副本, 移动到 / 在新标签页打开, 在文件夹中显示 / 移至回收区, no head, no foot, no 更换图标 or 历史版本", JSON.stringify(byButton));
+      // The card keeps a compositing layer of its own: dropped as the 140ms growth ends, the card is drawn again and its words move
+      // 0.3 to 0.5px against the icons (the icons' column seemed to jitter as a menu opened).
+      t.check(await t.page.evaluate(() => getComputedStyle(document.querySelector(".menu")).willChange) === "transform", "a menu card keeps its own layer (will-change: transform), so the words do not move when the growth ends");
+      await close();
+      const byRightClick = await rowMenuShape("menu2", "right");
+      t.check(JSON.stringify(byRightClick) === JSON.stringify(groups) && !byRightClick.some((each) => /Markdown/.test(each) && each.startsWith("item:导出")), "its right click: the same menu", JSON.stringify(byRightClick));
+      await close();
+
+      // 复制页面内容 and 复制底稿路径 from the row of a document that is not open: its Markdown, its doc.html as this computer writes the path.
+      await stubClipboard();
+      await rowMenuShape("menu2");
+      await choose("复制页面内容");
+      let got = await copied(/已复制页面内容/);
+      t.check(got.ok && /菜单二/.test(got.text) && !got.text.includes("样例"), "复制页面内容 from a row: that document's Markdown, said", JSON.stringify(got).slice(0, 300));
+      await t.page.evaluate(() => { window.__copied = null; });
+      await rowMenuShape("menu2");
+      await choose("复制底稿路径");
+      got = await copied(/已复制底稿路径/);
+      t.check(got.ok && got.text === path.resolve(t.root, "reports", "menu2", "doc.html") && (path.sep !== "\\" || got.text.includes("\\")), "复制底稿路径 from a row: the document's doc.html as this computer writes its path, 已复制底稿路径", JSON.stringify(got));
+
+      // 在文件夹中显示 from a document row: its folder, asked of the server by its slug as a draft's is by its entry (no file manager in the test).
+      const revealedDoc = t.page.waitForResponse((response) => response.url().endsWith("/workspace/reveal"));
+      await rowMenuShape("menu2");
+      await choose("在文件夹中显示");
+      const docFolder = await (await revealedDoc).json();
+      t.check(docFolder.ok && docFolder.path === path.resolve(t.root, "reports", "menu2") && docFolder.opened === false, "在文件夹中显示 from a document row: its folder, no file manager opened by the test", JSON.stringify(docFolder));
+
+      // The top bar's 更多操作 of the open document: its groups as they were, the copy renamed.
+      await t.page.click(rowOf("sample"));
+      await frameReady(t, "sample");
+      await t.page.evaluate(() => document.querySelector('.tb-right [aria-label="操作"]').click());
+      await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+      await waitFor(t, async () => /个字/.test(await t.page.evaluate(() => document.querySelector(".menu .menu-stats")?.innerText ?? "")), 8000);
+      const top = await shape();
+      await shoot("topbar-menu");
+      await close();
+      t.check(JSON.stringify(top.slice(0, 14)) === JSON.stringify(["head:文档", "item:复制页面内容", "item:复制底稿路径", "sep", "item:演示视图", "item:历史版本", "item:在新标签页打开", "sep", "item:导入", "item:导出", "sep", "item:移至回收区", "sep", "item:字体与布局"]) && top[top.length - 1] === "foot" && !top.includes("item:复制本地路径"), "the top bar's ···: 复制页面内容, 复制底稿路径 / 演示视图, 历史版本, 在新标签页打开 / 导入, 导出 / 移至回收区, then the look rows", JSON.stringify(top));
+
+      // A draft of another workspace: the same list in its row's menu, the path in the tip of 复制底稿路径.
+      const draft = await rowMenuShape(notes, "right", "row2-draft-menu");
+      t.check(await t.page.evaluate(() => getComputedStyle(document.querySelector(".menu")).willChange) === "transform", "a draft row's card too");
+      t.check(JSON.stringify(draft) === JSON.stringify(groups), "a draft's row: exactly a document's (the same items, groups and order: they line up), no head, no foot, no 更换图标 or 历史版本", JSON.stringify(draft));
+      await close();
+      await stubClipboard();
+      await rowMenuShape(notes, "right");
+      await choose("复制底稿路径");
+      got = await copied(/已复制底稿路径/);
+      t.check(got.ok && path.resolve(got.text) === path.resolve(other.file("notes")), "a draft's 复制底稿路径: its doc.html, 已复制底稿路径", JSON.stringify({ got, file: other.file("notes") }));
+      await t.page.evaluate(() => { window.__copied = null; });
+      await rowMenuShape(notes, "right");
+      await choose("复制页面内容");
+      got = await copied(/已复制页面内容/);
+      t.check(got.ok && /戊的笔记/.test(got.text), "a draft's 复制页面内容: its Markdown, from its own workspace's service", JSON.stringify(got).slice(0, 300));
+
+      const revealedDraft = t.page.waitForResponse((response) => response.url().endsWith("/workspace/reveal"));
+      await rowMenuShape(notes, "right");
+      await choose("在文件夹中显示");
+      const draftFolder = await (await revealedDraft).json();
+      t.check(draftFolder.ok && path.resolve(draftFolder.path) === path.resolve(other.root, "notes") && draftFolder.opened === false, "在文件夹中显示 from a draft row: its folder in its own workspace", JSON.stringify(draftFolder));
+
+      // A draft not found: only what can work, the lines not doubled and none at either end.
+      const gone = await rowMenuShape(ghost, "right");
+      t.check(JSON.stringify(gone) === JSON.stringify(["item:收藏", "sep", "item:移动到", "sep", "item:从文档树移除"]), "a draft not found: 收藏 / 移动到 / 从文档树移除, no head, no line doubled, none first or last", JSON.stringify(gone));
+      await close();
+    } finally {
+      await stopOther(t, other);
+      await fs.rm(path.join(t.root, "menus2"), { recursive: true, force: true, maxRetries: 5 });
+    }
   },
 
   // Getting around in the workbench: the top bar's list of pages (a breadcrumb browser), a
@@ -41370,7 +42012,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const under = await page.evaluate(() => {
       const chip = document.querySelector("main a.doc-link-mention[href]");
       const style = getComputedStyle(chip);
-      return { fill: style.backgroundColor, cursor: style.cursor, card: Boolean(document.querySelector(".ge-link")) };
+      // Its gray is drawn on the box chip-fills.mjs gives every chip (::after), the same box as its blue when selected (since c40c6092).
+      const box = getComputedStyle(chip, "::after").backgroundColor;
+      return { fill: style.backgroundColor !== "rgba(0, 0, 0, 0)" ? style.backgroundColor : box, cursor: style.cursor, card: Boolean(document.querySelector(".ge-link")) };
     });
     t.check(under.fill !== "rgba(0, 0, 0, 0)" && under.cursor === "pointer", "a gray fill under the pointer, a hand", JSON.stringify(under));
     t.check(!under.card, "and resting on it opens no card", JSON.stringify(under));
@@ -45287,7 +45931,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         return labels;
       };
       const labels = await linkMenu("在浏览器中打开", () => { window.__calls = []; window.open = (...args) => { window.__calls.push(args); return null; }; });
-      t.check(JSON.stringify(labels) === '["收藏","重命名","更换图标","修改网址…","在浏览器中打开","复制网址","移动到","在新标签页打开","移至回收区"]', "the link's menu", JSON.stringify(labels));
+      t.check(JSON.stringify(labels) === '["收藏","重命名","修改网址…","在浏览器中打开","复制网址","移动到","在新标签页打开","移至回收区"]', "the link's menu (no 更换图标: its icon is the button)", JSON.stringify(labels));
       const opened = await t.page.evaluate(() => window.__calls);
       t.check(JSON.stringify(opened) === JSON.stringify([[url, "_blank", "noopener,noreferrer"]]), "在浏览器中打开: a new tab of its own, no opener", JSON.stringify(opened));
       await linkMenu("收藏");
@@ -45767,7 +46411,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       await t.page.click(rowOf("sample"));
       await frameReady(t, "sample");
       const ownMenu = await t.page.evaluate(() => { document.querySelector('.tb-right [aria-label="操作"]').click(); return true; }).then(() => t.page.waitForSelector(".menu .mi-label", { timeout: 5000 })).then(() => t.page.evaluate(() => [...document.querySelectorAll(".menu .mi-label")].map((node) => node.textContent)));
-      t.check(JSON.stringify(ownMenu) === '["复制页面内容","复制本地路径","演示视图","历史版本","在新标签页打开","导入","导出","移至回收区","字体与布局","目录","全宽"]', "a document's 更多操作", JSON.stringify(ownMenu));
+      t.check(JSON.stringify(ownMenu) === '["复制页面内容","复制底稿路径","演示视图","历史版本","在新标签页打开","导入","导出","移至回收区","字体与布局","目录","全宽"]', "a document's 更多操作", JSON.stringify(ownMenu));
       await t.press("Escape");
       const gone =await t.page.evaluate((selector) => { const row = document.querySelector(selector); return { missing: row?.classList.contains("missing"), tag: row?.querySelector(".row-tag")?.textContent }; }, rowOf(ghost));
       t.check(gone.missing === true && gone.tag === "找不到底稿", "a draft of a workspace the sidebar does not show: kept, grey, 找不到底稿", JSON.stringify(gone));
@@ -45913,7 +46557,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       };
       const choose = (label) => t.page.evaluate((label) => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === label).click(), label);
       const labels = await menuOf(notes);
-      t.check(JSON.stringify(labels) === '["收藏","重命名","更换图标","创建副本","移动到","历史版本","在新标签页打开","复制本地路径","在文件夹中显示","移至回收区"]', "a draft's menu: a document's (创建副本, 历史版本, 移至回收区), and 从文档树移除", JSON.stringify(labels));
+      t.check(JSON.stringify(labels) === '["收藏","复制页面内容","复制底稿路径","重命名","创建副本","移动到","在新标签页打开","在文件夹中显示","移至回收区"]', "a draft's menu: a document's (创建副本, 移至回收区; no 历史版本 or 更换图标 in a row's menu), and 从文档树移除", JSON.stringify(labels));
       await choose("重命名");
       await t.page.waitForSelector(".row-rename", { timeout: 5000 });
       await t.combo("Control", "a");
@@ -46624,7 +47268,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         await t.sleep(250);
         await shoot("menu-document", ".menu", theme);
         await menuEnd();
-        await t.page.evaluate((entry) => document.querySelector(`.row[data-scope="tree"][data-id="${entry}"] .row-act[data-tip="复制本地路径、移除等…"]`).click(), north.entry("alpha"));
+        await t.page.evaluate((entry) => document.querySelector(`.row[data-scope="tree"][data-id="${entry}"] .row-act[data-tip="复制底稿路径、移除等…"]`).click(), north.entry("alpha"));
         await t.page.waitForSelector(".menu-item", { timeout: 5000 });
         await t.sleep(250);
         await shoot("menu-draft", ".menu", theme);
@@ -47290,10 +47934,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     };
     const choose = (label) => t.page.evaluate((label) => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === label).click(), label);
     const homeMenu = await menuOf("home");
-    t.check(JSON.stringify(homeMenu) === '["重命名","更换图标","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]', "the home page's menu, a page as any: 重命名, 复制本地路径, 在文件夹中显示, 在新标签页打开, 新建页面, 移至回收区 (no 恢复默认卡片: its page.json says no default cards)", JSON.stringify(homeMenu));
+    t.check(JSON.stringify(homeMenu) === '["重命名","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]', "the home page's menu, a page as any: 重命名, 复制本地路径, 在文件夹中显示, 在新标签页打开, 新建页面, 移至回收区 (no 恢复默认卡片: its page.json says no default cards)", JSON.stringify(homeMenu));
     await t.press("Escape");
     const readingMenu = await menuOf("reading");
-    t.check(JSON.stringify(readingMenu) === '["重命名","更换图标","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]', "another page's: the same", JSON.stringify(readingMenu));
+    t.check(JSON.stringify(readingMenu) === '["重命名","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]', "another page's: the same", JSON.stringify(readingMenu));
     const html = await t.file("reports/pages/reading/page.html");
     const rename = async (title) => {
       await choose("重命名");
@@ -47542,10 +48186,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // parent's is, the title 6px after it. A row holding others shows its chevron at all times, open or closed, 2px left of
   // its icon, a leaf none; the chevron's button is all the room left of the icon (from the row's left edge to the icon,
   // the row's whole height, wider a level in), no fill; under the pointer the icon stays; a click anywhere in that room
-  // opens and closes the row, never the document, and a leaf's blank left room opens the leaf. The row's right-click menu (as its ···) has 更换图标 under
-  // 重命名: the page's own icon picker (in its frame over the workbench, src/editor/page/icon-frame.mjs) under the row's
-  // icon, which opens nothing; a click on the icon itself does the same (a button, filled under the pointer), a custom
-  // page's in the head too; an emoji picked is written (a document not open: its header and doc.json, by POST icon;
+  // opens and closes the row, never the document, and a leaf's blank left room opens the leaf. A click on the row's icon (a button, filled
+  // under the pointer; a custom page's in the head too) opens the page's own icon picker (in its frame over the workbench,
+  // src/editor/page/icon-frame.mjs) under it, which opens nothing; the row's menus (··· and right click) have no 更换图标 since 2026-12-05; an emoji picked is written (a document not open: its header and doc.json, by POST icon;
   // the open one: by its page, set-icon; a custom page's row in the head: its page.json) and the row shows it. Esc
   // closes it, nothing written, the focus back on the icon. A row is dragged by its icon as by its title.
   async sidebarRowIcons(t) {
@@ -47611,7 +48254,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(inner && Math.abs(inner.indent - 8) < 0.5 && Math.abs(inner.left) < 0.5 && Math.abs(inner.toIcon) < 0.5 && Math.abs(inner.width - 24) < 0.5 && Math.abs(inner.gap - 2) < 0.5, "a level in: 8px, its chevron 2px left of its icon, its button 24px from the row's left edge", JSON.stringify(inner));
     t.check(JSON.stringify(await where()) === JSON.stringify(opened), "and opens no document", JSON.stringify(await where()));
 
-    // (b) 更换图标 in the row's menu, or a click on its icon, opens the picker under the icon and nothing else; an emoji picked
+    // (b) A click on the row's icon opens the picker under the icon and nothing else (the row's menu has no 更换图标); an emoji picked
     // is written and shown. The icon is a button, filled under the pointer, the title not.
     const fill = await t.page.evaluate(() => document.querySelector('.row[data-scope="tree"][data-id="kin-leaf"] .row-icon')?.tagName);
     await t.page.hover('.row[data-scope="tree"][data-id="kin-leaf"] .row-title');
@@ -47623,15 +48266,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(fill === "BUTTON" && bare === "rgba(0, 0, 0, 0)" && filled !== bare, "the icon: a button, filled under the pointer alone", JSON.stringify({ fill, bare, filled }));
     await t.page.mouse.move(900, 600);
     const picker = () => t.page.frames().find((frame) => frame.url().includes("/__gallery/edit/icon-picker"));
-    const fromMenu = async (selector) => {
-      await t.page.click(selector, { button: "right" });
-      const item = await t.page.waitForFunction(() => [...document.querySelectorAll(".menu-item")].find((node) => node.textContent.trim() === "更换图标"), { timeout: 5000 }).catch(() => null);
-      if (!item) return false;
-      await item.asElement().click();
-      return true;
-    };
     const fromIcon = async (selector) => { await t.page.click(selector); return true; };
-    const pick = async (selector, nth = 0, how = fromMenu) => {
+    const pick = async (selector, nth = 0, how = fromIcon) => {
       if (!(await how(selector))) return null;
       if (!(await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector(".icon-picker-frame.open"))), 10000))) return null;
       const frame = picker();
@@ -47650,10 +48286,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       return labels;
     };
     const leafItems = await items('.row[data-id="kin-leaf"] .row-title');
-    t.check(leafItems.indexOf("更换图标") === leafItems.indexOf("重命名") + 1, "the menu: 更换图标 under 重命名", JSON.stringify(leafItems));
-    const leafPick = await pick('.row[data-id="kin-leaf"] .row-title', 3);
+    t.check(leafItems.includes("重命名") && !leafItems.includes("更换图标") && !leafItems.includes("历史版本"), "the menu: 重命名 but no 更换图标 (its icon is the button) and no 历史版本", JSON.stringify(leafItems));
+    const leafPick = await pick('.row[data-id="kin-leaf"] .row-icon', 3);
     t.check(leafPick && JSON.stringify(leafPick.tabs) === '["表情符号","图标","上传"]' && leafPick.focus === "INPUT", "the page's picker, its three tabs, the keys in its filter", JSON.stringify(leafPick));
-    t.check(JSON.stringify(await where()) === JSON.stringify(opened), "更换图标 opens no document", JSON.stringify(await where()));
+    t.check(JSON.stringify(await where()) === JSON.stringify(opened), "a click on the icon opens no document", JSON.stringify(await where()));
     t.check(await waitFor(t, async () => (await json("reports/kin-leaf/doc.json")).icon === leafPick?.emoji, 8000), "the emoji written in doc.json", JSON.stringify(await json("reports/kin-leaf/doc.json")));
     t.check((await t.file("reports/kin-leaf/doc.html")).includes(`<div class="doc-icon">${leafPick?.emoji}</div>`), "and in its header");
     t.check(await waitFor(t, () => t.page.evaluate((emoji) => decodeURIComponent(document.querySelector('.row[data-id="kin-leaf"] .pg-icon img')?.getAttribute("src") ?? "").includes(emoji), leafPick?.emoji), 5000), "the row shows it");
@@ -47835,8 +48471,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.page.mouse.click(button.cx, button.cy);
     await t.page.waitForSelector(".menu .mi-label", { timeout: 5000 });
     const menu = await t.page.evaluate(() => ({ labels: [...document.querySelectorAll(".menu .mi-label")].map((node) => node.textContent), danger: [...document.querySelectorAll(".menu .menu-item.danger .mi-label")].map((node) => node.textContent), last: document.querySelector(".menu .menu-item:last-of-type .mi-label")?.textContent }));
-    t.check(JSON.stringify(menu.labels) === '["重命名","更换图标","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]' && JSON.stringify(menu.danger) === '["移至回收区"]' && menu.last === "移至回收区",
-      "its menu: 重命名, 更换图标, 复制本地路径, 在文件夹中显示, 在新标签页打开, 新建页面, and 移至回收区 in red last", JSON.stringify(menu));
+    t.check(JSON.stringify(menu.labels) === '["重命名","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","移至回收区"]' && JSON.stringify(menu.danger) === '["移至回收区"]' && menu.last === "移至回收区",
+      "its menu: 重命名, 复制本地路径, 在文件夹中显示, 在新标签页打开, 新建页面, and 移至回收区 in red last (no 更换图标: its icon is the button)", JSON.stringify(menu));
     const choose = (label) => t.page.evaluate((label) => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === label).click(), label);
     // 新建页面: a blank page after it, opened, its row's field to name it.
     const pagesBefore = await t.list("reports/pages");
@@ -47971,7 +48607,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       await t.page.mouse.click(box.x, box.y, { button: "right" });
       await t.page.waitForSelector(".menu .mi-label", { timeout: 5000 });
       const labels = await t.page.evaluate(() => [...document.querySelectorAll(".menu .mi-label")].map((node) => node.textContent));
-      t.check(JSON.stringify(labels) === '["重命名","更换图标","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","恢复默认卡片","移至回收区"]', "its menu: 恢复默认卡片 and 移至回收区 both", JSON.stringify(labels));
+      t.check(JSON.stringify(labels) === '["重命名","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","恢复默认卡片","移至回收区"]', "its menu: 恢复默认卡片 and 移至回收区 both", JSON.stringify(labels));
       await t.page.evaluate(() => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === "移至回收区").click());
       t.check(await waitFor(t, async () => !(await t.file("reports/pages/home/page.html")) && (await t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src"))) === "/generated/sample.html", 10000),
         "trashed: its folder gone, the workbench on the first document (no page left)", await t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src")));
@@ -61186,7 +61822,7 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       const toastSays = (words) => waitFor(t, () => t.page.evaluate((words) => document.querySelector(".toast")?.textContent.includes(words) ?? false, words), 8000);
       const today = /\n      <section class="gallery-card" data-card-id="c1"[^>]*>[\s\S]*?<\/section>/;
       const homeMenu = await menuOf("home");
-      t.check(JSON.stringify(homeMenu) === '["重命名","更换图标","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","恢复默认卡片","移至回收区"]', "a page with the default cards (its page.json's defaultCards): 恢复默认卡片 in its menu, 移至回收区 as any page's", JSON.stringify(homeMenu));
+      t.check(JSON.stringify(homeMenu) === '["重命名","复制本地路径","在文件夹中显示","在新标签页打开","新建页面","恢复默认卡片","移至回收区"]', "a page with the default cards (its page.json's defaultCards): 恢复默认卡片 in its menu, 移至回收区 as any page's", JSON.stringify(homeMenu));
       await inPage((doc) => { doc.defaultView.__mark = 1; });
       await choose("恢复默认卡片");
       t.check(await waitFor(t, async () => /gallery\/today/.test(await fs.readFile(file, "utf8")), 8000), "恢复默认卡片: today written back");
@@ -65329,6 +65965,8 @@ ${rows.map(([task, status]) => `          <tr><td>${task}</td><td>${status}</td>
   // Small interface fixes (small-ui.mjs).
   ...smallUiScenarios,
   ...review1204Scenarios,
+  // A document's text on a phone: nothing in it widens the page (phone-width.mjs).
+  ...phoneWidthScenarios,
 };
 
 

@@ -102,6 +102,7 @@ await import("./checks.mjs");
 await import("./references.mjs");
 await import("./escape.mjs");
 await import("./cli.mjs");
+await import("./check-look.mjs");
 await import("./cli-tree-ops.mjs");
 await import("./cli-server.mjs");
 await import("./service-ports.mjs");

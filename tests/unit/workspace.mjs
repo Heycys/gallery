@@ -126,6 +126,16 @@ try {
   assert.deepEqual((await get("source?slug=alpha")).body, { ok: true, path: path.resolve(root, "alpha", "report.html") });
   assert.ok(path.sep !== "\\" || (await get("source?slug=alpha")).body.path.includes("\\"), "a Windows path");
   for (const slug of ["nothing", "../x", ""]) assert.equal((await get(`source?slug=${encodeURIComponent(slug)}`)).status, 404, slug);
+  // 在文件夹中显示 of a document of this workspace (its sidebar row's menu, like a draft's): its folder as the system writes it, none for a slug
+  // that is not a document's (a path the request names is never revealed).
+  {
+    const previousNoBrowser = process.env.GALLERY_NO_BROWSER;
+    process.env.GALLERY_NO_BROWSER = "1";
+    const revealedDoc = await post("reveal", { doc: "alpha" });
+    if (previousNoBrowser === undefined) delete process.env.GALLERY_NO_BROWSER; else process.env.GALLERY_NO_BROWSER = previousNoBrowser;
+    assert.deepEqual([revealedDoc.status, revealedDoc.body.path, revealedDoc.body.opened], [200, path.resolve(root, "alpha"), false], "its folder, no file manager in the test");
+    for (const doc of ["nobody", "../x", ""]) assert.equal((await post("reveal", { doc })).status, 404, doc);
+  }
   assert.equal(countWords(String.raw`<main><p>一段 <strong>粗</strong> text here, it&#39;s 3.5% <span class="doc-math-inline">\(x^2\)</span></p><div><script type="application/json">{"a": "不算"}</script></div></main>`), 8,
     "each Chinese character a word, each run of other letters or digits one, a formula one, no script");
 

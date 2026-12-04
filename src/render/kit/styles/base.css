@@ -5,9 +5,9 @@
 * { box-sizing: border-box; }
 
 /* The corner radius of the box a block draws inside itself (a file's row, a bookmark's card, an
-   embed's frame), which the page editor's selection wraps, and how far past it the selection lies
-   (a file's row 4px; a callout's square box 6px, its selection round by as much); not passed down
-   to what is in the block. */
+   embed's frame), which the page editor's selection lies on, and how far past it the editor's frame of
+   what is edited lies (a file's row 4px; a callout's square box 6px, the frame round by as much); not
+   passed down to what is in the block. */
 @property --doc-box-radius { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --doc-box-reach { syntax: "<length>"; inherits: false; initial-value: 0px; }
 

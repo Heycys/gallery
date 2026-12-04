@@ -143,6 +143,17 @@
 
   & > :where(p, ul, ol, blockquote, h1, h2, h3, h4) :where(strong) { font-weight: 700; }
 
+  /* A picture amid a text block's words (an <img> in a paragraph, a heading, an item, a quote, or in a link
+     there: the preview keeps it as written, read-only) is never wider than the block, so it never widens the
+     page past a phone's window (2026-12-04): its width written or its own at most the block's, its height by
+     its ratio where its width is written (a height written alone kept), as a cell's picture (table.css). Of no
+     weight: what a component or the document sizes its pictures by wins; a component's own (an icon in its
+     box) is no picture amid words. */
+  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(img),
+  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(a) > :where(img) { max-width: 100%; }
+  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(img[width]),
+  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(a) > :where(img[width]) { height: auto; }
+
   /* A quote and a divider (in the flow, or held by one of its list items: the same look, there the
      list's one gap above it and none below, as any block an item holds, none at its sides). */
   & > :where(blockquote) { margin: var(--doc-block-gap) 0; }

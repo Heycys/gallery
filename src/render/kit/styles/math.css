@@ -25,6 +25,49 @@
 .doc-math-break { white-space: normal; }
 .doc-math-joiner::before { content: "\2060"; }
 
+/* No formula in a document makes the page wider than the window (a 360px phone scrolled the whole page
+   sideways for one, 2026-12-04): what is wider than the width it has scrolls sideways within it, by kind
+   and wherever it stands in the page. A formula of a line of its own (KaTeX's .katex-display: amid a
+   paragraph's words, in a list item, a cell, a quote, a highlight panel, a disclosure) is as wide as its
+   line and scrolls in it under the thumb of a formula block (below), as a formula block does (a formula
+   block is its own frame: the formula in it is as wide as it is, below). A piece of an inline formula
+   (one of KaTeX's boxes, .katex-base: a line breaks only between them, so a \left( … \right), a long
+   \frac or \text{…} is one) is at most as wide as the block its line is in, and scrolls in that, by
+   touch, a touchpad or the wheel, no thumb drawn in the line; the formula's hairs of room (.08em a side)
+   may then reach past the block's edge, into the room every block of a page has at its side at any
+   width (the page's gutter, a panel's padding), never past the window. Up and down nothing scrolls:
+   they are as tall as KaTeX's struts make them. A padding, given back by a margin so that nothing moves,
+   takes in what KaTeX draws past them: a superscript's top above, a descender below, a display formula's
+   coming off its margin (where that margin meets its holder's, at an item's end, what follows may stand
+   up to that padding lower); after a piece the 2px column KaTeX lays past a script's (empty, but a scroll of
+   2px else). None before a piece: a press at a line's start, where a formula starts, meets what it met
+   before (the line, the caret then before the formula, never the formula: a scroller's edge is hit to
+   the pixel it is drawn at), a pixel of a slanted letter's ink before it cut at most. A piece keeps the
+   formula's baseline (baseline-source: a scroll container's is its bottom edge else), only where the
+   browser has that (elsewhere a piece is as KaTeX draws it). One in a box as wide as what it holds (a
+   cell) is as wide as that. Not the editor's own (its symbols, outside the page), which measures a
+   piece inside its padding (editor/page/geometry.mjs drawnBox). KaTeX's own stylesheet loads after the
+   kit's: these say more than its .katex-display and .katex-base do. */
+.doc-page .katex-display:not(.doc-math-block *) { overflow-x: auto; overflow-y: hidden; margin-block: .9em; padding-block: .1em; }
+@supports (baseline-source: last) {
+  .doc-page :not(.katex-display) > .katex > .katex-html > .katex-base {
+    max-width: 100%;
+    margin: -.1em -.11em -.1em 0;
+    padding: .1em .11em .1em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    baseline-source: last;
+  }
+  /* The closing marks a tie holds after the formula (spacing.js) stay on its last piece's line, the line
+     still no wider than the block: that piece takes the room they take off its own (--doc-math-marks,
+     ems of the text, what spacing.js counts the least they take: never more, so that in a box as wide as
+     the formula and its marks the formula keeps all its width). */
+  .doc-page .doc-math-tie .katex-html > .katex-base:last-child { max-width: calc(100% - var(--doc-math-marks)); }
+}
+/* A length, so that ems of the text the tie holds (where it is written) are what a piece takes off. */
+@property --doc-math-marks { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
 /* Formula blocks often come several together: a group gap apart (their own 8px inside), as disclosures are.
    The block's own size (1.08em) is its text's metrics: the line height (1.8 of it) and the strut the
    formula stands on; the formula's own size is set at .katex below. */
@@ -41,15 +84,16 @@
 
 /* A formula wider than the page scrolls sideways under a thumb as a table's (styles/table.css): 6px,
    round, 3px in from the bottom edge, shown while the pointer is over it; no track, no buttons.
-   The page's scrollbar color (base.css, inherited) is set back, or Chrome draws its own bar. */
-.doc-math-block { scrollbar-color: auto; }
-.doc-math-block::-webkit-scrollbar { height: 12px; background: transparent; }
-.doc-math-block::-webkit-scrollbar-button { display: none; }
-.doc-math-block::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: transparent padding-box; }
-.doc-math-block:hover::-webkit-scrollbar-thumb { background-color: var(--doc-scrollbar-thumb); }
-.doc-math-block::-webkit-scrollbar-thumb:hover { background-color: var(--doc-scrollbar-thumb-active); }
+   The page's scrollbar color (base.css, inherited) is set back, or Chrome draws its own bar. So does
+   a display formula elsewhere wider than its line (above). */
+:is(.doc-math-block, .katex-display) { scrollbar-color: auto; }
+:is(.doc-math-block, .katex-display)::-webkit-scrollbar { height: 12px; background: transparent; }
+:is(.doc-math-block, .katex-display)::-webkit-scrollbar-button { display: none; }
+:is(.doc-math-block, .katex-display)::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: transparent padding-box; }
+:is(.doc-math-block, .katex-display):hover::-webkit-scrollbar-thumb { background-color: var(--doc-scrollbar-thumb); }
+:is(.doc-math-block, .katex-display)::-webkit-scrollbar-thumb:hover { background-color: var(--doc-scrollbar-thumb-active); }
 @supports not selector(::-webkit-scrollbar) {
-  .doc-math-block { scrollbar-width: thin; scrollbar-color: var(--doc-scrollbar-thumb) transparent; }
+  :is(.doc-math-block, .katex-display) { scrollbar-width: thin; scrollbar-color: var(--doc-scrollbar-thumb) transparent; }
 }
 
 /* KaTeX's own size for formulas in text, on the text's line. */

@@ -401,6 +401,23 @@ function createTest({ page, root, port, launch, restart, originals }) {
         await shown.close().catch(() => {});
       }
     },
+    // A page of a browser whose screen is scaled by `scale` (Chrome's --force-device-scale-factor), as a
+    // reader's at 125% is: it lays the page out in device pixels and rounds there, where a scale the tests
+    // emulate (page.setViewport's deviceScaleFactor) lays it out in CSS pixels and scales after; 1280×900,
+    // the preferences the scenarios start with, the document `slug` open and editing.
+    async withScale(scale, use, slug = SAMPLE) {
+      const scaled = await launch({ defaultViewport: null, args: ["--no-first-run", "--no-default-browser-check", "--lang=zh-CN", `--force-device-scale-factor=${scale}`, "--window-size=1280,900"] });
+      try {
+        const scaledPage = await scaled.newPage();
+        await scaledPage.evaluateOnNewDocument(() => { try { localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: false, showChanges: false })); } catch {} });
+        await scaledPage.goto(t.url(slug), { waitUntil: "load" });
+        await scaledPage.waitForSelector("html[data-ge-editing][data-ge-save]", { timeout: 20000 });
+        await sleep(300);
+        return await use(scaledPage);
+      } finally {
+        await scaled.close().catch(() => {});
+      }
+    },
     // The workbench.
     home: () => `http://127.0.0.1:${port}/`,
     // A file of the studio (a path under it, "reports/<slug>/doc.json"), or null.

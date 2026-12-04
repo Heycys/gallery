@@ -2,7 +2,7 @@ import { Z } from "../../shared/layers.mjs";
 import { SURFACE } from "../components/kit.mjs";
 import { UNIT, unitElement, withLeads } from "./core.mjs";
 import { frameNumber, inFrame } from "./frames.mjs";
-import { clipOf, fillExtentOf } from "./geometry.mjs";
+import { clipOf, fillExtentOf, onLayoutPixel } from "./geometry.mjs";
 import { provide } from "./overlays.mjs";
 import { addStyle, element } from "./ui.mjs";
 
@@ -76,7 +76,7 @@ export function layerOf(target) {
 const shapes = new WeakMap(); // block -> { at: the frame measured in, shape }
 
 /**
- * Where `target` shows, as the editor draws over it: { layer, origin: the layer's corner in the
+ * Where `target` shows, as the editor draws over it: { target, layer, origin: the layer's corner in the
  * window, rect and clip relative to the layer, radius: its corners, reach: how far its fill reaches
  * when it says so, room: how far it may reach above and below it (roomOf, measured when first read:
  * only a selected block's fill and the frame of what is edited read it, so the handle, the flags and
@@ -95,7 +95,7 @@ export function shapeOf(target) {
     const relative = (rect) => rect && { left: rect.left - origin.left, top: rect.top - origin.top, right: rect.right - origin.left, bottom: rect.bottom - origin.top };
     let room = null;
     shape = {
-      layer, origin: { left: origin.left, top: origin.top }, rect: relative(box), clip: relative(clipOf(target)), radius: boxRadius(target), reach: boxReach(target),
+      target, layer, origin: { left: origin.left, top: origin.top }, rect: relative(box), clip: relative(clipOf(target)), radius: boxRadius(target), reach: boxReach(target),
       get room() { return (room ??= roomOf(target, box)); },
     };
   }
@@ -104,15 +104,15 @@ export function shapeOf(target) {
 }
 
 /**
- * How far what the editor draws over a block reaches past it (a selected block's fill, the frame
- * of what is being edited): a block of its own rounded box (a code block, a
- * highlight block, a card) 6px, or what the block says (`reach`: a file's row 4px;
+ * How far what the editor draws around a block reaches past it (the frame of what is being edited;
+ * the fill of a block of text, a box's lying on the box: ownBoxOf): a block of its own rounded box (a
+ * code block, a highlight block, a card) 6px, or what the block says (`reach`: a file's row 4px;
  * a callout's square box 6px), its corners its own and that much more, so the two are concentric; a
  * block of text 2px, 4px round. `radius`: the block's (boxRadius). Above and below it, never more
- * than its `room` (roomOf): two neighbours' fills, however close the blocks stand (disclosures and
- * code blocks 8px apart, list items 5px), never overlap; where the room is less, a block of its own
- * box reaches that much less at its sides too and its corners are round by that much less (the fill
- * as even around it as its box is: never wide at the sides and narrow above and below, never an
+ * than its `room` (roomOf): two neighbours' frames and fills, however close the blocks stand
+ * (disclosures and code blocks 8px apart, list items 5px), never overlap; where the room is less, a
+ * block of its own box reaches that much less at its sides too and its corners are round by that much
+ * less (as even around it as its box is: never wide at the sides and narrow above and below, never an
  * ellipse); a block of text keeps its 2px at its sides. { x: at its sides, y: its own reach, top,
  * bottom: above and below it, the same, radius, corners: null }.
  */
@@ -167,12 +167,44 @@ function neighbourOf(target, box, forward) {
   return null;
 }
 
-/** Where a block's fill lies (client coordinates): its fillExtentOf and its reach past it (reachOf, roomOf), or null. */
-export function fillRectOf(target) {
+/**
+ * Where a block's fill lies (client coordinates), or null: its fillExtentOf and its reach past it
+ * (reachOf, roomOf: the frame of what is edited); `onBox` (a block's fill: fills.mjs), on the box it shows of its own (ownBoxOf).
+ */
+export function fillRectOf(target, onBox = false) {
   const box = fillExtentOf(target);
   if (!box) return null;
+  const own = onBox ? ownBoxOf(target) : null;
+  if (own) return { left: box.left - own.outset, top: box.top - own.outset, right: box.right + own.outset, bottom: box.bottom + own.outset };
   const { x, top, bottom } = reachOf(boxRadius(target), boxReach(target), roomOf(target, box));
   return { left: box.left - x, top: box.top - top, right: box.right + x, bottom: box.bottom + bottom };
+}
+
+/**
+ * The box a block shows of its own, or null for a block of text (a paragraph, a heading, a list item,
+ * a divider: their selected fill lies 2px past their text, 4px round, where the kit lays one's color,
+ * base.css): { radius: its corners, outset: how far its own fill reaches past it, drawn as a solid
+ * shadow so that nothing moves (a colored file's 4px: file.css) }. A box is a background, or a border
+ * round at its corners (a code block, a callout, a disclosure, a highlight block, a card, a table's frame),
+ * or one drawn inside the block that it declares (--doc-box-radius: a file's row, a bookmark's card, an
+ * embed's frame, a flowchart's step, an empty block's gray bar, a formula block's tint under the pointer).
+ * A block selected is filled on it, its corners: where its gray under the pointer, its tint while open,
+ * its color lie (the user's of 2026-12-05: the blue of a formula block selected was another rounded box than
+ * its gray, 2px past the block, 4px round, round the box 10px round; a box's was 6px past it, a ring).
+ */
+export function ownBoxOf(element) {
+  const style = getComputedStyle(element);
+  const declared = parseFloat(style.getPropertyValue("--doc-box-radius"));
+  if (!(declared > 0) && /^(P|H[1-4]|LI|HR)$/.test(element.tagName)) return null;
+  const radius = declared > 0 ? declared : parseFloat(style.borderTopLeftRadius) || 0;
+  const painted = !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) || style.backgroundImage !== "none";
+  const bordered = ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== "none");
+  if (!(declared > 0) && !painted && !(radius > 0 && bordered)) return null;
+  const outset = style.boxShadow === "none" ? 0 : Math.max(0, ...style.boxShadow.split(/,(?![^(]*\))/).filter((part) => !/\binset\b/.test(part)).map((part) => {
+    const [x = 0, y = 0, blur = 0, spread = 0] = [...part.matchAll(/(-?[\d.]+)px/g)].map((match) => parseFloat(match[1]));
+    return x === 0 && y === 0 && blur === 0 ? spread : 0;
+  }));
+  return { radius, outset };
 }
 
 /** How far a boxed block's fill reaches past it when it says so (--doc-box-reach; a square box too, a callout's), else null. */
@@ -218,6 +250,27 @@ export function drawOver(node, { layer, rect, clip }, { x, y, top: above = y, bo
   const cut = clip && [clip.top - top, left + width - clip.right, top + height - clip.bottom, clip.left - left].map((side) => `${Math.max(0, Math.round(side))}px`).join(" ");
   Object.assign(node.style, {
     transform: `translate(${left}px, ${top}px)`, width: `${width}px`, height: `${height}px`, borderRadius: corners ?? `${radius}px`,
+    clipPath: cut && cut !== "0px 0px 0px 0px" ? `inset(${cut})` : "",
+  });
+}
+
+/**
+ * Lay a block's selected fill `node` on the box it shows of its own (`own`: ownBoxOf) of a block measured
+ * as `shape` (shapeOf), its corners and as far as its own fill reaches past it, cut where the block is cut:
+ * each edge where the browser rounds the box's (onLayoutPixel), so that the blue and the block's gray or color
+ * take the same rows of pixels at any scale of the screen.
+ */
+export function drawOn(node, { layer, rect, clip, origin }, own) {
+  if (node.parentNode !== layer) layer.append(node);
+  const across = (value) => onLayoutPixel(value, origin.left);
+  const down = (value) => onLayoutPixel(value, origin.top);
+  const left = across(rect.left - own.outset);
+  const top = down(rect.top - own.outset);
+  const width = across(rect.right + own.outset) - left;
+  const height = down(rect.bottom + own.outset) - top;
+  const cut = clip && [clip.top - top, left + width - clip.right, top + height - clip.bottom, clip.left - left].map((side) => `${Math.max(0, Math.round(side))}px`).join(" ");
+  Object.assign(node.style, {
+    transform: `translate(${left}px, ${top}px)`, width: `${width}px`, height: `${height}px`, borderRadius: `${own.radius + own.outset}px`,
     clipPath: cut && cut !== "0px 0px 0px 0px" ? `inset(${cut})` : "",
   });
 }

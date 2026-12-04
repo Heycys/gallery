@@ -45,7 +45,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               without. What is hidden goes from "/", 在下方新建 and the handle's grid and nothing else
 //               (page/offered.mjs); its blocks, its Markdown shortcut and "Blocks at a glance" stay.
 //   units       the unit kinds it defines (blocks the reader selects, moves and deletes):
-//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, fromWords?, replacedByFile?, selectable?, picture?, attributes?, read } }
+//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, fromWords?, replacedByFile?, selectable?, picture?, looked?, attributes?, read } }
 //               read: how gallery read writes a block of it (src/transfer/read-view.mjs, every kind has
 //               one: tests/unit/read.mjs): { name (what the view calls it), rows(node, view) (the default
 //               view's rows: read-rows.mjs), label?(node) (its name as it shows: 开头概括, 编号列表), title?(node,
@@ -113,6 +113,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               page/block-picture.mjs), which every whole block offers by its category; `name(element)`, where
 //               given, the words the picture's file is named by after the document's title (a figure's title,
 //               else its caption), "" for none (the block's name then).
+//               looked: false, a card or a whole block that gallery check never opens in a browser (an icon,
+//               whose value and place its quick checks hold whole: its picture draws nothing laid out); every
+//               other kind of those two categories it does, when added or changed (LOOKED).
 //   boxes       the box kinds it defines (containers whose children are units): { [kind]: { role,
 //               name?, classes?, find?, owner?, takenBy?, also?, except?, leaveByEnter?, endIsPadding?, lead?, controls?, firstLineActs?, firstBlock?, groups?, holdsOne?, emptyIsNothing?, outer?, selectAll? } }, classes being the kit's classes that make an element one
 //               (rank order, as above); the others the server knows by their tag (findUnits). find: where
@@ -877,6 +880,16 @@ export const isSelectable = (kind) => UNITS[kind]?.selectable !== false;
  * report's own, a custom block), by its category, and those that say `picture` (a figure).
  */
 export const PICTURED = new Set(Object.keys(UNITS).filter((kind) => UNIT_CATEGORY[kind] === "whole" || Boolean(UNITS[kind].picture)));
+
+/**
+ * The unit kinds gallery check opens in a browser when a block of one is added or changed since its last look
+ * (src/cli/check-look.mjs): every card (卡片块: a figure, a picture, a file, a bookmark, an embedded page) and
+ * every whole block (整体块: a database, a block of the document's own, a custom block's instance), by its
+ * category, but a kind that says `looked: false` (an icon). What the reader draws or lays out besides text; a
+ * basic block or a container (text, headings, lists, quotes, formulas, code, tables, Sheets) is held by the
+ * quick checks alone.
+ */
+export const LOOKED = new Set(Object.keys(UNITS).filter((kind) => ["card", "whole"].includes(UNIT_CATEGORY[kind]) && UNITS[kind].looked !== false));
 
 /** The words a block's picture is named by after its document's title: its kind's `picture.name(element)`, "" where it says none. */
 export const pictureName = (kind, element) => {

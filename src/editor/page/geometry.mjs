@@ -248,6 +248,13 @@ export function contentOf(rect, style) {
   return { left: rect.left + inset("Left"), top: rect.top + inset("Top"), right: rect.right - inset("Right"), bottom: rect.bottom - inset("Bottom") };
 }
 
+/**
+ * Where one of KaTeX's boxes (.katex-base) draws, in client coordinates: its rect inside its padding, which the kit
+ * gives a piece of an inline formula to take in what KaTeX draws past it as it scrolls when wider than its line, its
+ * margin giving it back so that nothing moves (the kit's styles/math.css): what its struts reach, as before it had any.
+ */
+export const drawnBox = (base) => contentOf(base.getBoundingClientRect(), getComputedStyle(base));
+
 // A box laying its blocks side by side (a tab row, a grid of cards) rather than one below another:
 // true, or "wrap" when its rows wrap (a flowchart's nodes, as the kit lays them out: rows that fill
 // its width, a node alone in a row of its own where nothing goes beside it), false for none.
@@ -434,3 +441,37 @@ export const gapScore = (rect, x, y) => [
   y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0,
   x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0,
 ];
+
+/**
+ * The pixels the browser lays the page out in, per CSS pixel: on a scaled screen the screen's own
+ * (devicePixelRatio), Chrome laying out, and rounding a box's edges and a line's leading, in device pixels;
+ * where a scale is emulated (DevTools' device mode, the browser tests' deviceScaleFactor) 1, the page laid out
+ * in CSS pixels and scaled after. Measured once a scale: a box 7/64 of a device pixel high is that high in the
+ * first, and what 1/64 of a CSS pixel makes of it in the second.
+ */
+let laidOut = null; // { ratio, layout }
+export function layoutRatio() {
+  const ratio = globalThis.devicePixelRatio || 1;
+  if (laidOut?.ratio === ratio) return laidOut.layout;
+  let layout = 1;
+  if (ratio !== 1 && document.body) {
+    const probe = document.createElement("div");
+    probe.setAttribute("data-doc-dev", "");
+    probe.style.cssText = `position: absolute; left: 0; top: 0; width: 1px; height: ${7 / (64 * ratio)}px; visibility: hidden; pointer-events: none`;
+    document.body.append(probe);
+    layout = Math.abs(probe.getBoundingClientRect().height * ratio * 64 - 7) < 0.01 ? ratio : 1;
+    probe.remove();
+  }
+  laidOut = { ratio, layout };
+  return layout;
+}
+
+/**
+ * Where the browser paints an edge at `value` (relative to a layer whose corner is at `origin`, client px): on
+ * the nearest edge of a layout pixel (layoutRatio), a half rounded up, as Chrome rounds a box's and a selected
+ * line's edges, so that what is drawn there and what the browser paints there take the same rows of pixels.
+ */
+export function onLayoutPixel(value, origin = 0) {
+  const ratio = layoutRatio();
+  return Math.floor((origin + value) * ratio + 0.5 + 1e-3) / ratio - origin;
+}

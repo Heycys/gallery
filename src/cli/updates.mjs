@@ -6,20 +6,34 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { userDirectory } from "../shared/user-directory.mjs";
 import { compareVersions, RELEASED } from "../shared/versions.mjs";
-import { AGENTS, recordedVersion, skillNameOf } from "./skill-record.mjs";
+import { AGENTS, folderKey, recordedVersion, SKILL_LIST, skillListOf, skillNameOf } from "./skill-record.mjs";
 
 // What gallery --version says after the version (its first line, which scripts may read), one line
 // each, when there is something to say; no other command says it (the skill runs gallery --version at
 // the start of every task). gallery.mjs loads this module for --version alone, and it imports nothing
-// but Node's modules and three small ones, so that --version stays as fast as Node's start. Every
-// failure here is quiet: --version prints its version whatever happens.
-// - 技能：a Gallery skill where gallery skill install would write it (each agent's home, CLAUDE_CONFIG_DIR
-//   or ~/.claude and CODEX_HOME or ~/.codex, and the current folder's .claude/ and .codex/) that says
-//   it was made by an older Gallery than this one, or says nothing (a skill from before the packager
-//   wrote the version: ./skill-record.mjs RECORD), with the command that brings it to this version.
-//   Files read, nothing else: always on.
+// but Node's modules and three small ones, so that --version stays as fast as Node's start (the writer
+// of a skill, ./skill-write.mjs, is loaded only when there is a skill to write). Every failure here is
+// quiet: --version prints its version whatever happens.
+// - 技能：the Gallery skills looked for (skillFolders): each agent's home (CLAUDE_CONFIG_DIR or ~/.claude,
+//   CODEX_HOME or ~/.codex), the current folder's .claude/ and .codex/, and the folders on the list of
+//   those gallery skill install wrote (./skill-record.mjs SKILL_LIST, in the user's data folder: --dir's
+//   for another agent, a project's elsewhere; one that holds no Gallery skill now is struck off). A skill
+//   made by an older Gallery than this one, or saying no version (made before the packager wrote it:
+//   ./skill-record.mjs RECORD), is brought to this version by --version itself when it is no project's
+//   (an agent's home, or a listed folder neither written by --project nor in a git work tree): the
+//   package's own skill (packagedSkill) written over it by the code gallery skill install writes with
+//   (./skill-write.mjs writeSkill: copied beside it, swapped in whole, the old one kept on any failure),
+//   and its line says so (followedLine); the user updated npm, the skill follows (the user, 2026-12-05:
+//   "每次应该把skill也一起更新了"). A project's skill (someone's repository's files), one that cannot be
+//   written, one run by npx (a temporary copy), from a source checkout (its skill is work in progress)
+//   or with GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER set (no update machinery wanted, nor
+//   writes on an unattended machine) is left as it is, and its line words the question for the user,
+//   with the command to run after their yes (skillLine).
 // - 新版本：npm has a newer @heycys/gallery than this one, as a cached check of the registry knows it
-//   (in the user's cache folder: cacheDirectory), with what to run. The check never makes --version
+//   (in the user's cache folder: cacheDirectory): one question for the user, the gallery command and
+//   the skills older than that version together (newerLine: they are named; the 技能 questions are in
+//   it), with what to run after their yes (upgradeRun: npm i -g, then gallery --version, which brings
+//   the skills along, and gallery skill install for a project's). The check never makes --version
 //   wait: the cache is read, and when it is a day old (an hour after a failed check), missing or of
 //   another registry, --version claims the check by writing the cache as a check that has not answered
 //   yet (claimCheck: counted as failed, so that no other --version starts one within the hour, and one
@@ -31,8 +45,8 @@ import { AGENTS, recordedVersion, skillNameOf } from "./skill-record.mjs";
 //   --version. GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER set: no cache read, no process
 //   started, no line.
 // Run by npx (from npm's _npx folder: viaNpx), where no gallery command is installed, both lines give
-// the npx form of their command. Neither changes anything: the Agent asks the user, and acts after a
-// yes (SKILL.md's first section).
+// the npx form of their command. Nothing else is changed without the user: the Agent asks, and acts
+// after a yes (SKILL.md's first section).
 
 export const PACKAGE = "@heycys/gallery";
 export const SKILL_LINE = "技能：";
@@ -246,51 +260,163 @@ export function startRefresh(file, registry, { env = process.env } = {}) {
   }
 }
 
-/** Where gallery skill install would write the skill, and whether that is a project's (--project): [{ folder, project }], each folder once. */
-export function skillFolders({ env = process.env, cwd = process.cwd() } = {}) {
-  const found = [
-    ...Object.values(AGENTS).map((agent) => ({ folder: path.join(path.resolve(agent.home(env)), "skills", "gallery"), project: false })),
-    ...Object.values(AGENTS).map((agent) => ({ folder: path.join(path.resolve(cwd), agent.project, "skills", "gallery"), project: true })),
-  ];
-  const key = (folder) => (process.platform === "win32" ? folder.toLowerCase() : folder);
-  return found.filter(({ folder }, index) => found.findIndex((other) => key(other.folder) === key(folder)) === index);
+/** The list of the folders gallery skill install wrote a skill to: <data folder>/skill-folders.json (./skill-record.mjs SKILL_LIST, beside the registry of workspaces). Only a path. */
+export const skillListFile = (env = process.env) => path.join(userDirectory("data", { env }), SKILL_LIST);
+
+/** The folders on that list ([{ folder, project }]); none when it is not there or does not read. */
+export function readSkillList(env = process.env) {
+  try {
+    return skillListOf(readFileSync(skillListFile(env), "utf8"));
+  } catch {
+    return [];
+  }
 }
+
+/** Whether `folder` stands in a git work tree: a .git (a repository's folder, or a worktree's file) in a folder above it. */
+export function insideGit(folder) {
+  for (let above = path.dirname(path.resolve(folder)); ; above = path.dirname(above)) {
+    if (existsSync(path.join(above, ".git"))) return true;
+    if (path.dirname(above) === above) return false;
+  }
+}
+
+/**
+ * The folders where a Gallery skill is looked for, each once: [{ folder, project, where, listed }].
+ * `where`: "home", where gallery skill install writes it for each agent (its home's skills/gallery);
+ * "cwd", where gallery skill install --project would (the current folder's .claude/ and .codex/);
+ * "recorded", a folder on the list of those gallery skill install wrote (readSkillList: --dir's, another
+ * agent's, a project's elsewhere). `project`: a project's files, which gallery --version only asks
+ * about: every "cwd" one; a "recorded" one written by --project, or standing in a git work tree (insideGit);
+ * never an agent's home. `listed`: on the list (a home or the current folder's may be too).
+ */
+export function skillFolders({ env = process.env, cwd = process.cwd(), recorded = readSkillList(env) } = {}) {
+  const found = [
+    ...Object.values(AGENTS).map((agent) => ({ folder: path.join(path.resolve(agent.home(env)), "skills", "gallery"), project: false, where: "home" })),
+    ...Object.values(AGENTS).map((agent) => ({ folder: path.join(path.resolve(cwd), agent.project, "skills", "gallery"), project: true, where: "cwd" })),
+    ...recorded.map(({ folder, project }) => ({ folder: path.resolve(folder), project, where: "recorded" })),
+  ];
+  const listed = new Set(recorded.map(({ folder }) => folderKey(folder)));
+  return found
+    .filter(({ folder }, index) => found.findIndex((other) => folderKey(other.folder) === folderKey(folder)) === index)
+    .map((entry) => ({ ...entry, project: entry.where === "recorded" ? entry.project || insideGit(entry.folder) : entry.project, listed: listed.has(folderKey(entry.folder)) }));
+}
+
+/**
+ * The Gallery skills found in skillFolders (a git checkout, which gallery skill install refuses, left
+ * alone): { states: [{ folder, project, where, listed, made (the version its SKILL.md says, or null),
+ * older (made by an older Gallery than `version`, or says none) }], gone: the listed folders that hold
+ * no Gallery skill now (none there, another skill, a checkout), to strike off the list }. Files read,
+ * nothing else.
+ */
+export function skillScan(version, { env = process.env, cwd = process.cwd(), recorded = readSkillList(env) } = {}) {
+  const states = [];
+  const gone = [];
+  for (const entry of skillFolders({ env, cwd, recorded })) {
+    let text;
+    try {
+      text = readFileSync(path.join(entry.folder, "SKILL.md"), "utf8");
+    } catch (error) {
+      if (entry.listed && ["ENOENT", "ENOTDIR"].includes(error.code)) gone.push(entry.folder);
+      continue;
+    }
+    if (!["gallery", "html-report-studio"].includes(skillNameOf(text)) || existsSync(path.join(entry.folder, ".git"))) {
+      if (entry.listed) gone.push(entry.folder);
+      continue;
+    }
+    const made = recordedVersion(text);
+    states.push({ ...entry, made, older: !made || compareVersions(made, version) < 0 });
+  }
+  return { states, gone };
+}
+
+/** The Gallery skills of skillScan. */
+export const skillStates = (version, options = {}) => skillScan(version, options).states;
 
 /** The command that runs Gallery `version` (a range: ^<it>) with `rest`: gallery, or by npx its npx form. */
 export const galleryRun = (rest, version, npx) => (npx ? `npx -y ${PACKAGE}@^${version} ${rest}` : `gallery ${rest}`);
 
-/** The 技能 line of a skill in `folder` made by Gallery `made` (null: it does not say), older than this gallery `version`; `npx`: run by npx. */
-export const skillLine = (folder, made, version, project, npx = false) =>
-  `${SKILL_LINE}${folder} 是${made ? ` Gallery ${made} ` : "旧版 Gallery（没写版本）"}的，比这个 gallery ${version} 旧；问过用户后运行 ${galleryRun(`skill install${project ? " --project" : ""}`, version, npx)}${NEW_SESSION}`;
+const quoted = (folder) => (/^[\w.:\\/~+-]+$/.test(folder) ? folder : `"${folder}"`);
+const joined = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join("、")} 和 ${items.at(-1)}`);
+const madeBy = (made) => (made ? ` Gallery ${made} ` : "旧版 Gallery（没写版本）");
 
-/** The 新版本 line: npm has Gallery `latest`, newer than this `version`; `npx`: run by npx, where the newer range's skill install is all there is to run. */
-export const newerLine = (latest, version, npx = false) =>
-  `${NEWER_LINE}npm 上有 Gallery ${latest}，这个 gallery 是 ${version}；问过用户后运行 ${npx ? galleryRun("skill install", latest, true) : `npm i -g ${PACKAGE}@^${latest}，再运行 gallery skill install`}${NEW_SESSION}`;
+/** The command that writes Gallery `version`'s skill over the skill of a state of skillScan: gallery skill install, --project for the current folder's, --dir <its folder> for one on the list. */
+export const installCommand = ({ where, folder }, version, npx = false) =>
+  galleryRun(`skill install${where === "cwd" ? " --project" : where === "recorded" ? ` --dir ${quoted(folder)}` : ""}`, version, npx);
+
+/** The 技能 line of a skill (a state of skillScan) older than this gallery `version` that is left to the user: what to run after their yes; `npx`: run by npx. */
+export const skillLine = (state, version, npx = false) =>
+  `${SKILL_LINE}${state.folder} 是${madeBy(state.made)}的，比这个 gallery ${version} 旧；问用户要不要把它更新到 ${version}，同意后运行 ${installCommand(state, version, npx)}${NEW_SESSION}`;
+
+/** The 技能 line of a skill gallery --version brought to its own `version` by itself (followSkills). */
+export const followedLine = (state, version) => `${SKILL_LINE}已把 ${state.folder} 从${madeBy(state.made)}更新到 ${version}${NEW_SESSION}`;
 
 /**
- * The Gallery skills found where gallery skill install would write one (skillFolders; a git checkout,
- * which gallery skill install refuses, left alone): [{ folder, project, made (the version its SKILL.md
- * says, or null), older (made by an older Gallery than `version`, or says none) }]. Files read, nothing else.
+ * What to run to take Gallery `latest` from npm with the skills that follow it (`followers`: states of
+ * skillScan older than `latest`): npm i -g of its range, then gallery --version, which brings those
+ * that are no project's along by itself (followSkills), and gallery skill install for a project's;
+ * by npx, where no gallery command is installed, gallery skill install of the newer range for each
+ * (for the agents' homes when there is none).
  */
-export function skillStates(version, { env = process.env, cwd = process.cwd() } = {}) {
-  const found = [];
-  for (const { folder, project } of skillFolders({ env, cwd })) {
-    let text;
-    try {
-      text = readFileSync(path.join(folder, "SKILL.md"), "utf8");
-    } catch {
-      continue;
-    }
-    if (!["gallery", "html-report-studio"].includes(skillNameOf(text)) || existsSync(path.join(folder, ".git"))) continue;
-    const made = recordedVersion(text);
-    found.push({ folder, project, made, older: !made || compareVersions(made, version) < 0 });
-  }
-  return found;
+export function upgradeRun(latest, followers = [], npx = false) {
+  const unique = (list) => [...new Set(list)];
+  if (npx) return joined(unique(followers.length ? followers.map((state) => installCommand(state, latest, true)) : [galleryRun("skill install", latest, true)]));
+  const after = unique([...(followers.some(({ project }) => !project) ? ["gallery --version"] : []), ...followers.filter(({ project }) => project).map((state) => installCommand(state, latest))]);
+  return `npm i -g ${PACKAGE}@^${latest}${after.length ? `，再运行 ${joined(after)} 更新技能` : ""}`;
 }
 
-/** The 技能 lines: each Gallery skill of skillStates older than `version`. */
-export function skillLines(version, { env = process.env, cwd = process.cwd(), npx = false } = {}) {
-  return skillStates(version, { env, cwd }).filter(({ older }) => older).map(({ folder, made, project }) => skillLine(folder, made, version, project, npx));
+/**
+ * The 新版本 line: npm has Gallery `latest`, newer than this `version`. One question for the user, the
+ * gallery command and the skills that follow it (`followers`, by their folders) together, and what to
+ * run after their yes (upgradeRun); `npx`: run by npx, where the skills are all there is to update.
+ */
+export function newerLine(latest, version, { npx = false, followers = [] } = {}) {
+  const folders = followers.length ? `（${followers.map(({ folder }) => folder).join("、")}）` : "";
+  const what = npx ? `技能${folders}` : followers.length ? ` gallery 命令和技能${folders}一起` : " gallery 命令";
+  return `${NEWER_LINE}npm 上有 Gallery ${latest}，这个 gallery 是 ${version}；问用户要不要把${what}更新到 ${latest}，同意后运行 ${upgradeRun(latest, followers, npx)}${npx || followers.length ? NEW_SESSION : ""}`;
+}
+
+/**
+ * The skill this package carries (<package>/skill/, beside release.json), when it is this `version`'s:
+ * what gallery skill install writes from an installed package, and gallery --version brings older
+ * skills to. Null in a source checkout (npm run dev, node src/cli/bin.mjs), whose skill is work in
+ * progress that gallery skill install alone makes and writes, and when it is missing.
+ */
+export function packagedSkill(version, file = fileURLToPath(import.meta.url)) {
+  for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
+    let name = null;
+    try {
+      name = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")).name;
+    } catch {}
+    if (name === PACKAGE) {
+      const skill = path.join(folder, "skill");
+      try {
+        return existsSync(path.join(folder, "release.json")) && recordedVersion(readFileSync(path.join(skill, "SKILL.md"), "utf8")) === version ? skill : null;
+      } catch {
+        return null;
+      }
+    }
+    if (path.dirname(folder) === folder) return null;
+  }
+}
+
+/**
+ * The skills of `states` (skillScan) older than this gallery `version` that are no project's, brought
+ * to its version by gallery --version itself: those that are Gallery's skill as gallery skill install
+ * writes it (kindOf "thin"), each written by its writeSkill (./skill-write.mjs, loaded only now) from
+ * `source` (packagedSkill), swapped in whole, a refused rename tried `retries` times; a skill that
+ * cannot be written is left as it was, quietly. Resolves to the states it updated.
+ */
+export async function followSkills(states, version, { source, retries = 2 } = {}) {
+  const due = states.filter(({ older, project }) => older && !project);
+  const updated = [];
+  if (!due.length || !source) return updated;
+  const { kindOf, writeSkill } = await import("./skill-write.mjs");
+  for (const state of due) {
+    try {
+      if (kindOf(state.folder).kind === "thin" && (await writeSkill(source, state.folder, "thin", { retries })) === "updated") updated.push(state);
+    } catch {}
+  }
+  return updated;
 }
 
 /**
@@ -334,16 +460,41 @@ export function attentionNotes(version, { env = process.env, cwd = process.cwd()
 }
 
 /**
- * What gallery --version prints after `version`: the 技能 lines, then the 新版本 line when the cache
- * knows a newer version of the registry asked (its check claimed and started first when it is stale).
- * Never throws.
+ * What gallery --version prints after `version`. First the skills (skillScan; the listed folders that
+ * hold none now struck off the list, quietly): those older than it and no project's brought to its
+ * version by itself (followSkills: an installed package's own skill, never by npx nor with the
+ * registry's check off), a 技能 line each saying so; then, when the cache knows a newer version of
+ * the registry asked (its check claimed and started first when it is stale), the 新版本 line, whose
+ * one question covers every skill older than that version (the followers); else a 技能 line for each
+ * skill older than this version left to the user (a project's, or one that could not be written).
+ * `source`: the skill to write (packagedSkill when not given). Never throws.
  */
-export function versionNotes(version, { env = process.env, cwd = process.cwd(), now = Date.now(), npx = viaNpx() } = {}) {
+export async function versionNotes(version, { env = process.env, cwd = process.cwd(), now = Date.now(), npx = viaNpx(), source } = {}) {
   const lines = [];
+  let states = [];
+  let followed = [];
   try {
-    lines.push(...skillLines(version, { env, cwd, npx }));
+    const scan = skillScan(version, { env, cwd });
+    states = scan.states;
+    if (scan.gone.length) {
+      const { forgetSkillFolders } = await import("./skill-write.mjs");
+      await forgetSkillFolders(skillListFile(env), scan.gone).catch(() => {});
+    }
+    if (!npx && !checkOff(env) && states.some(({ older, project }) => older && !project)) {
+      followed = await followSkills(states, version, { source: source === undefined ? packagedSkill(version) : source });
+    }
   } catch {}
+  lines.push(...followed.map((state) => followedLine(state, version)));
   const npm = npmStatus(version, { env, now, refresh: true });
-  if (npm.newer) lines.push(newerLine(npm.latest, version, npx));
+  if (npm.newer) {
+    let followers = [];
+    try {
+      followers = skillStates(npm.latest, { env, cwd }).filter(({ older }) => older);
+    } catch {}
+    lines.push(newerLine(npm.latest, version, { npx, followers }));
+  } else {
+    const done = new Set(followed.map(({ folder }) => folderKey(folder)));
+    lines.push(...states.filter(({ older, folder }) => older && !done.has(folderKey(folder))).map((state) => skillLine(state, version, npx)));
+  }
   return lines;
 }

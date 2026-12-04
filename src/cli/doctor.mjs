@@ -5,16 +5,17 @@ import { compareVersions } from "../shared/versions.mjs";
 import { markerOf } from "../shared/workspace.mjs";
 import { commandArguments } from "./arguments.mjs";
 import { versionOf } from "./gallery.mjs";
-import { PACKAGE, galleryRun, npmStatus, skillStates, viaNpx } from "./updates.mjs";
+import { PACKAGE, galleryRun, installCommand, npmStatus, skillStates, upgradeRun, viaNpx } from "./updates.mjs";
 
 // gallery doctor [--json] (./usage.mjs): is this machine ready for Gallery, in one command and one next
 // step. Looked at, one line each: the Node it runs on (package.json's engines), this Gallery and what
 // npm has newer (the update cache only: a stale one starts the background check gallery --version
 // starts, and nothing here waits for it), the Gallery skills installed where gallery skill install
-// would write them (older or newer than this gallery), whether the workspace can be written (or, when
-// it is not made yet, the folder it would be made in), and a Chrome or Edge for the pages that are
-// looked at (GALLERY_BROWSER or the usual places). Each check is "好", "问题" (something to do) or
-// "提示" (worth saying, nothing to do); the last line is the one thing to do first (下一步：) by the
+// would write them or wrote them (./updates.mjs skillFolders: older or newer than this gallery; gallery
+// --version brings the older ones that are no project's to its version by itself), whether the
+// workspace can be written (or, when it is not made yet, the folder it would be made in), and a Chrome
+// or Edge for the pages that are looked at (GALLERY_BROWSER or the usual places). Each check is "好",
+// "问题" (something to do) or "提示" (worth saying, nothing to do); the last line is the one thing to do first (下一步：) by the
 // order of the list below, or 一切正常. Exit 0 when nothing is a 问题, 1 else. It reads and makes
 // nothing but a file it writes into the workspace's folder and takes away at once, to know that it can
 // write there (no workspace is made: gallery.mjs MAKES_NOTHING).
@@ -49,8 +50,9 @@ export async function examine({ version = versionOf(), workspace, how = null, en
 
   // Gallery and npm's newer one.
   const npm = npmStatus(version, { env, refresh: true });
-  const upgrade = npm.latest ? (npx ? galleryRun("skill install", npm.latest, true) : `npm i -g ${PACKAGE}@^${npm.latest}，再运行 gallery skill install`) : "";
   if (npm.newer) {
+    // What gallery --version's 新版本 line has run after the user's yes: npm i -g, and the skills older than that version along (./updates.mjs upgradeRun).
+    const upgrade = upgradeRun(npm.latest, skillStates(npm.latest, { env, cwd }).filter(({ older }) => older), npx);
     problem({ id: "gallery", version, latest: npm.latest, text: `Gallery ${version}，npm 上有新版 ${npm.latest}` }, 3, `问过用户后运行 ${upgrade}，${NEW_SESSION}`);
   } else if (npm.off) {
     note({ id: "gallery", version, latest: null, text: `Gallery ${version}（没有查 npm：GALLERY_NO_UPDATE_CHECK、CI 或 NO_UPDATE_NOTIFIER 设了）` });
@@ -71,7 +73,7 @@ export async function examine({ version = versionOf(), workspace, how = null, en
     const said = (row) => `${row.folder} 是${row.version ? ` Gallery ${row.version} ` : "旧版 Gallery（没写版本）"}的`;
     const text = rows.map((row) => `${said(row)}${row.older ? `，比这个 gallery ${version} 旧` : row.newer ? `，比这个 gallery ${version} 新` : "，和这个 gallery 一样新"}`).join("；");
     if (old.length) {
-      const commands = unique(old.map((row) => galleryRun(`skill install${row.project ? " --project" : ""}`, version, npx)));
+      const commands = unique(skills.filter((state, index) => rows[index].older).map((state) => installCommand(state, version, npx)));
       problem({ id: "skill", installed: rows.map(({ newer, ...row }) => row), text: `技能 ${text}` }, 2, `运行 ${commands.join("，再运行 ")}，${NEW_SESSION}`);
     } else if (ahead.length) {
       const newest = ahead.map((row) => row.version).sort((a, b) => compareVersions(b, a))[0];
@@ -94,12 +96,12 @@ export async function examine({ version = versionOf(), workspace, how = null, en
     fine({ id: "workspace", path: workspace, exists: true, writable: true, text: `工作区 ${workspace} 可以写${where}` });
   }
 
-  // A Chrome or Edge: gallery qa looks at pages with it.
+  // A Chrome or Edge: gallery check pictures the cards and whole blocks with it, gallery qa looks at pages with it.
   const found = browser === null ? await findBrowserHere(env) : browser;
   if (found.path) {
     fine({ id: "browser", path: found.path, text: `浏览器 ${found.path}` });
   } else {
-    problem({ id: "browser", path: null, text: `浏览器：${found.why}` }, 4, "装 Chrome 或 Edge，或用 GALLERY_BROWSER=<浏览器的可执行文件> 指一个；装不了的话，gallery qa 会说 UNVERIFIED，导出的文件要自己在 1024、736 和 360px 看，并告诉用户");
+    problem({ id: "browser", path: null, text: `浏览器：${found.why}` }, 4, "装 Chrome 或 Edge，或用 GALLERY_BROWSER=<浏览器的可执行文件> 指一个；装不了的话，gallery check 会说一次 UNVERIFIED，交付时告诉用户卡片和整体块的排版没有看过");
   }
 
   const first = todo.sort((a, b) => a[0] - b[0])[0]?.[1] ?? null;
@@ -110,7 +112,7 @@ export async function examine({ version = versionOf(), workspace, how = null, en
 async function findBrowserHere(env) {
   const { findBrowser } = await import("../transfer/browser.mjs");
   const found = findBrowser();
-  if (!found) return { path: null, why: "找不到 Chrome 或 Edge（gallery qa 要用）" };
+  if (!found) return { path: null, why: "找不到 Chrome 或 Edge（gallery check 给卡片拍图、gallery qa 要用）" };
   if (env.GALLERY_BROWSER && !existsSync(found)) return { path: null, why: `GALLERY_BROWSER 指的 ${found} 不存在` };
   return { path: found };
 }

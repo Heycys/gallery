@@ -46,7 +46,7 @@ export function identityFailures(html) {
   const failures = [];
   if (made.length) {
     const named = made.slice(0, 6).map(({ id, line }) => `${id ? `"${id}"` : "an empty one"} (line ${line})`);
-    failures.push(`data-block-id is not an id Gallery made: ${joined(named)}${made.length > 6 ? ` and ${made.length - 6} more` : ""}; an id is eight lowercase letters and digits, a letter first, and only Gallery makes one: take the attribute off the element (gallery export gives every block an id), and write none for a new block`);
+    failures.push(`data-block-id is not an id Gallery made: ${joined(named)}${made.length > 6 ? ` and ${made.length - 6} more` : ""}; an id is eight lowercase letters and digits, a letter first, and only Gallery makes one: take the attribute off the element (Gallery gives the block one when it needs it), and write none for a new block`);
   }
   for (const { line, id, at } of moved.slice(0, 6)) {
     failures.push(`line ${line}: the list item has no data-block-id but the paragraph in it has one ("${id}", line ${at}): an id stays on the item the words belong to, not on a paragraph in it; put "${id}" on the <li> and take it off the <p> (a paragraph held by an item has an id of its own, or none, besides the item's)`);

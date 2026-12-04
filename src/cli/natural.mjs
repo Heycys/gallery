@@ -21,17 +21,19 @@ import { idLines, inStepLines } from "./hand-in.mjs";
  * loadReports' `prepare`: a report's text as its preview shows it. With `say`, prints for each report
  * what an export will write: what it makes the kit's (changeLines, as not written yet), the blocks it
  * gives an id (idLines, pending: those few at their lines) and the name and icon its hand-in will
- * keep in step (inStepLines: <title>, report.json's title and icon).
+ * keep in step (inStepLines: <title>, report.json's title and icon). `inStep` (say's by default): those last
+ * alone, as gallery check prints them (where report.json differs from the page, with the gallery set that
+ * writes both; it says nothing of what an export would write: an export is the user's to ask for).
  */
-export function naturalInMemory({ say = true } = {}) {
+export function naturalInMemory({ say = true, inStep: sayInStep = say } = {}) {
   return (report) => {
     const { text, changes } = shownSource(report.html, { finish: withNeededKitTags });
     if (say && changes.length) console.log(changeLines(report.htmlPath, changes, { pending: true }).join("\n"));
     if (say) {
       const pending = pendingBlockIds(report.html);
       if (pending.length) console.log(idLines(report.htmlPath, pending, pending.length, { pending: true }).join("\n"));
-      for (const line of inStepLines(report.htmlPath, inStep(newNames(report.html), report.metadata), { pending: true })) console.log(line);
     }
+    if (sayInStep) for (const line of inStepLines(report.htmlPath, inStep(newNames(report.html), report.metadata), { pending: true })) console.log(line);
     return text;
   };
 }
@@ -42,11 +44,13 @@ export function naturalInMemory({ say = true } = {}) {
  * notes, never failures.
  */
 export function editingNotes(reports) {
+  let said = 0;
   for (const report of reports) {
-    for (const note of readOnlyTexts(report.html)) console.log(`note ${report.slug}: ${note} (read-only in the preview)`);
-    for (const note of writingNotes(report.html)) console.log(`note ${report.slug}: ${note}`);
-    for (const note of scriptKept(report.html)) console.log(`note ${report.slug}: ${note}`);
+    for (const note of readOnlyTexts(report.html)) { console.log(`note ${report.slug}: ${note} (read-only in the preview)`); said += 1; }
+    for (const note of writingNotes(report.html)) { console.log(`note ${report.slug}: ${note}`); said += 1; }
+    for (const note of scriptKept(report.html)) { console.log(`note ${report.slug}: ${note}`); said += 1; }
   }
+  return said; // how many note lines, for gallery check's last line
 }
 
 /**

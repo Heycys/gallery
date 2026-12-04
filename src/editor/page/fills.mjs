@@ -1,6 +1,6 @@
 import { IN_LAYER } from "../../shared/layers.mjs";
-import { clipOf, extentOf } from "./geometry.mjs";
-import { deviceSize, drawOver, fillRectOf, layerOf, onDevice, reachOf, shapeOf } from "./overlay-layer.mjs";
+import { clipOf, drawnBox, extentOf } from "./geometry.mjs";
+import { deviceSize, drawOn, drawOver, fillRectOf, layerOf, onDevice, ownBoxOf, reachOf, shapeOf } from "./overlay-layer.mjs";
 import { own } from "./overlays.mjs";
 import { addStyle, element } from "./ui.mjs";
 
@@ -8,9 +8,10 @@ import { addStyle, element } from "./ui.mjs";
 // selected (selection/), the blocks of the 批注 whose card shows (annotate/) and the blocks an Agent added
 // or changed (changes/). There is one fill per
 // block, in the editor's own layer for that block (overlay-layer.mjs), never inside it, and what it
-// covers is the block's own to say: where it shows (a list item with its marker), how far the fill
-// reaches past it (reachOf), the room its neighbours leave (roomOf), its corners and what cuts it. Only
-// the colour is the caller's. The bars beside blocks (createBars) stand where a block's fill would, a
+// covers is the block's own to say: where it shows (a list item with its marker), the box it shows of its
+// own, which its fill lies on with its corners as its gray under the pointer and its color do (overlay-layer.mjs
+// ownBoxOf: a code block, a formula block, a file's row…), or, a block of text, how far the fill reaches past
+// it (reachOf) and the room its neighbours leave (roomOf), and what cuts it. Only the colour is the caller's. The bars beside blocks (createBars) stand where a block's fill would, a
 // little left of it. A formula of the text an Agent changed is filled whole (createFormulaFills): a box over its drawing.
 
 const STYLE = `
@@ -51,12 +52,14 @@ export function createFills({ kind, className, stands, made = null }) {
       }
       if (!fill) {
         const node = element("div", { class: className });
-        own(node, kind, { owner: block, alive: () => fills.get(block) === node && block.isConnected && stands(block), expected: () => fillRectOf(block) });
+        own(node, kind, { owner: block, alive: () => fills.get(block) === node && block.isConnected && stands(block), expected: () => fillRectOf(block, true) });
         fills.set(block, node);
         fill = node;
         made?.(block, node);
       }
-      drawOver(fill, shape, reachOf(shape.radius, shape.reach, shape.room));
+      const box = ownBoxOf(block);
+      if (box) drawOn(fill, shape, box);
+      else drawOver(fill, shape, reachOf(shape.radius, shape.reach, shape.room));
     }
   }
 
@@ -69,10 +72,11 @@ export function createFills({ kind, className, stands, made = null }) {
 }
 
 // A formula's drawing, a box a line it is laid out on (the kit lets a formula of the text break between its boxes:
-// runtime/spacing.js), in client coordinates: KaTeX's boxes (.katex-base, whose struts reach as far as the drawing does)
+// runtime/spacing.js), in client coordinates: KaTeX's boxes (.katex-base, whose struts reach as far as the drawing does;
+// inside the padding the kit gives one to scroll in: geometry.mjs drawnBox)
 // of each line together, or the formula's own boxes for one drawn otherwise.
 function formulaLines(formula) {
-  const bases = [...formula.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect()).filter((rect) => rect.width > 0 || rect.height > 0);
+  const bases = [...formula.querySelectorAll(".katex-base")].map(drawnBox).filter((rect) => rect.right > rect.left || rect.bottom > rect.top);
   const lines = [];
   for (const rect of bases.length ? bases : [...formula.getClientRects()]) {
     const line = lines.find((each) => rect.top < each.bottom - 1 && rect.bottom > each.top + 1);
@@ -130,10 +134,10 @@ export function createFormulaFills({ kind, className, stands }) {
 }
 
 // A bar: 2px wide, its right edge 8px left of the block's own edge (its words', a card's frame), whatever its
-// fill reaches past it (2px for a text block, 6 at most for a card), so that the bars of a run of blocks, words
+// fill reaches past it (2px for a text block, none for a box, its fill lying on it: overlay-layer.mjs ownBoxOf), so that the bars of a run of blocks, words
 // and cards alike, stand on one line in the margin (2026-11-17: a card's stood 4px further out than its
 // neighbours', 4px left of its own fill): 10 to 8px left of the block, clear of the grip's box (10px left of
-// it: handle-sizes.mjs) and of every fill (6px from a text block's, 2 from a card's); as tall as that fill. On a
+// it: handle-sizes.mjs) and of every fill (6px from a text block's, 8 from a box's); as tall as that fill. On a
 // scaled screen its edges are on device pixels and its width whole ones (overlay-layer.mjs onDevice, deviceSize:
 // 2.4px at 125%), so that it is a crisp line there too, never three soft columns.
 const BAR = 2;
@@ -143,7 +147,8 @@ const BAR_OFF = 8;
 // height, cutTop, cutBottom }, cut above and below where the block is (a box that scrolls by itself), never at
 // its sides (the bar is in the margin, outside whatever box cuts the block across).
 function barOf(shape) {
-  const { top: above, bottom: below } = reachOf(shape.radius, shape.reach, shape.room);
+  const own = ownBoxOf(shape.target);
+  const { top: above, bottom: below } = own ? { top: own.outset, bottom: own.outset } : reachOf(shape.radius, shape.reach, shape.room);
   const { rect, clip, origin } = shape;
   const across = (value) => onDevice(value, origin.left);
   const down = (value) => onDevice(value, origin.top);

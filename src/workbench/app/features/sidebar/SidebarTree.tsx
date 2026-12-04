@@ -20,7 +20,7 @@ import { openLinkForm } from './LinkForm';
 import { openProjectForm } from './ProjectForm';
 import { ExtensionRows, extensionColumnMenuEntries } from './SidebarExtension';
 import { RenameInput, startRename, useRenaming } from './RenameInput';
-import { draftMenuEntries, linkMenuEntries, reportMenuEntries } from './reportMenus';
+import { linkMenuEntries, rowMenuEntries } from './reportMenus';
 import { useTreeDnd } from './useTreeDnd';
 import { openIconPicker, useIconPicking } from './iconPicker';
 import { t } from '../../../../shared/i18n/index.mjs';
@@ -174,7 +174,7 @@ function Section({ sectionKey, column, label, above = null, path = null, collaps
 
 /**
  * 条目（文档、网页链接或别处的底稿）。子节点来自目录元数据：有子条目的，图标左边一直有展开箭头（sidebar.css .row-chevron：
- * 盖住图标左边的整段空白，点它只展开或收起），一眼看出它是父级页面；点图标（一个按钮，.row-icon）和 ··· 菜单、右键菜单里的「更换图标」一样，打开图标选择器
+ * 盖住图标左边的整段空白，点它只展开或收起），一眼看出它是父级页面；点图标（一个按钮，.row-icon；··· 菜单和右键菜单里没有更换图标）打开图标选择器
  * （iconPicker.ts，开在这一行的图标下面），不打开条目；找不到底稿的图标不能点，菜单里也没有这一项）。网页链接右边有灰色的「链接」二字，图标是读者选的，没有时是网站自己的（siteIcon），都没有时是网格地球；文档（这个工作区的，或别处的底稿）不在它自己那一栏时，右边的灰字写它自己那一栏的名字
  * （侧栏现在叫它的名字；那一栏移除了时是工作区的名字），完整路径在灰字和标题的提示里（.row-tag.row-column），在自己那一栏里不显示；
  * 找不到底稿的整行灰着，右边写「找不到底稿」，点它只说一声。别人（Agent）刚改了、读者还没打开的（state/updates.ts），行的右端有个蓝色圆点（.row-new），
@@ -211,9 +211,8 @@ function TreeNode({ slug, depth, scope, ws, expanded, current }: {
 
   const anchorFor = (fallback: HTMLElement) => () => (rowRef.current?.isConnected ? rowRef.current : fallback);
   const entries = (fallback: HTMLElement) => (link
-    ? linkMenuEntries(slug, anchorFor(fallback), { onRename: () => startRename(slug, scope), onChangeIcon, ownerKey })
-    : draft ? draftMenuEntries(slug, anchorFor(fallback), { onRename: () => startRename(slug, scope), onChangeIcon, ownerKey })
-      : reportMenuEntries(slug, anchorFor(fallback), { onRename: () => startRename(slug, scope), onChangeIcon, ownerKey }));
+    ? linkMenuEntries(slug, anchorFor(fallback), { onRename: () => startRename(slug, scope), ownerKey })
+    : rowMenuEntries(slug, anchorFor(fallback), { onRename: () => startRename(slug, scope), ownerKey }));
   // 打开它：点这一行，或焦点在这一行上按回车、空格；找不到底稿的只说一声
   const openRow = () => (missing ? toast(report.missing === 'ambiguous' ? t('找不到底稿：本机登记的两个工作区编号相同') : t('找不到底稿：{0}', report.path ?? report.workspace ?? slug)) : void openReport(slug, { reveal: false }));
   // 键盘（焦点在这一行本身上时；改名框、里面的按钮的键归它们）：回车、空格打开它，→ ← 展开、收起它下面的条目
@@ -239,7 +238,7 @@ function TreeNode({ slug, depth, scope, ws, expanded, current }: {
   };
   // 图标：打开着的文档以页面上报的为准；网页链接是读者选的，没有时是网站自己的
   const icon = !link && !draft && liveIcon !== undefined ? liveIcon : link ? report.icon ?? report.siteIcon : report.icon;
-  // 更换图标（点图标，或 ··· 菜单和右键菜单里的那一项）：图标选择器开在这一行的图标下面，选好的写进文件（commands.ts changeIcon）；这个工作区的文档
+  // 更换图标（点图标；菜单里没有这一项）：图标选择器开在这一行的图标下面，选好的写进文件（commands.ts changeIcon）；这个工作区的文档
   // 能用图片（上传、自定义表情放进它的文件夹），网页链接和别处的底稿只能是表情或图标（侧栏画不出底稿文件夹里的图，链接不存文件）；找不到底稿的没有
   const onChangeIcon = missing ? undefined : () => {
     const anchor = rowRef.current?.querySelector<HTMLElement>('.row-icon') ?? rowRef.current;
@@ -287,7 +286,7 @@ function TreeNode({ slug, depth, scope, ws, expanded, current }: {
         {updated && !renaming && <span className="row-new" role="img" aria-label={unseen[slug] ? t('刚被 Agent 更新') : t('里面有页面刚被 Agent 更新')} />}
         <div className="row-actions">
           <button className="row-act" data-tip={t('在下面新建文档')} aria-label={t('在下面新建文档')} onClick={onAdd}><Icon name="plus" /></button>
-          <button className="row-act" data-tip={link ? t('改名、复制网址等…') : draft ? t('复制本地路径、移除等…') : t('移动、收藏等…')} aria-label={t('更多操作')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMore}><Icon name="more" /></button>
+          <button className="row-act" data-tip={link ? t('改名、复制网址等…') : draft ? t('复制底稿路径、移除等…') : t('移动、收藏等…')} aria-label={t('更多操作')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMore}><Icon name="more" /></button>
         </div>
       </div>
       {open && (

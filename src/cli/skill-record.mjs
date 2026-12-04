@@ -28,3 +28,29 @@ export const recordOf = (version) => `This skill is Gallery ${version}'s`;
 
 /** The Gallery version a SKILL.md's text says made it, or null. */
 export const recordedVersion = (text) => RECORD.exec(text)?.[1] ?? null;
+
+/**
+ * The list of the folders gallery skill install wrote a skill to (each agent's, --project's, --dir's),
+ * a file in the user's data folder (./updates.mjs skillListFile, beside the registry of workspaces):
+ *   { "version": 1, "skills": [{ "folder": "<absolute path>", "project": <written by --project> }] }
+ * gallery --version looks at these folders too, so that a skill written for another agent (--dir) is
+ * kept up to date as the agents' own are (./updates.mjs skillFolders).
+ */
+export const SKILL_LIST = "skill-folders.json";
+
+/** A folder as one key, however it is spelt: absolute, and lower case on Windows. */
+export const folderKey = (folder, platform = process.platform) => (platform === "win32" ? path.resolve(folder).toLowerCase() : path.resolve(folder));
+
+/** The list as `text` (the file's, or null) holds it: [{ folder, project }], each absolute folder once, in the file's order; what does not read, none. */
+export function skillListOf(text) {
+  let stored = null;
+  try {
+    stored = JSON.parse(String(text ?? "").replace(/^﻿/, ""));
+  } catch {}
+  const list = [];
+  for (const entry of Array.isArray(stored?.skills) ? stored.skills : []) {
+    if (typeof entry?.folder !== "string" || !path.isAbsolute(entry.folder) || list.some((other) => folderKey(other.folder) === folderKey(entry.folder))) continue;
+    list.push({ folder: path.resolve(entry.folder), project: entry.project === true });
+  }
+  return list;
+}

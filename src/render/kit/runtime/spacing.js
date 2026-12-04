@@ -22,9 +22,10 @@
 // wrapper's white-space (a bold run wraps between its words), where a line may start with ；：or a
 // dash after a box, so a word joiner (U+2060, which no line breaks beside) stands between the
 // formula or its wrapper and the marks: drawn by an empty span (.doc-math-joiner, styles/math.css),
-// no text of the page's (a copy, the page editor's comparison with the file). An export of the
-// current view lets the span go (untie, math.js's dehydrate), its children back where they were, the
-// breaks and the joiner gone.
+// no text of the page's (a copy, the page editor's comparison with the file). The span says the least
+// room its marks take (--doc-math-marks, markRoom), which a piece of the formula wider than its line
+// leaves them as it scrolls in the rest (styles/math.css). An export of the current view lets the span
+// go (untie, math.js's dehydrate), its children back where they were, the breaks and the joiner gone.
 //
 // A number range (3–13, 1–3B, 22.8%–23.7%, 100M–400M, 1606—1614, 3～5) is one word: the line never
 // breaks at its dash, as the browser would after it. Its text is held in a span the line does not
@@ -79,6 +80,12 @@ const OWN_TEXT = "code, kbd, samp, .katex, .doc-range, .doc-long-run, option";
 const TEX = /\\[()[\]]|\$\$/;
 // The inline wrappers a formula may end (a bold formula before a comma): the marks follow the wrapper.
 const WRAPPER = /^(STRONG|B|EM|I|U|S|MARK|SPAN|A|SUB|SUP|SMALL)$/;
+// The least room closing marks take on a line, in ems of their text: a Chinese mark half an em (a line's
+// end may set one half-width), a figure, a dash, a tilde or a percent sign half an em, any other a
+// quarter. Never more than they take: a box as wide as a formula and its marks (a cell) leaves the
+// formula all its width.
+const HALF = /[，。、；：！？）」』》】〉〕\d–—~～%]/;
+export const markRoom = (marks) => [...marks].reduce((room, mark) => room + (HALF.test(mark) ? 0.5 : 0.25), 0);
 
 /** Holds `formula` (an inline formula, or KaTeX's drawing of one written bare) and the closing marks right after it on one line: the span, or null. */
 export function tieClosing(formula) {
@@ -91,6 +98,9 @@ export function tieClosing(formula) {
   if (next.data.length > marks.length) next.splitText(marks.length);
   const tie = formula.ownerDocument.createElement("span");
   tie.className = "doc-math-tie";
+  // The room the marks take after the formula's last piece: a piece wider than its line scrolls in what
+  // the line leaves it (styles/math.css), the marks still on the line.
+  tie.style.setProperty("--doc-math-marks", `${markRoom(marks)}em`);
   at.before(tie);
   const joiner = formula.ownerDocument.createElement("span");
   joiner.className = "doc-math-joiner";

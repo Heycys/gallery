@@ -6,7 +6,8 @@
    the palette's blue (src/shared/colors.mjs), the same as one given that blue; its fill is that
    color taken a little toward the page's background (the user's, 2026-11-07: a little lighter),
    its line that color's deep shade as it is. A text color colors its words only. Its corners are
-   square; the editor's selection lies 6px past it, round (--doc-box-reach: what it wraps, base.css). */
+   square, and so is the editor's selection, on it; the frame of what is edited lies 6px past it, round
+   (--doc-box-reach, base.css). */
 
 .doc-callout {
   --doc-box-reach: 6px;

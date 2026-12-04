@@ -14,8 +14,8 @@ import { inLanguage, t } from "../../shared/i18n/index.mjs";
 //     for all five, whatever
 //     the block is once filled: the media gap above and below, the bar 12px in (36px at its end), its
 //     icon 25px wide and 12px before its words, 14px gray words, corners of 10px, tinted under the
-//     pointer; what the editor draws over it (a selected block's fill, overlay-layer.mjs) 6px past
-//     it, its corners 16px.
+//     pointer; a selected block's fill on the bar, its corners, where that tint lies, the frame of what
+//     is edited 6px past it, its corners 16px (overlay-layer.mjs).
 //   - An inline formula, link or page block left empty (data-ge-empty "formula", "link" or "page":
 //     \(\), an empty <a class="doc-link-mention">, with data-doc-page for a page block) is a gray chip in the text, its icon and its name inside it
 //     (an empty formula: √x 新公式), so that the browser keeps a caret beside it and

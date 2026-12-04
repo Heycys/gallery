@@ -22,8 +22,9 @@ import { exportBaselines } from "./qa-baseline.mjs";
 
 // What an export of a document whose blocks read the workspace embeds of it: the
 // workspace's facts as a server reads them (src/workbench/index.mjs snapshot), each document as its pages see it
-// (shownSource: an Agent's natural HTML the kit's), the record of edits read, nothing written.
-function workspaceSnapshots(root = reportsDirectory) {
+// (shownSource: an Agent's natural HTML the kit's), the record of edits read, nothing written. gallery check's
+// look embeds the same (./check-look.mjs).
+export function workspaceSnapshots(root = reportsDirectory) {
   const read = async (slug) => {
     const source = await fs.readFile(documentFiles(documentDirectory(slug, root)).html, "utf8").catch(() => null);
     return source === null ? null : { source, text: shownSource(source).text };

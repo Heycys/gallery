@@ -85,7 +85,7 @@ export function SidebarHead() {
 /**
  * 一个自定义页的那一行：点它打开；悬停时右边有 ···，点它或右键打开页的菜单；重命名时标题处是改名框。别人（Agent）刚改了、读者还没打开时，
  * 右端有个蓝色圆点（.row-new，state/updates.ts），悬停时让给 ···；收在「更多页面」里的，点在那一行上。
- * 点图标和菜单里的「更换图标」一样，打开图标选择器（开在这一行的图标下面，不打开页；写 page.json，只能是表情或图标，没有上传）
+ * 点图标打开图标选择器（菜单里没有更换图标：图标自己就是按钮；开在这一行的图标下面，不打开页；写 page.json，只能是表情或图标，没有上传）
  */
 function PageRow({ page, selected, updated }: { page: PageMeta; selected: boolean; updated: boolean }) {
   const ownerKey = `page:${page.slug}`;
@@ -101,7 +101,6 @@ function PageRow({ page, selected, updated }: { page: PageMeta; selected: boolea
   };
   const entries = () => pageMenuEntries(page.slug, {
     onRename: () => startRename(page.slug, 'page'),
-    onChangeIcon,
     onNewPage: () => void createCustomPage(page.slug, renameNewPage),
   });
   const onContextMenu = (e: MouseEvent<HTMLElement>) => {

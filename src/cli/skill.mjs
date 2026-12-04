@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -8,7 +7,9 @@ import { copyOldDocuments, ensureWorkspace, layoutOf, oldStateOf } from "../shar
 import { commandArguments, UsageError } from "./arguments.mjs";
 import { notOurs, unwritable } from "./gallery.mjs";
 import { copiedLines } from "./init.mjs";
-import { AGENTS, skillNameOf } from "./skill-record.mjs";
+import { AGENTS } from "./skill-record.mjs";
+import { kindOf, rememberSkillFolders, rename, writeSkill } from "./skill-write.mjs";
+import { skillListFile } from "./updates.mjs";
 
 // gallery skill install [--agent claude|codex] [--project] [--dir <path>] (./usage.mjs): the Gallery
 // skill that matches this gallery command (the release's skill/, which npm run release:build made
@@ -27,10 +28,13 @@ import { AGENTS, skillNameOf } from "./skill-record.mjs";
 // Gallery skill; --dir looks at its own folder alone (its neighbours are not a skills folder: a
 // checkout of Gallery itself could stand there). Everything is looked at before anything is done: a
 // refusal changes nothing. Exits 1 on a refusal (a target holding something else, an old skill whose
-// server runs, a move that could not be made), 2 for a wrong command line.
+// server runs, a move that could not be made), 2 for a wrong command line. Each folder written goes on
+// the list of skill folders in the user's data folder (./skill-record.mjs SKILL_LIST, beside the registry
+// of workspaces), so that gallery --version finds a skill written anywhere (--dir, for another agent) and
+// keeps it up to date as it does the agents' own (./updates.mjs).
 
-/** The agents a skill is written for (./skill-record.mjs, which gallery --version reads too). */
-export { AGENTS };
+/** The agents a skill is written for (./skill-record.mjs, which gallery --version reads too), and what a folder holds (./skill-write.mjs, which writes the skill for both). */
+export { AGENTS, kindOf };
 
 const isFolder = (target) => statSync(target, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
@@ -47,37 +51,6 @@ export function targetsOf({ agent = null, project = false, dir = null, cwd = pro
     const skills = path.join(homeOf(key), "skills");
     return { agent: key, target: path.join(skills, "gallery"), skills };
   });
-}
-
-/** The `name` of a SKILL.md's front matter, or null. */
-function skillName(folder) {
-  try {
-    return skillNameOf(readFileSync(path.join(folder, "SKILL.md"), "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * What a folder holds, for a skill to be written there: "absent" (nothing, or an empty folder),
- * "thin" (a Gallery skill: SKILL.md named gallery, and no package.json, src/ or reports/), "fat" (an
- * older Gallery's skill, the whole tools: SKILL.md named gallery or html-report-studio, with
- * package.json and src/, or reports/), else "other" (with `why`). A git checkout is "other" whatever
- * it holds: Gallery's own repository is never moved.
- */
-export function kindOf(folder) {
-  const stat = statSync(folder, { throwIfNoEntry: false });
-  if (!stat) return { kind: "absent" };
-  if (!stat.isDirectory()) return { kind: "other", why: "it is a file" };
-  const names = readdirSync(folder);
-  if (names.length === 0) return { kind: "absent" };
-  if (names.includes(".git")) return { kind: "other", why: "it is a git checkout" };
-  const name = skillName(folder);
-  const has = (entry) => names.includes(entry);
-  const tools = (has("package.json") && has("src")) || has("reports");
-  if (tools && (name === "gallery" || name === "html-report-studio")) return { kind: "fat", name };
-  if (name === "gallery" && !has("package.json") && !has("src") && !has("reports")) return { kind: "thin" };
-  return { kind: "other", why: name ? `its SKILL.md is the skill "${name}"` : "it holds no Gallery skill" };
 }
 
 /** The older skills (kind "fat") in a folder of skills, by their folder: Gallery's, under any folder name. */
@@ -126,18 +99,6 @@ async function sizeOf(folder) {
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** A rename, tried again a few times on Windows, where a file held open by a reader (an Agent, an indexer) refuses it a moment. */
-async function rename(from, to) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fs.rename(from, to);
-    } catch (error) {
-      if (process.platform !== "win32" || attempt >= 10 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
-    }
-  }
-}
-
 /** The folder an old skill moves to: <workspace>/.gallery/old-skill-<YYYY-MM-DD>, -2, -3… when that is taken. */
 function movedFolder(root, now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -166,51 +127,6 @@ async function moveFolder(folder, destination) {
   if (after.files !== before.files || after.bytes !== before.bytes) return `the copy holds ${after.files} files, ${after.bytes} bytes, of ${before.files}, ${before.bytes}: the old folder was left as it was`;
   await fs.rm(folder, { recursive: true, force: true });
   return null;
-}
-
-/** The skill's files under `folder`: [relative path, bytes] sorted, to tell whether two folders hold the same skill. */
-async function contentsOf(folder) {
-  const files = [];
-  const walk = async (directory) => {
-    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-      const full = path.join(directory, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else files.push([path.relative(folder, full).split(path.sep).join("/"), await fs.readFile(full)]);
-    }
-  };
-  await walk(folder);
-  return files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-}
-const sameFiles = (a, b) => a.length === b.length && a.every(([name, bytes], index) => name === b[index][0] && bytes.equals(b[index][1]));
-
-/**
- * The skill (the folder `source`) written to `target`: copied beside it first under a dot name, then
- * swapped in by renames (the old one, a Gallery skill, removed only once the new one is in; put back
- * when the new one cannot be). Resolves to "new", "updated" or "same".
- */
-async function writeSkill(source, target, kind) {
-  if (kind === "thin" && sameFiles(await contentsOf(source), await contentsOf(target))) return "same";
-  const parent = path.dirname(target);
-  await fs.mkdir(parent, { recursive: true });
-  const tag = randomBytes(4).toString("hex");
-  const fresh = path.join(parent, `.gallery-skill-new-${tag}`);
-  await fs.cp(source, fresh, { recursive: true });
-  if (kind === "absent") {
-    if (existsSync(target)) await fs.rmdir(target); // an empty folder (kindOf)
-    await rename(fresh, target);
-    return "new";
-  }
-  const old = path.join(parent, `.gallery-skill-old-${tag}`);
-  await rename(target, old);
-  try {
-    await rename(fresh, target);
-  } catch (error) {
-    await rename(old, target).catch(() => {});
-    await fs.rm(fresh, { recursive: true, force: true });
-    throw error;
-  }
-  await fs.rm(old, { recursive: true, force: true });
-  return "updated";
 }
 
 export async function run(argv, { version }) {
@@ -312,6 +228,9 @@ export async function run(argv, { version }) {
       else console.log(`${done === "updated" ? "Updated" : "Installed"} the Gallery skill ${version}${whose}: ${target}`);
       changed ||= done !== "same";
     }
+    // Every folder written (or found holding this skill already) on the list in the user's data folder, which gallery
+    // --version looks at too (./updates.mjs skillFolders); a list that cannot be written is let be.
+    await rememberSkillFolders(skillListFile(), plans.map(({ target }) => ({ folder: target, project: options.has("--project") }))).catch(() => {});
     if (changed) console.log("下一步：open a new Agent session to use it.");
   } finally {
     if (made) await fs.rm(made, { recursive: true, force: true });

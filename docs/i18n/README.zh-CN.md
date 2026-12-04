@@ -62,7 +62,7 @@ gallery skill install
 
 1. Agent 先读取你的长期写作偏好（工作区的 `preferences/`），运行 `gallery new` 创建文档，并把本地预览地址发给你；
 2. 浏览器打开页面后，Agent 每保存一次，新内容就直接出现在页面上，你可以随时书写、调版式或选中文字写批注；
-3. 写好后，Agent 会运行 `gallery export` 导出单文件，并用 `gallery qa` 自动打开成稿自检排版，最后把文档交给你。
+3. 写好后，Agent 会运行 `gallery check` 检查文档；如果新加或改动了图表和版式，它还会看一遍截图自检，然后把文档交给你。你要单文件时，它再用 `gallery export` 导出。
 
 **其他上手方式：**
 

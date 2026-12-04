@@ -1,11 +1,11 @@
-import { chipBox } from "../chip-fills.mjs";
+import { fillHeld, lineAt, lineBoxes } from "../chip-fills.mjs";
 import { DETAILS, DIALOG } from "../../components/kit.mjs";
 import { boxRole } from "../../components/registry.mjs";
 import { UNIT, can, isEmpty, isHost, mergeInto, partsOf, removalTarget, takeOut, textEnd, unitElement } from "../core.mjs";
 import { atomOf, caretAt, caretAtOffset, dragPlace, editable, hosts, pointRange, select } from "../caret.mjs";
 import { edgeFollower } from "../edge-scroll.mjs";
 import { FOLDED } from "../folded.mjs";
-import { gapScore } from "../geometry.mjs";
+import { gapScore, onLayoutPixel } from "../geometry.mjs";
 import { endsGesture, gestureLock } from "../gesture.mjs";
 import { joinCode } from "../marks.mjs";
 import { own } from "../overlays.mjs";
@@ -19,9 +19,9 @@ import { t } from "../../../shared/i18n/index.mjs";
 // block of its own here, and the browser keeps a selection inside one, so once the pointer leaves
 // the block the press began in, the page takes the selection over: from where the press began to the
 // text under the pointer (or the nearest block's, beside or between blocks; the page scrolls near
-// the window's edges), drawn with the CSS Custom Highlight API in the selection's own colors, the
-// browser's selecting held off meanwhile; back in that block, the browser's again. Shift+click in
-// another block selects from the caret to there.
+// the window's edges), drawn as the browser draws a selection (below), the browser's own taken away
+// as the pointer moves (the press, below); back in that block, the browser's again.
+// Shift+click in another block selects from the caret to there.
 // Its text is that of body text, headings and list items (in quotes, highlight blocks, callouts, columns…),
 // and the page's title's, which a deletion takes its part of but never joins with the body's (a
 // selection runs from the page's title into the blocks; the user's: what is left of the body stays in the body).
@@ -42,19 +42,27 @@ import { t } from "../../../shared/i18n/index.mjs";
 const NAME = "ge-cross"; // its ranges (what it holds; the scenarios read them), drawn by the strips below
 const SHOWN = "ge-cross-shown"; // the same, drawn by the browser: in a modal dialog, which the page's layer is under
 // Selected text looks the same in a block (the browser's) and across blocks (the page's), whatever
-// the system's colors: the text keeps its color on the palette's selection blue (as the link box's stand-in, links/).
-// The browser draws a selection a line high, so its lines meet; a highlight (the CSS Custom Highlight
-// API) only as high as the letters, which leaves a gap between lines. So across blocks the page draws
-// it as the browser does: a strip a line high over each line of each block's selected text (from its
-// first letter to its last), in a layer of its own at the page's origin (it scrolls with the page)
-// blended over the page, so the text keeps its color and the blue is the browser's (the palette's
-// selection strip: multiplied on a light page, screened on a dark one).
+// the system's colors: the text keeps its color on the palette's selection blue (as the link box's
+// stand-in, links/). The browser paints a selection piece by piece of the text (a text node's part on
+// one line), each from its first letter to its last and as high as its line (its line box), so that
+// its lines meet; past a line's end the selection goes on from, a space more; a line break it holds a
+// space wide. What is not text it leaves as it is: the room inline code has beside its words, so a
+// gap shows there. A highlight (the CSS Custom Highlight API) is painted only as high as the letters,
+// a gap between lines. So across blocks the page paints what the browser would, the gaps too
+// (pieceStrips): each piece a strip in a layer of its own at the page's origin (it scrolls with the
+// page) blended over the page, so the text keeps its color and the blue is the browser's (the
+// palette's selection strip: multiplied on a light page, screened on a dark one), and a chip it holds
+// whole is filled as one in a block is (chip-fills.mjs fillHeld). The user's, 2026-12-04: the page
+// drew one strip over each line, over inline code's room and the gaps between pieces, so text looked
+// one way selected in a block and another across blocks; one look, the browser's, gaps and all.
 const SELECTED = "var(--ge-select)";
 const STYLE = `
-  ${gestureLock("data-ge-cross", { select: true })}
+  ${gestureLock("data-ge-cross-held", { select: true })}
+  html[data-ge-cross] [contenteditable="true"]:focus { caret-color: transparent; }
   :is([data-ge-block], [data-ge-new])::selection, :is([data-ge-block], [data-ge-new]) ::selection { color: inherit; background-color: ${SELECTED}; }
   ::highlight(${NAME}) { color: inherit; background-color: transparent; }
   ::highlight(${SHOWN}) { color: inherit; background-color: ${SELECTED}; }
+  [data-ge-atom]::highlight(${SHOWN}), [data-ge-atom] ::highlight(${SHOWN}) { background-color: transparent; }
   .ge-cross-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; z-index: ${Z.layer}; mix-blend-mode: multiply; }
   .ge-cross-layer > span { position: absolute; left: 0; top: 0; background: var(--ge-select-strip); }
   :root[data-doc-theme="dark"] .ge-cross-layer { mix-blend-mode: screen; }
@@ -63,48 +71,72 @@ const STYLE = `
   }
 `;
 
-// The boxes of what `range` holds, a chip of `chips` (those it holds whole) its own box and no piece of it.
-function boxesOf(range, chips) {
-  const boxes = [];
-  const words = range.cloneRange();
-  for (const chip of chips) {
-    words.setEndBefore(chip);
-    boxes.push(...words.getClientRects(), ...chip.getClientRects());
-    words.setEnd(range.endContainer, range.endOffset);
-    words.setStartAfter(chip);
+// A space's width in `element`'s font (the browser's selection reaches that far past a line's end).
+const spaces = new Map();
+let measure = null;
+function spaceWidth(element) {
+  const style = getComputedStyle(element);
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  if (!spaces.has(font)) {
+    measure ??= document.createElement("canvas").getContext("2d");
+    measure.font = font;
+    spaces.set(font, measure.measureText(" ").width);
   }
-  boxes.push(...words.getClientRects());
-  return boxes;
+  return spaces.get(font);
 }
 
-// The strips over each line of `texts` ([{ host, range }]), relative to `origin` (the layer's corner
-// in the window): a line's from its first letter to its last, a line high (the block's line-height),
-// centred on its letters; what a range holds that is a block of its own (taller than a line) left out,
-// and a chip of the text it holds whole a strip of its own, over all of it (the layer's strips blend as
-// one), but for one the line wraps, its pieces on their lines.
-function lineStrips(texts, origin) {
-  const strips = [];
-  for (const { host, range } of texts) {
-    const style = getComputedStyle(host);
-    const height = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.6;
-    const chips = [...host.querySelectorAll("[data-ge-atom]")].filter((chip) => holds(range, chip));
-    const lines = [];
-    for (const rect of boxesOf(range, chips)) {
-      if (rect.width === 0 || rect.height > height * 1.5) continue;
-      const middle = (rect.top + rect.bottom) / 2;
-      const line = lines.find((each) => Math.abs(each.middle - middle) < height / 2);
-      if (line) {
-        line.left = Math.min(line.left, rect.left);
-        line.right = Math.max(line.right, rect.right);
-      } else lines.push({ middle, left: rect.left, right: rect.right });
+// What the browser would paint of `range` in text block `host` (window px), whose lines are `lines`
+// (chip-fills.mjs lineBoxes): a strip for each piece of the text it holds (a text node's part on one
+// line), from its first letter to its last and as high as its line; a line break it holds a space
+// wide; the last piece of a line the selection goes on past (to a later line, or `onward`: past this
+// block) a space wider, unless a chip or a line break ends that line. A chip it holds whole is none of
+// these (chip-fills.mjs fills it), nor is the text of a block the host holds (a list item's lists).
+// Pieces that touch are one strip.
+function pieceStrips(host, range, onward, lines) {
+  const heldBlocks = [...host.childNodes].slice(textEnd(host)); // a list item's lists (none in other blocks)
+  const leaves = []; // { line, left, right, kind: "text" | "break" | "chip", element }
+  const part = document.createRange();
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
+    if (node.nodeType === 3) return NodeFilter.FILTER_ACCEPT;
+    if (node.hasAttribute("data-ge-atom")) {
+      if (holds(range, node)) for (const rect of node.getClientRects()) leaves.push({ line: lineAt(lines, rect.top, rect.bottom), left: rect.left, right: rect.right, kind: "chip" });
+      return NodeFilter.FILTER_REJECT;
     }
-    for (const line of lines) strips.push({ left: line.left - origin.left, top: line.middle - height / 2 - origin.top, width: line.right - line.left, height });
-    for (const chip of chips) {
-      if (chip.getClientRects().length > 1) continue;
-      const box = chipBox(chip);
-      strips.push({ left: box.left - origin.left, top: box.top - origin.top, width: box.width, height: box.height });
+    if (heldBlocks.includes(node) || (isHost(node) && node !== host)) return NodeFilter.FILTER_REJECT;
+    return node.localName === "br" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!range.intersectsNode(node)) continue;
+    if (node.nodeType === 1) {
+      if (!holds(range, node)) continue;
+      const rect = node.getBoundingClientRect();
+      leaves.push({ line: lineAt(lines, rect.top, rect.bottom), left: rect.left, right: rect.left + spaceWidth(node.parentElement), kind: "break" });
+      continue;
+    }
+    part.selectNodeContents(node);
+    if (node === range.startContainer) part.setStart(node, range.startOffset);
+    if (node === range.endContainer) part.setEnd(node, range.endOffset);
+    if (part.collapsed) continue;
+    for (const rect of part.getClientRects()) {
+      if (rect.height > 0) leaves.push({ line: lineAt(lines, rect.top, rect.bottom), left: rect.left, right: rect.right, kind: "text", element: node.parentElement });
     }
   }
+  const byLine = new Map();
+  for (const leaf of leaves) byLine.set(leaf.line, [...(byLine.get(leaf.line) ?? []), leaf]);
+  const ordered = [...byLine.keys()].sort((a, b) => a.top - b.top);
+  const strips = [];
+  ordered.forEach((line, index) => {
+    const own = byLine.get(line).sort((a, b) => a.left - b.left || a.right - b.right);
+    const pieces = own.filter((leaf) => leaf.kind !== "chip").map(({ left, right }) => ({ left, right }));
+    const last = own.reduce((end, leaf) => (leaf.right >= end.right ? leaf : end));
+    if ((onward || index < ordered.length - 1) && last.kind === "text") pieces.push({ left: last.right, right: last.right + spaceWidth(last.element) });
+    let strip = null;
+    for (const piece of pieces.sort((a, b) => a.left - b.left)) {
+      if (piece.right - piece.left <= 0) continue;
+      if (strip && piece.left <= strip.right + 0.5) strip.right = Math.max(strip.right, piece.right);
+      else strips.push((strip = { left: piece.left, right: piece.right, top: line.top, bottom: line.bottom }));
+    }
+  });
   return strips;
 }
 
@@ -314,43 +346,91 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
 
   function draw(a, b) {
     cross = before(a, b) ? { start: a, end: b } : { start: b, end: a };
-    getSelection().removeAllRanges(); // the page's own from now
+    if (getSelection().rangeCount) getSelection().removeAllRanges(); // the page's own from now
     const { texts, wholes } = piecesOf(cross);
     CSS.highlights.set(NAME, new Highlight(...texts.map(({ range }) => range)));
     paint(texts);
     markUnits(wholes);
   }
 
-  // Its text drawn: the strips (lineStrips) in the page's layer, or, in a modal dialog, the browser's highlight.
+  // Its text drawn: the strips (pieceStrips) in the page's layer, or, in a modal dialog, the browser's
+  // highlight; the chips it holds whole filled as in a block (chip-fills.mjs), in the same frame. What
+  // was measured of a block is kept while its part and its box stay as they were (`measured`, relative
+  // to the layer's corner, which scrolling moves neither of): as the pointer moves, only the block it
+  // is in is measured again, not every block between the ends (a selection over a page of 40 items of
+  // formulas and code: 8ms a move, measured anew each time). Let go with the selection and on a resize.
   let layer = null;
+  let measured = new Map();
+  let applied = []; // the strips' styles as written
   function paint(texts) {
     const inDialog = texts.some(({ host }) => host.closest("dialog[open]")?.matches(":modal"));
     if (inDialog) CSS.highlights.set(SHOWN, new Highlight(...texts.map(({ range }) => range)));
     else CSS.highlights.delete(SHOWN);
     layer ??= element("div", { class: "ge-cross-layer", "data-doc-dev": "" });
     if (!layer.isConnected) document.body.append(layer);
-    const strips = inDialog ? [] : lineStrips(texts, layer.getBoundingClientRect());
+    const origin = layer.getBoundingClientRect();
+    const lines = new Map(); // by block, in the window, for the chips' fills
+    const ranges = new Map(); // by block: where it goes on past a chip
+    const chips = [];
+    const strips = [];
+    for (const { host, range } of texts) {
+      const onward = host !== cross.end.host;
+      const box = host.getBoundingClientRect();
+      const key = [range.startContainer, range.startOffset, range.endContainer, range.endOffset, onward, inDialog, box.left - origin.left, box.top - origin.top, box.width, box.height];
+      let kept = measured.get(host);
+      if (!kept || kept.key.some((value, index) => value !== key[index])) {
+        const boxes = lineBoxes(host);
+        const shift = ({ top, bottom }) => ({ top: top - origin.top, bottom: bottom - origin.top });
+        kept = {
+          key,
+          lines: boxes.map(shift),
+          strips: inDialog ? [] : pieceStrips(host, range, onward, boxes).map((strip) => ({ ...strip, ...shift(strip), left: strip.left - origin.left, right: strip.right - origin.left })),
+          chips: [...host.querySelectorAll("[data-ge-atom]")].filter((chip) => holds(range, chip)),
+        };
+        measured.set(host, kept);
+      }
+      lines.set(host, kept.lines.map(({ top, bottom }) => ({ top: top + origin.top, bottom: bottom + origin.top })));
+      if (kept.chips.length > 0) ranges.set(host, range);
+      chips.push(...kept.chips);
+      strips.push(...kept.strips);
+    }
+    fillHeld(chips, lines, ranges);
+    // Where the browser paints them: across a line as they are (its edges fall between the screen's
+    // pixels as the letters' do, shaded as the browser shades them), up and down where the browser
+    // rounds a selected line's edges to the screen's pixels (geometry.mjs onLayoutPixel), so that
+    // the strips of two lines of a block meet on one row of pixels as the browser's do, neither leaving
+    // a lighter row between them (a line of 26px ends halfway into a pixel at 125%) nor reaching into the
+    // line below, where a chip's fill lies under it (the blue twice over: the user's of 2026-12-05).
+    const snap = (value) => onLayoutPixel(value, origin.top);
     while (layer.children.length > strips.length) layer.lastChild.remove();
     while (layer.children.length < strips.length) layer.append(own(element("span"), "cross-selection", { alive: () => cross !== null }));
-    strips.forEach(({ left, top, width, height }, index) => Object.assign(layer.children[index].style, {
-      transform: `translate(${Math.round(left)}px, ${Math.round(top)}px)`, width: `${Math.round(width)}px`, height: `${Math.round(height)}px`,
-    }));
+    applied.length = Math.min(applied.length, strips.length);
+    strips.forEach(({ left, right, top, bottom }, index) => {
+      const style = `transform: translate(${left}px, ${snap(top)}px); width: ${right - left}px; height: ${snap(bottom) - snap(top)}px;`;
+      if (applied[index] === style) return;
+      layer.children[index].style.cssText = style;
+      applied[index] = style;
+    });
   }
 
   function letGo() {
     if (!cross) return;
     cross = null;
+    measured = new Map();
     if (supported) {
       CSS.highlights.delete(NAME);
       CSS.highlights.delete(SHOWN);
     }
     layer?.replaceChildren();
+    applied = [];
+    fillHeld([]);
     markUnits([]);
     changed();
   }
 
   // The page laid out again (the window resized): the strips over the text where it is now.
   window.addEventListener("resize", () => {
+    measured = new Map();
     if (cross) paint(piecesOf(cross).texts);
   });
 
@@ -359,6 +439,7 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
   // edge as they were (one still on the page).
   function redraw(texts) {
     if (!cross || texts.length === 0) return;
+    measured = new Map(); // its text changed in place
     const first = texts[0].range;
     const last = texts.at(-1).range;
     const edge = (point) => !point.host && point.node.isConnected;
@@ -422,6 +503,10 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     if (!press || !(event.buttons & 1)) return;
     press.x = event.clientX;
     press.y = event.clientY;
+    // The page's style and layout brought up to date at once, before the many looks at it below (the
+    // blocks shown, their lines): on a page left out of date each look brought only its own part up to
+    // date and laid the page out again, piece by piece (a trace of a crossing on the long report).
+    document.documentElement.getBoundingClientRect();
     // Into another tool's blocks (a table's cells, from a cell): theirs.
     const at = pointRange(press.x, press.y);
     const under = at ? textAt(at.startContainer) : null;
@@ -433,8 +518,7 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     // Still in the block taken whole the press began in: the block's own (its code's selection).
     if (press.whole?.contains(document.elementFromPoint(press.x, press.y))) {
       if (!press.crossing) return;
-      press.crossing = false;
-      document.documentElement.removeAttribute("data-ge-cross");
+      crossing(false);
       letGo();
       return;
     }
@@ -443,8 +527,7 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     if (focus.host === press.anchor.host) {
       if (!press.crossing) return;
       // Back in the block the press began in: the browser's selection again.
-      press.crossing = false;
-      document.documentElement.removeAttribute("data-ge-cross");
+      crossing(false);
       letGo();
       const range = document.createRange();
       range.setStart(press.anchor.node, press.anchor.offset);
@@ -453,13 +536,37 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
       getSelection().extend(focus.node, focus.offset);
       return;
     }
-    if (!press.crossing) {
-      press.crossing = true;
-      document.documentElement.setAttribute("data-ge-cross", "");
+    // Going across, the browser's own selection is taken away as the pointer moves. Chrome then puts
+    // a caret back at the start of the block that has the focus, each move (not shown: caret-color,
+    // STYLE), and selects from a caret left there as the pointer goes on; a browser that selects more
+    // than a caret with its selection taken away is held off for the rest of the press, by a rule over
+    // the whole page, which Chrome restyles the whole page for (120ms on a page of 15,000 elements,
+    // inline formulas and code), so it is no part of every crossing: that hold was, and the drag stalled
+    // as it crossed (a reader's on 0.4.2).
+    if (press.crossing && getSelection().rangeCount) {
+      if (!getSelection().isCollapsed) document.documentElement.setAttribute("data-ge-cross-held", "");
+      getSelection().removeAllRanges();
     }
-    draw(startOf(press.anchor, focus), focus);
+    const start = startOf(press.anchor, focus);
+    // The same two ends (the pointer moved within a letter): nothing to draw again.
+    const same = (a, b) => a.node === b.node && a.offset === b.offset;
+    if (!cross || !((same(cross.start, start) && same(cross.end, focus)) || (same(cross.start, focus) && same(cross.end, start)))) draw(start, focus);
+    // Marked on the root once drawn: what the mark restyles is restyled once, as the frame is drawn,
+    // not piece by piece while the drawing measures the page.
+    if (!press.crossing) crossing(true);
     scrolling.wake();
   }, true);
+
+  // The press going across blocks or back into its own: `data-ge-cross` on the root while it goes
+  // across (other tools stand back: the outline), the hold (above) let go as it comes back.
+  function crossing(on) {
+    press.crossing = on;
+    if (on) document.documentElement.setAttribute("data-ge-cross", "");
+    else {
+      document.documentElement.removeAttribute("data-ge-cross");
+      document.documentElement.removeAttribute("data-ge-cross-held");
+    }
+  }
 
   // Near the top or bottom edge of what it started in (the window, or a detail card's content) that
   // scrolls (as long as the pointer stays there), the selection reaching what comes into view: a task
@@ -478,6 +585,7 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     if (!press) return;
     press = null;
     document.documentElement.removeAttribute("data-ge-cross");
+    document.documentElement.removeAttribute("data-ge-cross-held");
     if (cross) changed();
   };
   document.addEventListener("pointerup", release, true);

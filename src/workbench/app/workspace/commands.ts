@@ -560,7 +560,7 @@ export function copyPageContent(slug: string) {
 }
 
 /**
- * 复制本地路径：这份文档的 doc.html（旧文档是 report.html）在这台电脑上的完整路径（按系统的写法，Windows 是反斜杠），由 dev:local 给出
+ * 复制底稿路径（自定义页的叫复制本地路径）：这份文档的 doc.html（旧文档是 report.html）在这台电脑上的完整路径（按系统的写法，Windows 是反斜杠），由 dev:local 给出
  * （它知道文档放在哪个目录），好直接告诉 Agent 改哪份。和复制页面内容一样在点菜单的那一刻开始写剪贴板。
  * 提示总会显示（减少通知时也显示：这是读者从菜单里要的结果）。page：自定义页的 page.html（它的 ⋯ 菜单，Agent 改的就是这个文件）。
  */
@@ -571,7 +571,7 @@ export function copySourcePath(slug: string, { page = false }: { page?: boolean 
     ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })) })])
     : text.then(value => navigator.clipboard.writeText(value));
   written.then(
-    () => toast(t('已复制本地路径')),
+    () => toast(page ? t('已复制本地路径') : t('已复制底稿路径')),
     (error: Error) => toast(t('没有复制：{0}', (failed ?? error).message), { tone: 'error', duration: 5000 }),
   );
 }
@@ -649,11 +649,11 @@ function copyText(text: string, done: string) {
   navigator.clipboard.writeText(text).then(() => toast(done), (error: Error) => toast(t('没有复制：{0}', error.message), { tone: 'error', duration: 5000 }));
 }
 
-/** 复制本地路径（别处的底稿）：它的 doc.html 在这台电脑上的位置，列表里就有，不用问服务器 */
+/** 复制底稿路径（别处的底稿）：它的 doc.html 在这台电脑上的位置，列表里就有，不用问服务器 */
 export function copyDraftPath(slug: string) {
   const report = workspaceStore.get().reports[slug];
   if (!report?.path) { toast(t('找不到底稿')); return; }
-  copyText(report.path, t('已复制本地路径'));
+  copyText(report.path, t('已复制底稿路径'));
 }
 
 /** 复制本地路径（工作区的栏，这个工作区自己那一栏也是）：那个工作区的文件夹 */
@@ -664,7 +664,7 @@ export function copyWorkspacePath(ws: string) {
 }
 
 /** 在文件夹中显示：别处的底稿的文件夹（entry）、一个工作区的（ws）或一个自定义页的（page，pages/<slug>/），用系统的文件管理器打开 */
-export async function revealFolder(target: { entry?: string; ws?: string; page?: string; preference?: string }) {
+export async function revealFolder(target: { entry?: string; ws?: string; page?: string; preference?: string; doc?: string }) {
   try {
     const { opened, why } = await api.reveal(target);
     if (!opened) toast(t('没有打开文件夹：{0}', why ?? ''), { duration: 5000 });

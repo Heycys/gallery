@@ -62,7 +62,7 @@ El segundo comando instala la skill complementaria en Claude Code (`~/.claude/sk
 
 1. El agente lee tus preferencias de escritura permanentes (la carpeta `preferences/` del espacio de trabajo), ejecuta `gallery new` para crear el documento y te envía su dirección local.
 2. Con la página abierta en el navegador, todo lo que el agente guarda aparece en ella al instante. Tú puedes escribir, reorganizar o seleccionar un texto y dejar una nota en cualquier momento.
-3. Cuando el documento está terminado, el agente ejecuta `gallery export` para escribir un único archivo, revisa él mismo la maquetación del resultado con `gallery qa` y te entrega el documento.
+3. Cuando el documento está terminado, el agente lo revisa con `gallery check`, mira las capturas que toma de los gráficos y maquetaciones nuevos o modificados y te entrega el documento. Escribe el archivo único con `gallery export` cuando se lo pides.
 
 **Otras formas de empezar:**
 

@@ -47,7 +47,7 @@ export function createFrame(editing) {
     }
     const block = target;
     own(node, "frame", { owner: block, alive: () => current === block && block.isConnected && framed() === block, expected: () => fillRectOf(block) });
-    drawOver(node, shape, reachOf(shape.radius, shape.reach, shape.room)); // where a selected block's fill is
+    drawOver(node, shape, reachOf(shape.radius, shape.reach, shape.room)); // where a selected block's fill is, past a box of its own (whose fill lies on it)
     return FOLLOW; // drawn again when the block may have moved (frames.mjs)
   }
   const frames = task("frame", {

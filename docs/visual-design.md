@@ -14,8 +14,8 @@ The maintainers' lookup for the page as a whole, which the skill does not hold: 
 - Avoid gradients, decorative shadows, rainbow coloring, repeated pill controls, oversized titles, and walls of identical cards.
 - The kit adds the shared top-right display settings (look, full width, a copy of the view) to every page it serves and exports. Do not add report-specific copies or competing theme controls.
 
-## When gallery qa cannot run
+## When the browser checks cannot run
 
-Without Chrome or Edge, `gallery qa` cannot look at the export (SKILL.md, "Export and check"): the Agent says so in the handoff and takes no pictures of its own unless the user asks (2026-11-13). Asked, open `exports/<slug>.html` in a browser at 1024, 736 and 360px and check: the page does not scroll sideways (only table wrappers and formula blocks do), disclosures holding wide tables opened, numeric columns centered and text left-aligned, a tall table's header staying at the top of its wrapper, and every chart drawn with no clipped or overlapping labels. Say in the handoff that the tool did not run.
+Without Chrome or Edge, `gallery check` cannot picture the cards and whole blocks added or changed, and `gallery qa` cannot look at the export (SKILL.md, "Check"): the Agent says so in the handoff and takes no pictures of its own unless the user asks (2026-11-13). Asked, open `exports/<slug>.html` in a browser at 1024, 736 and 360px and check: the page does not scroll sideways (only table wrappers and formula blocks do), disclosures holding wide tables opened, numeric columns centered and text left-aligned, a tall table's header staying at the top of its wrapper, and every chart drawn with no clipped or overlapping labels. Say in the handoff that the tool did not run.
 
 Do not test or operate the top-right shared controls (theme, reading or full width, the view copy) unless the user asks.

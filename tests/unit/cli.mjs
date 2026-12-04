@@ -18,7 +18,7 @@ import { readCommandLine, versionOf } from "../../src/cli/gallery.mjs";
 import { HOME_NOT_MADE } from "../../src/cli/page.mjs";
 import { buildSkill } from "../../src/cli/package-skill.mjs";
 import { recordOf } from "../../src/cli/skill-record.mjs";
-import { CACHE_FILE, cacheDirectory, checkOff, FRESH, latestUrl, newerLine, npmSettings, parseNpmrc, refreshEnv, registryOf, RETRY, skillFolders, skillLine, stale, versionNotes, viaNpx } from "../../src/cli/updates.mjs";
+import { CACHE_FILE, cacheDirectory, checkOff, FRESH, latestUrl, newerLine, npmSettings, packagedSkill, parseNpmrc, refreshEnv, registryOf, RETRY, skillFolders, skillLine, stale, versionNotes, viaNpx } from "../../src/cli/updates.mjs";
 import { idLines } from "../../src/cli/hand-in.mjs";
 import { browserLine, firstPort, FIRST_PORT, serverLine, USER_LINE } from "../../src/cli/server-process.mjs";
 import { COMMANDS, OVERVIEW, TRY_SYNOPSIS, USAGE, helpText } from "../../src/cli/usage.mjs";
@@ -232,7 +232,10 @@ try {
   // --version's notes load Node's modules and three small ones of their own, none reaching the workspace's.
   const importsOf = async (file) => [...(await fs.readFile(file, "utf8")).matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]).filter((spec) => !spec.startsWith("node:"));
   assert.deepEqual(await importsOf(path.join(projectRoot, "src", "cli", "updates.mjs")), ["../shared/user-directory.mjs", "../shared/versions.mjs", "./skill-record.mjs"], "updates.mjs imports nothing heavy");
-  for (const file of ["src/shared/user-directory.mjs", "src/shared/versions.mjs", "src/cli/skill-record.mjs"]) assert.deepEqual(await importsOf(path.join(projectRoot, file)), [], `${file} imports nothing but node's`);
+  for (const file of ["src/shared/user-directory.mjs", "src/shared/versions.mjs", "src/cli/skill-record.mjs", "src/shared/files.mjs"]) assert.deepEqual(await importsOf(path.join(projectRoot, file)), [], `${file} imports nothing but node's`);
+  // The writer of a skill, which --version loads only when it has one to write (or a folder to strike off its list): as light.
+  assert.deepEqual(await importsOf(path.join(projectRoot, "src", "cli", "skill-write.mjs")), ["../shared/files.mjs", "./skill-record.mjs"], "skill-write.mjs imports nothing heavy");
+  assert.equal(packagedSkill(versionOf()), null, "a source checkout carries no packaged skill: --version writes none from it");
   // The dispatcher run itself runs the command line, as src/cli/bin.mjs has it run; imported, it runs nothing.
   const dispatcher = await run(process.execPath, [path.join(projectRoot, "src", "cli", "gallery.mjs"), "--version"], { cwd: root, env: { ...process.env, ...quiet } });
   assert.equal(dispatcher.stdout, `${versionOf()}\n`, "node src/cli/gallery.mjs --version");
@@ -296,17 +299,21 @@ try {
     assert.deepEqual(refreshEnv({ https_proxy: "http://env.example:1" }, none), { https_proxy: "http://env.example:1", NODE_USE_ENV_PROXY: "1" }, "no proxy of npm's: the environment's");
     // Run by npx (npm's _npx folder): both lines give the npx form, as no gallery command is installed.
     assert.deepEqual([viaNpx(path.join(home, "npm-cache", "_npx", "0a1b", "node_modules", "@heycys", "gallery", "dist", "cli.mjs")), viaNpx(path.join(home, "npm", "node_modules", "@heycys", "gallery", "dist", "cli.mjs"))], [true, false]);
-    assert.ok(skillLine("f", "0.1.0", "0.1.2", true, true).endsWith("问过用户后运行 npx -y @heycys/gallery@^0.1.2 skill install --project（之后新开的 Agent 会话才读到新技能）"), "a skill line by npx");
-    assert.ok(newerLine("0.2.0", "0.1.2", true).endsWith("问过用户后运行 npx -y @heycys/gallery@^0.2.0 skill install（之后新开的 Agent 会话才读到新技能）") && !newerLine("0.2.0", "0.1.2", true).includes("npm i -g"), "the npm line by npx");
+    assert.ok(skillLine({ folder: "f", made: "0.1.0", where: "cwd" }, "0.1.2", true).endsWith("问用户要不要把它更新到 0.1.2，同意后运行 npx -y @heycys/gallery@^0.1.2 skill install --project（之后新开的 Agent 会话才读到新技能）"), "a skill line by npx");
+    assert.equal(newerLine("0.2.0", "0.1.2", { npx: true }), "新版本：npm 上有 Gallery 0.2.0，这个 gallery 是 0.1.2；问用户要不要把技能更新到 0.2.0，同意后运行 npx -y @heycys/gallery@^0.2.0 skill install（之后新开的 Agent 会话才读到新技能）", "the npm line by npx");
     const npxHome = path.join(npmrcs, "npx");
     await write(path.join(npxHome, "claude", "skills", "gallery", "SKILL.md"), `---\nname: gallery\n---\n\n${recordOf("0.1.0")}.\n`);
     const npxCache = path.join(npxHome, "cache");
     await write(path.join(npxCache, CACHE_FILE), JSON.stringify({ checked: Date.now(), registry: "http://127.0.0.1:9/", latest: "0.2.0" }));
-    const npxEnv = { CLAUDE_CONFIG_DIR: path.join(npxHome, "claude"), CODEX_HOME: path.join(npxHome, "codex"), GALLERY_CACHE_DIR: npxCache, GALLERY_REGISTRY: "http://127.0.0.1:9/" };
-    assert.deepEqual(versionNotes("0.1.2", { env: npxEnv, cwd: npxHome, npx: true }), [
-      skillLine(path.join(npxHome, "claude", "skills", "gallery"), "0.1.0", "0.1.2", false, true),
-      newerLine("0.2.0", "0.1.2", true),
+    const npxEnv = { CLAUDE_CONFIG_DIR: path.join(npxHome, "claude"), CODEX_HOME: path.join(npxHome, "codex"), GALLERY_CACHE_DIR: npxCache, GALLERY_DATA_DIR: path.join(npxHome, "data"), GALLERY_REGISTRY: "http://127.0.0.1:9/" };
+    // By npx nothing is written (that gallery is a temporary copy): the 新版本 line's one question names the skill.
+    const npxSkill = path.join(npxHome, "claude", "skills", "gallery");
+    assert.deepEqual(await versionNotes("0.1.2", { env: npxEnv, cwd: npxHome, npx: true, source: npxHome }), [
+      `新版本：npm 上有 Gallery 0.2.0，这个 gallery 是 0.1.2；问用户要不要把技能（${npxSkill}）更新到 0.2.0，同意后运行 npx -y @heycys/gallery@^0.2.0 skill install（之后新开的 Agent 会话才读到新技能）`,
     ], "--version's lines by npx");
+    assert.equal(await fs.readFile(path.join(npxSkill, "SKILL.md"), "utf8"), `---\nname: gallery\n---\n\n${recordOf("0.1.0")}.\n`, "by npx the skill is left as it was");
+    await write(path.join(npxCache, CACHE_FILE), JSON.stringify({ checked: Date.now(), registry: "http://127.0.0.1:9/", latest: "0.1.2" }));
+    assert.deepEqual(await versionNotes("0.1.2", { env: npxEnv, cwd: npxHome, npx: true, source: npxHome }), [skillLine({ folder: npxSkill, made: "0.1.0", where: "home" }, "0.1.2", true)], "by npx, nothing newer on npm: the skill asked about");
     assert.equal(viaNpx(), false, "this checkout is no npx folder");
     const at = Date.parse("2026-11-07T12:00:00Z");
     const registry = "https://registry.npmjs.org/";
@@ -321,11 +328,11 @@ try {
     ], [true, false, true, true, false, true, true], "stale: none, a day old, another registry's, an hour after a failure, from the future");
     assert.deepEqual([{}, { GALLERY_NO_UPDATE_CHECK: "1" }, { GALLERY_NO_UPDATE_CHECK: "0" }, { CI: "true" }, { CI: "false" }, { NO_UPDATE_NOTIFIER: "1" }].map(checkOff), [false, true, false, true, false, true]);
     const project = path.join(root, "project");
-    const folders = skillFolders({ env: { CLAUDE_CONFIG_DIR: path.join(project, ".claude"), CODEX_HOME: path.join(root, "codex-home") }, cwd: project });
+    const folders = skillFolders({ env: { CLAUDE_CONFIG_DIR: path.join(project, ".claude"), CODEX_HOME: path.join(root, "codex-home") }, cwd: project, recorded: [] });
     assert.deepEqual(folders, [
-      { folder: path.join(project, ".claude", "skills", "gallery"), project: false },
-      { folder: path.join(root, "codex-home", "skills", "gallery"), project: false },
-      { folder: path.join(project, ".codex", "skills", "gallery"), project: true },
+      { folder: path.join(project, ".claude", "skills", "gallery"), project: false, where: "home", listed: false },
+      { folder: path.join(root, "codex-home", "skills", "gallery"), project: false, where: "home", listed: false },
+      { folder: path.join(project, ".codex", "skills", "gallery"), project: true, where: "cwd", listed: false },
     ], "each folder once: a project whose .claude is the agent's home is the home");
     await fs.rm(home, { recursive: true, force: true });
     await fs.rm(npmrcs, { recursive: true, force: true });
@@ -392,15 +399,17 @@ try {
       await putSkill(path.join(codex, "skills", "gallery"), skillMd(null));
       await putSkill(path.join(project, ".claude", "skills", "gallery"), skillMd(older));
       await putSkill(path.join(project, ".codex", "skills", "gallery"), skillMd(version));
+      // Run from this checkout, which carries no packaged skill, --version writes none: each is asked about.
       const four = await versionRun();
       assert.deepEqual(four.lines, [
         version,
-        skillLine(path.join(claude, "skills", "gallery"), older, version, false),
-        skillLine(path.join(codex, "skills", "gallery"), null, version, false),
-        skillLine(path.join(project, ".claude", "skills", "gallery"), older, version, true),
+        skillLine({ folder: path.join(claude, "skills", "gallery"), made: older, where: "home" }, version),
+        skillLine({ folder: path.join(codex, "skills", "gallery"), made: null, where: "home" }, version),
+        skillLine({ folder: path.join(project, ".claude", "skills", "gallery"), made: older, where: "cwd" }, version),
       ]);
       assert.equal(four.stderr, "");
-      assert.ok(four.lines[1].endsWith("问过用户后运行 gallery skill install（之后新开的 Agent 会话才读到新技能）") && four.lines[3].includes("运行 gallery skill install --project（"), four.lines.join("\n"));
+      assert.equal(four.lines[1], `技能：${path.join(claude, "skills", "gallery")} 是 Gallery ${older} 的，比这个 gallery ${version} 旧；问用户要不要把它更新到 ${version}，同意后运行 gallery skill install（之后新开的 Agent 会话才读到新技能）`);
+      assert.ok(four.lines[3].includes("同意后运行 gallery skill install --project（"), four.lines.join("\n"));
       assert.ok(four.lines[2].includes("是旧版 Gallery（没写版本）的，比这个 gallery"), four.lines[2]);
       await putSkill(path.join(claude, "skills", "gallery"), skillMd(version));
       await putSkill(path.join(codex, "skills", "gallery"), skillMd("99.0.0"));
@@ -412,7 +421,7 @@ try {
       buildSkill(path.join(claude, "skills", "gallery"), { version });
       assert.deepEqual((await versionRun()).lines, [version], "the skill made for this version");
       buildSkill(path.join(claude, "skills", "gallery"), { version: older });
-      assert.deepEqual((await versionRun()).lines, [version, skillLine(path.join(claude, "skills", "gallery"), older, version, false)], "the skill made for an older version");
+      assert.deepEqual((await versionRun()).lines, [version, skillLine({ folder: path.join(claude, "skills", "gallery"), made: older, where: "home" }, version)], "the skill made for an older version");
       await fs.rm(claude, { recursive: true });
       await fs.rm(codex, { recursive: true });
       await fs.rm(path.join(project, ".claude"), { recursive: true });
@@ -423,7 +432,7 @@ try {
       await fresh({ latest: "9.0.0" });
       const newer = await versionRun();
       assert.deepEqual(newer.lines, [version, newerLine("9.0.0", version)]);
-      assert.equal(newer.lines[1], `新版本：npm 上有 Gallery 9.0.0，这个 gallery 是 ${version}；问过用户后运行 npm i -g @heycys/gallery@^9.0.0，再运行 gallery skill install（之后新开的 Agent 会话才读到新技能）`);
+      assert.equal(newer.lines[1], `新版本：npm 上有 Gallery 9.0.0，这个 gallery 是 ${version}；问用户要不要把 gallery 命令更新到 9.0.0，同意后运行 npm i -g @heycys/gallery@^9.0.0`, "no skill to take along: the command alone");
       for (const latest of [version, older, "9.0.0-beta.1", "9.0.0\u001b[31m", null]) {
         await fresh({ latest });
         assert.deepEqual((await versionRun()).lines, [version], `a cache that knows ${JSON.stringify(latest)}`);
@@ -782,7 +791,7 @@ try {
   // page holds no description and no script; the description is optional (新文档).
   const steps = (slug) => [
     "下一步：replace the starter section with the document, as ordinary HTML (gallery check fails while the starter section remains). The write that replaces the starter is not marked; every write after it is shown to the user as your changes (「Agent 已修改」).",
-    `提示：when it is written, run gallery qa ${slug} (it exports first)`,
+    `提示：when it is written, run gallery check ${slug}`,
     `提示：The server was not started (--no-preview or GALLERY_NO_PREVIEW): gallery open ${slug} --no-browser starts it and prints the address to give the user.`,
   ];
   // A workspace with no name of its own (but the default one) is told how to name it after its project
@@ -1227,17 +1236,18 @@ try {
   await rewrote();
   for (const name of [`http://localhost:1/#${encodeURIComponent("一个旧标题")}-${pageId("natural")}`, pageLink({ slug: "natural", title: "自然写法" }), `${pageId("natural")}/ab12cd34`, "/generated/natural.html"]) {
     const each = await gallery(["check", name, "natural", "--allow-failures"]);
-    assert.ok(each.code === 0 && (each.stdout.match(/natural \S*natural[\\/]doc\.html: mark/g) ?? []).length === 1, `${name}: that document, once: ${each.stdout}${each.stderr}`);
+    assert.ok(each.code === 0 && (each.stdout.match(/^OK {3}natural\r?$/gm) ?? []).length === 1, `${name}: that document, once: ${each.stdout}${each.stderr}`);
     await rewrote();
   }
   const checked = await gallery(["check", "natural"]);
   assert.equal(checked.code, 0, checked.stdout + checked.stderr);
   assert.ok(said(checked.stdout) && checked.stdout.includes("  those lines are the file's as you had left it"), `check says what the preview wrote, first: ${checked.stdout}`);
-  assert.match(checked.stdout, /natural \S*natural[\\/]doc\.html: mark \(line \d+\) not rewritten yet: the export rewrites them in this file as the kit's markup \(nothing to fix\)/, checked.stdout);
-  const paragraphLine = original.slice(0, original.indexOf("<p>一段")).split("\n").length;
-  assert.ok(checked.stdout.replace(/\r\n/g, "\n").includes(`${path.sep}natural${path.sep}doc.html: 1 block without an id yet: the export gives it one\n  line ${paragraphLine} <p>\n`), checked.stdout);
+  // What an export would write (the kit's markup, the ids of blocks that have none) is not said: it asked nothing
+  // of the Agent and read as a call to export (2026-12-04); the last line says what to do next, here hand over.
+  assert.ok(!/not rewritten yet|without an id yet|the export gives/.test(checked.stdout), checked.stdout);
   assert.match(checked.stdout, /OK {3}natural/);
   assert.ok(checked.stdout.includes("Checked 1 document: 1 passed, 0 failed."), checked.stdout);
+  assert.equal(linesOf(checked.stdout).at(-1), "下一步：nothing failed: hand the document over, briefly (a small edit: a sentence or two); no export or gallery qa unless the user asks", checked.stdout);
   // None named: every document (natural, and fresh, whose starter section fails it).
   const all = await gallery(["check"]);
   assert.equal(all.code, 1, all.stdout + all.stderr);
@@ -1493,13 +1503,13 @@ try {
     assert.equal(liveImport.code, 0, liveImport.stdout + liveImport.stderr);
     assert.deepEqual(linesOf(liveImport.stdout).slice(-4), [
       `下一步：send the user http://127.0.0.1:${ours.port}/#${pageLink({ slug: "live-notes", title: "Live Notes" })} now, in a message of its own, so that they can open the document while you work; then edit ${shownPath(path.join(reports, "live-notes", "doc.html"))} into the document as 写作偏好 asks.`,
-      "提示：when they are written, run gallery qa live-notes (it exports first)",
+      "提示：when they are written, run gallery check live-notes",
       ...opened("live-notes", "Live Notes"),
     ]);
     const openedNotes = path.join(root, "opened.md");
     await fs.writeFile(openedNotes, "# Opened Notes\n\n正文。\n");
     const importOpen = await gallery(["import", openedNotes, "--open"], reports, { GALLERY_NO_PREVIEW: "" });
-    assert.deepEqual([importOpen.code, linesOf(importOpen.stdout).slice(-4)], [0, ["提示：when they are written, run gallery qa opened-notes (it exports first)", opening, ...opened("opened-notes", "Opened Notes")]], importOpen.stdout + importOpen.stderr);
+    assert.deepEqual([importOpen.code, linesOf(importOpen.stdout).slice(-4)], [0, ["提示：when they are written, run gallery check opened-notes", opening, ...opened("opened-notes", "Opened Notes")]], importOpen.stdout + importOpen.stderr);
     const copies = [];
     for (const [args, browser] of [[[], []], [["--open"], [opening]]]) {
       const copied = await gallery(["duplicate", "live", ...args], reports, { GALLERY_NO_PREVIEW: "" });
@@ -1663,7 +1673,7 @@ try {
     `工作区：${mdWorkspace}`,
     ...preferenceLines(path.join(mdWorkspace, 'preferences/通用写作.md')),
     `下一步：edit ${shownPath(path.join(weekly, "doc.html"))} into the document as 写作偏好 asks.`,
-    "提示：when they are written, run gallery qa weekly-eval-q3 (it exports first)",
+    "提示：when they are written, run gallery check weekly-eval-q3",
     "提示：The server was not started (--no-preview or GALLERY_NO_PREVIEW): gallery open weekly-eval-q3 --no-browser starts it and prints the address to give the user.",
   ]);
   const weeklyHtml = await fs.readFile(path.join(weekly, "doc.html"), "utf8");
@@ -1734,7 +1744,7 @@ try {
   const zipLines = linesOf(fromZip.stdout);
   assert.deepEqual(zipLines.filter((line) => /^\s+[a-z-]+ {2}/.test(line)).map((line) => line.replace(/ {2}\S*doc\.html$/, "")), ["  notes  笔记", "    beta  Beta", "    gamma  Gamma", "  delta  Delta"], fromZip.stdout);
   assert.equal(zipLines[0], "Created 4 documents from notes.zip (each nested as in the file):");
-  assert.ok(zipLines.includes("提示：when they are written, run gallery qa notes beta gamma delta (it exports first)"), fromZip.stdout);
+  assert.ok(zipLines.includes("提示：when they are written, run gallery check notes beta gamma delta"), fromZip.stdout);
   const outline = JSON.parse(await fs.readFile(path.join(mdWorkspace, ".gallery", "outline.json"), "utf8"));
   assert.deepEqual([outline.children.notes, outline.children[""].slice(-2)], [["beta", "gamma"], ["notes", "delta"]], "nested in the outline");
   assert.equal(JSON.parse(await fs.readFile(path.join(mdWorkspace, "beta", "doc.json"), "utf8")).description, "导入自 Beta.md");

@@ -195,7 +195,6 @@ const ENGINE_NAMES = {
   "src/cli/gallery.mjs": 5, // CLI command names, including global page/block/extension routing and block try run where the documents are // no component: block, the command gallery block (its module, its other name component); and doctor/serve/startup, the commands that end with no 需要处理 line (NO_NOTICE)
   "src/cli/list.mjs": 6, // no component: the keys of gallery list --json (a document's link, icon and column, a web link's), words that only read like a link mention's and a columns block's
   "src/cli/doctor.mjs": 3, // no component: node, the word of its check of the Node it runs on (an id in its JSON), and the checks' other words that only read like a name
-  "src/cli/hand-in.mjs": 1, // no component: icon, the word of gallery set --icon in the line that says how to change a page's icon
   "src/cli/import.mjs": 7, // no component: the words of what an import says it made
   "src/cli/emoji.mjs": 1, // no component: list, the subcommand gallery emoji list
   "src/cli/extension.mjs": 3, // no component: list, the subcommand gallery extension list; column and columns, the keys of gallery extension list --json (an extension's sidebar.json column and its columns/ ones)
@@ -276,7 +275,7 @@ const ENGINE_NAMES = {
   "src/editor/page/hints/index.mjs": 5,
   "src/editor/page/insert/index.mjs": 15,
   "src/editor/page/kept.mjs": 1,
-  "src/editor/page/links/index.mjs": 10,
+  "src/editor/page/links/index.mjs": 11,
   "src/editor/page/links/views.mjs": 17,
   "src/editor/page/margin.mjs": 2,
   "src/editor/page/markdown/index.mjs": 3, // the inline mark `code`, no block's

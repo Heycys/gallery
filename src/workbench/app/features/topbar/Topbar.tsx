@@ -348,10 +348,9 @@ export function Topbar() {
           aria-expanded={moreOpen}
           onClick={e => {
             const btn = e.currentTarget;
-            const anchor = () => document.querySelector<HTMLElement>('.crumb[data-current]') ?? btn;
             openMenu(btn, [
               // 文档和别处的底稿是同一份（reportMenuEntries 里只差悬停提示和找不到底稿时用不了的项），底部的上次编辑和字数放在最后
-              ...reportMenuEntries(current, anchor, { withExport: true, foot: false }),
+              ...reportMenuEntries(current, { foot: false }),
               // 字体与布局：这份文档的字体、字体大小、正文宽度、正文间距（doc.json 的 look），
               // 子菜单卡片（LookMenu.tsx），点了不关菜单，报告页马上换上；写作偏好那份没有（也就没有这一组：分隔线跟着它，目录和它同组）
               ...(report.instructions ? [] : [{ kind: 'sep' as const }, { key: 'look', icon: 'textFormat' as const, label: t('字体与布局'), submenu: () => <LookCard slug={current} />, submenuClass: 'look-menu' }]),

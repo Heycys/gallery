@@ -4,10 +4,10 @@
    under it as media.css has it. */
 /* Its name as far from the text around it as a line of text from the next (the row,
    padding aside, is one line of text tall): the media gap less its row's own padding; its row 10px round as a
-   code block (--doc-box-radius: what the editor's selection wraps). */
+   code block (--doc-box-radius: what the editor's selection lies on). */
 .doc-file {
   --doc-box-radius: 10px;
-  --doc-box-reach: 4px; /* the editor's selection 4px past its row: two files' fills never meet */
+  --doc-box-reach: 4px; /* the editor's frame of what is edited 4px past its row (two files' never meet), where a colored one's color and selection lie */
   min-width: 0;
   margin: calc(var(--doc-media-gap) - 4px) 0;
 }

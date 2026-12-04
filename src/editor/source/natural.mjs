@@ -37,11 +37,14 @@ import { isComponent } from "./units.mjs";
 // knows of: the reader's first edit in the preview (a commit writes the page's text, which is this
 // one: shownSource), an export (handedInSource, with every block's id), `add-block-ids.mjs`, and the import
 // for a report it brings in; the preview and the checks read it in memory and write nothing. Only the start and end tags the rules name change (and a formula's delimiters gain a
-// span); the rest of the file stays byte for byte. Nothing the author wrote goes silently: what a
+// span, a formula block's bare < and > become &lt; and &gt;); the rest of the file stays byte for byte. Nothing the author wrote goes silently: what a
 // rule would lose stays as written (and readOnlyTexts names it), and what a rule drops, makes near
 // or keeps where the kit's markup has no place of its own for it is said in its change's notes.
 //   \( … \) in text                → <span class="doc-math-inline">\( … \)</span>
-//   <p>\[ … \]</p> (or $$ … $$)    → <div class="doc-math-block">\[ … \]</div>
+//   <p>\[ … \]</p> (or $$ … $$)    → <div class="doc-math-block">\[ … \]</div>, a bare < or > in its
+//                                    TeX (text to the parser: p < 0.05, a > b) &lt; or &gt;, as the
+//                                    formula editor writes them; one whose < opened a tag (a<b) stays
+//                                    as written (readOnlyTexts says so)
 //   <details> without the kit's (of no class but a block color, its fill, kept)
 //                                  → details.doc-details, its summary's words in
 //                                    .doc-details-summary-label, the rest in .doc-details-content
@@ -225,16 +228,23 @@ const wholeBlock = (node) => ownClass(node) && node.tagName !== "figure" && !TEX
 const BLOCK_UNITS = new Set([...BLOCK_LEVEL].filter((tag) => !["header", "main", "dialog", "form", "fieldset", "caption", "dd", "dt", "figcaption", "summary", "li", "td", "th", ...TABLE_PARTS].includes(tag)));
 
 const INLINE_FORMULA = /\\\(([\s\S]*?)\\\)/g;
+// A display formula's TeX with its bare < and > as &lt; and &gt;, as the formula editor writes them
+// (components/math texText): the same text to the parser, to KaTeX and to a reader (\lt and \gt are
+// not: \text{x \gt 0} is no formula, nor \> a medium space then).
+const angled = (raw) => raw.replace(/</g, "&lt;").replace(/>/g, "&gt;");
 // A display formula that is all of a text (a paragraph's, a div's, a run's), as written (entities
-// and all): one, its TeX alone (components/math texSource: what the editor edits as a formula).
-const oneDisplayFormula = (raw) => texSource(raw) && /\S/.test(raw);
-// A display formula that would be all of a text but for a bare < or > in its TeX (texSource refuses
-// either: in a<b the "<" opens a tag): the text from where it starts (`raw`, as written, to its end
-// tag; `closed` false when the parser found none, a<b having opened one, so that the formula alone is
-// read, from its start to its close). What readOnlyTexts tells apart from a formula among words.
-function angledFormula(raw, closed = true) {
+// and all), the parser having found text alone in it (each caller asks): one, its TeX alone
+// (components/math texSource: what the editor edits as a formula) once its bare < and > are entities.
+// A < there is text to the parser (p < 0.05, x<1, a <= b), as a > always is: a < that opens a tag
+// (a<b) leaves no text alone, and no formula.
+const oneDisplayFormula = (raw) => texSource(angled(raw)) && /\S/.test(raw);
+// A display formula that would be all of a text but for a < in its TeX that opened a tag (a<b): the
+// text from where it starts (`raw`, as written, to its end tag; `closed` false when the parser found
+// none, the tag having taken it, so that the formula alone is read, from its start to its close).
+// What readOnlyTexts tells apart from a formula among words.
+function tagInFormula(raw, closed = true) {
   const formula = closed ? raw : /^\s*(?:\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$)/.exec(raw)?.[0] ?? "";
-  return /[<>]/.test(formula) && oneDisplayFormula(formula.replace(/</g, "\\lt ").replace(/>/g, "\\gt "));
+  return /</.test(formula) && oneDisplayFormula(formula);
 }
 
 // The elements a run of words may hold that have no end tag.
@@ -639,6 +649,11 @@ export function naturalize(written) {
     if (end(node)) splice(end(node).startOffset, end(node).endOffset, close);
   };
   const unwrap = (node) => rewrap(node, "", "");
+  // A formula block's TeX (source `from`…`to`) with its bare < and > as &lt; and &gt; (angled): the
+  // one change inside its text, which reads the same to KaTeX and to a reader.
+  const entities = (from, to) => {
+    for (let at = from; at < to; at++) if (source[at] === "<" || source[at] === ">") splice(at, at + 1, source[at] === "<" ? "&lt;" : "&gt;");
+  };
   const complete = (node) => Boolean(start(node) && (end(node) || node.tagName === "img"));
   // A detail card written the short way: <dialog id="x"> of no class and no other attribute, holding
   // words or starting with a block, with no form of the report's own in it, its id one a card may
@@ -835,6 +850,7 @@ export function naturalize(written) {
       const to = last - /[ \t\n\r\f]*$/.exec(raw)[0].length;
       if (run.every(isText) && oneDisplayFormula(source.slice(from, to))) {
         around(from, to, '<div class="doc-math-block">', "</div>");
+        entities(from, to);
         changes.push({ line: lineAt(from), rule: "display formula" });
         run.forEach((node) => tex.add(node));
       } else if (titled(run)) {
@@ -1303,6 +1319,7 @@ export function naturalize(written) {
     // A paragraph, or a div of no class, that is one display formula.
     if ((tag === "p" || (tag === "div" && classesOf(node).length === 0)) && displayFormula(node)) {
       rewrap(node, retag(node, "div", { classes: ["doc-math-block"] }), "</div>");
+      entities(start(node).endOffset, end(node).startOffset);
       change(node, "display formula");
       return true;
     }
@@ -1917,13 +1934,13 @@ export function readOnlyTexts(source) {
       const at = child.sourceCodeLocation?.startTag;
       if (at) shown.set(at.endOffset - 1, child);
       // A display formula amid the words (the kit draws it on a line of its own, the preview cannot edit
-      // the words); one alone but for a bare < or > in its TeX, which keeps it from being a formula, said so.
+      // the words); one alone but for a < in its TeX that opened a tag, which keeps it from being a formula, said so.
       const end = child.sourceCodeLocation?.endTag;
       if (TEXT_BLOCKS.has(child.tagName) && at && child.childNodes.some((text) => isText(text) && /\\\[|\$\$/.test(text.value))
         && !(end && child.childNodes.every(isText) && oneDisplayFormula(source.slice(at.endOffset, end.startOffset)))) {
-        const angled = angledFormula(source.slice(at.endOffset, end ? end.startOffset : child.sourceCodeLocation.endOffset), Boolean(end));
-        notes.push({ line: lineAt(at.startOffset), text: angled
-          ? `<${child.tagName}>: the formula holds a bare < or >: write \\lt / \\gt (or &lt; / &gt;)`
+        const tagged = tagInFormula(source.slice(at.endOffset, end ? end.startOffset : child.sourceCodeLocation.endOffset), Boolean(end));
+        notes.push({ line: lineAt(at.startOffset), text: tagged
+          ? `<${child.tagName}>: a < in the formula opens a tag (a<b): write \\lt (or &lt;) there`
           : `<${child.tagName}>: a display formula (\\[…\\] or $$…$$) amid the words: give it a paragraph of its own` });
       }
       if (child.tagName === "caption" && at && (hasWords(child) || elements(child).length > 0)) notes.push({ line: lineAt(at.startOffset), text: '<caption>: the preview cannot edit a table caption; write the line above the table as <p class="doc-note">' });

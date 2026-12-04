@@ -47,6 +47,7 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
   font-size: 14px; line-height: 1.2; user-select: none;
   scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent;
   animation: menu-in var(--menuIn) var(--easeOut);
+  will-change: transform; /* 和 .menu 一样：层不在出现动画结束时撤掉，字不跳（components.css .menu） */
 }
 .crumb-pop-head { flex: none; margin: 8px 0 4px; padding: 0 9px; font-size: 12px; font-weight: 500; color: var(--texSec); white-space: nowrap; }
 .crumb-pop-item {

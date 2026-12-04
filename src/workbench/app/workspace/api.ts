@@ -85,7 +85,7 @@ export interface SearchHit { text: string; start: number; end: number; before: s
 export interface SearchResult { slug: string; title: boolean; count: number; hits: SearchHit[] }
 export const search = async (q: string) => (await get<{ results: SearchResult[] }>(`search?q=${encodeURIComponent(q)}`)).results;
 export const stats = (slug: string) => get<{ edited: number; words: number }>(`stats?slug=${encodeURIComponent(slug)}`);
-/** 复制本地路径：这份文档的 doc.html（旧文档是 report.html）在这台电脑上的完整路径（系统的写法）；page：自定义页的 page.html */
+/** 复制底稿路径（自定义页的叫复制本地路径）：这份文档的 doc.html（旧文档是 report.html）在这台电脑上的完整路径（系统的写法）；page：自定义页的 page.html */
 export const sourcePath = async (slug: string, page = false) => (await get<{ path: string }>(`source?slug=${encodeURIComponent(slug)}${page ? '&kind=page' : ''}`)).path;
 
 /** 设置 › 组件列表：工作区里的自定义块和内置块，各自的开关（src/server/component-settings.mjs） */
@@ -243,7 +243,7 @@ export const addProject = (path: string, after: string | null, confirm = false) 
 /** 添加其他 Gallery 项目… 的列表：本机登记过的别的工作区，各带它的文档 */
 export const projectChoices = async () => (await get<{ workspaces: ProjectWorkspace[] }>('projects')).workspaces;
 /** 在文件夹中显示：别处的底稿（entry）、一个工作区（ws）或一个自定义页（page）的文件夹；opened 为 false 时 why 说原因 */
-export const reveal = (target: { entry?: string; ws?: string; page?: string; preference?: string }) => post<{ path: string; opened: boolean; why?: string }>('reveal', target);
+export const reveal = (target: { entry?: string; ws?: string; page?: string; preference?: string; doc?: string }) => post<{ path: string; opened: boolean; why?: string }>('reveal', target);
 
 /* ---------------- 网页链接（shared/web-links.mjs：工作区的 <slug>/link.json） ---------------- */
 

@@ -176,6 +176,20 @@ try {
       const second = spawnSync(process.execPath, [bin, "--version"], { cwd, env: checkOn, encoding: "utf8" });
       const lines = second.stdout.trim().split(/\r?\n/);
       assert.ok(lines.length === 2 && lines[0] === packed.version && lines[1].startsWith("新版本：npm 上有 Gallery 99.0.0，") && lines[1].includes("npm i -g @heycys/gallery@^99.0.0"), second.stdout + second.stderr);
+      // The skill follows the gallery: an older Gallery skill in Claude Code's home (the test's) is brought
+      // to this version by --version itself, from the package's skill/ (read-only where it can be), and
+      // said; the 新版本 line's one question names it beside the command.
+      const claudeSkill = path.join(env.CLAUDE_CONFIG_DIR, "skills", "gallery");
+      fs.cpSync(path.join(installed, "skill"), claudeSkill, { recursive: true });
+      const skillFile = path.join(claudeSkill, "SKILL.md");
+      fs.chmodSync(skillFile, 0o644);
+      fs.writeFileSync(skillFile, fs.readFileSync(skillFile, "utf8").replace(`This skill is Gallery ${packed.version}'s`, "This skill is Gallery 0.0.1's"));
+      const third = spawnSync(process.execPath, [bin, "--version"], { cwd, env: checkOn, encoding: "utf8" });
+      const followed = third.stdout.trim().split(/\r?\n/);
+      assert.deepEqual([followed.length, followed[0], followed[1], third.stderr], [3, packed.version, `技能：已把 ${claudeSkill} 从 Gallery 0.0.1 更新到 ${packed.version}（之后新开的 Agent 会话才读到新技能）`, ""], third.stdout + third.stderr);
+      assert.ok(followed[2].startsWith(`新版本：npm 上有 Gallery 99.0.0，这个 gallery 是 ${packed.version}；问用户要不要把 gallery 命令和技能（${claudeSkill}）一起更新到 99.0.0，同意后运行 npm i -g @heycys/gallery@^99.0.0，再运行 gallery --version 更新技能`), followed[2]);
+      assert.ok(fs.readFileSync(skillFile, "utf8").includes(`This skill is Gallery ${packed.version}'s`) && fs.readdirSync(path.dirname(claudeSkill)).join() === "gallery", "the package's skill, nothing left beside it");
+      fs.rmSync(env.CLAUDE_CONFIG_DIR, { recursive: true, force: true });
     } finally {
       registry.close();
     }

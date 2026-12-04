@@ -33,7 +33,7 @@ export default {
   readOnly: [{ rank: 100, at: `.${ICON}`, says: null }], // an icon (the page's, a highlight block's), one of a set drawn as a picture too: its picker is its tool (page.mjs), never a chart
   units: {
     icon: {
-      name: t("页面图标"), fixed: true, handle: "none", selectable: false, match: [{ rank: 5, class: ICON }],
+      name: t("页面图标"), fixed: true, handle: "none", selectable: false, looked: false, match: [{ rank: 5, class: ICON }],
       // gallery read (../read-rows.mjs): its value (an emoji, an icon of a set, a picture of the folder); no words.
       read: {
         name: "图标",
