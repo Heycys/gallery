@@ -24,7 +24,10 @@
      Chinese (Microsoft YaHei has no 600: drawn Bold) and the Latin and figures beside it (Segoe UI Bold, not
      Semibold) are one strength in a heading; tracking by size, tighter the larger (h1 and h2 -.015em, h3
      -.01em, h4 none). More room above a heading than under it, so a section reads as one: 32, 28, 24 and
-     18px above (the user's measure of 2026-11-17: "可以多留，但不用留太多"), 10, 8, 8 and 8 under. */
+     18px above (the user's measure of 2026-11-17: "可以多留，但不用留太多"), 10, 8 and 8 under an h1, h2 and h3. The h4 is
+     the body's own size, set apart by its weight: it stands under as far from what follows as a paragraph does
+     (--doc-paragraph-gap), as Notion's smallest heading does (a reader found it closer than a paragraph, 2026-12-04, and a
+     paragraph turned into one pulled what came after it up). */
   & > :where(h1, h2, h3, h4),
   & > :where(ul, ol) :where(li) > :where(h1, h2, h3, h4) {
     color: var(--doc-text);
@@ -53,7 +56,7 @@
   }
   & > :where(h4),
   & > :where(ul, ol) :where(li) > :where(h4) {
-    margin: calc(18px * var(--doc-space, 1)) 0 calc(8px * var(--doc-space, 1));
+    margin: calc(18px * var(--doc-space, 1)) 0 var(--doc-paragraph-gap);
     font-size: var(--doc-h4-font-size);
     line-height: var(--doc-h4-line-height);
     letter-spacing: 0;

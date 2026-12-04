@@ -319,7 +319,8 @@ export function createFormatting({ active, say, recordStep, struct, convert, cro
 
   // The blocks of the selection across blocks turned into `type` together (one undo step), the
   // selection drawn again over their text where it is now; blocks
-  // that hold no text of the body then (a disclosure, code) are selected instead.
+  // that hold no text of the body then (a disclosure, code), or the one block their texts were gathered
+  // into (a code block, a formula block: convert.mjs convertGroup), are selected instead.
   function turnAcross(type) {
     const turn = crossTurn();
     if (!turn) return;
@@ -330,7 +331,7 @@ export function createFormatting({ active, say, recordStep, struct, convert, cro
       const now = outcome.hosts.get(host) ?? host;
       return now?.isConnected ? { host: now, range: rangeAt(now, offsets) } : null;
     }).filter(Boolean);
-    if (!cross.reselect(texts)) selectBlocks(outcome.units);
+    if (!cross.reselect(outcome.gathered ? [] : texts)) selectBlocks(outcome.units); // (none: it lets go)
     schedule();
   }
 

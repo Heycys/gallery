@@ -308,7 +308,7 @@ const ENGINE_NAMES = {
   "src/editor/source/changes.mjs": 5, // the ghost of deleted blocks the page draws: an item's marker, its list's tag (ul or ol) and its number among the li
   "src/editor/source/checks.mjs": 14,
   "src/editor/source/commit.mjs": 1,
-  "src/editor/source/natural.mjs": 100, // the file format's structure, left here on purpose: a new block says its parts, it does not come in here; 8 of them BECAME's, what each rule of the conversion made, said to the Agent in changeLines (the rules are this file's)
+  "src/editor/source/natural.mjs": 105, // the file format's structure, left here on purpose: a new block says its parts, it does not come in here; 9 of them BECAME's, what each rule of the conversion made, said to the Agent in changeLines (the rules are this file's); the plain section's rule (2026-12-04) is five of the places
   "src/editor/source/table.mjs": 8,
   "src/editor/source/text.mjs": 2,
   "src/editor/source/units.mjs": 39, // 11 of them boxKind, the file format's structure, left here on purpose

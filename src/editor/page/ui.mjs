@@ -135,7 +135,7 @@ export function fadeOut(node, ms = 100, done = null) {
 // How a card comes and goes (a design review, 2026-11-17): it grows out of the point of it nearest what
 // opened it, from .96 of its size with its opacity,
 // over APPEAR; it goes by its opacity alone, over LEAVE. Opened from the keys ("/" typed, Enter, →) it
-// stands at once, as a key's answer is never animated; a reader who asks for reduced motion, and a card
+// stands at once, and closed by one it goes at once (fadeAway), as a key's answer is never animated; a reader who asks for reduced motion, and a card
 // the reader types into (a field: the link card, the formula editor, a menu's search), see its opacity
 // alone, so that nothing they are about to type into moves.
 const APPEAR = 140;
@@ -203,12 +203,15 @@ function sheetsOf(doc) {
 /**
  * `node` goes from the page at once (what reads the page finds it gone, as before) and a picture of it
  * fades out where it stood over LEAVE: a copy in a shadow root of its own, which no selector of the page
- * reaches, under no pointer and inert, with the page's sheets. At once where nothing can fade.
+ * reaches, under no pointer and inert, with the page's sheets. At once where nothing can fade, and when
+ * the reader's last act was a key (the "/" deleted, Enter, Esc): a key's answer is never animated, as a
+ * card opened from the keys stands at once (appear; a user's 2026-12-04 report: the "/" menu lingered
+ * after Backspace, and its picture cost the first close 45ms, 140ms on a machine four times slower).
  */
 export function fadeAway(node, ms = LEAVE) {
   const doc = node?.ownerDocument;
   const parent = node?.parentNode;
-  const sheets = node?.isConnected && doc?.body?.attachShadow ? sheetsOf(doc) : null;
+  const sheets = node?.isConnected && doc?.body?.attachShadow && !fromKeys(node) ? sheetsOf(doc) : null;
   if (!sheets || !node.getClientRects().length) {
     node?.remove();
     return;

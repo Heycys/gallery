@@ -113,6 +113,9 @@ import { isComponent } from "./units.mjs";
 //                                  → at main's end, in the file's order, the lines it stood on gone
 //                                    (rule "card outside main"): a page's blocks are looked for
 //                                    in main alone
+//   <section> of no class and no data-doc- attribute, in the page or a flow of the kit's (not a Sheet area's tab)
+//                                  → section.doc-section, as the starter writes one: the kit's flow, which
+//                                    styles the lists, headings and paragraphs it holds as the page's own
 //   <section data-doc-sheets="name"> holding <section>s alone, a tab each, the heading it starts
 //   with (h2–h4) its name (shared/components/sheets.mjs shortSheets; the area's name may be left out)
 //                                  → section.doc-sheet-shell as sheets/file.mjs writes one: its row
@@ -1286,6 +1289,14 @@ export function naturalize(written) {
     change(figure ?? pre, "code", notes);
   }
 
+  const sections = new Set(); // the plain sections made the kit's: one inside another is a flow too
+  // A section of no class and no data-doc- attribute (its id, aria-label, style and block id are its author's, kept),
+  // in the page or a flow of the kit's, but a Sheet area's own (the tabs of one written the short way: sheetsArea).
+  const plainSection = (node, parent) => node.tagName === "section" && classesOf(node).length === 0
+    && !attributes(node).some((name) => name.startsWith("data-doc-"))
+    && Boolean(parent) && attr(parent, "data-doc-sheets") === undefined
+    && (parent === main || sections.has(parent) || FLOWS.some((selector) => matchesNode(parent, selector)));
+
   function block(node, parent) {
     const tag = node.tagName;
     if (!complete(node)) return false;
@@ -1320,6 +1331,16 @@ export function naturalize(written) {
       const tabs = shortSheets(node)?.tabs;
       if (tabs) sheetsArea(node, tabs);
       return false; // its panels' blocks go on
+    }
+    // A section of no class and no attribute of the kit's, standing in the page or in another flow: the
+    // kit's section, as the starter writes one (section.doc-section), whose flow the kit styles; a bare one
+    // was drawn by the browser's own lists and headings. Not a Sheet area's tab (its parent is the area),
+    // not an element of the kit (a class) or a block of a component (a data-doc- attribute).
+    if (plainSection(node, parent)) {
+      addClasses(node, ["doc-section"]);
+      sections.add(node);
+      change(node, "section");
+      return false; // its blocks go on
     }
     if (tag === "p" && onePicture(node)) {
       const sized = pictureSpan(elements(node)[0], node, parent);
@@ -1770,6 +1791,7 @@ const BECAME = {
   aside: "an aside is a highlight panel",
   "task list": "a task list is the kit's to-do list",
   flowchart: "a marked list is a flowchart",
+  section: "a section of no class is the kit's section (section.doc-section)",
   sheets: "headings become tabs",
   bookmark: "a link card is a bookmark",
   alignment: "a text-align in a paragraph's or a heading's style is the kit's class",

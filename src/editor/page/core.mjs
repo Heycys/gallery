@@ -1894,4 +1894,19 @@ export function blocksText(element) {
 }
 
 /** A text block's own text: what the reader wrote in it, the blocks an item holds apart, on one line. */
-export const ownText = (host) => [...host.childNodes].filter((node) => !(host.tagName === "LI" && isHeld(node))).map((node) => node.textContent).join("").replace(/\s+/g, " ").trim();
+export const ownText = (host) => [...host.childNodes].filter((node) => !(host.tagName === "LI" && isHeld(node))).map(wordsOf).join("").replace(/\s+/g, " ").trim();
+
+// A node's words as the reader wrote them: a chip (a formula, a link shown with its icon) by the words of what it is
+// written as (a formula's TeX in its delimiters, \(r\)), never what the page draws of it, which for a formula is KaTeX's
+// MathML, its drawing and its annotation, each holding the TeX's letters ("rrr": the feedback of 2026-12-04, in the list
+// of what a page could not put back); nothing of what the editor puts in a block that is no word of it (data-doc-dev,
+// the words the Agent took out shown where they were: data-ge-gone-words).
+export function wordsOf(node) {
+  if (node.nodeType !== 1) return node.textContent;
+  if (node.hasAttribute("data-doc-dev") || node.hasAttribute("data-ge-gone-words")) return "";
+  if (node.hasAttribute("data-ge-atom")) {
+    const source = ATOM_SOURCE.get(node.getAttribute("data-ge-atom"));
+    return typeof source === "string" ? plainText(source, node.ownerDocument) : node.textContent;
+  }
+  return node.querySelector(WHOLE_IN_TEXT) ? [...node.childNodes].map(wordsOf).join("") : node.textContent; // (WHOLE_IN_TEXT: the chips and the marks)
+}

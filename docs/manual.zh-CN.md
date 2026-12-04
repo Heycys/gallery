@@ -21,9 +21,9 @@ gallery skill install
 
 `gallery skill install` 把和这个版本配套的 Skill 写到 Agent 读 Skill 的地方：Claude Code 是 `~/.claude/skills/gallery`（设置了 `CLAUDE_CONFIG_DIR` 时是它下面的 `skills/gallery`），Codex 是 `~/.codex/skills/gallery`（设置了 `CODEX_HOME` 时是它下面的）；两个都装了就两个都写，都没有就写 Claude Code 的。`--agent claude|codex` 只写一个，`--project` 写进当前项目的 `.claude/skills/gallery`（或 `.codex/skills/gallery`，Codex 是否读项目里的 Skill 还没有验证），`--dir <文件夹>` 写到任意文件夹（用于别的 Agent）。升级 `gallery` 之后再运行一次，Skill 跟着更新；Skill 没变时什么都不做。也可以不用命令，把 `gallery-skill-<版本>.zip` 解压到 Agent 的 Skill 目录。
 
-只给 Agent 装了 Skill、电脑上还没有 `gallery` 也可以：Agent 会先运行 `gallery --version`，发现没有（或版本不配套）时先问你，你同意后它运行 `npm i -g @heycys/gallery@^0.4.1`。
+只给 Agent 装了 Skill、电脑上还没有 `gallery` 也可以：Agent 会先运行 `gallery --version`，发现没有（或版本不配套）时先问你，你同意后它运行 `npm i -g @heycys/gallery@^0.4.2`。
 
-- macOS、Linux 上 `npm i -g` 报 `EACCES`（npm 的全局目录属于系统）：不要用 `sudo`，执行 `npm config set prefix ~/.npm-global`，把 `~/.npm-global/bin` 加进 `PATH`，重开终端再装；或者每个命令都写成 `npx -y @heycys/gallery@^0.4.1 <命令>`（每次慢几秒，适合不能全局安装的沙箱和 CI）。
+- macOS、Linux 上 `npm i -g` 报 `EACCES`（npm 的全局目录属于系统）：不要用 `sudo`，执行 `npm config set prefix ~/.npm-global`，把 `~/.npm-global/bin` 加进 `PATH`，重开终端再装；或者每个命令都写成 `npx -y @heycys/gallery@^0.4.2 <命令>`（每次慢几秒，适合不能全局安装的沙箱和 CI）。
 - Windows PowerShell 提示“禁止运行脚本”（`gallery.ps1`）：改用 `gallery.cmd`，或者执行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
 - 命令名很短，在 Agent 的权限设置里允许一次 `gallery *` 就够了。
 

@@ -198,7 +198,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               Markdown shortcuts, the block menu), written by the server in the kit's plain markup:
 //               { [type]: { tag, className?, kind, box?, leaf?, wraps?, container?, part?, text?, inside?, tex?,
 //               empty?, resettable?, emptyToText?, bare?, placeholder?, untitled?, bar?, label?, icon?, hint?, markdown?, words?, turn?, menu?, fresh?,
-//               corner?, preload?, onSplit?, create?, takesAsIs?, holder?, nests?, joins?, leadIcon?, fromSelection?, clipboard?, glance? } } and, for the blocks the page
+//               corner?, preload?, onSplit?, create?, takesAsIs?, gathers?, holder?, nests?, joins?, leadIcon?, fromSelection?, clipboard?, glance? } } and, for the blocks the page
 //               and the server write apart from text, title?, content?, keyed?, written?,
 //               extras?, textHost?, blanks?, blankSays? (what each says is at its component). Leaves hold
 //               inline text; containers (`box`: the kind of box they are) hold blocks; bare: a block that
@@ -241,7 +241,8 @@ import { t } from "../../shared/i18n/index.mjs";
 //               paragraph. It returns the node the caret or the choice goes to (null: none); a type
 //               without is a text block, made by convert.mjs standIn.
 //               takesAsIs: a block turned into it goes into it as it is, each keeping its type (a
-//               highlight block, a callout, a disclosure); holder: its place among the containers that turn into
+//               highlight block, a callout, a disclosure); gathers: several blocks turned into it at once
+//               are one block of it, their texts its lines in order (a code block, a formula block); holder: its place among the containers that turn into
 //               one another, what they hold carried along; nests: false, none inside another of its
 //               kind; joins: false, a block turned into it never joins the one beside it; leadIcon: the
 //               icon a new one opens with; fromSelection: { label, icon }, its row of the format bar's
@@ -445,7 +446,8 @@ const PAGE = {
   },
   readOnly: [
     { rank: 80, at: "button, label, input, select, textarea", says: t("交互控件暂不能在页面上修改。") },
-    { rank: 110, at: "figure, svg, canvas", says: t("图是页面画出来的；要改它的数据或画法，请让 Agent 修改。") },
+    // A card and its drawing say nothing (the reader's 2026-12-04: the hint over a chart covered the card each time the pointer rested on it, and a press said it again); a reason of null still keeps the generic one off their words.
+    { rank: 110, at: "figure, svg, canvas", says: null },
   ],
 };
 
@@ -606,6 +608,26 @@ export function blockTypeOf(element) {
   return CLASSED.find(([, spec]) => element.localName === spec.tag && element.classList.contains(spec.className))?.[0] ?? null;
 }
 const CLASSED = Object.entries(BLOCK_TYPES).filter(([, spec]) => spec.className);
+
+/**
+ * What a text block is besides its words, by its element's tag and classes: the tag, and the class of the block type that
+ * tag takes with it ("p.doc-note" for 小字); no other class (a color, an alignment: looks, not its type). By it the revert
+ * check tells a block the Agent made another type, its words those of an earlier version, from the reader's words put back
+ * (source/commit.mjs shapeOf, from the file; the page's commits, from a unit's shell).
+ */
+export function shapeOfTag(tag, classes = []) {
+  const name = String(tag ?? "").toLowerCase();
+  const typed = CLASSED.find(([, spec]) => spec.tag === name && classes.includes(spec.className));
+  return typed ? `${name}.${typed[1].className}` : name;
+}
+
+/** The same of a unit by its shell (source/units.mjs unitShell: its start tag first), or null. */
+export function shellShape(shell) {
+  const open = typeof shell === "string" ? /^\s*<([a-zA-Z][\w-]*)([^>]*)>/.exec(shell) : null;
+  if (!open) return null;
+  const value = open[2].match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+  return shapeOfTag(open[1], (value ? (value[1] ?? value[2] ?? value[3] ?? "") : "").split(/\s+/).filter(Boolean));
+}
 
 /**
  * The type of a text block's element: its own (blockTypeOf), else the plain type of its tag, which

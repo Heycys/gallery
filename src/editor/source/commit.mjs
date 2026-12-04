@@ -1,5 +1,5 @@
 import { FILES } from "../components/files.mjs";
-import { BLOCK_TYPES, COPIED_AS_ITSELF, IDENTITY } from "../components/registry.mjs";
+import { BLOCK_TYPES, COPIED_AS_ITSELF, IDENTITY, shapeOfTag } from "../components/registry.mjs";
 import { copyKeys } from "../components/figure/index.mjs";
 import { applyEdits } from "./apply.mjs";
 import { scan } from "./blocks.mjs";
@@ -71,9 +71,9 @@ import { frameShell, unitHash, unitShell } from "./units.mjs";
  * may carry the key the page chose), and `chartKeys` ({ old: new | null }, given when it changed one)
  * says what the page does to the blocks it made.
  *
- * Returns { text, version, texts: [{ key, status, html?, reason?, theirs? }], units: [{ key,
+ * Returns { text, version, texts: [{ key, status, html?, reason?, theirs?, shape? }], units: [{ key,
  * status, reason?, theirs?, parts?, wrote?, went?, hash? }], ids: { unit key: id }, made: { block key: id }, hashes: { unit key | block key: hash }, shells, frame, removed: { key: { source, seal, around? } },
- * gone, file, outside, keyed, chartKeys?, title? }: status "applied", "merged" (the html now in the file) or
+ * gone, file, outside, keyed, chartKeys?, title? }: status "applied", "merged" (the html now in the file; with either, what the block is besides its words, `shape`: shapeOf) or
  * "conflict" (`theirs`: what the file holds of a text block, or of the parts a component's write refused
  * as `changed` holds back, by name, with their hashes, `parts`, and the names of those that went in all the
  * same, `wrote`; of a deletion, a conversion or a table's operation refused as `changed`, the unit's hash in
@@ -150,6 +150,19 @@ function slotsEmptied(now, text) {
   return text;
 }
 
+/**
+ * What a text block is besides its words: its type, by its element's tag and the class that type takes with it (registry
+ * shapeOfTag: "p", "p.doc-note", "h4"; a color or an alignment is a look, not its type). A paragraph made a heading, its
+ * words left as they were, is not the paragraph's words put back (revertedTexts; the feedback of 2026-12-04: a bold
+ * paragraph an Agent made a heading 4 of its words, the bold gone, was taken for the reader's bold put back). The commits'
+ * answers carry it with each text that went in (`shape`), the page keeps it with what it committed.
+ */
+export function shapeOf(source, block) {
+  const open = source.slice(block.start, block.innerStart);
+  const value = open.match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+  return shapeOfTag(block.tag, (value ? (value[1] ?? value[2] ?? value[3] ?? "") : "").split(/\s+/).filter(Boolean));
+}
+
 export function commitEdits({ current: given, opening = null, texts = [], units = [], touch = [], ids = true, seal = null, pageIds = null }) {
   const { text: current, before: madeFrom } = slotsMade(given, units);
   const now = scan(current);
@@ -194,6 +207,19 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     const other = counterpart(opening, current, record, candidates);
     return other && resembles(opening.slice(record.start, record.end), current.slice(other.start, other.end)) ? { unit: other, changed: true } : { gone: true };
   };
+  // A unit by the hash it had in the file before the page first committed a text of it (`baseHash`), among the units of the
+  // file carrying no id the page knows: as many units of that hash then as there are now (`baseCount`, the page's count of
+  // them, 1 where none is given), the same in their order (`baseIndex`), so that of two paragraphs of the same words the
+  // reader's is told from the other; another count (one of them taken out, or one more of those words written) tells
+  // nothing (`ambiguous`: the review of 2026-12-04 found 恢复我的 written over the other paragraph, the reader's taken out).
+  const byBase = (ref, own) => {
+    const candidates = known.size > 0 ? now.units.filter((unit) => !(unit.blockId && known.has(unit.blockId) && !own.includes(unit.blockId))) : now.units;
+    const hits = candidates.filter((unit) => hashOfUnit(unit) === ref.baseHash);
+    const count = Number.isInteger(ref.baseCount) && ref.baseCount > 0 ? ref.baseCount : 1;
+    const index = Number.isInteger(ref.baseIndex) && ref.baseIndex >= 0 ? ref.baseIndex : 0;
+    if (hits.length === 0) return { gone: true };
+    return hits.length === count && index < count ? { unit: hits[index] } : { reason: "ambiguous" };
+  };
   const resolveUnit = (ref) => {
     if (!ref || (typeof ref.key !== "number" && typeof ref.key !== "string")) return { reason: "invalid" };
     if (resolvedUnits.has(ref.key)) return resolvedUnits.get(ref.key);
@@ -203,9 +229,12 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     if (given.length === 1 && typeof ref.id !== "string") result = { unit: given[0] };
     else if (typeof ref.id === "string") {
       const hits = now.units.filter((unit) => unit.blockId === ref.id);
-      // Its id gone (a file written from what was read before it had one): as it was when the page opened.
+      // Its id gone (a file written from what was read before it had one): as it was when the page opened; else, given the
+      // hash it had in the file before the page first committed a text of it (`baseHash`: the revert check, 恢复我的), by that
+      // (a copy from then, which the page opened on no more once it took in a write since): byBase.
       result = hits.length === 1 ? { unit: hits[0] } : hits.length > 1 ? { reason: "ambiguous" }
         : Number.isInteger(ref.open) && typeof ref.openHash === "string" ? byOpening(ref.open, ref.openHash, false, [ref.id]) : { gone: true };
+      if (result.gone && typeof ref.baseHash === "string") result = byBase(ref, [ref.id]);
     } else if (Number.isInteger(ref.open)) result = byOpening(ref.open, ref.hash, true, [ref.blockId]);
     else result = { reason: "invalid" };
     if (result.unit && !result.unit.blockId && typeof ref.blockId === "string") proposals.set(result.unit.id, ref.blockId);
@@ -370,8 +399,10 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
       continue;
     }
     const mine = Array.isArray(parts) && parts.length === 1 && parts[0]?.keep && typeof parts[0].html === "string" ? parts[0].html : null;
+    // What the block is besides its words, as the file has it (shapeOf): the page keeps it with what it committed.
+    const shape = shapeOf(current, found.block);
     // The file has these very words already: the same commit, sent again (its answer was lost).
-    if (found.changed && mine !== null && mine === inner(found.block)) textStatus.set(key, { key, status: "applied" });
+    if (found.changed && mine !== null && mine === inner(found.block)) textStatus.set(key, { key, status: "applied", shape });
     else if (found.changed) {
       // Someone else changed this text since the page's last commit: both changes, or a conflict.
       const both = mine === null ? null : mergeText(ref.before, mine, inner(found.block));
@@ -380,8 +411,8 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
         continue;
       }
       parts = [{ keep: true, html: both }];
-      textStatus.set(key, { key, status: "merged", html: both });
-    } else textStatus.set(key, { key, status: "applied" });
+      textStatus.set(key, { key, status: "merged", html: both, shape });
+    } else textStatus.set(key, { key, status: "applied", shape });
     editKeys.set(found.block.id, key);
     edits.push({ id: found.block.id, parts });
   }
@@ -855,6 +886,18 @@ function fileFacts(source, scanned, ids, made) {
  * (`alone` false: a text or a component's part put back, which revertCheck says; or a block moved back): a
  * write from an earlier read. New to the page: none of the page's units (`pageIds`, the ids of those it
  * shows) or of those it took out (`taken`, named as `holds` names them).
+ *
+ * One the page made that a write which saw it took out, its place left empty or its blocks put elsewhere (the
+ * feedback of 2026-12-04: an Agent that read the file as it was, the reader's saved blocks in it, rewrote them
+ * elsewhere, and the page listed them as what it could not put back), is answered `seen` beside `gone`: where that
+ * write put back nothing else of the page's (`alone`) and the file holds one of the ids the commit that made the block
+ * gave units of the file that had none (the entry's `given`; not the blocks made with it, which 恢复我的 makes again under their ids), which only versions written after
+ * that commit hold and which nothing the page commits later gives again (a unit the page names by an id the file lost
+ * gets another): the write saw the block, the writer's own. The page raises no card for it, but keeps one it raised
+ * (a card is withdrawn only where the block is back or replaced, as before). Nothing else is taken for such a sign:
+ * what the page committed later (a text, a block made) may have been written after that write, and a text back as it
+ * was is in the earlier versions too (the review of 2026-12-04: the reader typing on while the card stood withdrew it
+ * and the block went). Nothing of the kind in the file, the block is put back, a card, as before.
  */
 export function revertedUnits({ current, units = [], alone = true, pageIds = null, taken = [] }) {
   const scanned = scan(current);
@@ -872,23 +915,33 @@ export function revertedUnits({ current, units = [], alone = true, pageIds = nul
     const parent = hits[0].parent === null ? null : scanned.units[hits[0].parent].blockId ?? "";
     if (parent === entry.from) out.push({ key: entry.key, moved: true });
   }
-  // Replaced, and so is what stood inside one replaced (its `parent` one of them): it went with it.
+  // Replaced (not listed), or taken out by a write that saw it (`seen`), and so is what stood inside one such (its
+  // `parent` one of them): it went with it.
   const replaced = new Set();
+  const seen = new Set();
   if (alone && !out.some((entry) => entry.moved)) {
     const here = replacedHere(current, scanned, gone, { ids: new Set(Array.isArray(pageIds) ? pageIds.filter((id) => typeof id === "string") : []), taken: Array.isArray(taken) ? taken : [] });
     const went = out.filter((answer) => answer.gone).map((answer) => answer.entry);
-    for (const entry of went) if (here(entry)) replaced.add(entry.id);
-    for (let grown = replaced.size > 0; grown;) {
-      grown = false;
-      for (const entry of went) {
-        if (replaced.has(entry.id) || typeof entry.parent !== "string" || !replaced.has(entry.parent)) continue;
-        replaced.add(entry.id);
-        grown = true;
+    const present = new Set(scanned.units.map((unit) => unit.blockId).filter(Boolean));
+    const sign = (entry) => entry.from === undefined && Array.isArray(entry.given) && entry.given.some((id) => typeof id === "string" && present.has(id));
+    for (const entry of went) {
+      if (here(entry)) replaced.add(entry.id);
+      else if (sign(entry)) seen.add(entry.id);
+    }
+    for (const set of [replaced, seen]) {
+      for (let grown = set.size > 0; grown;) {
+        grown = false;
+        for (const entry of went) {
+          if (replaced.has(entry.id) || seen.has(entry.id) || typeof entry.parent !== "string" || !set.has(entry.parent)) continue;
+          set.add(entry.id);
+          grown = true;
+        }
       }
     }
   }
-  return out.filter((answer) => !answer.gone || !replaced.has(answer.entry.id)).map(({ entry, ...answer }) => answer);
+  return out.filter((answer) => !answer.gone || !replaced.has(answer.entry.id)).map(({ entry, ...answer }) => (answer.gone && seen.has(entry.id) ? { ...answer, seen: true } : answer));
 }
+
 
 /**
  * Whether the file holds blocks where a unit stood that it no longer has, by where the page had it
@@ -952,12 +1005,13 @@ function replacedHere(current, scanned, gone, known) {
  * components wrote, what someone else's write put back (revertedTexts, revertedUnits, revertedParts),
  * answered together, since a block taken out and replaced is the writer's own change only where that write
  * put back nothing else of the page's. `taken`: the units the page took out (revertedUnits). Returns
- * { reverted, units, parts }.
+ * { reverted, units, parts, kept, unsure } (`kept`: the keys of the texts the file holds as the page committed them; `unsure`: of
+ * those whose block cannot be told from another: textsBack).
  */
 export function revertCheck({ current, opening = null, texts = [], units = [], instances = [], pageIds = null, taken = [] }) {
-  const reverted = revertedTexts({ current, opening, texts, pageIds });
+  const { reverted, kept, unsure } = textsBack({ current, opening, texts, pageIds });
   const parts = revertedParts({ current, instances, pageIds });
-  return { reverted, units: revertedUnits({ current, units, alone: reverted.length === 0 && parts.length === 0, pageIds, taken }), parts };
+  return { reverted, units: revertedUnits({ current, units, alone: reverted.length === 0 && parts.length === 0 && unsure.length === 0, pageIds, taken }), parts, kept, unsure };
 }
 
 /**
@@ -1000,15 +1054,60 @@ export function revertedParts({ current, instances = [], pageIds = null }) {
  * in some other way, or no longer has, is someone else's choice and not listed. Two that name one block
  * (a page naming it as two of its loads did) are asked of one by one. `pageIds`: the ids of the page's
  * blocks (commitEdits).
+ *
+ * The whole block, not its words alone: a block's own text names every type the page saw the block as (`shapes`:
+ * shapeOf, as the commits' answers gave it, and as the page read it from the file's units in this load and earlier
+ * ones), and one the file holds as a type the block never had (a paragraph made a heading 4 of the words it had before
+ * the reader made them bold) is the writer's change of the block, not the reader's text put back (the feedback of
+ * 2026-12-04); one the file holds as a type it had (a heading the reader made of a paragraph, written back as the
+ * paragraph with its words of then: the review of 2026-12-04) is put back, and a text with no `shapes` (kept by a
+ * Gallery before 0.4.2), or not a block's own (a cell, a field), is judged by its words alone.
  */
-export function revertedTexts({ current, opening = null, texts = [], pageIds = null }) {
+export function revertedTexts(given) {
+  return textsBack(given).reverted.map(({ key, theirs }) => ({ key, theirs }));
+}
+
+/**
+ * revertedTexts, each answer saying what the file's block is besides (`shape`, which the card shows), and the keys
+ * of the texts the file holds as the page committed them (`kept`: its words `before`): by which the page withdraws a
+ * card for a text the file holds as the reader wrote it again (autosave.mjs checkReverted). { reverted, kept }.
+ */
+export function textsBack({ current, opening = null, texts = [], pageIds = null }) {
   const entries = texts.filter((entry) => typeof entry?.block?.before === "string" && typeof entry.original === "string")
-    .map((entry) => ({ entry, was: new Set([entry.original, ...(Array.isArray(entry.earlier) ? entry.earlier.filter((text) => typeof text === "string") : [])].filter((text) => text !== entry.block.before)) }))
-    .filter(({ was }) => was.size > 0);
-  const ask = (list) => commitEdits({ current, opening, ids: false, pageIds, texts: list.map(({ entry: { key, block } }) => ({ key, block, parts: [{ keep: true, html: block.before }] })) }).texts;
+    .map((entry) => ({ entry, was: new Set([entry.original, ...(Array.isArray(entry.earlier) ? entry.earlier.filter((text) => typeof text === "string") : [])].filter((text) => text !== entry.block.before)) }));
+  // Each text's unit named apart: texts of two loads of the page name their units by each load's own numbers, and one key
+  // would find the other load's unit (a text kept by an earlier page taken for gone, its block found for another).
+  // And with the hash its unit had in the file before the page first committed it (`base`, the unit's `baseHash`, with how
+  // many units had it then and which of them it was: `baseCount`, `baseIndex`): found by it where a copy from then lost the
+  // unit's id (resolveUnit byBase).
+  const apart = (block, index, { base, baseCount, baseIndex }) => (block.unit && typeof block.unit === "object" ? { ...block, unit: { ...block.unit, key: `t${index}`, ...(typeof base === "string" ? { baseHash: base, ...(Number.isInteger(baseCount) ? { baseCount } : {}), ...(Number.isInteger(baseIndex) ? { baseIndex } : {}) } : {}) } } : block);
+  const ask = (list) => commitEdits({ current, opening, ids: false, pageIds, texts: list.map(({ entry, index }) => ({ key: entry.key, block: apart(entry.block, index, entry), parts: [{ keep: true, html: entry.block.before }] })) }).texts;
+  entries.forEach((one, index) => { one.index = index; });
   const first = ask(entries);
   const overlapping = new Set(first.filter((entry) => entry.reason === "overlap").map((entry) => entry.key));
   const answers = [...first.filter((entry) => !overlapping.has(entry.key)), ...entries.filter(({ entry }) => overlapping.has(entry.key)).flatMap((one) => ask([one]))];
-  const before = new Map(entries.map(({ entry, was }) => [entry.key, was]));
-  return answers.filter((entry) => entry.status === "merged" && before.get(entry.key)?.has(entry.html)).map(({ key, html }) => ({ key, theirs: html }));
+  const asked = new Map(entries.map((one) => [one.entry.key, one]));
+  // A block's own text (`self`: a paragraph, a heading, an item) whose words, read as text, are the reader's still (the reader
+  // changed its formatting alone, a bold) and which the file holds as a type the block never had as far as the page knows
+  // (`shapes`: every type the page saw it as, in this load and those before) was made another by the writer: no words of the
+  // reader's are lost with it. Where the reader changed the words, those words back as they were are put back whatever type
+  // the file holds the block as (the review of 2026-12-04: a heading the Agent made before the page opened, reworded by the
+  // reader, written back as the paragraph it was, lost the reader's words without a word). Any other text, or one whose
+  // types the page does not know, is judged by its words.
+  const wordsOf = (html) => String(html).replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  const typeAgrees = (answer) => {
+    const entry = asked.get(answer.key)?.entry;
+    const shapes = entry?.block?.self === true && Array.isArray(entry.shapes) ? entry.shapes.filter((shape) => typeof shape === "string") : [];
+    return shapes.length === 0 || shapes.includes(answer.shape) || wordsOf(entry.block.before) !== wordsOf(answer.html);
+  };
+  return {
+    reverted: answers.filter((answer) => answer.status === "merged" && asked.get(answer.key)?.was.has(answer.html) && typeAgrees(answer)).map(({ key, html, shape }) => ({ key, theirs: html, shape })),
+    kept: answers.filter((answer) => answer.status === "applied").map(({ key }) => key),
+    // One whose block the file has by nothing the page can tell from another (two paragraphs of the same words, one of them
+    // taken out: `ambiguous`): what the reader wrote is listed, whatever else the file holds (the page never writes it over a
+    // block it cannot tell is theirs; the review of 2026-12-04 found the copy's words put back taken for nothing, and then the
+    // same words in another block of the file, a list item, taken for the reader's still: words the file holds elsewhere say
+    // nothing of the reader's block). Listed once, a reader whose words do stand in the file loses nothing but a look.
+    unsure: answers.filter((answer) => answer.status === "conflict" && answer.reason === "ambiguous").map(({ key }) => key),
+  };
 }

@@ -531,6 +531,8 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
   assert.deepEqual(TURN_INTO.filter((type) => !BLOCK_TYPES[type].create && !needPage.includes(type) && !BLOCK_TYPES[type].leaf && !BLOCK_TYPES[type].takesAsIs && BLOCK_TYPES[type].box !== "flowchart"), [], "every other type is a text block, or a block goes into it");
   assert.deepEqual(HOLDERS, ["details", "quote", "highlight", "callout"], "the containers that turn into one another");
   assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].takesAsIs).sort(), ["callout", "details", "highlight"], "a block goes into these as it is");
+  assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].gathers).sort(), ["code", "math"], "several blocks turned into these at once are one of it, their texts its lines");
+  for (const type of Object.keys(BLOCK_TYPES).filter((each) => BLOCK_TYPES[each].gathers)) assert.ok(needPage.includes(type) || BLOCK_TYPES[type].create, `${type} gathers texts into a block it makes (its create takes the text)`);
   assert.deepEqual([TYPE_COMPONENT.numbers, TYPE_COMPONENT.heading2], ["list", "heading"], "a block type names the component that defines it");
   for (const type of Object.keys(BLOCK_TYPES).filter((each) => BLOCK_TYPES[each].preload)) {
     assert.match(fs.readFileSync(path.join(projectRoot, `src/editor/components/${TYPE_COMPONENT[type]}/page.mjs`), "utf8"), /^\s*preload[:(]/m, `${type} says \`preload\`, so its page object brings what it needs`);

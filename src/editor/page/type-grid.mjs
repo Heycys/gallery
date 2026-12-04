@@ -31,8 +31,10 @@ const STYLE = `
   /* The block's own type: its icon in the accent, no fill of its own (the owner's 2026-11-17: no pale blue behind it). */
   .ge-type[aria-current="true"] { color: var(--ge-accent); }
   .ge-type-pair { position: relative; border-radius: var(--ge-r-ctl); overflow: hidden; }
-  .ge-type-corner { position: absolute; right: 0; bottom: 0; width: ${CORNER}px; height: ${CORNER}px; padding: 0; border: 0; background: transparent; cursor: pointer; }
-  .ge-type-corner::before { content: ""; position: absolute; inset: 0; background: light-dark(rgb(55 53 47 / 12%), rgb(255 255 255 / 13%)); clip-path: path("${TRIANGLE}"); opacity: 0; transition: background 20ms ease-in, opacity 120ms ease-out; }
+  /* The button is the triangle itself (its clip-path: a pointer's hit follows it), not the square it is drawn in, half of which was
+     a click on 小字 where the reader pointed at 文本 (the reader's 2026-12-04: it took almost half of 文本's button). */
+  .ge-type-corner { position: absolute; right: 0; bottom: 0; width: ${CORNER}px; height: ${CORNER}px; padding: 0; border: 0; background: transparent; cursor: pointer; clip-path: path("${TRIANGLE}"); }
+  .ge-type-corner::before { content: ""; position: absolute; inset: 0; background: light-dark(rgb(55 53 47 / 12%), rgb(255 255 255 / 13%)); opacity: 0; transition: background 20ms ease-in, opacity 120ms ease-out; }
   .ge-type-pair:is(:hover, :has(.ge-type[data-active]), :has(.ge-type-corner[aria-current="true"])) .ge-type-corner::before { opacity: 1; }
   .ge-type-corner:hover::before { background: light-dark(rgb(55 53 47 / 30%), rgb(255 255 255 / 28%)); }
   .ge-type-corner[aria-current="true"]::before { background: var(--ge-accent); }

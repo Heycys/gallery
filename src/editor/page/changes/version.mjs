@@ -1,10 +1,10 @@
 import { rangeOf, readText } from "../annotate/anchors.mjs";
 import { nestedBlocks } from "../core.mjs";
-import { createBars, createFills } from "../fills.mjs";
+import { createBars, createFills, createFormulaFills } from "../fills.mjs";
 import { addStyle } from "../ui.mjs";
 import { GHOST_STYLE, createGhosts } from "./ghost.mjs";
 import { goneMark, placeOf, putMark, takeMark } from "./gone-words.mjs";
-import { WORDS_STYLE, wordMarks } from "./words.mjs";
+import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
 
 // 历史版本's view of a recent version (docs/workbench.md "History"; the preview's /generated/<slug>.html?present&version=…,
 // src/server/routes.mjs versionPage): what it changed of the version kept before it, marked on its page as the Agent's
@@ -71,6 +71,11 @@ const bars = createBars({ kind: "changes", className: "ge-diff-bar", stands: (bl
 const goneFills = createFills({ kind: "changes", className: "ge-diff-gone", stands: (block) => gone.has(block) });
 const redBars = createBars({ kind: "changes", className: "ge-diff-bar ge-diff-bar-del", stands: (block) => barredRed.has(block) });
 const ghosts = createGhosts();
+// A formula among the words added or taken out, filled whole in their green or red (words.mjs formulaRanges).
+let greenFormulas = [];
+let redFormulas = [];
+const formulaFills = createFormulaFills({ kind: "changes", className: "ge-diff-formula", stands: (formula) => greenFormulas.includes(formula) });
+const takenFormulas = createFormulaFills({ kind: "changes", className: "ge-diff-formula ge-diff-formula-del", stands: (formula) => redFormulas.includes(formula) });
 
 function takeDown() {
   fills.clear();
@@ -78,6 +83,10 @@ function takeDown() {
   goneFills.clear();
   redBars.clear();
   ghosts.clear();
+  formulaFills.clear();
+  takenFormulas.clear();
+  greenFormulas = [];
+  redFormulas = [];
   for (const node of dels) if (node.isConnected) takeMark(node);
   dels = [];
   filled.clear();
@@ -104,7 +113,9 @@ function draw() {
   for (const block of document.querySelectorAll("[data-ge-hist-was]")) {
     const text = readBlock(block);
     const { ins, cuts } = wordMarks(block.getAttribute("data-ge-hist-was"), text.text);
-    ranges.push(...ins.map(([from, to]) => rangeOf(text, from, to)).filter(Boolean));
+    const marked = formulaRanges(text, ins, rangeOf);
+    ranges.push(...marked.ranges);
+    greenFormulas.push(...marked.formulas);
     for (const { at, text: words } of [...cuts].reverse()) {
       const where = placeOf(text, at);
       if (!where) continue;
@@ -128,7 +139,9 @@ function draw() {
   for (const block of document.querySelectorAll("[data-ge-hist-now]")) {
     const text = readBlock(block);
     const { ins } = wordMarks(block.getAttribute("data-ge-hist-now"), text.text); // the baseline's words the file has no more
-    taken.push(...ins.map(([from, to]) => rangeOf(text, from, to)).filter(Boolean));
+    const marked = formulaRanges(text, ins, rangeOf);
+    taken.push(...marked.ranges);
+    redFormulas.push(...marked.formulas);
   }
   if (highlights() && taken.length) CSS.highlights.set("ge-diff-taken", new Highlight(...taken));
   if (gone.size || barredRed.size) document.documentElement.setAttribute("data-ge-hist-drawn", "");
@@ -150,6 +163,8 @@ function place() {
   bars.paint([...barred].filter((block) => block.isConnected));
   goneFills.paint([...gone].filter((block) => block.isConnected));
   redBars.paint([...barredRed].filter((block) => block.isConnected));
+  formulaFills.paint(greenFormulas.filter((formula) => formula.isConnected));
+  takenFormulas.paint(redFormulas.filter((formula) => formula.isConnected));
 }
 let queued = 0;
 const later = () => {

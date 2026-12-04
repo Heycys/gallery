@@ -3,7 +3,7 @@ import { onPreferences, preference, setPreference } from "../../../shared/prefer
 import { readText, rangeOf } from "../annotate/anchors.mjs";
 import { heardKey } from "../../../shared/session.mjs";
 import { GONE_WORDS, nestedBlocks } from "../core.mjs";
-import { createBars, createFills } from "../fills.mjs";
+import { createBars, createFills, createFormulaFills } from "../fills.mjs";
 import { FOLLOW, task } from "../frames.mjs";
 import { onSettle, own, provide } from "../overlays.mjs";
 import { failure, postAnswer } from "../post.mjs";
@@ -12,14 +12,15 @@ import { UNDO_SHOWN, createBar } from "./bar.mjs";
 import { createBefore } from "./before.mjs";
 import { GHOST_STYLE, createGhosts } from "./ghost.mjs";
 import { editsBy, goneMark, placeOf, putMark, takeMark } from "./gone-words.mjs";
-import { WORDS_STYLE, wordMarks } from "./words.mjs";
+import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
 
 // The Agent's changes on the page (docs/editor.md "Agent's changes"), shown for the reader to review:
 // what an Agent wrote to the report since the reader last kept or reverted it (the server's review,
 // editor/changes.mjs, read at the editor's start and never holding it back, drawn once the page is
 // ready), marked without a change to the file: a block added (or changed with no words to tell, or
 // whose words cannot be compared) a green fill (fills.mjs), words added the 批注's look in green (a
-// CSS highlight under the 批注's own), the words taken out shown where they were, in red struck
+// CSS highlight under the 批注's own; a formula among them, one word of the diff, a box over all of its drawing: words.mjs),
+// the words taken out shown where they were, in red struck
 // through (gone-words.mjs: an empty inline mark of the editor's own, its words drawn by CSS, which
 // nothing that reads or writes the block's content takes), the blocks deleted shown where they were,
 // a ghost of them in red struck through in room made for it (ghost.mjs, drawn in the overlay layer:
@@ -127,6 +128,8 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
   const filled = new Set(); // block elements filled green
   const changedBlocks = new Map(); // a text block -> its words in the baseline
   const added = new Map(); // a text block -> the ranges of its words added (the green highlight's)
+  const formulasOf = new Map(); // a text block -> the formulas (.katex) of its words added, each filled whole (words.mjs formulaRanges)
+  let formulaFills = null;
   let dels = []; // the words taken out shown: { node, block }
   const edited = new Set(); // text blocks the reader edited since their words taken out were drawn
   const unmarked = new Set(); // changed text blocks left unmarked for the reader's unsaved words, the caret in them
@@ -255,6 +258,8 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     fills?.clear();
     bars?.clear();
     glows?.clear();
+    formulaFills?.clear();
+    formulasOf.clear();
     wordUnits.clear();
     for (const { node } of dels) if (node.isConnected) takeMark(node, ranges);
     dels = [];
@@ -299,6 +304,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     bars ??= createBars({ kind: "changes", className: "ge-diff-bar", stands: (block) => filled.has(block) || wordUnits.has(block) });
     // A glow stands while its key is lit (forgotten, the frames woken, it goes before any audit could find it over).
     glows ??= createFills({ kind: "changes", className: "ge-diff-glow", stands: (block) => wordUnits.has(block) && lit.has(keyOf.get(block)), made: (block, fill) => arriving(fill, keyOf.get(block)) });
+    formulaFills ??= createFormulaFills({ kind: "changes", className: "ge-diff-formula", stands: (formula) => [...formulasOf.values()].some((list) => list.includes(formula)) });
     const green = !back;
     const red = !back && struck;
     // What is under review now, whatever the switches show (a switch pressed brings nothing new), and what of it is new.
@@ -356,7 +362,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
       const anchor = group.before ? find(group.before) : group.after ? find(group.after) : body();
       if (anchor) arriving(ghosts.add(group, anchor, group.before ? "before" : group.after ? "after" : "into").drawn, ghostKey(group));
     }
-    if (filled.size || wordUnits.size || added.size || dels.length || ghosts.count) frames.wake();
+    if (filled.size || wordUnits.size || added.size || formulasOf.size || dels.length || ghosts.count) frames.wake();
   }
 
   // ---------- an arrival (the header's note) ----------
@@ -415,7 +421,11 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
   function markWords(block, base, taken, { green, red }) {
     const text = readBlock(block);
     const { ins, cuts } = wordMarks(base, text.text);
-    added.set(block, green ? ins.map(([from, to]) => rangeOf(text, from, to)).filter(Boolean) : []);
+    // A formula among them filled whole, never highlighted by the pieces of text KaTeX lays out (words.mjs).
+    const marked = green ? formulaRanges(text, ins, rangeOf) : { ranges: [], formulas: [] };
+    added.set(block, marked.ranges);
+    if (marked.formulas.length) formulasOf.set(block, marked.formulas);
+    else formulasOf.delete(block);
     if (!taken || !red) return;
     for (const { at, text: words } of [...cuts].reverse()) {
       const where = placeOf(text, at);
@@ -443,8 +453,9 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     fills?.paint([...filled].filter((block) => block.isConnected));
     bars?.paint([...filled, ...wordUnits].filter((block) => block.isConnected));
     glows?.paint([...wordUnits].filter((block) => block.isConnected && glowing(keyOf.get(block))));
+    formulaFills?.paint([...formulasOf.values()].flat().filter((formula) => formula.isConnected));
     ghosts.place();
-    return filled.size || wordUnits.size || ghosts.count ? FOLLOW : false;
+    return filled.size || wordUnits.size || ghosts.count || formulasOf.size ? FOLLOW : false;
   }
 
   // What the page's edits took off the page goes with it (a block deleted, its marks): the words taken
@@ -707,7 +718,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     reread();
   });
 
-  provide("changes", () => ({ pending: Boolean(review), counts: review?.counts ?? null, filled: filled.size, bars: bars?.count ?? 0, words: dels.length, ghosts: ghosts.count, edited: edited.size, arriving: [...lit.keys()].filter(glowing).length, before: before.state }));
+  provide("changes", () => ({ pending: Boolean(review), counts: review?.counts ?? null, filled: filled.size, bars: bars?.count ?? 0, words: dels.length, formulas: formulaFills?.count ?? 0, ghosts: ghosts.count, edited: edited.size, arriving: [...lit.keys()].filter(glowing).length, before: before.state }));
 
   return {
     /** The page is ready: what was read is drawn (the bar, or 撤销 after a revert of this tab's). */

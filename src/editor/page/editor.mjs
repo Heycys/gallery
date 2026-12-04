@@ -10,12 +10,12 @@ import { hiddenByFold, reveal } from "./folded.mjs";
 import { createFlags } from "./flags.mjs";
 import { createFrame } from "./frame.mjs";
 import { createHistory } from "./history.mjs";
-import { editable, hostOf, select, selectAt, caretAt, caretAtOffset, atEdge, endArrowRun, arrow, besideLine, chipsPress, followPress, outOfAtom, showCaret, followEnd, selectionContext, textNear } from "./caret.mjs";
+import { editable, hostOf, select, selectAt, caretAt, caretAtOffset, atEdge, endArrowRun, arrow, besideLine, chipsPress, chipsParagraph, followPress, outOfAtom, showCaret, followEnd, selectionContext, textNear } from "./caret.mjs";
 import { closePanel, messageKind, noticeNode, panelItem, panelNode, relayTo, say, settle, showPanel } from "./notices.mjs";
 import { failure, postAnswer } from "./post.mjs";
 import { exportReport } from "./export-report.mjs";
 import { createCommits, kindOf } from "./commit.mjs";
-import { createConflicts, packageChanged, unfit } from "./conflicts.mjs";
+import { createConflicts, packageChanged, unfit, wasPutBack } from "./conflicts.mjs";
 import { checkLeft, createAutosave, keepWith, lostKey, pendingKey, readLost, recover, reloadView, setReloader, takeView, viewNow } from "./autosave.mjs";
 import { createPull, pullOn } from "./pull/apply.mjs";
 import { SOLO, connectWorkbench } from "./session.mjs";
@@ -41,6 +41,7 @@ import { connectFormula, dismissFormula, formulaBoxNode, loadKatex, openFormula 
 import { settlePads } from "./pads.mjs";
 import { followLongRuns } from "./long-runs.mjs";
 import { beforeDelete, codeArrow, codeClick, codePress, deletedBack, deletingBack, settleCodeEdge, takeEntry } from "./typing/code-edges.mjs";
+import { breaksAfter, breaksBefore, takeBreak } from "./typing/chip-breaks.mjs";
 import { createMarkdown } from "./markdown/index.mjs";
 import { createResize } from "./resize/index.mjs";
 import { connectPages, fieldOpen, keptByComponent, menuRow, modalOps, pageAt, pageIcon, pageObjects, pageOf, pageOfHost, pageOfType, pageOfUnit, panelOpen, setPageIcon, typedAsIs } from "./page-objects.mjs";
@@ -205,8 +206,9 @@ const STYLE = `
   /* An empty block under the caret says what it takes; out of the flow, so the caret stays at its start. */
   [data-ge-editing] [data-ge-placeholder]::before { content: attr(data-ge-placeholder); position: absolute; color: var(--doc-muted, #716e69); opacity: .7; white-space: nowrap; pointer-events: none; }
   [data-ge-editing] :is(h1, h2, h3, h4)[data-ge-placeholder]::before { opacity: .35; }
-  /* 输入以筛选… while the handle's "+" menu is open (typing/ updatePlaceholder): the tertiary text on the pale field gray (--ge-field), as typed-field.mjs draws it: no outline round it (it reached over the lines beside it). */
-  [data-ge-editing] [data-ge-adding][data-ge-placeholder]::before { color: var(--ge-tx3); opacity: 1; background: var(--ge-field); border-radius: .5px; }
+  /* 输入以筛选… while the handle's "+" menu is open (typing/ updatePlaceholder): the tertiary text on --ge-hover, as typed-field.mjs draws it: no outline round it (it reached over the lines beside it), its corners 6px round, 6px of room either side of the words (a box tight round them looked cramped, the user's of 2026-12-04): the block stands 6px in meanwhile, the caret with it, and the box starts at the block's edge, never past it (the user's of 2026-12-04), the words where the caret is. */
+  [data-ge-editing] [data-ge-adding][data-ge-placeholder] { text-indent: 6px; }
+  [data-ge-editing] [data-ge-adding][data-ge-placeholder]::before { color: var(--ge-tx3); opacity: 1; background: var(--ge-hover); border-radius: 6px; padding: 0 6px; margin-left: -6px; text-indent: 0; }
   /* An empty block one is typing in is a line high, yet Chrome lets the margin above it pass
      through it as through an empty box, and counts it again below it: a new paragraph made a
      quote's bar, a panel, a paragraph gap longer until it got a character. A trace of padding
@@ -530,7 +532,7 @@ function enter() {
       },
     }) : null,
   });
-  conflicts = createConflicts({ act: decide, nodeOf: conflictNode, restorable, copyBlock: (node) => clipboard.copyBlocks([node]), say });
+  conflicts = createConflicts({ act: decide, actMany: decideMany, nodeOf: conflictNode, restorable, copyBlock: (node) => clipboard.copyBlocks([node]), say });
   editing = true;
   document.documentElement.setAttribute("data-ge-editing", "");
   typing.untitled(); // an empty title says 未命名文档 from the start
@@ -626,6 +628,24 @@ function undoneRefusal(entry, { edits, units }) {
   if (entry.kind === "unit" && entry.reason === "changed" && !entry.change?.source) return !units.some((change) => change.id === entry.unit && kindOf(change) === kindOf(entry.change));
   if (!unfit(entry)) return false;
   return entry.kind === "text" ? !edits.some((edit) => edit.id === entry.block) : entry.kind === "unit" && !units.some((change) => change.id === entry.unit);
+}
+
+/**
+ * What the reader chose for many conflicts at once (conflicts.mjs, 全部恢复我的 and 全部接受 Agent 的): [{ entry, action }].
+ * What someone else's write put back is decided together (autosave decideAll: the reader's texts written again in one
+ * commit, the page shown the file once); the others one by one. Resolves with the keys of the cards settled.
+ */
+async function decideMany(list) {
+  const done = new Set();
+  const back = list.filter(({ entry }) => wasPutBack(entry));
+  for (const mine of [true, false]) {
+    const part = back.filter(({ action }) => (action === "mine") === mine);
+    if (part.length === 0) continue;
+    const settled = await autosave.decideAll(part.map(({ entry }) => entry.revert), mine);
+    for (const { entry } of part) if (settled.has(entry.revert)) done.add(entry.key);
+  }
+  for (const { entry, action } of list) if (!wasPutBack(entry) && (await decide(entry, action).catch(() => false))) done.add(entry.key);
+  return done;
 }
 
 /** Do what the reader chose for a conflict (conflicts.mjs); true when it is settled. */
@@ -1035,9 +1055,15 @@ function onKeydown(event) {
   }
   if (formatting.key(event)) return; // Esc hides the format bar, its keys format the selected text
   // Backspace and Delete never stop at a pad by inline code (typing/code-edges.mjs); beside a
-  // component's entry, outside it, they take the whole entry away, one undo step.
+  // component's entry, outside it, they take the whole entry away, one undo step. Backspace at the start
+  // of a chip's line takes the line break before it (typing/chip-breaks.mjs), one undo step.
   if ((event.key === "Backspace" || event.key === "Delete") && !mod && !event.altKey && textFilters(host)) {
     const before = ownHTML(host);
+    if (event.key === "Backspace" && takeBreak(host)) {
+      event.preventDefault();
+      recordStep(host, before);
+      return;
+    }
     const removed = beforeDelete(host, event.key);
     if (removed) {
       event.preventDefault();
@@ -1154,6 +1180,8 @@ function onBeforeInput(event) {
   } else if (type === "insertFromDrop" || type === "deleteByDrag") {
     event.preventDefault(); // no drag-moves between blocks
   }
+  // The line breaks the browser's own deletion or line break may add before a chip (typing/chip-breaks.mjs).
+  if (!event.defaultPrevented && !event.isComposing && (type.startsWith("delete") || type === "insertLineBreak")) breaksBefore(host);
 }
 
 // Whether what is typed in `host` is a menu's to look for.
@@ -1185,6 +1213,8 @@ function onInput(event) {
     return;
   }
   settlePads();
+  // A line break the browser added right before a chip, past what its edit asked for, goes (typing/chip-breaks.mjs).
+  if (event.inputType.startsWith("delete") || event.inputType === "insertLineBreak") breaksAfter(host, event.inputType);
   // What is typed after a "/" or an "@" while its menu is open is the menu's (what it looks for), no
   // words: no space goes beside it, to stay in the text once the menu has put something there.
   if ((event.inputType === "insertText" || event.inputType === "insertCompositionText") && !typedFor(host)) {
@@ -1793,6 +1823,9 @@ async function start() {
   await restored; // ready (a workbench may show it now) once where the reader was
   given = null;
   connect();
+  // The "/" menu laid out once out of sight while the page is idle (slash-menu/ warm): what its first
+  // opening paid only then (its words' fonts, its rows' styles) is paid before the reader types a "/".
+  (window.requestIdleCallback ?? ((run) => setTimeout(run, 200)))(() => editing && slash?.warm(), { timeout: 2000 });
   if (!view) followHash(); // a page shown again stays where the reader was
   addEventListener("hashchange", () => followHash({ quiet: true }));
   // The way back or forth over a page alone's jumps (jumpTo), its address the same all along.
@@ -2052,7 +2085,11 @@ function boot() {
   }, true);
   const copied = (event) => {
     if (annotate?.holds(event.target) || keptByComponent(event.target)) return;
-    if (event.type === "cut") spacesBefore(event, "input"); // the cut deletes as typing does (execCommand: no beforeinput)
+    if (event.type === "cut") {
+      spacesBefore(event, "input"); // the cut deletes as typing does (execCommand: no beforeinput)
+      const host = editing ? hostOf(event) : null;
+      if (host) breaksBefore(host); // and may leave a line break before a chip (typing/chip-breaks.mjs)
+    }
     clipboard.copy(event);
   };
   document.addEventListener("copy", copied, true);
@@ -2068,8 +2105,18 @@ function boot() {
   // nearest, where the browser would put it elsewhere (caret.mjs besideLine); one at an edge of
   // inline code, on the side of the edge it was made on at once (typing/code-edges.mjs codePress);
   // one in a block holding chips of the text, for a drag to go by whole chips (chipsPress). The press
-  // is the editor's then, and so is a drag from it (followPress).
+  // is the editor's then, and so is a drag from it (followPress). A triple click in such a block selects
+  // its paragraph (chipsParagraph), where Chrome's selected one chip's pieces.
   document.addEventListener("mousedown", (event) => {
+    if (editing && event.button === 0 && !event.shiftKey && event.detail >= 3) {
+      const host = editable(event.target);
+      const paragraph = host && chipsParagraph(host, event.clientX, event.clientY);
+      if (!paragraph) return;
+      event.preventDefault();
+      host.focus({ preventScroll: true });
+      select(paragraph);
+      return;
+    }
     const host = editing && event.button === 0 && !event.shiftKey && event.detail < 2 ? editable(event.target) : null;
     if (!host) return;
     const place = besideLine(host, event.clientX, event.clientY) ?? chipsPress(host, event.clientX, event.clientY);

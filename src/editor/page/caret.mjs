@@ -91,7 +91,10 @@ export function caretAt(host, where, offset = null) {
   showEnd(); // a detail card's last block: its content to the end
 }
 
-/** Put the caret after this many characters of a block. */
+/**
+ * Put the caret after this many characters of a block, the page staying where it is (an empty block's too:
+ * a view put back with the caret in an empty paragraph out of the window did not scroll to it then).
+ */
 export function caretAtOffset(host, offset) {
   const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
   let rest = offset;
@@ -105,7 +108,7 @@ export function caretAtOffset(host, offset) {
     rest -= node.length;
     last = node;
   }
-  caretAt(host, last ? "end" : "start"); // past its text, or in a block with none (emptied)
+  placeCaret(host, last ? "end" : "start"); // past its text, or in a block with none (emptied)
 }
 
 /** The selection when it is non-empty and inside a single block: { host, range }, or null. */
@@ -413,6 +416,27 @@ export function chipsPress(host, x, y) {
   const atom = at && atomOf(at.startContainer);
   if (atom) besideAtom(at, atom, x > atom.getBoundingClientRect().left);
   return at && editable(at.startContainer) === host ? at : null;
+}
+
+/**
+ * What a triple click on the text of a block holding chips of the text selects: the paragraph of the
+ * block's own text around the press, from the line break before it (or the text's start) to the one
+ * after it (or the text's end), chips whole, as the browser's triple click selects in text without
+ * chips. Chrome's own there selects one chip's pieces instead (the words selected a moment before
+ * gone, nothing drawn, the format bar by the chip). Null in any other block, or on a chip.
+ */
+export function chipsParagraph(host, x, y) {
+  const at = chipsPress(host, x, y);
+  if (!at) return null;
+  const range = document.createRange();
+  range.setStart(host, 0);
+  range.setEnd(host, textEnd(host));
+  for (const lineBreak of host.querySelectorAll("br")) {
+    if (atomOf(lineBreak) || !range.intersectsNode(lineBreak)) continue;
+    if (at.comparePoint(lineBreak, 0) < 0) range.setStartAfter(lineBreak);
+    else range.setEndBefore(lineBreak);
+  }
+  return range;
 }
 
 // A place in a chip's own text taken right after the chip, or right before it.

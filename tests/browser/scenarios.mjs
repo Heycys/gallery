@@ -20,6 +20,8 @@ import { hoverOutScenarios } from "./hover-out.mjs";
 import { squeezeScenarios } from "./scroll-squeeze.mjs";
 import { scrollbarScenarios } from "./scrollbars.mjs";
 import { blockImageScenarios } from "./block-image.mjs";
+import { smallUiScenarios } from "./small-ui.mjs";
+import { review1204Scenarios } from "./review-1204.mjs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -561,6 +563,314 @@ export const scenarios = {
     t.check((await t.blocks()).some((line) => line.includes("这份页面（AI 重写）")), "and the page shows the file");
   },
 
+  // Many of the reader's saved edits put back at once (the feedback of 2026-12-04: an Agent tool taken back to an earlier
+  // conversation wrote the document back too, and 113 cards stood to be answered one by one): from COMPACT_FROM (6) on, one
+  // bar at the bottom instead of the cards, saying how many, with 逐条查看 (the cards; 收起 back to the bar), 全部恢复我的 and
+  // 全部接受 Agent 的. 全部恢复我的 writes every text of the reader's again in one commit and makes the block they made again;
+  // 全部接受 Agent 的 keeps the write for all of them, and the page then shows the file, all of it (never an empty page). Fewer
+  // cards: the cards, the two buttons over them.
+  async conflictsBulk(t) {
+    await t.agentEdit(pageOf("批量", Array.from({ length: 10 }, (_, i) => `<p>第 ${i + 1} 段原文。</p>`).join("\n    ")));
+    await t.open();
+    await mark(t);
+    const old = await t.read();
+    const inFile = async () => [...(await t.read()).match(/<main[\s\S]*<\/main>/)[0].matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((match) => match[1]).join("|");
+    const onPage = () => t.page.evaluate(() => [...document.querySelectorAll("main > p")].map((node) => node.textContent).join("|"));
+    const panel = () => t.page.evaluate(() => {
+      const node = document.querySelector(".ge-conflicts:not([hidden])");
+      return { compact: Boolean(node?.hasAttribute("data-compact")), text: node?.textContent ?? "", cards: document.querySelectorAll(".ge-conflict").length, all: [...(node?.querySelectorAll("[data-all]") ?? [])].map((button) => button.textContent) };
+    });
+    const press = async (label) => {
+      await t.page.waitForFunction((label) => [...document.querySelectorAll(".ge-conflicts button")].some((node) => node.textContent === label && !node.disabled), { timeout: 10000 }, label);
+      await t.page.evaluate((label) => [...document.querySelectorAll(".ge-conflicts button")].find((node) => node.textContent === label).click(), label);
+      await t.sleep(300);
+    };
+    const edit = async (count, made) => {
+      for (let i = 1; i <= count; i++) {
+        await t.caret(`第 ${i} 段原文。`, { where: "end" });
+        await t.type("改");
+      }
+      if (made) {
+        await t.caret("第 10 段原文。", { where: "end" });
+        await t.press("Enter");
+        await t.type("读者的新段");
+      }
+      await t.settle();
+    };
+    const edited = (count, made) => [...Array.from({ length: 10 }, (_, i) => `第 ${i + 1} 段原文。${i < count ? "改" : ""}`), ...(made ? ["读者的新段"] : [])].join("|");
+    const original = edited(0, false);
+    // Seven texts and a block: eight, one bar.
+    await edit(7, true);
+    t.check((await inFile()) === edited(7, true), "the reader's edits are saved", await inFile());
+    await t.agentEdit(() => old);
+    await t.page.waitForFunction(() => document.querySelector(".ge-conflicts[data-compact]:not([hidden])"), { timeout: 10000 }).catch(() => {});
+    let shown = await panel();
+    t.check(shown.compact && shown.cards === 0 && shown.text.includes("改回了你保存的 8 处修改") && shown.all.join(",") === "逐条查看,全部恢复我的,全部接受 Agent 的", "eight put back: one bar saying so, no card listed, 逐条查看 and the two for all", JSON.stringify(shown));
+    t.check(await notReloaded(t) && (await onPage()) === edited(7, true), "the page waits for the reader, showing their version", await onPage());
+    await press("逐条查看");
+    shown = await panel();
+    t.check(!shown.compact && shown.cards === 8 && shown.all.join(",") === "全部恢复我的,全部接受 Agent 的", "逐条查看: the eight cards, the two for all over them", JSON.stringify(shown));
+    await press("收起");
+    shown = await panel();
+    t.check(shown.compact && shown.cards === 0, "收起: the bar again", JSON.stringify(shown));
+    let reloaded = t.reloaded();
+    await press("全部恢复我的");
+    await reloaded;
+    await t.settle();
+    shown = await panel();
+    t.check(shown.text === "" && (await inFile()) === edited(7, true) && (await onPage()) === edited(7, true), "全部恢复我的: every text and the block written again, nothing left to decide, the page shows the file", JSON.stringify({ shown, file: await inFile(), page: await onPage() }));
+    // The Agent's tool writes it back again: 全部接受 Agent 的.
+    await t.agentEdit(() => old);
+    await t.page.waitForFunction(() => document.querySelector(".ge-conflicts[data-compact]:not([hidden])"), { timeout: 10000 }).catch(() => {});
+    reloaded = t.reloaded();
+    await press("全部接受 Agent 的");
+    await reloaded;
+    await t.settle();
+    shown = await panel();
+    t.check(shown.text === "" && (await inFile()) === original && (await onPage()) === original, "全部接受 Agent 的: the write kept for all, the page shows the file, all of it", JSON.stringify({ shown, file: await inFile(), page: await onPage() }));
+    // Three: the cards, with the two over them.
+    await edit(3, false);
+    await t.agentEdit(() => old);
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    await t.sleep(300);
+    shown = await panel();
+    t.check(!shown.compact && shown.cards === 3 && shown.all.join(",") === "全部恢复我的,全部接受 Agent 的", "three put back: the cards, the two for all over them", JSON.stringify(shown));
+    reloaded = t.reloaded();
+    await press("全部接受 Agent 的");
+    await reloaded;
+    await t.settle();
+    t.check((await panel()).text === "" && (await onPage()) === original && (await inFile()) === original, "and 全部接受 Agent 的 there", JSON.stringify({ file: await inFile(), page: await onPage() }));
+    // The Agent's tool writes the file again while the bar stands, its body emptied: what the cards were about the file holds
+    // no more (they went on saying it held the older words, and 全部接受 Agent 的 then showed an empty page with no word of what
+    // went): the bar goes, the reader's words are listed as what the page could not put back, the page shows the file.
+    await edit(7, false);
+    await t.agentEdit(() => old);
+    await t.page.waitForFunction(() => document.querySelector(".ge-conflicts[data-compact]:not([hidden])"), { timeout: 10000 }).catch(() => {});
+    t.check((await panel()).compact, "seven put back: the bar", JSON.stringify(await panel()));
+    reloaded = t.reloaded();
+    await t.agentEdit(pageOf("批量", ""));
+    await reloaded;
+    await t.settle();
+    const lost = await t.page.evaluate(() => document.querySelector(".ge-panel")?.textContent ?? "");
+    t.check((await panel()).text === "" && (await onPage()) === "" && (await inFile()) === "", "emptied by a later write: the bar gone, the page shows the file", JSON.stringify({ shown: await panel(), page: await onPage() }));
+    t.check(lost.includes("7 处修改没能放回") && lost.includes("第 7 段原文。改"), "the reader's words listed, none gone without a word", lost);
+  },
+
+  // The reader makes three blocks (saved: one split off a paragraph with a formula, two more), each beside blocks that had no
+  // id; the Agent, from the file as it is now, takes the three out and writes what they said elsewhere, merged (the feedback of
+  // 2026-12-04): no card, nothing listed as what the page could not put back, the page showing the file, the bar of the Agent's
+  // changes counting it, the ids the blocks' commits gave the blocks beside them telling that the write saw the blocks; the same
+  // after the page was shown anew (the blocks an earlier page made, which went to that list). Written back from what the Agent
+  // read before they were made, the blocks are listed as before, a formula in them by its TeX, once (it read "rrr": KaTeX's three
+  // copies). With nothing of the kind in the file (blocks beside ones that had ids, whatever the reader committed after), a write
+  // taking them out cannot be told from one made from an earlier read: a card as before (agentRevertBlock, reviewTypingLapsesMadeCard).
+  async agentRewritesMadeBlocks(t) {
+    const body = "<p>开头一段。</p>\n    <p>引言：相关系数 \\(r\\) 只衡量线性关系。</p>\n    <p>中段一。</p>\n    <p>中段二。</p>\n    <p>结尾一段。</p>";
+    const panel = () => t.page.evaluate(() => document.querySelector(".ge-panel")?.textContent ?? "");
+    const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent).join(" | "));
+    const make = async () => {
+      // Each beside blocks that had no id, which its commit gives one (the sign a write saw it): split off 引言 (before 中段一),
+      // after 中段二 (before 结尾), after 开头 (before 引言, which has one by then).
+      await t.caret("引言：", { after: "引言：" });
+      await t.press("Enter");
+      await t.settle();
+      await t.caret("中段二。");
+      await t.press("Enter");
+      await t.type("读者补的一段。");
+      await t.settle();
+      await t.caret("开头一段。");
+      await t.press("Enter");
+      await t.type("读者再补一段。");
+      await t.caret("结尾一段。"); // reading on, below them
+      await t.settle();
+    };
+    const rewrite = (text) => text.replace(/\n\s*<p data-block-id="[a-z0-9]{8}">相关系数 [\s\S]*?<\/p>/, "").replace(/\n\s*<p data-block-id="[a-z0-9]{8}">读者补的一段。<\/p>/, "").replace(/\n\s*<p data-block-id="[a-z0-9]{8}">读者再补一段。<\/p>/, "")
+      .replace(/(<p[^>]*>结尾一段。<\/p>)/, "$1\n    <p>Agent 合并改写：相关系数只衡量线性关系，读者补的两段并在这里。</p>");
+    await t.agentEdit(pageOf("改写", body));
+    await withChanges(t);
+    await mark(t);
+    await make();
+    const file = await t.read();
+    t.check(/<p data-block-id="[a-z0-9]{8}">相关系数 <span class="doc-math-inline">\\\(r\\\)<\/span> 只衡量线性关系。<\/p>/.test(file) && file.includes("读者再补一段。"), "the three blocks are saved", file.match(/<main[\s\S]*<\/main>/)?.[0]);
+    let shown = t.reloaded();
+    await t.agentEdit(rewrite);
+    t.check(!(await t.read()).includes("读者补的一段") && (await t.read()).includes("Agent 合并改写"), "the Agent's rewrite took them out", (await t.read()).match(/<main[\s\S]*<\/main>/)?.[0]);
+    await shown;
+    await t.sleep(600);
+    t.check((await cards()) === "" && (await panel()) === "", "rewritten by a write that saw them: no card, nothing listed", `${await cards()} / ${await panel()}`);
+    t.check((await t.blocks()).some((line) => line.includes("Agent 合并改写")) && !(await t.blocks()).some((line) => line.includes("读者补的一段")) && (await notReloaded(t)), "the page shows the file, where it stands", JSON.stringify(await t.blocks()));
+    t.check((await changesBar(t)).includes("Agent 已修改"), "the bar of the Agent's changes counts it", await changesBar(t));
+    // Made again, the page then shown anew (an earlier page's blocks): the same.
+    await t.page.goto("about:blank"); // a document of its own anew, nothing of the pages before kept
+    await t.agentEdit(pageOf("改写", body));
+    await t.open();
+    await make();
+    await t.page.reload({ waitUntil: "load" });
+    await t.ready();
+    await mark(t);
+    shown = t.reloaded();
+    await t.agentEdit(rewrite);
+    await shown;
+    await t.sleep(600);
+    t.check((await cards()) === "" && (await panel()) === "", "an earlier page's blocks, rewritten by a write that saw them: nothing listed", `${await cards()} / ${await panel()}`);
+    // Made again and the page shown anew; the Agent writes back what it read before they were made: listed, the formula once.
+    await t.page.goto("about:blank"); // a document of its own anew, nothing of the pages before kept
+    await t.agentEdit(pageOf("改写", body));
+    await t.open();
+    const earlier = await t.read();
+    await make();
+    await t.page.reload({ waitUntil: "load" });
+    await t.ready();
+    await t.agentEdit(() => earlier);
+    await t.page.waitForFunction(() => document.querySelector(".ge-panel"), { timeout: 10000 }).catch(() => {});
+    await t.sleep(300);
+    const listed = await panel();
+    t.check(listed.includes("读者补的一段。") && listed.includes("相关系数 \\(r\\) 只衡量线性关系。") && !listed.includes("rrr"), "written back from before they were made: listed as before, the formula by its TeX, once", listed);
+  },
+
+  // In a document the Agent wrote without ids (the usual case), the reader rewords a paragraph (saved: the commit gives it an id),
+  // a write of the Agent's is taken in where the page stands, and then the Agent's tool writes back its copy from before: the
+  // reader's words put back, a card (the revert check finds the paragraph by what it was before the page's first commit of it,
+  // the copy having lost its id: the review of 2026-12-04 found no card, the words gone). 恢复我的 writes them again, the
+  // paragraph named by the id the file gives it now; the reader types on, the copy is written back once more: a card with the
+  // reader's latest words (it once showed the words of the first card, the page still naming the paragraph by the lost id).
+  async agentIdlessCopyAfterPull(t) {
+    await t.agentEdit(pageOf("回退", "<p>甲段原文。</p>\n    <p>乙段原文。</p>\n    <p>丙段原文。</p>"));
+    await t.open();
+    const old = await t.read();
+    const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent).join(" | "));
+    await t.caret("乙段原文。", { where: "end" });
+    await t.type("读者改");
+    await t.caret("丙段原文。");
+    await t.settle();
+    const shown = t.reloaded();
+    await t.agentEdit((text) => text.replace("丙段原文。", "丙段原文（Agent）。"));
+    await shown;
+    t.check(t.lastShown === "pull", "the Agent's write taken in where the page stands", t.lastShown);
+    await t.agentEdit(() => old);
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    t.check((await cards()).includes("改回去了") && (await cards()).includes("乙段原文。读者改"), "its old copy, without ids, written back: a card with the reader's words", await cards());
+    let again = t.reloaded();
+    await clickConflict(t, "恢复我的");
+    await again.catch(async (error) => { throw new Error(`${error.message}; ${await t.state()} ${await cards()} ${await t.page.evaluate(() => document.documentElement.getAttribute("data-ge-behind"))} ${(await t.read()).match(/<main[\s\S]*<\/main>/)?.[0]}`); });
+    await t.settle();
+    t.check((await t.read()).includes("乙段原文。读者改</p>"), "恢复我的 writes them again", (await t.read()).match(/<main[\s\S]*<\/main>/)?.[0]);
+    await t.caret("乙段原文。读者改", { where: "end" });
+    await t.type("又改");
+    await t.caret("甲段原文。");
+    await t.settle();
+    await t.agentEdit(() => old);
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    t.check((await cards()).includes("乙段原文。读者改又改"), "written back once more: a card with the reader's latest words", await cards());
+    again = t.reloaded();
+    await clickConflict(t, "恢复我的");
+    await again;
+    await t.settle();
+    t.check((await t.read()).includes("乙段原文。读者改又改</p>"), "and 恢复我的 writes those", (await t.read()).match(/<main[\s\S]*<\/main>/)?.[0]);
+  },
+
+  // The same with two paragraphs of the same words (乙 and 丁, no ids): the reader rewords 乙, a write is taken in, the Agent's
+  // tool writes back its whole copy: a card, 乙 told from 丁 by their order (as many of those words then as now), and 恢复我的
+  // writes the reader's words into 乙, 丁 untouched. The copy holding one of them alone (乙 taken out): which one cannot be
+  // told, so no card offers to write anywhere; the reader's words are listed, 丁 untouched (the review of 2026-12-04: 恢复我的
+  // wrote them over 丁, and the whole copy raised no card at all).
+  async agentIdlessCopyTwins(t) {
+    const body = "<p>甲段原文。</p>\n    <p>（待补充）</p>\n    <p>丙段原文。</p>\n    <p>（待补充）</p>\n    <p>戊段原文。</p>";
+    const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent).join(" | "));
+    const paragraphs = async () => [...(await t.read()).match(/<main[\s\S]*<\/main>/)[0].matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((match) => match[1]).join("|");
+    const reword = async () => {
+      await t.caret("（待补充）", { where: "end" }); // the first: 乙
+      await t.type("读者写的");
+      await t.caret("戊段原文。");
+      await t.settle();
+      const shown = t.reloaded();
+      await t.agentEdit((text) => text.replace("甲段原文。", "甲段原文（Agent）。"));
+      await shown;
+    };
+    await t.agentEdit(pageOf("回退", body));
+    await t.open();
+    let old = await t.read();
+    await reword();
+    await t.agentEdit(() => old);
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    t.check((await cards()).includes("（待补充）读者写的"), "the whole copy written back: a card", await cards());
+    const restored = t.reloaded();
+    await clickConflict(t, "恢复我的");
+    await restored;
+    await t.settle();
+    t.check((await paragraphs()) === "甲段原文。|（待补充）读者写的|丙段原文。|（待补充）|戊段原文。", "恢复我的 writes into 乙, 丁 untouched", await paragraphs());
+    // The copy without 乙.
+    await t.page.goto("about:blank");
+    await t.agentEdit(pageOf("回退", body));
+    await t.open();
+    old = await t.read();
+    await reword();
+    await t.agentEdit(() => old.replace("<p>（待补充）</p>\n    <p>丙段原文。</p>", "<p>丙段原文。</p>"));
+    await t.page.waitForSelector(".ge-panel", { timeout: 10000 }).catch(() => {});
+    await t.sleep(800);
+    const listed = await t.page.evaluate(() => document.querySelector(".ge-panel")?.textContent ?? "");
+    t.check((await cards()) === "" && listed.includes("（待补充）读者写的"), "one of them taken out: no card, the reader's words listed", `${await cards()} / ${listed}`);
+    t.check((await paragraphs()) === "甲段原文。|丙段原文。|（待补充）|戊段原文。", "丁 untouched", await paragraphs());
+  },
+
+  // A paragraph the reader made a heading 2 (saved), the page shown anew, then reworded: the Agent's tool writing back its copy
+  // from before, the paragraph with its words of then, puts the reader's words back, a card, its two versions labeled with their
+  // types: the types the page saw the block as are kept across loads (the review of 2026-12-04: within one load it was lost
+  // without a word, the file's paragraph taken for the writer's change of the block).
+  async revertAfterConvertAcrossLoads(t) {
+    await t.agentEdit(pageOf("回退", '<p data-block-id="rv000001">甲段原文。</p>\n    <p data-block-id="rv000002">乙段原文。</p>\n    <p data-block-id="rv000003">丙段原文。</p>'));
+    await t.open();
+    const old = await t.read();
+    await t.caret("乙段原文。", { where: "start" });
+    await t.type("## ");
+    await t.settle();
+    t.check(/<h2[^>]*>乙段原文。<\/h2>/.test(await t.read()), "turned into a heading 2, saved");
+    await t.page.reload({ waitUntil: "load" });
+    await t.ready();
+    await t.caret("乙段原文。", { where: "end" });
+    await t.type("读者补充");
+    await t.caret("丙段原文。");
+    await t.settle();
+    await t.agentEdit(() => old);
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    const card = await t.page.evaluate(() => document.querySelector(".ge-conflict")?.textContent ?? "");
+    t.check(card.includes("改回去了") && card.includes("乙段原文。读者补充") && card.includes("你的版本 · 标题 2") && card.includes("文件里的（Agent 的） · 文本"), "written back from before the heading: a card, each version with its type", card);
+  },
+
+  // The reader makes a paragraph bold (saved); the Agent, from the file as it is now, makes it a heading 4 of the same words,
+  // its id kept (the feedback of 2026-12-04): no card, the block was not put back as it was before, it is another block
+  // now, taken in as any write of the Agent's. The same words written back as the paragraph they were before the bold are
+  // the reader's bold put back: a card, whose two versions, the same words, show their formatting and say what tells them
+  // apart (they once both read 举例说明, the bold nowhere).
+  async agentHeadingNoRevert(t) {
+    await t.agentEdit(pageOf("标题", "<p>开头一段。</p>\n    <p>举例说明</p>\n    <p>结尾一段。</p>"));
+    await withChanges(t);
+    await mark(t);
+    await t.caret("举例说明", { where: "all" });
+    await t.combo("Control", "b");
+    await t.settle();
+    const bold = await t.read();
+    const id = bold.match(/<p data-block-id="([a-z0-9]{8})"><strong>举例说明<\/strong><\/p>/)?.[1];
+    t.check(Boolean(id), "the bold paragraph is saved, with an id", bold.match(/<main[\s\S]*<\/main>/)?.[0]);
+    await t.caret("结尾一段。"); // reading on: the caret in no block the write replaces
+    const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((node) => node.textContent).join(" | "));
+    let shown = t.reloaded();
+    await t.agentEdit((text) => text.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<h4 data-block-id="${id}">举例说明</h4>`));
+    await shown;
+    await t.sleep(300);
+    t.check((await cards()) === "" && (await t.state()) === "saved", "made a heading by the Agent: no card", await cards());
+    t.check((await t.blocks()).includes("H4:举例说明") && (await notReloaded(t)), "the page shows the heading, where it stands", JSON.stringify(await t.blocks()));
+    t.check((await changesBar(t)).includes("Agent 已修改"), "and the bar of the Agent's changes counts it", await changesBar(t));
+    // Written back as the paragraph it was before the bold: the reader's bold put back.
+    await t.agentEdit((text) => text.replace(`<h4 data-block-id="${id}">举例说明</h4>`, `<p data-block-id="${id}">举例说明</p>`));
+    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
+    const card = await t.page.evaluate(() => {
+      const node = document.querySelector(".ge-conflict");
+      return node && { text: node.textContent, versions: [...node.querySelectorAll(".ge-version")].map((version) => version.innerHTML) };
+    });
+    t.check(card?.text.includes("改回去了") && card.versions[0] === "<strong>举例说明</strong>" && card.versions[1] === "举例说明" && card.text.includes("文字相同，格式不同：你的版本有加粗，文件里的没有。"), "the paragraph's words as they were before the bold: a card, each version with its formatting, what tells them apart said", JSON.stringify(card));
+  },
+
   // The same for a block the reader made: the Agent's write from what it read before takes it out;
   // the page asks before it shows that write (it once reloaded, and the block was gone); 恢复我的
   // writes it again.
@@ -757,7 +1067,9 @@ export const scenarios = {
   // writes one (no id, the picture's file first): no card, the page takes the picture in where it stands (the
   // feedback of 2026-11-17: the card above came each time, the page held behind it, its 恢复我的 undoing what was
   // asked). The same where the paragraph is the last of its section, the picture a figure with a caption. A
-  // paragraph of the reader's the Agent takes out with nothing in its place is still a card (agentRevertBlock).
+  // paragraph of the reader's the Agent takes out with nothing in its place, from the file as it is, is no card either
+  // where the file tells the write saw it (an id the reader's commit gave beside it: the feedback of 2026-12-04); where
+  // nothing tells, still a card (agentRevertBlock).
   async agentReplacesNewBlock(t) {
     await t.open();
     await mark(t);
@@ -798,23 +1110,24 @@ export const scenarios = {
     await t.settle();
     await replaced("第二处占位。", '<figure><img src="assets/shot.png" alt="评测"><figcaption>第二张图</figcaption></figure>', "the last of its section, the caret in it, a figure in its place");
     t.check((await t.page.evaluate(() => document.querySelector("main .doc-summary > :last-child")?.textContent ?? "")).includes("第二张图"), "the figure last in the section, its caption shown");
-    // Taken out with nothing in its place: the card, as before.
+    // Taken out with nothing in its place, from the file as it is, which holds what only versions after the block was made
+    // hold (the id its commit gave the Agent's picture beside it, written without one): the write saw it, the writer's own,
+    // no card (the feedback of 2026-12-04; a card before, still one where nothing tells: agentRevertBlock).
     await t.caret(OTHER, { where: "end" });
     await t.press("Enter");
     await t.type("第三处，Agent 删掉它。");
     await t.settle();
-    await t.agentEdit((text) => text.replace(/\n\s*<p[^>]*>第三处，Agent 删掉它。<\/p>/, ""));
-    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
-    t.check((await cards()).includes("删掉了你这次新建的这一块"), "taken out, nothing in its place: still the card", await cards());
+    await replaced("第三处，Agent 删掉它。", "", "taken out, nothing in its place, by a write that saw it");
+    t.check(!(await t.blocks()).some((line) => line.includes("第三处")), "the page shows the file", JSON.stringify(await t.blocks()));
     clearInterval(hear);
   },
 
   // The same in a document without ids (the usual case: an Agent's HTML, never exported; cleanFixture), around
   // the replacement (cases a review of 2026-11-17 found, each of which was a card before): the paragraph after the reader's
   // reworded by the same write ("见上图"); the reader's paragraph replaced together with the one after it; the
-  // replacement in two writes 3.5 s apart, the paragraph taken out first (a card) and the picture put where it
-  // stood (the card goes, its panel with it and the bar of the Agent's changes back in the middle, the page shows
-  // the file); each was a card before. And first, what the revert check is for:
+  // replacement in two writes 3.5 s apart, the paragraph taken out first and the picture put where it stood (no card
+  // at either since 2026-12-04, the first write holding the ids the reader's commit gave beside it; the bar of the
+  // Agent's changes in the middle, the page shows the file); each was a card before. And first, what the revert check is for:
   // a write from what the Agent read before the reader wrote their paragraph at the end of the section, its own
   // paragraph appended there, is still a card, told by the paragraph beside the reader's, which the reader's commit
   // named and that write has without its id (stepped over as one the write took out, it would be taken for a replacement).
@@ -870,17 +1183,20 @@ export const scenarios = {
     await shown.catch(async (error) => { throw new Error(`${error.message}; the page ${await t.state()}, its cards: ${await cards()}`); });
     await noCard("replaced together with the paragraph after it");
     t.check((await order())[2] === "picture:新图" && !(await order()).includes("第二处占位。"), "the figure where both were", JSON.stringify(await order()));
-    // In two writes: taken out (a card), then the picture where it stood (the card goes, the file shown).
+    // In two writes: taken out from the file as it is (the units beside it with the ids the reader's commit gave them: the
+    // write saw it, no card, the feedback of 2026-12-04; a card that went at the second write before), then the picture where
+    // it stood: no card either, the file shown. (A card that the second write withdraws: tests/unit/autosave.mjs.)
     await write("第三处占位。");
+    shown = t.reloaded();
     await t.agentEdit((text) => text.replace(new RegExp(`\\n\\s*${lineOf("第三处占位。").source}`), ""));
-    await t.page.waitForSelector(".ge-conflict", { timeout: 10000 }).catch(() => {});
-    t.check((await cards()).includes("删掉了你这次新建的这一块") && (await t.state()) === "held", "taken out first: the card, the page held", await cards());
+    await shown.catch(async (error) => { throw new Error(`${error.message}; the page ${await t.state()}, its cards: ${await cards()}`); });
+    await noCard("taken out first, by a write that saw it");
     await t.sleep(3500);
     shown = t.reloaded(20000);
     await t.agentEdit((text) => text.replace(/(<p[^>]*>这份页面集中展示[^\n]*<\/p>)/, '$1\n      <p><img src="assets/shot.png" alt="第三张"></p>'));
     await shown.catch(async (error) => { throw new Error(`${error.message}; the page ${await t.state()}, its cards: ${await cards()}`); });
-    t.check((await cards()) === "", "the picture put where it stood: the card gone", await cards());
-    // The card withdrawn (autosave lapsed): its panel gone, the bar of the Agent's changes back in the middle of the bottom line.
+    t.check((await cards()) === "", "the picture put where it stood: no card", await cards());
+    // No panel: the bar of the Agent's changes in the middle of the bottom line.
     const bar = () => t.page.evaluate(() => {
       const node = document.querySelector(".ge-changes");
       const r = node && !node.hidden ? node.getBoundingClientRect() : null;
@@ -2246,6 +2562,215 @@ export const scenarios = {
     await expectMarks("and every mark", { halos: 0, added: false, words: 0, ghosts: 0 });
   },
 
+  // The page's icon an Agent puts in or changes (gallery set --icon writes the header's div.doc-icon before the title), taken
+  // in where the page stands (pull/: commit.mjs arrangeAs): it stands above the title as a load shows it, never under it,
+  // and its green fill and bar with it (the feedback of 2026-12-04 on 0.4.1: "会显示在标题下面，刷新了才正常"); the old
+  // icon's ghost above the title too; a reload shows them where they were.
+  async agentChangesIcon(t) {
+    const { page } = t;
+    await withChanges(t);
+    await page.evaluate(() => scrollTo(0, 0));
+    const header = () => page.evaluate(() => {
+      const box = (node) => { if (!node) return null; const rect = node.getBoundingClientRect(); return { left: Math.round(rect.left), top: Math.round(rect.top), right: Math.round(rect.right), bottom: Math.round(rect.bottom) }; };
+      const icon = document.querySelector("main .doc-header > .doc-icon");
+      const title = document.querySelector("main .doc-header > h1");
+      return {
+        order: [...document.querySelector("main .doc-header").children].filter((node) => !node.hasAttribute("data-doc-dev")).map((node) => node.localName === "h1" ? "title" : node.matches(".doc-icon") ? "icon" : node.localName),
+        icon: box(icon), title: box(title),
+        halos: [...document.querySelectorAll('.ge-diff-halo[data-ge-overlay="changes"]')].map(box),
+        bars: [...document.querySelectorAll('.ge-diff-bar[data-ge-overlay="changes"]')].map(box),
+        ghosts: [...document.querySelectorAll(".ge-diff-ghost")].map(box),
+      };
+    });
+    const over = (fill, block) => Boolean(fill && block) && fill.top <= block.top && fill.bottom >= block.bottom && fill.top >= block.top - 6 && fill.left <= block.left;
+    let reloaded = t.reloaded();
+    await t.agentEdit((text) => text.replace('<header class="doc-header">', '<header class="doc-header">\n      <div class="doc-icon">🎯</div>'));
+    await reloaded;
+    t.check(t.lastShown === "pull", "the write taken in where the page stands", t.lastShown);
+    // (Waited for where they stand too: the marks are placed a frame after the page laid the write out.)
+    t.check(await waitFor(t, async () => { const each = await header(); return each.halos.length === 1 && over(each.halos[0], each.icon); }, 8000), "the icon added is filled green", JSON.stringify(await header()));
+    let now = await header();
+    t.check(now.order.join("|") === "icon|title", "the icon stands before the title, as in the file", now.order.join("|"));
+    t.check(now.icon.bottom <= now.title.top && over(now.halos[0], now.icon) && now.halos[0].bottom <= now.title.top, "above the title, its fill over it, not under the title", JSON.stringify(now));
+    t.check(now.bars.length === 1 && now.bars[0].top <= now.icon.top && now.bars[0].bottom <= now.title.top, "its bar beside it", JSON.stringify(now));
+    await t.open();
+    t.check(await waitFor(t, async () => { const each = await header(); return each.halos.length === 1 && over(each.halos[0], each.icon); }, 8000), "opened again: the same", JSON.stringify(await header()));
+    const reload = await header();
+    t.check(JSON.stringify(reload.icon) === JSON.stringify(now.icon) && JSON.stringify(reload.halos) === JSON.stringify(now.halos), "the icon and its fill where they were", JSON.stringify({ pulled: now, reload }));
+
+    await page.click('.ge-changes button[data-action="accept"]');
+    t.check(await waitFor(t, async () => !(await changesBar(t)), 3000), "确认: the bar goes");
+    await page.evaluate(() => scrollTo(0, 0));
+    reloaded = t.reloaded();
+    await t.agentEdit((text) => text.replace('<div class="doc-icon">🎯</div>', '<div class="doc-icon">🚀</div>'));
+    await reloaded;
+    t.check(t.lastShown === "pull", "the icon changed: taken in where the page stands", t.lastShown);
+    t.check(await waitFor(t, async () => { const each = await header(); return each.halos.length === 1 && each.ghosts.length === 1 && over(each.halos[0], each.icon); }, 8000), "the new icon filled, the old one a ghost", JSON.stringify(await header()));
+    now = await header();
+    t.check(now.order.join("|") === "icon|title", "the new icon before the title", now.order.join("|"));
+    t.check(now.ghosts[0].bottom <= now.icon.top + 1 && over(now.halos[0], now.icon) && now.halos[0].bottom <= now.title.top, "the ghost and the new icon's fill above the title", JSON.stringify(now));
+    await t.open();
+    t.check(await waitFor(t, async () => { const each = await header(); return each.halos.length === 1 && each.ghosts.length === 1 && over(each.halos[0], each.icon); }, 8000), "opened again: the same marks", JSON.stringify(await header()));
+    const again = await header();
+    t.check(JSON.stringify(again.icon) === JSON.stringify(now.icon) && JSON.stringify(again.ghosts) === JSON.stringify(now.ghosts), "where they were", JSON.stringify({ pulled: now, reload: again }));
+    await checkOverlays(t, "nothing stray");
+  },
+
+  // A formula an Agent changed is marked as one whole (the feedback of 2026-12-04 on 0.4.1: green bits inside the formula,
+  // out of place, "直接作用于块即可"): a display formula's block filled green with its bar, nothing of its TeX marked in it
+  // (source/changes.mjs diffRows: whole); an inline one one word of its paragraph (changes/words.mjs), a box over all of its
+  // drawing (fills.mjs createFormulaFills) and no highlight of the pieces of text KaTeX lays out, the formula before it
+  // shown nowhere on the page (no TeX, decided 2026-12-04); the page as it was before (the green switch off) the same in
+  // red, the display formula's block on the gone fill, the inline one a red box; the inline formula then taken out
+  // altogether: nothing of it on the page, its paragraph's bar alone.
+  async agentChangesFormula(t) {
+    const { page } = t;
+    await withChanges(t);
+    const reloaded = t.reloaded();
+    await t.agentEdit((text) => text.replace("S_e - S_b", "S_e + S_b").replace(String.raw`\bar{x}=\frac{\sum_{i=1}^{n} w_i x_i}`, String.raw`\bar{y}=\frac{\sum_{i=1}^{m} w_i y_i}`));
+    await reloaded;
+    t.check(await waitFor(t, async () => /\+2.*−2/.test(await changesBar(t)), 8000), "the bar counts the two changed", await changesBar(t));
+    // The tab of the sample's formulas shown, the paragraph in the middle of the window.
+    const showFormulas = (target) => target.evaluate(() => {
+      const paragraph = [...document.querySelectorAll("main p")].find((node) => node.textContent.includes("行内公式嵌入句子"));
+      const panel = paragraph.closest("[id^='sheet-']");
+      if (paragraph.getClientRects().length === 0 && panel) document.querySelector(`.doc-sheet-tab[aria-controls="${panel.id}"]`)?.click();
+      paragraph.scrollIntoView({ block: "center" });
+    });
+    await showFormulas(page);
+    await t.sleep(400);
+    const marks = (target, { red = false } = {}) => target.evaluate((red) => {
+      const box = (rect) => ({ left: Math.round(rect.left), top: Math.round(rect.top), right: Math.round(rect.right), bottom: Math.round(rect.bottom) });
+      const paragraph = [...document.querySelectorAll("main p")].find((node) => node.textContent.includes("行内公式嵌入句子"));
+      const inline = paragraph.querySelector(".katex");
+      const display = document.querySelector("main .doc-math-block");
+      const drawing = (formula) => {
+        const rects = [...formula.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+        return box({ left: Math.min(...rects.map((r) => r.left)), top: Math.min(...rects.map((r) => r.top)), right: Math.max(...rects.map((r) => r.right)), bottom: Math.max(...rects.map((r) => r.bottom)) });
+      };
+      const highlight = CSS.highlights.get(red ? "ge-diff-taken" : "ge-diff-add");
+      const ranges = highlight ? [...highlight] : [];
+      const formulas = [...document.querySelectorAll(red ? ".ge-diff-formula.ge-diff-formula-del" : ".ge-diff-formula:not(.ge-diff-formula-del)")].map((node) => box(node.getBoundingClientRect()));
+      const fills = [...document.querySelectorAll(red ? ".ge-diff-gone" : '.ge-diff-halo[data-ge-overlay="changes"]')].map((node) => box(node.getBoundingClientRect()));
+      return {
+        inline: drawing(inline), display: box(display.getBoundingClientRect()), formulas, fills,
+        inside: ranges.filter((range) => range.intersectsNode(inline) || range.intersectsNode(display)).map((range) => range.toString()),
+        gone: [...paragraph.querySelectorAll(".ge-diff-del")].map((node) => ({ words: node.getAttribute("data-ge-gone-words"), inFormula: Boolean(node.closest(".doc-math-inline, .katex")) })),
+        goneInDisplay: display.querySelectorAll(".ge-diff-del").length,
+        bars: [...document.querySelectorAll(red ? ".ge-diff-bar-del" : '.ge-diff-bar[data-ge-overlay="changes"]')].map((node) => box(node.getBoundingClientRect())),
+      };
+    }, red);
+    const covers = (outer, inner, most = 4) => Boolean(outer && inner) && outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom && inner.left - outer.left <= most && outer.right - inner.right <= most && inner.top - outer.top <= most && outer.bottom - inner.bottom <= most;
+    let now = await marks(page);
+    t.check(now.inside.length === 0, "no highlight inside either formula", JSON.stringify(now.inside));
+    t.check(now.fills.some((fill) => covers(fill, now.display, 8)), "the display formula's block filled green whole", JSON.stringify(now));
+    t.check(now.goneInDisplay === 0, "and nothing of its TeX taken out drawn in it", JSON.stringify(now));
+    t.check(now.formulas.length === 1 && covers(now.formulas[0], now.inline), "the inline formula one box over all of its drawing", JSON.stringify(now));
+    t.check(now.gone.length === 0, "the formula before it shown nowhere on the page: no TeX", JSON.stringify(now.gone));
+    t.check(now.bars.length === 2, "a bar beside the paragraph and beside the display formula", JSON.stringify(now.bars));
+    t.check((await page.evaluate(() => window.__galleryOverlays().changes.formulas)) === 1, "one formula filled");
+    await checkOverlays(t, "the formula's box an overlay standing for something");
+
+    // The page as it was before: the same in red.
+    await page.click(".ge-changes .ge-changes-plus");
+    await page.mouse.move(5, 5);
+    t.check(await waitFor(t, async () => Boolean(await beforeShown(t)), 8000), "the page as it was before shows", "");
+    const frame = await (await page.$("iframe.ge-changes-before:not([data-pending])")).contentFrame();
+    await showFormulas(frame);
+    let red = null;
+    await waitFor(t, async () => { red = await marks(frame, { red: true }); return red.formulas.length > 0 && red.fills.length > 0; }, 4000);
+    red = await marks(frame, { red: true });
+    t.check(red.inside.length === 0, "before: no red highlight inside either formula", JSON.stringify(red.inside));
+    t.check(red.fills.some((fill) => covers(fill, red.display, 8)), "the display formula as it was on the gone fill, whole", JSON.stringify(red));
+    t.check(red.formulas.length === 1 && covers(red.formulas[0], red.inline), "the inline formula as it was a red box over its drawing", JSON.stringify(red));
+    await page.click(".ge-changes .ge-changes-plus");
+    await page.mouse.move(5, 5);
+    t.check(await waitFor(t, async () => !(await page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), "the green one on again: the page's own", "");
+
+    // The inline formula taken out altogether: nothing of it on the page (no TeX, no box), its paragraph's bar saying it changed.
+    const again = t.reloaded();
+    await t.agentEdit((text) => text.replace(/\s*<span class="doc-math-inline">[^<]*S_e \+ S_b[^<]*<\/span>/, ""));
+    await again;
+    await showFormulas(page);
+    const gone = () => page.evaluate(() => {
+      const paragraph = [...document.querySelectorAll("main p")].find((node) => node.textContent.includes("行内公式嵌入句子"));
+      const rect = paragraph.getBoundingClientRect();
+      return {
+        formula: Boolean(paragraph.querySelector(".katex")), boxes: document.querySelectorAll(".ge-diff-formula").length,
+        words: [...document.querySelectorAll("main .ge-diff-del")].map((node) => node.getAttribute("data-ge-gone-words")),
+        bar: [...document.querySelectorAll('.ge-diff-bar[data-ge-overlay="changes"]')].some((node) => { const own = node.getBoundingClientRect(); return own.top <= rect.top + 2 && own.bottom >= rect.bottom - 2 && own.right <= rect.left; }),
+      };
+    });
+    let taken = null;
+    t.check(await waitFor(t, async () => { taken = await gone(); return !taken.formula && taken.bar; }, 8000), "the formula taken out: its paragraph has its bar", JSON.stringify(taken));
+    t.check(taken.boxes === 0 && !taken.words.some((words) => words.includes("\\")), "and nothing of the formula on the page, no TeX", JSON.stringify(taken));
+  },
+
+  // The page as it was before (the green switch off: changes/before.mjs) keeps the page's column where it is, at every
+  // width (the feedback of 2026-12-04 on 0.4.1: on a narrow window it came in nearly the window's width, "正文编辑区会变成
+  // 全宽的样子"): the frame's page, served with no editor, takes the page's rules of its room (page/margin.mjs: the handle's
+  // gutters, the outline's room), so its column is as wide and stands as far in as the page's, below 900px too, after a
+  // resize while it shows, and beside the outline; back on, the page's own as it was.
+  async agentChangesBeforeWidth(t) {
+    const { page } = t;
+    await withChanges(t);
+    const reloaded = t.reloaded();
+    await t.agentEdit((text) => addAfterParagraph(text, "Agent 加的一段。").replace("页面集中展示", "页面完整展示"));
+    await reloaded;
+    t.check(await waitFor(t, async () => (await changesBar(t)).includes("Agent 已修改"), 8000), "the bar shows", await changesBar(t));
+    const columns = () => page.evaluate(() => {
+      const box = (node) => { if (!node) return null; const rect = node.getBoundingClientRect(); return { left: Math.round(rect.left), width: Math.round(rect.width) }; };
+      const frame = document.querySelector("iframe.ge-changes-before:not([data-pending])");
+      let doc = null;
+      try { doc = frame?.contentDocument; } catch {}
+      const words = (root) => [...(root?.querySelectorAll("main p") ?? [])].find((node) => node.textContent.includes("阅读排版"));
+      return { page: box(document.querySelector("main")), pageWords: box(words(document)), frame: box(doc?.querySelector("main")), frameWords: box(words(doc)) };
+    });
+    const press = async () => {
+      await page.click(".ge-changes .ge-changes-plus");
+      await page.mouse.move(5, 5);
+    };
+    const same = (a, b) => Boolean(a && b) && Math.abs(a.left - b.left) <= 1 && Math.abs(a.width - b.width) <= 1;
+    const shownAt = async (label) => {
+      t.check(await waitFor(t, async () => Boolean(await beforeShown(t)), 8000), `${label}: the page as it was before shows`, "");
+      let each = null;
+      const ok = await waitFor(t, async () => { each = await columns(); return same(each.page, each.frame) && same(each.pageWords, each.frameWords); }, 3000);
+      t.check(ok, `${label}: its column as wide and as far in as the page's`, JSON.stringify(each));
+      return each;
+    };
+    for (const width of [1100, 760, 600]) {
+      await page.setViewport({ width, height: 820 });
+      await t.sleep(300);
+      const own = await columns();
+      await press();
+      const each = await shownAt(`${width}px`);
+      if (width < 900) t.check(each.frame.left >= 60, `${width}px: the handle's room at its left, not the kit's narrow gutter`, JSON.stringify(each));
+      await press();
+      t.check(await waitFor(t, async () => !(await page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), `${width}px: back on, the page's own`, "");
+      t.check(same((await columns()).page, own.page), `${width}px: its column as it was`, JSON.stringify({ own, now: await columns() }));
+    }
+    // Resized while it shows: it follows the page's room.
+    await page.setViewport({ width: 860, height: 820 });
+    await press();
+    await shownAt("860px");
+    await page.setViewport({ width: 640, height: 820 });
+    await t.sleep(300);
+    await shownAt("resized to 640px while it shows");
+    await press();
+    await waitFor(t, async () => !(await page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000);
+    // Beside the outline: the page's column left of the middle, the frame's with it.
+    await outlineOnAtStart(page);
+    await page.setViewport({ width: 1280, height: 820 });
+    await t.open();
+    await waitFor(t, () => page.evaluate(() => document.documentElement.hasAttribute("data-ge-margin")), 5000);
+    t.check(await waitFor(t, async () => (await changesBar(t)).includes("Agent 已修改"), 8000), "with the outline: the bar shows", await changesBar(t));
+    const docked = await columns();
+    await press();
+    const beside = await shownAt("with the outline");
+    t.check(beside.frame.left < (1280 - beside.frame.width) / 2 - 20, "left of the window's middle, as the page's column beside the outline", JSON.stringify({ docked, beside }));
+    await press();
+  },
+
   // The green switch off shows the page as it was before the Agent's changes (changes/before.mjs: the review's
   // baseline, rendered by the server as a recent version's page is, in a frame over the page; the user's 2026-11-29):
   // what the Agent added is not there, what it changed is as it was, what it deleted is back where it was, each a block
@@ -3539,9 +4064,9 @@ export const scenarios = {
   },
 
   // What follows a block turned from its menu: one with nothing to carry is a new block of its type,
-  // an empty paragraph's code block selected as any block turned; a group turned into formulas while
-  // KaTeX still comes shows each one's text as it is, and is drawn once KaTeX is there, nothing
-  // opening on any of them.
+  // an empty paragraph's code block selected as any block turned; a group turned into a formula block while
+  // KaTeX still comes is one block of their words, a line each (`gathers`, the feedback of 2026-12-04), its
+  // text shown as it is and drawn once KaTeX is there, nothing opening on it.
   async turnedNewOrGroup(t) {
     const { page } = t;
     await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
@@ -3563,12 +4088,12 @@ export const scenarios = {
     await page.evaluate(() => document.querySelector('.ge-pop .ge-type[aria-label="公式块"]').click());
     const coming = await page.evaluate(() => ({ katex: Boolean(globalThis.katex), waiting: document.querySelectorAll("main .doc-math-block .ge-math-message").length, field: Boolean(document.querySelector(".ge-fx")?.getClientRects().length) }));
     await client.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    await page.waitForFunction(() => document.querySelectorAll("main .doc-math-block .katex").length === 2, { timeout: 8000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelectorAll("main .doc-math-block .katex").length === 1, { timeout: 8000 }).catch(() => {});
     const drawn = await page.evaluate(() => ({ count: document.querySelectorAll("main .doc-math-block .katex").length, waiting: document.querySelectorAll("main .doc-math-block .ge-math-message").length, field: Boolean(document.querySelector(".ge-fx")?.getClientRects().length) }));
-    t.check(!coming.katex && coming.waiting === 2 && !coming.field, "turned before KaTeX came: their text shown, no editor open", JSON.stringify(coming));
-    t.check(drawn.count === 2 && drawn.waiting === 0 && !drawn.field, "drawn once it came", JSON.stringify(drawn));
+    t.check(!coming.katex && coming.waiting === 1 && !coming.field, "turned before KaTeX came: one block, its text shown, no editor open", JSON.stringify(coming));
+    t.check(drawn.count === 1 && drawn.waiting === 0 && !drawn.field, "drawn once it came", JSON.stringify(drawn));
     await t.settle();
-    t.check((await body()).includes('<div class="doc-math-block">\\[a^2\\]</div><div class="doc-math-block">\\[b^2\\]</div>'), "each one's text its formula", await body());
+    t.check(/^\s*<div class="doc-math-block">\\\[a\^2\s+b\^2\\\]<\/div><p><\/p>/.test(await body()), "one formula block of the two, a line each", await body());
 
     await openBlockMenu(t, "main p:nth-of-type(1)");
     await page.evaluate(() => document.querySelector('.ge-pop .ge-type[aria-label="代码块"]').click());
@@ -9317,11 +9842,90 @@ const c = 3;</code></pre></div>
     await t.press("Escape");
   },
 
+  // The "/" menu answers the keys at once (a user's 2026-12-04 report on 0.4.1: "/" or "、" and then Backspace,
+  // and "、hn" then Enter, lagged; measured, the first "/" of a page laid out the card's words for the first
+  // time in the key's own task, and a card closed by a key faded for 90ms more through a copy of the page's
+  // sheets). Laid out once out of sight as the page starts, while it is idle (one card, hidden, gone again);
+  // "/" opens it; Backspace takes it away with the field over the "/" in that key's own task, no picture of
+  // it fading; so does Esc; "、hn" composed and put in, Enter chooses 公式: the menu gone at once, no
+  // picture, the formula's field open; Esc closes that field with no picture either. (A press outside still
+  // fades a card: editorFinish.)
+  async slashMenuKeys(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("按键", `<p>前文一段</p>
+    <p></p>
+    <p>结尾</p>`));
+    // Every card put on the page from its start (visible or not), and every picture of one fading.
+    const { identifier } = await page.evaluateOnNewDocument(() => {
+      window.__cards = { menus: [], pictures: 0 };
+      new MutationObserver((records) => records.forEach((record) => record.addedNodes.forEach((node) => {
+        if (node.classList?.contains("ge-pop")) window.__cards.menus.push({ hidden: node.style.visibility === "hidden", gone: !node.isConnected });
+        if (node.inert && node.getAttribute?.("aria-hidden") === "true") window.__cards.pictures++;
+      }))).observe(document, { childList: true, subtree: true });
+    });
+    await t.open();
+    await page.removeScriptToEvaluateOnNewDocument(identifier);
+    await page.waitForFunction(() => window.__cards.menus.length > 0, { timeout: 5000 }).catch(() => {});
+    const started = await page.evaluate(() => ({ ...window.__cards, now: document.querySelectorAll(".ge-pop").length }));
+    t.check(started.menus.length === 1 && started.menus[0].hidden && started.menus[0].gone && started.now === 0 && started.pictures === 0, "as the page starts: the menu laid out once out of sight and gone at once, nothing left of it", JSON.stringify(started));
+    const now = () => page.evaluate(() => ({ menus: document.querySelectorAll(".ge-pop").length, field: document.querySelectorAll(".ge-slash").length, pictures: window.__cards.pictures, first: document.querySelector(".ge-pop-row[data-active] .ge-pop-label")?.textContent ?? null }));
+    const empty = () => page.evaluate(() => {
+      const p = document.querySelectorAll("main p")[1];
+      p.focus();
+      const range = document.createRange();
+      range.setStart(p, 0);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+
+    await empty();
+    await page.keyboard.press("/");
+    let seen = await now();
+    t.check(seen.menus === 1 && seen.field === 1, "\"/\": the menu and the field over the \"/\"", JSON.stringify(seen));
+    await page.keyboard.press("Backspace");
+    seen = await now();
+    t.check(seen.menus === 0 && seen.field === 0 && seen.pictures === 0, "Backspace: the menu and the field gone in that key's own task, no picture fading", JSON.stringify(seen));
+    await page.keyboard.press("/");
+    await page.keyboard.press("Escape");
+    seen = await now();
+    t.check(seen.menus === 0 && seen.pictures === 0, "Esc: gone at once, no picture", JSON.stringify(seen));
+    await page.keyboard.press("Backspace");
+
+    // 、hn under the input method, Enter putting the letters in, Enter choosing.
+    const client = await page.createCDPSession();
+    const key = (type, name, code, keyCode) => client.send("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode });
+    await empty();
+    await key("rawKeyDown", "Process", "Slash", 229);
+    await client.send("Input.insertText", { text: "、" });
+    await key("keyUp", "/", "Slash", 191);
+    await t.sleep(100);
+    await key("rawKeyDown", "Process", "KeyH", 229);
+    await client.send("Input.imeSetComposition", { text: "h", selectionStart: 1, selectionEnd: 1 });
+    await key("keyUp", "h", "KeyH", 72);
+    await key("rawKeyDown", "Process", "KeyN", 229);
+    await client.send("Input.imeSetComposition", { text: "hn", selectionStart: 2, selectionEnd: 2 });
+    await key("keyUp", "n", "KeyN", 78);
+    await key("rawKeyDown", "Process", "Enter", 229);
+    await client.send("Input.insertText", { text: "hn" });
+    await key("keyUp", "Enter", "Enter", 13);
+    await t.sleep(150);
+    seen = await now();
+    t.check(seen.menus === 1 && seen.first === "公式", "、hn put in: the menu open, 公式 first", JSON.stringify(seen));
+    await page.keyboard.press("Enter");
+    seen = await now();
+    t.check(seen.menus === 0 && seen.field === 0 && seen.pictures === 0, "Enter chooses it: the menu gone at once, no picture", JSON.stringify(seen));
+    await page.waitForSelector(".ge-fx", { visible: true, timeout: 5000 });
+    await page.keyboard.press("Escape");
+    seen = await now();
+    t.check(await page.evaluate(() => !document.querySelector(".ge-fx")) && seen.pictures === 0, "Esc closes the formula's field at once, no picture", JSON.stringify(seen));
+    await client.detach();
+  },
+
   // The pale field over a "/…" or "、…" typed (typed-field.mjs; the "@" menu's is the same) hugs the text:
   // what it paints is no higher than the line the text stands in, so it never reaches the line above or
-  // below, and covers no character beside what is typed; its corners 0.5px, not the 6px
-  // the outline of 5.5px round it made (2026-11-20: it was big, with round corners, over the words
-  // beside it). A "/" after Chinese, "/gs", and a "、" amid the words of a line, in light and dark.
+  // below, and covers no character beside what is typed (2026-11-20: an outline of 5.5px round it made it
+  // big, over the words beside it); its corners 6px round within that box (0.5px, a square box to a reader,
+  // until a user's 2026-12-04 report). A "/" after Chinese, "/gs", and a "、" amid the words of a line, in light and dark.
   async slashField(t) {
     const { page } = t;
     await t.agentEdit(pageOf("灰底", `<p>上一行的文字上一行的文字上一行的文字</p>
@@ -9372,7 +9976,7 @@ const c = 3;</code></pre></div>
       t.check(top >= seen.line.top - 0.5 && bottom <= seen.line.bottom + 0.5, `${scheme}, ${what}: it stays in its line (${seen.line.top.toFixed(1)}–${seen.line.bottom.toFixed(1)})`, shown);
       t.check(top >= seen.above - 0.5 && bottom <= seen.below + 0.5, `${scheme}, ${what}: it touches no text of the lines above and below`, shown);
       t.check((!seen.before || left >= seen.before.right - 0.5) && (!seen.next || right <= seen.next.left + 0.5), `${scheme}, ${what}: it covers no character beside what is typed`, shown);
-      t.check(seen.radius <= 1, `${scheme}, ${what}: its corners are 0.5px`, shown);
+      t.check(Math.abs(seen.radius - 6) <= 0.5, `${scheme}, ${what}: its corners are 6px round`, shown);
     };
     const shots = process.env.GALLERY_SHOTS ?? "";
     const shoot = async (name, seen) => {
@@ -9404,7 +10008,47 @@ const c = 3;</code></pre></div>
       await t.press("Escape");
       await t.press("Backspace");
     }
+    // A "/" in an empty paragraph, its hint after it: nothing beside it, so the box leaves 6px either side
+    // and is the line's height (the user's of 2026-12-04: a box tight round the text looked cramped).
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    await t.caret("下一行的文字", { after: "下一行的文字下一行的文字下一行的文字" });
+    await t.press("Enter");
+    await t.type("/");
+    await t.sleep(250);
+    const roomy = await page.evaluate(() => {
+      const mark = document.querySelector(".ge-slash");
+      const host = [...document.querySelectorAll("main p")].find((node) => node.textContent === "/");
+      if (!mark || !host) return null;
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      const typed = range.getBoundingClientRect();
+      const box = mark.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(host).lineHeight);
+      const own = getComputedStyle(host);
+      const edge = box.left - (host.getBoundingClientRect().left + parseFloat(own.paddingLeft) + parseFloat(own.borderLeftWidth));
+      return { edge, left: typed.left - box.left, height: box.height, line, hint: mark.textContent, right: box.right - (box.left + parseFloat(getComputedStyle(mark).paddingLeft) + (() => { const r = document.createRange(); r.selectNodeContents(mark); return r.getBoundingClientRect().width; })()) };
+    });
+    const roomyShown = JSON.stringify(roomy);
+    t.check(roomy && roomy.hint !== "", "an empty paragraph's /: the hint is shown", roomyShown);
+    t.check(roomy && Math.abs(roomy.left - 6) <= 0.5, "an empty paragraph's /: 6px of the field before it", roomyShown);
+    t.check(roomy && Math.abs(roomy.right - 6) <= 0.5, "an empty paragraph's /: 6px of the field after its hint", roomyShown);
+    t.check(roomy && Math.abs(roomy.height - roomy.line) <= 0.5, "an empty paragraph's /: the field as high as the line", roomyShown);
+    t.check(roomy && Math.abs(roomy.edge) <= 0.5, "an empty paragraph's /: the field starts at the block's edge, the / standing 6px in (never past the edge)", roomyShown);
+    // The menu closed, the / stands where it was typed again.
+    await t.press("Escape");
+    const back = await page.evaluate(() => { const host = [...document.querySelectorAll("main p")].find((node) => node.textContent === "/"); return host ? { lead: host.hasAttribute("data-ge-typed-lead"), indent: getComputedStyle(host).textIndent } : null; });
+    t.check(back && !back.lead && back.indent === "0px", "the menu closed: the block's start stands where it was", JSON.stringify(back));
+    await t.press("Backspace");
+    await t.type("/");
+    await t.sleep(250);
+    for (const scheme of ["light", "dark"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+      await t.sleep(150);
+      const box = await page.evaluate(() => { const rect = document.querySelector(".ge-slash")?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top } : null; });
+      if (shots && box) await page.screenshot({ path: `${shots}/slash-empty-${scheme}.png`, clip: { x: Math.max(0, box.left - 60), y: Math.max(0, box.top - 30), width: 300, height: 90, scale: 3 } });
+    }
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    await t.press("Escape");
   },
 
   // The "/" menu opens on a "/" (or "、", "／") TYPED, and on nothing else (markdown/index.mjs passes the
@@ -17359,6 +18003,125 @@ let second = 2;
     await checkOverlays(t, "nothing stray");
   },
 
+  // Several blocks turned into 公式块 or 代码块 at once are one block of it (the user's 2026-12-04 ask: a
+  // formula pasted as several paragraphs of text, made one formula block that reads). A box over the four
+  // paragraphs of a formula, its \[ and \] on lines of their own: one formula block at the first's place,
+  // its TeX their lines (the delimiters around all of it left out), drawn, selected; one undo step back to
+  // the four paragraphs, selected again, and redone. Three lines of code into 代码块: one code block, a line
+  // each. From the format bar over text across paragraphs: one formula block too, selected.
+  async groupIntoFormula(t) {
+    const { page } = t;
+    await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
+    <header class="doc-header"><h1 class="doc-title">合成一块</h1></header>
+    <p>上面一段</p>
+    <p>\\[</p>
+    <p>\\begin{aligned} a &amp;= b + c \\\\</p>
+    <p>d &amp;= e \\end{aligned}</p>
+    <p>\\]</p>
+    <p>中间一段</p>
+    <p>const a = 1;</p>
+    <p>const b = 2;</p>
+    <p>return a + b;</p>
+    <p>下面一段</p>
+    <p>x^2 + y^2</p>
+    <p>= z^2</p>
+    <p>结尾一段</p>
+  </main>`));
+    await t.open();
+    const file = async () => (await t.read()).match(/<\/header>([\s\S]*)<\/main>/)[1].replace(/ data-block-id="[^"]*"/g, "").replace(/\s+/g, " ").replace(/> </g, "><").trim();
+    const marks = async () => /data-ge-|contenteditable/.test(await t.read());
+    const original = await file();
+    const box = async (first, last) => {
+      const a = await rectOf(t, first, true);
+      const b = await rectOf(t, last);
+      const left = await page.evaluate(() => document.querySelector("main > p").getBoundingClientRect().left);
+      await drawBox(t, { x: left - 60, y: a.top + 3 }, { x: left + 80, y: (b.top + b.bottom) / 2 });
+    };
+    const menuOf = async (words) => {
+      const rect = await rectOf(t, words, true);
+      await page.mouse.move(rect.left + 20, rect.top + Math.min(12, rect.height / 2));
+      await t.sleep(250);
+      await clickControl(t, ".ge-handle .ge-grip");
+      await page.waitForSelector(".ge-pop-row", { visible: true, timeout: 5000 });
+      return page.evaluate(() => [...document.querySelectorAll(".ge-pop .ge-type")].filter((row) => row.getClientRects().length > 0).map((row) => row.getAttribute("aria-label")));
+    };
+    const drawn = () => page.evaluate(() => [...document.querySelectorAll("main .doc-math-block")].map((block) => ({
+      katex: Boolean(block.querySelector(".katex")), invalid: block.querySelector("[data-ge-empty]") !== null || block.querySelector(".ge-math-message") !== null, open: block.hasAttribute("data-ge-math-edit"),
+    })));
+
+    // (a) The four paragraphs of the formula into 公式块.
+    await box("\\[", "\\]");
+    let picked = await pickedTexts(t);
+    t.check(starts(picked, ["\\[", "\\begin", "d &", "\\]"]), "a box over the formula's four paragraphs", JSON.stringify(picked));
+    const types = await menuOf("\\begin");
+    t.check(types.includes("公式块") && types.includes("代码块"), "the group's menu offers 公式块 and 代码块", JSON.stringify(types));
+    await clickControl(t, '.ge-pop .ge-type[aria-label="公式块"]');
+    await t.settle();
+    let text = await file();
+    const formula = '<p>上面一段</p><div class="doc-math-block">\\[\\begin{aligned} a &amp;= b + c \\\\ d &amp;= e \\end{aligned}\\]</div><p>中间一段</p>';
+    t.check(text.includes(formula) && !text.includes("<p>\\[</p>") && !(await marks()), "one formula block at the first's place, its TeX the lines between \\[ and \\]", text);
+    t.check(/\\\[\\begin\{aligned\} a &amp;= b \+ c \\\\\nd &amp;= e \\end\{aligned\}\\\]/.test(await t.read()), "its lines as they were (a line each)", (await t.read()).match(/<div class="doc-math-block">[\s\S]*?<\/div>/)?.[0]);
+    let math = await drawn();
+    t.check(math.length === 1 && math[0].katex && !math[0].invalid && !math[0].open, "drawn as a formula (it reads), no editor open", JSON.stringify(math));
+    picked = await pickedTexts(t);
+    t.check(picked.length === 1 && await page.evaluate(() => window.__gallerySelected()[0]?.matches(".doc-math-block")), "the formula block selected", JSON.stringify(picked));
+    await t.combo("Control", "z");
+    await t.settle();
+    const undone = await file();
+    const back = await pickedTexts(t);
+    t.check(undone === original && starts(back, ["\\[", "\\begin", "d &", "\\]"]), "one undo step: the four paragraphs again, selected", JSON.stringify({ undone, back }));
+    await t.combo("Control", "y");
+    await t.settle();
+    t.check((await file()) === text && (await drawn()).every((one) => one.katex && !one.invalid), "redone: the formula block again, drawn", await file());
+    // (Put back by redo, a unit's later lines are indented as it is: source/text.mjs reindent, which keeps only a pre's lines. TeX reads the same.)
+    t.check(/\\\[\\begin\{aligned\} a &amp;= b \+ c \\\\\n\s*d &amp;= e \\end\{aligned\}\\\]/.test(await t.read()), "and its lines as they were", (await t.read()).match(/<div class="doc-math-block"[\s\S]*?<\/div>/)?.[0]);
+    await page.keyboard.press("Escape");
+    await page.mouse.click(4, 4);
+
+    // (b) Three lines of code into 代码块: one code block, a line each.
+    await box("const a", "return a");
+    picked = await pickedTexts(t);
+    t.check(picked.length === 3, "a box over the three lines", JSON.stringify(picked));
+    await menuOf("const b");
+    await clickControl(t, '.ge-pop .ge-type[aria-label="代码块"]');
+    await t.settle();
+    t.check((await t.read()).includes("<pre><code>const a = 1;\nconst b = 2;\nreturn a + b;</code></pre>") && (await file()).includes('<p>中间一段</p><div class="doc-code"><div class="doc-code-title"></div><pre><code>const a = 1; const b = 2; return a + b;</code></pre></div><p>下面一段</p>') && !(await marks()),
+      "one code block, the three lines its code", (await t.read()).match(/<div class="doc-code"[\s\S]*?<\/div>\s*<\/div>|<div class="doc-code"[\s\S]*?<\/pre>/)?.[0]);
+    await page.keyboard.press("Escape");
+    await page.mouse.click(4, 4);
+
+    // (c) From the format bar: text across two paragraphs, its turn row, 公式块.
+    const spot = (words, after) => page.evaluate((words, after) => {
+      const node = [...document.querySelectorAll("main [data-ge-block], main [data-ge-new]")].find((each) => each.textContent.includes(words));
+      if (!after) node.scrollIntoView({ block: "center" });
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let found;
+      while ((found = walker.nextNode()) && !found.data.includes(words));
+      const at = found.data.indexOf(words) + (after ? words.length - 1 : 0);
+      const range = document.createRange();
+      range.setStart(found, at);
+      range.setEnd(found, at + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: after ? rect.right - 1 : rect.left + 1, y: rect.top + rect.height / 2 };
+    }, words, after);
+    const a = await spot("x^2");
+    const b = await spot("z^2", true);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 12 });
+    await page.mouse.up();
+    await t.sleep(300);
+    await clickControl(t, ".ge-format .ge-format-turn");
+    await clickControl(t, '.ge-format-sub .ge-type[aria-label="公式块"]');
+    await t.settle();
+    t.check((await file()).includes('<p>下面一段</p><div class="doc-math-block">\\[x^2 + y^2 = z^2\\]</div><p>结尾一段</p>'), "from the bar: one formula block of the two lines", await file());
+    math = await drawn();
+    t.check(math.length === 2 && math.every((one) => one.katex && !one.invalid), "drawn", JSON.stringify(math));
+    t.check(await page.evaluate(() => window.__gallerySelected().length === 1 && window.__gallerySelected()[0].matches(".doc-math-block")), "the formula block selected", JSON.stringify(await pickedTexts(t)));
+    await page.keyboard.press("Escape");
+    await checkOverlays(t, "nothing stray");
+  },
+
   // A flowchart's steps are nodes (containers, as a highlight block is: components/flowchart/): a
   // node's first block its title, a paragraph, bold; everything after it its content, drawn as
   // ordinary blocks in its card (a list with the kit's markers, from the first depth; a paragraph body
@@ -24531,6 +25294,205 @@ let second = 2;
     await checkOverlays(t, "nothing stray");
   },
 
+  // A triple click (a word double-clicked, then one more click) in a block holding chips selects its
+  // paragraph, as in text without them: Chrome's own selected one formula's pieces there, the word
+  // selected gone, nothing drawn and the format bar moved to the formula (a reader's on 0.4.1, 2026-12-04).
+  // A line break bounds it, as the browser's does; in a paragraph without chips it stays the browser's.
+  async tripleClickChips(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("三击", `<p><strong>简便公式</strong>：如果没有并列，<span class="doc-math-inline">\\(u\\)</span> 与 <span class="doc-math-inline">\\(v\\)</span> 都是 <span class="doc-math-inline">\\(1,\\dots,n\\)</span> 的重排，因此去中心化向量 <span class="doc-math-inline">\\(\\tilde u,\\tilde v\\)</span> 均值都为 <span class="doc-math-inline">\\(\\frac{n+1}{2}\\)</span>，且两向量等长，有 <span class="doc-math-inline">\\(\\|\\tilde u\\|^2=\\frac{n(n^2-1)}{12}\\)</span>。记每个样本的名次差为 <span class="doc-math-inline">\\(d_i=u_i-v_i\\)</span>，那么 Spearman 秩相关系数可以被化简为：</p>
+      <ul><li>满分情况是，对于所有样本点 <span class="doc-math-inline">\\((u_i,v_i)\\)</span>，均有 <span class="doc-math-inline">\\(u_i=v_i\\)</span>，那么满分就是 <span class="doc-math-inline">\\(1\\)</span>，每出现一点名次错位 <span class="doc-math-inline">\\(d_i\\)</span>，就按<strong>平方</strong> <span class="doc-math-inline">\\(d_i^2\\)</span> 扣分；</li></ul>
+      <p>第一行 <span class="doc-math-inline">\\(x\\)</span> 的字<br>第二行 <span class="doc-math-inline">\\(y\\)</span> 的字<br>第三行的字</p>
+      <p>只有<strong>加粗</strong>和<code>代码</code>的段落，没有公式。</p>`));
+    await t.open();
+    const original = await t.read();
+    // The point of a character of `words` (not in a chip) in the text block holding them.
+    const at = (words, index = 1) => page.evaluate((words, index) => {
+      for (const host of document.querySelectorAll("main p, main li")) {
+        const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const found = node.data.indexOf(words);
+          if (found < 0 || node.parentElement.closest("[data-ge-atom]")) continue;
+          node.parentElement.scrollIntoView({ block: "center" });
+          const range = document.createRange();
+          range.setStart(node, found + index);
+          range.setEnd(node, found + index + 1);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        }
+      }
+      return null;
+    }, words, index);
+    // What is selected: its words (a chip as its TeX), its chips, whether an end is in a chip, the block
+    // it is in, and the format bar's place.
+    const selected = () => page.evaluate(() => {
+      const selection = getSelection();
+      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+      if (!range || range.collapsed) return { collapsed: true };
+      const words = (fragment) => {
+        for (const chip of fragment.querySelectorAll("[data-ge-atom]")) chip.replaceWith(`[${chip.querySelector("annotation")?.textContent ?? "?"}]`);
+        return fragment.textContent.replace(/​/g, "").replace(/\s+/g, " ").trim();
+      };
+      const host = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).closest('[contenteditable="true"]');
+      const inChip = (node) => !!(node.nodeType === 1 ? node : node.parentElement).closest("[data-ge-atom]");
+      const bar = document.querySelector('[role="toolbar"]');
+      const shown = bar && bar.getBoundingClientRect().width > 0 && getComputedStyle(bar).visibility !== "hidden";
+      return { words: words(range.cloneContents()), chips: range.cloneContents().querySelectorAll("[data-ge-atom]").length, inChip: inChip(range.startContainer) || inChip(range.endContainer), host: host?.textContent.slice(0, 6), bar: shown };
+    });
+    const triple = async (words) => {
+      const point = await at(words);
+      await page.evaluate(() => getSelection().removeAllRanges());
+      await t.sleep(600); // no click of the last triple counted with these
+      await page.mouse.click(point.x, point.y, { count: 2, delay: 30 });
+      await t.sleep(200);
+      const doubled = await selected();
+      await page.mouse.down({ clickCount: 3 });
+      await page.mouse.up({ clickCount: 3 });
+      await t.sleep(400);
+      return { doubled, tripled: await selected() };
+    };
+
+    const paragraph = await triple("去中心化");
+    t.check(paragraph.doubled.words?.length > 0 && paragraph.doubled.words.length < 6 && !paragraph.doubled.inChip, "a double click selects a word, the browser's", JSON.stringify(paragraph.doubled));
+    t.check(paragraph.tripled.words === "简便公式：如果没有并列，[u] 与 [v] 都是 [1,\\dots,n] 的重排，因此去中心化向量 [\\tilde u,\\tilde v] 均值都为 [\\frac{n+1}{2}]，且两向量等长，有 [\\|\\tilde u\\|^2=\\frac{n(n^2-1)}{12}]。记每个样本的名次差为 [d_i=u_i-v_i]，那么 Spearman 秩相关系数可以被化简为：" && paragraph.tripled.chips === 7 && !paragraph.tripled.inChip, "the third click: the whole paragraph, its chips whole, no end in a chip", JSON.stringify(paragraph.tripled));
+    t.check(paragraph.tripled.bar, "and the format bar for it", JSON.stringify(paragraph.tripled));
+
+    const item = await triple("名次错位");
+    t.check(item.tripled.words === "满分情况是，对于所有样本点 [(u_i,v_i)]，均有 [u_i=v_i]，那么满分就是 [1]，每出现一点名次错位 [d_i]，就按平方 [d_i^2] 扣分；" && item.tripled.chips === 5 && !item.tripled.inChip, "in a list item: its words", JSON.stringify(item.tripled));
+
+    const lines = await triple("第二行");
+    t.check(lines.tripled.words === "第二行 [y] 的字" && !lines.tripled.inChip, "a line break bounds it, as the browser's", JSON.stringify(lines.tripled));
+    const first = await triple("第一行");
+    t.check(first.tripled.words === "第一行 [x] 的字", "the first line: from the text's start", JSON.stringify(first.tripled));
+
+    const plain = await triple("没有公式");
+    t.check(plain.tripled.words === "只有加粗和 代码 的段落，没有公式。", "without chips: the browser's, the whole paragraph", JSON.stringify(plain.tripled));
+
+    await page.keyboard.press("ArrowRight");
+    await t.sleep(700);
+    t.check((await t.read()) === original, "selecting changed nothing in the file");
+    await checkOverlays(t, "nothing stray");
+  },
+
+  // A formula the line wraps, with chips on the lines it stands on, all selected: each chip's fill is as
+  // high as its own line. The wrapped one was measured as one band over both lines, taken for one line,
+  // and the chips on it were filled two lines high, over the words below them: a box of blue past the
+  // text's end, and the words under a fill twice as deep (a reader's picture, 0.4.1, 2026-12-04).
+  async chipWrappedFill(t) {
+    const { page } = t;
+    const long = Array.from({ length: 36 }, (_, index) => `x_{${index + 1}}`).join("=");
+    await t.agentEdit(pageOf("换行的公式", `<p>开头 <span class="doc-math-inline">\\(u\\)</span> 的字 <span class="doc-math-inline">\\(\\frac{n(n^2-1)}{12}\\)</span> 和 <span class="doc-math-inline">\\(d_i=u_i-v_i\\)</span> 可得 <span class="doc-math-inline">\\(${long}\\)</span>，后面的字 <span class="doc-math-inline">\\(v\\)</span> 那么 Spearman 秩相关系数可以被化简为：</p>`));
+    await t.open();
+    await page.evaluate(() => {
+      const p = document.querySelector("main p");
+      p.focus();
+      getSelection().setBaseAndExtent(p, 0, p, p.childNodes.length);
+    });
+    await t.sleep(300);
+    const seen = await page.evaluate(() => {
+      const p = document.querySelector("main p");
+      const lineHeight = parseFloat(getComputedStyle(p).lineHeight);
+      const chips = [...p.querySelectorAll("[data-ge-atom]")];
+      const wrapped = chips.filter((chip) => chip.getClientRects().length > 1);
+      const fills = chips.filter((chip) => chip.getClientRects().length === 1).map((chip) => {
+        const owner = chip.querySelector(".katex") ?? chip;
+        const box = owner.getBoundingClientRect();
+        const fill = getComputedStyle(owner, "::after");
+        const inset = (side) => parseFloat(fill[side]) || 0;
+        return { tex: chip.querySelector("annotation")?.textContent.slice(0, 12), filled: fill.content !== "none" && fill.backgroundColor !== "rgba(0, 0, 0, 0)", top: box.top + inset("top"), bottom: box.bottom - inset("bottom"), left: box.left + inset("left"), right: box.right - inset("right") };
+      });
+      return { lineHeight, wrapped: wrapped.length, lines: Math.round(p.getBoundingClientRect().height / lineHeight), fills };
+    });
+    t.check(seen.wrapped === 1, "the long formula wraps (what this is about)", JSON.stringify(seen));
+    t.check(seen.fills.every((fill) => fill.filled), "every chip held is filled", JSON.stringify(seen.fills));
+    t.check(seen.fills.every((fill) => fill.bottom - fill.top <= seen.lineHeight * 1.5), "each a line high (a tall formula's drawing with it), not as high as the lines the wrapped one spans", JSON.stringify(seen));
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await t.sleep(150);
+    await checkOverlays(t, "nothing stray");
+  },
+
+  // No line break of the browser's before a formula (typing/chip-breaks.mjs): Backspace in front of a
+  // formula taking the words between it and the formula before it left a <br> between the two (saved),
+  // the formula at the next line's start with room above it, and Backspace there deleted the words
+  // before the break instead (a reader's on 0.4.1, 2026-12-04); Shift+Enter in front of a formula put
+  // two, a line left empty. A <br> before a formula the file has goes with Backspace at its line's start.
+  async chipLineBreaks(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("公式前的换行", `<ul>
+        <li>满分情况是，均有 <span class="doc-math-inline">\\(u_i=v_i\\)</span>，那么满分就是 <span class="doc-math-inline">\\(1\\)</span>，每出现一点名次错位就扣分；</li>
+        <li>另一项，那么满分就是 <span class="doc-math-inline">\\(2\\)</span>，每出现一点名次错位就扣分；</li>
+        <li>第三项，写好的换行在这里<br><span class="doc-math-inline">\\(d_i^2\\)</span> 平方扣分；</li>
+      </ul>`));
+    await t.open();
+    // The item holding `tex`: its text (a formula as [TeX]), its line breaks, and on which line the formula
+    // stands against the one before it (the same top, or below).
+    const look = (tex) => page.evaluate((tex) => {
+      const chip = [...document.querySelectorAll("main li [data-ge-atom]")].find((each) => each.querySelector("annotation")?.textContent === tex);
+      const item = chip.closest("li");
+      const words = [...item.childNodes].map((node) => (node.nodeType === 3 ? node.data : node.matches?.("[data-ge-atom]") ? `[${node.querySelector("annotation")?.textContent}]` : `<${node.nodeName.toLowerCase()}>`)).join("").replace(/[ ​]/g, (ch) => (ch === " " ? " " : ""));
+      const top = Math.round(chip.getBoundingClientRect().top - item.getBoundingClientRect().top);
+      return { words, breaks: item.querySelectorAll("br").length, top, line: Math.round(top / parseFloat(getComputedStyle(item).lineHeight)) };
+    }, tex);
+    const before = (tex) => page.evaluate((tex) => {
+      const chip = [...document.querySelectorAll("main li [data-ge-atom]")].find((each) => each.querySelector("annotation")?.textContent === tex);
+      chip.closest("li").focus();
+      const range = document.createRange();
+      const text = chip.previousSibling;
+      if (text?.nodeType === 3) range.setStart(text, text.length);
+      else range.setStartBefore(chip);
+      range.collapse(true);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, tex);
+    const press = async (key, times = 1) => {
+      for (let index = 0; index < times; index++) {
+        await page.keyboard.press(key);
+        await t.sleep(120);
+      }
+    };
+
+    // Backspace in front of the formula until nothing stands between it and the one before it.
+    await before("1");
+    await press("Backspace", 8);
+    const joined = await look("1");
+    t.check(joined.words.includes("[u_i=v_i][1]，") && joined.breaks === 0 && joined.line === 0, "the words between two formulas deleted: no line break between them, both on one line", JSON.stringify(joined));
+    await t.settle();
+    let file = await t.read();
+    t.check(file.split("<br>").length === 2, "and none saved (the file's own one alone)", file.match(/<ul>[\s\S]*<\/ul>/)?.[0]);
+
+    // Shift+Enter in front of the formula: one line break, no empty line; Backspace there takes it.
+    await before("2");
+    await t.combo("Shift", "Enter");
+    await t.sleep(150);
+    const broken = await look("2");
+    t.check(broken.breaks === 1 && broken.line === 1, "Shift+Enter in front of a formula: one line break, the formula on the next line, no empty one between", JSON.stringify(broken));
+    await press("Backspace");
+    const back = await look("2");
+    t.check(back.breaks === 0 && back.line === 0 && /那么满分就是 ?\[2\]/.test(back.words), "Backspace there: the break gone, the formula back on its line, the words before it kept", JSON.stringify(back));
+
+    // A line break the file has in front of a formula: a click at the start of the formula's line, Backspace.
+    const start = await page.evaluate(() => {
+      const chip = [...document.querySelectorAll("main li [data-ge-atom]")].find((each) => each.querySelector("annotation")?.textContent === "d_i^2");
+      chip.scrollIntoView({ block: "center" });
+      const rect = chip.getBoundingClientRect();
+      return { x: chip.closest("li").getBoundingClientRect().left, y: (rect.top + rect.bottom) / 2 };
+    });
+    const written = await look("d_i^2");
+    t.check(written.breaks === 1 && written.line === 1, "the file's line break: the formula at the next line's start", JSON.stringify(written));
+    await page.mouse.click(start.x, start.y);
+    await t.sleep(300);
+    await press("Backspace");
+    const healed = await look("d_i^2");
+    t.check(healed.breaks === 0 && healed.line === 0 && healed.words.startsWith("第三项，写好的换行在这里[d_i^2]"), "Backspace at that line's start: the break gone, not the word before it", JSON.stringify(healed));
+    await t.settle();
+    file = await t.read();
+    t.check(!file.includes("<br>"), "the file without a line break", file.match(/<ul>[\s\S]*<\/ul>/)?.[0]);
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check((await look("d_i^2")).breaks === 1 && (await t.read()).includes("<br>"), "one undo step brings it back", (await t.read()).match(/<ul>[\s\S]*<\/ul>/)?.[0]);
+    await checkOverlays(t, "nothing stray");
+  },
+
   // A selected formula block's fill whatever the pointer does (it was boxed, 5px and 15px corners,
   // while the pointer was on it, the editor's hover tint taken for a box of its own, and text once
   // the pointer left): a formula is filled as text, 2px, 4px round;
@@ -24802,8 +25764,20 @@ let second = 2;
       return { fill: look.backgroundColor, outline: `${look.outlineWidth} ${look.outlineStyle} ${look.outlineColor}`, color: look.color, opacity: look.opacity };
     });
     const look = await hintLook();
-    t.check((await hintOf()) === "输入以筛选…" && look.fill === "rgba(66, 35, 3, 0.03)" && /^[0-9.]+px none /.test(look.outline) && look.color === "rgb(161, 158, 153)" && look.opacity === "1",
+    t.check((await hintOf()) === "输入以筛选…" && look.fill === "rgba(33, 27, 23, 0.05)" && /^[0-9.]+px none /.test(look.outline) && look.color === "rgb(161, 158, 153)" && look.opacity === "1",
       "the new block says 输入以筛选… on the temporary input's gray while the menu waits", JSON.stringify({ hint: await hintOf(), look }));
+    // The block stands 6px in meanwhile, the caret with it, so that the gray's room before the words stays inside the block (the user's of 2026-12-04).
+    const inset = await page.evaluate(() => {
+      const selection = getSelection();
+      const host = (selection.anchorNode?.nodeType === 1 ? selection.anchorNode : selection.anchorNode?.parentElement)?.closest('[contenteditable="true"]');
+      const style = getComputedStyle(host);
+      return { indent: style.textIndent };
+    });
+    t.check(inset.indent === "6px", "the new block stands 6px in while 输入以筛选… shows (an empty block's caret has no box to measure: the picture shows it)", JSON.stringify(inset));
+    if (process.env.GALLERY_SHOTS) {
+      const box = await page.evaluate(() => { const host = document.querySelector("[data-ge-adding]"); const rect = host?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top } : null; });
+      if (box) await page.screenshot({ path: `${process.env.GALLERY_SHOTS}/plus-filter-light.png`, clip: { x: Math.max(0, box.left - 80), y: Math.max(0, box.top - 30), width: 320, height: 90, scale: 3 } });
+    }
     await t.type("bt2");
     menu = await menuShown();
     t.check(menu?.first === "标题 2" && menu.titles.length === 0 && (await hintOf()) === null && (await page.evaluate(() => !document.querySelector("[data-ge-adding]"))), "what is typed filters the menu (no hint, no gray then)", JSON.stringify(menu));
@@ -27850,8 +28824,8 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
 
   // The editor's look since a design review of 2026-11-17 (page/look.mjs, ui.mjs appear and fadeAway): the block menu a card 14px round with
   // 5px round its rows (9px round, flush) and the card's shadow; opened by the pointer it grows out of its corner by the grip,
-  // the "/" menu typed opens at once; closed, the card is gone from the page at once and a picture of it, which no selector of
-  // the page reaches, fades out and goes; the format bar a bar (6px padding, 14px round, the lighter shadow) of 8px tools whose
+  // the "/" menu typed opens at once; closed by the pointer, the card is gone from the page at once and a picture of it, which no selector of
+  // the page reaches, fades out and goes, closed by a key it goes at once (2026-12-04); the format bar a bar (6px padding, 14px round, the lighter shadow) of 8px tools whose
   // fill comes and goes at once (2026-11-30: nothing in a bar or a card fades as the pointer leaves it); the bar of the Agent's changes 44px high, 14px round, its buttons 32 and its
   // switches 26 high, 8px round.
   async editorFinish(t) {
@@ -27888,11 +28862,19 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
     });
     t.check(menu.radius === "14px" && menu.padding === "5px" && menu.shadow === card && menu.row === "9px" && menu.flush, "the block menu: 14px round, 5px round its flush 9px rows, the card's shadow", JSON.stringify(menu));
     t.check(menu.grows && menu.byGrip, "opened by the pointer it grows out of its side by the grip", JSON.stringify(menu));
-    await t.press("Escape");
+    await page.mouse.click(4, 4);
     const gone = await page.evaluate(() => ({ menus: document.querySelectorAll(".ge-pop, .ge-pop-row").length, pictures: window.__seen.pictures }));
     await t.sleep(400);
     const later = await page.evaluate(() => [...document.querySelectorAll("[data-doc-dev][aria-hidden=\"true\"]")].filter((node) => node.inert).length);
-    t.check(gone.menus === 0 && gone.pictures === 1 && later === 0, "closed: no menu on the page at once, a picture of it fading out, then nothing", JSON.stringify({ ...gone, later }));
+    t.check(gone.menus === 0 && gone.pictures === 1 && later === 0, "closed by a press: no menu on the page at once, a picture of it fading out, then nothing", JSON.stringify({ ...gone, later }));
+    // Closed by a key (Esc), it goes at once, no picture: a key's answer is never animated (a user's 2026-12-04 report of the "/" menu).
+    await page.mouse.move(rect.left + 20, rect.top + 8);
+    await t.sleep(200);
+    await clickControl(t, ".ge-handle .ge-grip");
+    await page.waitForSelector(".ge-pop-row", { visible: true, timeout: 5000 });
+    await t.press("Escape");
+    const keyed = await page.evaluate(() => ({ menus: document.querySelectorAll(".ge-pop, .ge-pop-row").length, pictures: window.__seen.pictures }));
+    t.check(keyed.menus === 0 && keyed.pictures === 1, "closed by Esc: gone at once, no picture fading", JSON.stringify(keyed));
     await page.mouse.move(8, 8);
     await t.caret(OTHER);
     await t.press("End");
@@ -38684,6 +39666,82 @@ ${filler(13, 30)}
     await backAt("the caret in a cell", before, caret);
   },
 
+  // The caret far out of the window (a user's 2026-12-04 report on 0.4.1: a click in the empty paragraph at the
+  // end of a long document, a scroll up to its middle, another document opened from the sidebar and back: the page
+  // came back where it was read, then jumped 346px down as the caret came back, then back up). Every frame the
+  // workbench draws from the one it shows the page in has the paragraph that was at the top of the window as far
+  // down, and the caret is back in the empty paragraph at the end, with the focus; typing goes on there.
+  async scrollKeptCaretAway(t) {
+    const farId = (index) => `awayp${String(index).padStart(4, "0")}`;
+    await t.agentEdit((text) => text.replace("</main>", `${Array.from({ length: 60 }, (_, index) => `  <p data-block-id="${farId(index)}">往下读的第 ${index} 段，读者读到这里停一停。</p>`).join("\n")}\n  <p data-block-id="awayend"></p>\n</main>`));
+    await openHome(t);
+    t.newReport("another", "另一份报告");
+    await waitRow(t, "另一份报告");
+    const open = async (id) => {
+      await t.page.click(`.row[data-scope="tree"][data-id="${id}"]`);
+      await frameReady(t, id);
+    };
+    const caretNow = (frame) => frame.evaluate(() => {
+      const selection = getSelection();
+      const node = selection.anchorNode;
+      const host = (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.("[contenteditable='true']") ?? null;
+      return {
+        block: host?.closest("[data-block-id]")?.getAttribute("data-block-id") ?? null, collapsed: selection.isCollapsed,
+        focused: Boolean(host) && document.activeElement === host && window.frameElement?.ownerDocument.activeElement === window.frameElement,
+      };
+    });
+    // The caret in the empty paragraph at the end (the reader's click there), then the page scrolled to its middle,
+    // a paragraph 37px down the window, the end far below it.
+    const stand = async () => {
+      const frame = await visibleFrame(t);
+      const clicked = await frame.evaluate(() => {
+        const end = document.querySelector('main [data-block-id="awayend"]');
+        const host = end?.matches("[contenteditable='true']") ? end : end?.querySelector("[contenteditable='true']");
+        if (!host) return false;
+        host.scrollIntoView({ block: "center" });
+        return true;
+      });
+      t.check(clicked, "the empty paragraph at the end edits");
+      await t.sleep(300);
+      await clickIn(t, frame, 'main [data-block-id="awayend"]');
+      await t.sleep(300);
+      await frame.evaluate((id) => {
+        const far = document.querySelector(`main [data-block-id="${id}"]`);
+        scrollTo(0, Math.round(far.getBoundingClientRect().top + scrollY - 37));
+      }, farId(20));
+      await t.sleep(400);
+      const end = await frame.evaluate(() => Math.round(document.querySelector('main [data-block-id="awayend"]').getBoundingClientRect().top - innerHeight));
+      return { ...(await topBlock(frame)), caret: await caretNow(frame), end };
+    };
+
+    const before = await stand();
+    t.check(before.id === farId(20) && before.caret.block === "awayend" && before.caret.focused && before.end > 300, "the reader in the middle, the caret in the empty paragraph at the end, far below the window", JSON.stringify(before));
+    await open("another");
+    await watchShown(t, "/generated/sample.html", `main [data-block-id="${before.id}"]`);
+    // The kit's page drawn late (its fonts in 600ms after they are, as on a slower machine): the editor puts the
+    // caret back well before the page is drawn, and the place again then; on a fast machine both fall in one task
+    // and no frame would show a jump between them. (A frame's script of a new document runs while it is about:blank.)
+    const { identifier: late } = await t.page.evaluateOnNewDocument(() => {
+      if (window === top) return;
+      const ready = Object.getOwnPropertyDescriptor(FontFaceSet.prototype, "ready").get;
+      Object.defineProperty(FontFaceSet.prototype, "ready", { configurable: true, get() { return ready.call(this).then((fonts) => new Promise((resolve) => setTimeout(() => resolve(fonts), 600))); } });
+    });
+    await open("sample");
+    await t.sleep(1200);
+    await t.page.removeScriptToEvaluateOnNewDocument(late);
+    const frame = await visibleFrame(t);
+    const seen = await seenShown(t);
+    const off = seen.frames.filter((spot) => spot.top === null || Math.abs(spot.top - before.at) > 2);
+    t.check(Boolean(seen.first) && seen.first.top !== null && Math.abs(seen.first.top - before.at) <= 2, "in the first frame it is shown in, the paragraph that was at the top of the window there again", JSON.stringify({ before, first: seen.first }));
+    t.check(seen.frames.length > 0 && off.length === 0, "and in every frame after: no jump to the caret, no scrolling", JSON.stringify({ frames: seen.frames.length, off: off.slice(0, 6), ys: [...new Set(seen.frames.map((spot) => spot.y))] }));
+    const now = await caretNow(frame);
+    t.check(now.block === "awayend" && now.collapsed && now.focused, "the caret back in the empty paragraph at the end, with the focus", JSON.stringify(now));
+    const y = await frame.evaluate(() => Math.round(scrollY));
+    await t.type("末尾");
+    t.check(await waitFor(t, async () => /<p data-block-id="awayend">末尾<\/p>/.test(await t.read()), 10000), "and typing goes on there, saved", (await t.read()).match(/<p data-block-id="awayend">[^]*?<\/p>/)?.[0]);
+    t.check(await frame.evaluate((y) => Math.round(scrollY) > y + 300, y), "(typing there brings the caret into the window)");
+  },
+
   // The same for a custom page (free HTML, no block ids: by its elements' own ids): left for a document and
   // opened again from the sidebar's head, with an Agent's write meanwhile (more above), and across a web link
   // (nothing shown in between, the page loaded as a first one); a document too across a web link.
@@ -41235,9 +42293,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       line.selectNodeContents(text);
       const words = [...line.getClientRects()].at(-1);
       const menu = document.querySelector(".ge-pop").getBoundingClientRect();
-      return { text: mark.textContent, fill: style.backgroundColor, outline: style.outlineStyle, radius: style.borderTopLeftRadius, events: style.pointerEvents, mine: text.innerHTML, top: Math.abs(rect.top - words.top), left: rect.left - words.left, wide: rect.width, menu: menu.top - rect.bottom, size: style.fontSize, own: getComputedStyle(text).fontSize, parent: mark.parentElement.localName };
+      return { text: mark.textContent, fill: style.backgroundColor, outline: style.outlineStyle, radius: style.borderTopLeftRadius, events: style.pointerEvents, mine: text.innerHTML, top: Math.abs((rect.top + rect.bottom) / 2 - (words.top + words.bottom) / 2), left: rect.left - words.left, wide: rect.width, menu: menu.top - rect.bottom, size: style.fontSize, own: getComputedStyle(text).fontSize, parent: mark.parentElement.localName };
     });
-    t.check(look.text === "链接到页面或块…" && look.fill !== "rgba(0, 0, 0, 0)" && look.outline === "none" && look.radius === "0.5px" && look.events === "none" && look.size === look.own, "a pale field with its hint, over the text and the text's size", JSON.stringify(look));
+    t.check(look.text === "链接到页面或块…" && look.fill !== "rgba(0, 0, 0, 0)" && look.outline === "none" && look.radius === "6px" && look.events === "none" && look.size === look.own, "a pale field with its hint, over the text and the text's size", JSON.stringify(look));
     t.check(look.mine === "第一段@" && look.parent === "body", "no element of it in the block", JSON.stringify(look));
     t.check(look.left > 0 && look.top < 2 && look.wide > 100 && look.menu >= 0, "at the @, the list under it", JSON.stringify(look));
     await t.type("周");
@@ -54589,7 +55647,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.press("Escape");
     await page.mouse.move(1, 1);
     await clickAt(t, "[data-doc-slot] figure svg");
-    t.check((await t.status()).includes("图是页面画出来的"), "a press on a drawing in it says what the page says of one", await t.status());
+    t.check(!(await t.status()).includes("图是页面画出来的"), "a press on a drawing in it says nothing (figureHintGone: no word of what the page draws)", await t.status());
     await checkOverlays(t, "nothing stray");
   },
 
@@ -56114,6 +57172,7 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
     const { take, paste, pick } = blockClipboard(t);
     await pick("计数 tallyida");
     const formats = await take();
+    const beforeCopy = await t.read(); // a copy an Agent read before the reader's paste (the Agent's own deletion from the latest file raises no card)
     await t.caret("后面一段");
     await paste(formats);
     await t.sleep(300);
@@ -56125,7 +57184,7 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       getSelection().collapseToEnd();
     });
     await t.type("乙");
-    t.check(await restored((text) => text.replace(/<div class="tally"(?:(?!<div class="tally")[\s\S])*$/, (copy) => copy.slice(copy.indexOf("</output>")).replace(/<\/output>\s*<\/div>\s*/, "")), "<h3>计数 tallyida 乙</h3>"), "a copy: the same", await t.read());
+    t.check(await restored(() => beforeCopy, "<h3>计数 tallyida 乙</h3>"), "a copy: the same", await t.read());
     text = await t.read();
     t.check((text.match(/data-doc-component="local\/tally"/g) ?? []).length === 2 && !text.includes("doc-callout") && text.includes("<td>甲</td>"), "itself, no block of another kind", text);
   },
@@ -64267,6 +65326,9 @@ ${rows.map(([task, status]) => `          <tr><td>${task}</td><td>${status}</td>
   ...scrollbarScenarios,
   // 下载为图片, a figure's and a whole block's picture (block-image.mjs).
   ...blockImageScenarios,
+  // Small interface fixes (small-ui.mjs).
+  ...smallUiScenarios,
+  ...review1204Scenarios,
 };
 
 

@@ -1,5 +1,5 @@
 import { ELEMENT_ID, blocksText, ownHTML, ownText, captureLayout, collectEdits, drawFormulas, editableAhead, firstByAttribute, identityOf, isEmpty, keepLine, knownElements, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, prepareBlock, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
-import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, emptyYields, holdsStraight, takesBox } from "../components/registry.mjs";
+import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, emptyYields, holdsStraight, shapeOfTag, takesBox } from "../components/registry.mjs";
 import { COPY_KEYS } from "../components/figure/index.mjs";
 import { select } from "./caret.mjs";
 import { ownTypeOf } from "./convert.mjs";
@@ -49,6 +49,9 @@ import { CHART_SOURCE, TABLE_READERS } from "../../shared/table-chart.mjs";
 // many texts a block's commits left it as between its first and its last (committedText).
 const WRITES_KEPT = 100;
 export const TEXTS_KEPT = 20;
+// How many of the ids a commit gave units of the file that had none each block it made keeps (placed `given`): one of them
+// in the file says the write was made from a version after that commit.
+const GIVEN_KEPT = 6;
 // How many units on each side of a block made on the page the revert check is told of (besideOf): where a
 // write took that many of the file's out with it, its place is told no more.
 const BESIDE = 3;
@@ -105,7 +108,14 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   const elsewhere = restore?.elsewhere ?? new Set(); // identities of blocks made or put back on the page, sent to the end of their box
   const movedElsewhere = restore?.movedElsewhere ?? new Set(); // unit ids likewise, for a move
   const removedElsewhere = restore?.removedElsewhere ?? new Set(); // unit ids likewise, for a deletion that would have taken along blocks with no place yet
-  const journal = restore?.journal ?? new Map(); // "b<block>" -> { key, block, original, mine, earlier? }: texts committed (committedText)
+  const journal = restore?.journal ?? new Map(); // "b<block>" -> { key, block, original, mine, earlier?, shapes? }: texts committed (committedText)
+  // Every type each unit was seen as (registry shapeOfTag of its element: "p", "h2", "p.doc-note"), as it opened and after
+  // each commit and pull (noteShape), and those earlier loads of the page kept by the unit's file id (carryShapes): a text
+  // put back as it was, in a block of a type it had, is the reader's put back; in a type it never had, the writer made the
+  // block another (the revert check, source/commit.mjs textsBack; the review of 2026-12-04: a paragraph the reader made a
+  // heading and then reworded, written back as the paragraph, was taken for the writer's change and lost).
+  const shapesSeen = restore?.shapesSeen ?? new Map(); // unit -> Set of shapes
+  const shapesCarried = restore?.shapesCarried ?? new Map(); // file id -> Set of shapes
   // What components wrote that went in, by unit: { parts, time }, each part written by name { before,
   // after }: every hash it had in the file as the page wrote it but the one it has now, and that one
   // (noteWrite); `time`, when it was last written.
@@ -166,6 +176,17 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   };
   const onPage = (key) => key === undefined ? null : root.querySelector(`[${ELEMENT_ID}="${key}"]`);
   const unitElement = (id) => entryOf(onPage(map.units[id]?.cid))?.unit === id ? onPage(map.units[id].cid) : null;
+  // The type each unit holding a text block of its own (a paragraph, a heading, an item) shows as now, added to those it
+  // was seen as (shapesSeen); of `units` alone when given.
+  const noteShapes = (units = null) => {
+    for (const block of map.blocks) {
+      if (!block?.self || (units && !units.has(block.unit))) continue;
+      const element = unitElement(block.unit);
+      if (!element) continue;
+      const shape = shapeOfTag(element.localName, [...element.classList]);
+      (shapesSeen.get(block.unit) ?? shapesSeen.set(block.unit, new Set()).get(block.unit)).add(shape);
+    }
+  };
   const hostOf = (id) => {
     const key = map.blocks[id]?.cid;
     return key !== undefined && table.get(key)?.block === id ? onPage(key) : null;
@@ -1283,13 +1304,19 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const built = new Map(pending.snapshot.units.filter((node) => idOf(node) !== null).map((node) => [idOf(node), node]));
     const elementOf = (id) => built.get(id) ?? unitElement(id) ?? getLayout()?.elements.get(id) ?? null;
     // The ids the file gives: to units the page named, and to the blocks it made or put back (the
-    // one the page proposed, or another when the file has that one already).
+    // one the page proposed, or another when the file has that one already). Those it gives units of the file that had
+    // none only a version written after this commit holds, and nothing the page commits later gives again: a block it made
+    // keeps a few (`given`), by which the revert check tells a write that saw it from one that did not. Not the ids of the
+    // blocks it made with it: 恢复我的 makes one of those again under its id (the review of 2026-12-04).
+    const given = Object.entries(receipt.ids ?? {}).filter(([key]) => map.units[Number(key)] && !map.units[Number(key)].blockId).map(([, id]) => id).filter((id) => typeof id === "string").slice(0, GIVEN_KEPT);
     for (const [key, id] of Object.entries(receipt.ids ?? {})) if (map.units[Number(key)]) map.units[Number(key)].blockId = id;
     for (const [key, id] of Object.entries(receipt.made ?? {})) {
       const element = pending.made.get(key);
       if (element && idOf(element) !== null) map.units[idOf(element)].blockId = id; // put back
       else if (element) proposals.set(identityOf(element), id);
     }
+    // What each unit was in the file before this commit (its hash): a text committed for the first time keeps its unit's (committedText `base`).
+    const hashedBefore = new Map(Object.keys(receipt.hashes ?? {}).map((key) => [Number(key), map.units[Number(key)]?.hash]));
     for (const [key, hash] of Object.entries(receipt.hashes ?? {})) if (map.units[Number(key)]) map.units[Number(key)].hash = hash;
     for (const [key, shell] of Object.entries(receipt.shells ?? {})) if (map.units[Number(key)]) map.units[Number(key)].shell = shell;
     // What the document is besides its units, as the file has it now: the page's own write over what it showed.
@@ -1370,7 +1397,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         baselines.set(sent.id, kept.html);
         written.add(sent.id);
       }
-      committedText(entry.key, sent);
+      committedText(entry.key, sent, entry.shape, hashedBefore.get(map.blocks[sent.id]?.unit) ?? map.units[map.blocks[sent.id]?.unit]?.hash);
     }
 
     const skip = new Set(); // page units whose operation the file refused: they keep what the page knew
@@ -1505,7 +1532,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const data = new Map([...(previous?.data ?? [])].map(([id, held]) => [id, wrote.has(id) ? { ...held, ...wrote.get(id) } : held]));
     const { orders, madeIn, made, parents, arounds } = adopt(receipt.file ?? {}, elements, skip, converted, pending, written, alone, data, wrote, receipt.hashes ?? {});
     for (const [unit, parent] of parents) {
-      if (made.has(unit)) placed.set(unit, { parent, ...(arounds.has(unit) ? { around: arounds.get(unit) } : {}) });
+      if (made.has(unit)) placed.set(unit, { parent, given: given.filter((id) => id !== map.units[unit]?.blockId), ...(arounds.has(unit) ? { around: arounds.get(unit) } : {}) });
       else if (movedFrom.has(unit)) placed.set(unit, { parent, from: placed.get(unit)?.from ?? movedFrom.get(unit) });
       else if (placed.has(unit)) placed.set(unit, { ...placed.get(unit), parent }); // taken along by a block made or put back
     }
@@ -1579,6 +1606,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     }
     setLayout(next);
     marks();
+    noteShapes(new Set(Object.keys(receipt.hashes ?? {}).map(Number))); // the types the units it wrote show as now (a conversion's)
     return { conflicts, merged, stale, outdated: shownAgain, forced: [...landed], rekeyed };
   }
 
@@ -1586,15 +1614,32 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // the commits of it between left it as (`earlier`, the newest TEXTS_KEPT): someone writing back what
   // they read then puts back what the page committed after. Back as it was first, it is asked of what it
   // was between, as a part of what a component writes is (noteWrite): an undo is a commit like any other.
-  // `at`: when it was last committed, which puts the journals of two tabs' pages in order (autosave.mjs).
-  function committedText(key, sent) {
+  // `at`: when it was last committed, which puts the journals of two tabs' pages in order (autosave.mjs). `shapes`: the
+  // types the file had the block as at each of these commits (source/commit.mjs shapeOf, from the commit's answer), to
+  // which the revert check adds those the page saw the unit as (shapesOf): the words put back in a block of a type it had
+  // are the reader's put back; in one it never had, the writer made the block another (a paragraph made a heading of the
+  // words it had before the reader made them bold). `base`: the hash its unit had in the file before the page first committed
+  // it, by which the revert check finds the unit in a copy from then that lost its id (source/commit.mjs textsBack).
+  // How many units of the page had hash `base` then, this one (`unit`) among them, and which of them it was in the page's order:
+  // two paragraphs of the same words told apart by it (source/commit.mjs byBase).
+  function baseOrder(unit, base) {
+    if (typeof base !== "string" || !Number.isInteger(unit)) return {};
+    const twins = map.units.map((_, index) => index).filter((index) => index !== unit && map.units[index]?.hash === base && !removed.has(index) && unitElement(index));
+    if (twins.length === 0) return { baseCount: 1, baseIndex: 0 };
+    const all = [unit, ...twins].map((index) => ({ index, element: unitElement(index) })).filter(({ element }) => element);
+    all.sort((a, b) => (a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1)); // 4: b follows a
+    const index = all.findIndex((each) => each.index === unit);
+    return index < 0 ? {} : { baseCount: all.length, baseIndex: index };
+  }
+  function committedText(key, sent, shape, base) {
     const mine = sources.get(sent.id);
     const was = journal.get(key);
     const original = was?.original ?? sent.before;
     if (mine === undefined) return void journal.delete(key);
     const earlier = [...new Set([...(was?.earlier ?? []), ...(was ? [was.mine] : [])])].filter((text) => text !== mine && text !== original).slice(-TEXTS_KEPT);
     if (mine === original && earlier.length === 0) return void journal.delete(key);
-    journal.set(key, { key, block: blockRef(sent.id), original, mine, ...(earlier.length > 0 ? { earlier } : {}), at: Date.now() });
+    const shapes = [...new Set([...(Array.isArray(was?.shapes) ? was.shapes : []), ...(typeof shape === "string" ? [shape] : [])])];
+    journal.set(key, { key, block: blockRef(sent.id), original, mine, ...(earlier.length > 0 ? { earlier } : {}), ...(shapes.length > 0 ? { shapes } : {}), ...(was ? (typeof was.base === "string" ? { base: was.base, ...(Number.isInteger(was.baseCount) ? { baseCount: was.baseCount, baseIndex: was.baseIndex } : {}) } : {}) : typeof base === "string" ? { base, ...baseOrder(map.blocks[sent.id]?.unit, base) } : {}), at: Date.now() });
   }
 
   // A part of what a unit's component writes, written by a commit (`before`, `after`: the hashes the file
@@ -1681,7 +1726,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * (revertedUnits): [{ key, id, parent, from?, between? }], key the page's unit.
    */
   const placedUnits = () => [...placed].filter(([unit]) => map.units[unit]?.blockId && !removed.has(unit) && !issues.has(issueKey("unit", unit)) && unitElement(unit))
-    .map(([unit, { parent, from }]) => ({ key: unit, id: map.units[unit].blockId, parent, ...(from !== undefined ? { from } : {}), ...besideOf(unit) }));
+    .map(([unit, { parent, from, given }]) => ({ key: unit, id: map.units[unit].blockId, parent, ...(from !== undefined ? { from } : given?.length ? { given } : {}), ...besideOf(unit) }));
 
   /**
    * Where unit `unit` stands in its box as the layout has it (the file, as far as the page knows): { between:
@@ -1788,6 +1833,50 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * asked of as this load's own: each by the unit of the page that has its id. Entries of no such shape
    * are none.
    */
+  /**
+   * Every type the unit with file id `id` was seen as (shapesSeen, of every unit of the page that had that id, and what
+   * earlier loads kept of it: shapesCarried), for the revert check: [] for none known.
+   */
+  function shapesOf(id) {
+    if (typeof id !== "string") return [];
+    const all = new Set(shapesCarried.get(id) ?? []);
+    map.units.forEach((unit, index) => {
+      if (unit?.blockId === id) for (const shape of shapesSeen.get(index) ?? []) all.add(shape);
+    });
+    return [...all];
+  }
+  /** What of those a page going away keeps, for the next (autosave journal): [{ id, shapes }] of the units seen as two types or more. */
+  const shapeHistory = () => [...new Set([...shapesCarried.keys(), ...map.units.map((unit) => unit?.blockId).filter((id) => typeof id === "string")])]
+    .map((id) => ({ id, shapes: shapesOf(id) })).filter(({ shapes }) => shapes.length > 1);
+  /**
+   * The ids the file gave units a write made outside the commits named (autosave decideAll: the reader's text written again
+   * over theirs, 恢复我的), as an answer's `ids` gives them: [{ unit, was, id }], the page's unit, the id it named it by and
+   * the file's now. The page names each by the file's from then on, as after any commit (marks), where it still knows it
+   * by `was`: a write that lost the unit's id (an Agent's copy from before) had the file give it another, and the page,
+   * still knowing it by the lost one, took it for replaced at the next pull, the text it committed there carried under
+   * that id, and the next card showed its older words (the review of 2026-12-04).
+   */
+  function named(list) {
+    let any = false;
+    for (const { unit, was, id } of Array.isArray(list) ? list : []) {
+      const entry = Number.isInteger(unit) ? map.units[unit] : null;
+      if (!entry || typeof id !== "string" || entry.blockId !== was || was === id) continue;
+      entry.blockId = id;
+      any = true;
+    }
+    if (any) marks();
+  }
+
+  /** What an earlier load kept of the types its units were seen as (shapeHistory as it kept it), taken as this load's own. */
+  function carryShapes(entries) {
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (typeof entry?.id !== "string" || !Array.isArray(entry.shapes)) continue;
+      const known = shapesCarried.get(entry.id) ?? new Set();
+      for (const shape of entry.shapes) if (typeof shape === "string") known.add(shape);
+      shapesCarried.set(entry.id, known);
+    }
+  }
+
   function carry(entries) {
     for (const entry of Array.isArray(entries) ? entries : []) {
       if (typeof entry?.id !== "string" || !entry.parts || typeof entry.parts !== "object") continue;
@@ -1849,7 +1938,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   const save = (pending) => ({
     map: { version: map.version, frame: map.frame, units: map.units, blocks: map.blocks, boxes: map.boxes },
     openUnits, openHashes, openBlocks,
-    baselines, sources, keptOver, issues, refused, removed, removedWith, discarded, unwritten, forced, elsewhere, movedElsewhere, removedElsewhere, journal, writes, placed, keyedBlocks, stood, serial,
+    baselines, sources, keptOver, issues, refused, removed, removedWith, discarded, unwritten, forced, elsewhere, movedElsewhere, removedElsewhere, journal, writes, shapesSeen, shapesCarried, placed, keyedBlocks, stood, serial,
     table, dropped, keyedIds, proposals,
     layout: getLayout(),
     pending,
@@ -2060,6 +2149,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       // The frames of what was put in, as a load marks them: read once the marks say what is a box and a text block.
       markFrames(root, framing.layout, framing.hosts);
     }
+    noteShapes(); // the types the write showed its blocks as
     return { hosts, journal: journaled, ...moved };
   }
 
@@ -2171,6 +2261,21 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       return null;
     };
     const firstUnit = (box) => [...box.children].find(isUnit) ?? null;
+    // A box's own elements: none of its units, their leads or the editor's (a header's title, a dialog of the main).
+    const ownOf = (node) => !isUnit(node) && !node.hasAttribute("data-ge-lead") && !node.hasAttribute("data-ge-unit") && !node.hasAttribute("data-doc-dev");
+    // How many of its box's own elements stand before file unit `unit` in the page served.
+    const ownBefore = (unit) => {
+      let count = 0;
+      for (let at = servedUnits.get(unit)?.previousElementSibling; at; at = at.previousElementSibling) if (ownOf(at)) count++;
+      return count;
+    };
+    // The element before `node` in its box, the editor's aside.
+    const elementBefore = (node) => {
+      let at = node.previousElementSibling;
+      while (at?.hasAttribute("data-doc-dev")) at = at.previousElementSibling;
+      return at;
+    };
+    const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING (no Node in the unit tests' window)
     // File box `id` as the page's element `box` (of page unit `owner`, null: none) holds it.
     const arrange = (id, box, owner) => {
       const order = (fileOrders.get(id) ?? []).map((unit) => {
@@ -2192,11 +2297,35 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         if (nest) items.add(box);
       }
       // A unit goes with the elements that lead it (a table's scope line), and before those of the one it goes before.
+      // Among the box's own elements (a header's title, a dialog of the main) it stands as the page served has it: after the
+      // unit before it and after as many of them as stand before it there, so that the page shows the order a load shows (the
+      // feedback of 2026-12-04: the page's icon an Agent put in went under the title, its green fill with it, until a
+      // reload; the review's of the first fix: a paragraph put in under the title with it went above the title, after the
+      // icon). Where the page served has another count of them in the box than the page, by the units alone.
+      const own = [...box.children].filter(ownOf);
+      const servedBox = order.length > 0 ? servedUnits.get(order[0][0])?.parentElement : null;
+      const amongOwn = Boolean(servedBox) && own.length > 0 && [...servedBox.children].filter(ownOf).length === own.length;
       let cursor = null;
-      for (const [, , element] of order) {
+      for (const [unit, , element] of order) {
         if (!element) throw new Error("a unit with no element");
-        if ((cursor ? nextUnit(cursor) : firstUnit(box)) !== element) {
-          const group = [...(leadsOf.get(element) ?? []), element];
+        const group = [...(leadsOf.get(element) ?? []), element];
+        if (amongOwn) {
+          const count = ownBefore(unit);
+          const floor = count > 0 ? own[count - 1] : null;
+          // What it goes right after: the later of the unit before it and the last of the box's own elements before it.
+          const after = !floor ? cursor : !cursor || cursor.compareDocumentPosition(floor) & FOLLOWING ? floor : cursor;
+          const there = group.every((node, at) => node.parentNode === box && elementBefore(node) === (at === 0 ? after : group[at - 1]));
+          if (!there) {
+            if (after) after.after(...group);
+            else {
+              const first = [...box.children].find((child) => !child.hasAttribute("data-doc-dev"));
+              if (first) first.before(...group);
+              else box.append(...group);
+            }
+            placed.push(...group);
+            if (nest) items.add(box);
+          }
+        } else if ((cursor ? nextUnit(cursor) : firstUnit(box)) !== element) {
           if (cursor) cursor.after(...group);
           else if (firstUnit(box)) withLeads(firstUnit(box))[0].before(...group);
           else box.append(...group);
@@ -2287,8 +2416,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     return { removed: taken.filter((node) => !node.isConnected), placed: placed.filter((node) => node.isConnected), framing };
   }
 
+  if (!restore?.shapesSeen) noteShapes(); // the types the units show as the page opens
+
   return {
-    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor,
+    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, shapesOf, shapeHistory, carryShapes, named, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor,
     pendingOf, pullView, knownFrame, pulled, unseen,
     /** The text blocks the page shows words of that the reader gave up for the file's (用文件里的), by their ids. */
     givenUpTexts: () => [...discarded.keys()].map(parseIssueKey).filter(({ kind, ref }) => kind === "text" && map.blocks[ref] && !map.blocks[ref].gone && hostOf(ref)?.isConnected).map(({ ref }) => ref),

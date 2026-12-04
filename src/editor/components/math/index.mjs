@@ -83,6 +83,7 @@ export default {
     math: {
       turn: 15, menu: ["advanced", 22], fresh: 7,
       tag: "div", className: "doc-math-block", kind: "math", tex: true,
+      gathers: true, // several blocks turned into one at once: one formula block, their texts its TeX line by line (convert.mjs convertGroup)
       preload: true, // KaTeX (page.mjs): a block turned into one draws its text as the formula at once, what undo and redo put back
       // Its TeX as the block keeps it (none: an empty one); its page.mjs makes it again.
       clipboard: {

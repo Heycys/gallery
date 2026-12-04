@@ -101,7 +101,7 @@ function folded(texts, requests) {
         named.delete(name);
         continue;
       }
-      const entry = { key: was?.key ?? `f${serial++}`, block: { ...text.block, before: mine }, original, mine, ...(earlier.length > 0 ? { earlier } : {}), ...(was?.time ? { time: was.time } : {}), at: Date.now() };
+      const entry = { key: was?.key ?? `f${serial++}`, block: { ...text.block, before: mine }, original, mine, ...(earlier.length > 0 ? { earlier } : {}), ...(Array.isArray(was?.shapes) ? { shapes: was.shapes } : {}), ...(typeof was?.base === "string" ? { base: was.base, ...(Number.isInteger(was.baseCount) ? { baseCount: was.baseCount, baseIndex: was.baseIndex } : {}) } : {}), ...(was?.time ? { time: was.time } : {}), at: Date.now() };
       named.set(name, entry);
     }
   }
@@ -119,7 +119,7 @@ function folded(texts, requests) {
  * (get/set/remove/keys); tab(): this tab's id (a duplicated tab takes a new one); notice(): what the
  * page says after it reloads by itself (a merge it just made), or null; session: sessionStorage
  * (get/remove), read once for the journal an earlier Gallery kept there; reverted(entries): texts, blocks and components' writes of the reader's that
- * someone else's write put back, for the reader to decide on (decide) before the page shows that
+ * someone else's write put back, for the reader to decide on (decide; decideAll for many at once) before the page shows that
  * write (a component's with `written`: the parts, by name, and the hashes the file holds of them);
  * lapsed(keys): those of them about blocks a later write no longer puts back, by key, gone undecided;
  * listed(): words were added to what the page could not put back (lostKey), to be shown; before(): called right
@@ -249,6 +249,18 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     const unit = commits.unitOf(id);
     return unit !== null ? commits.besideOf(unit) : { ...(Array.isArray(between) ? { between } : {}), ...(Array.isArray(holds) ? { holds } : {}) };
   };
+  // What only versions written after a block was made hold (the ids its commit gave: commit.mjs placed `given`), as kept: by them the revert check tells a write that saw it, taking it out, from one made before it was
+  // (revertedUnits' `seen`). Entries of no such shape say none.
+  // The types a block's own text was committed in and its unit seen as, here and in earlier loads (commits.shapesOf), as the
+  // revert check is told them (`shapes`): none for a text of no block's own (a cell, a field), judged by its words.
+  const shapesFor = (block, shapes) => {
+    if (block?.self !== true) return {};
+    const all = [...new Set([...(Array.isArray(shapes) ? shapes : []), ...commits.shapesOf(block.unit?.id)])];
+    return all.length > 0 ? { shapes: all } : {};
+  };
+  // The hash a text's unit had before the page first committed it, with how many had it and which it was (commit.mjs baseOrder).
+  const baseOf = ({ base, baseCount, baseIndex } = {}) => (typeof base === "string" ? { base, ...(Number.isInteger(baseCount) && Number.isInteger(baseIndex) ? { baseCount, baseIndex } : {}) } : {});
+  const madeWhen = ({ given } = {}) => (Array.isArray(given) && given.length > 0 ? { given: given.filter((id) => typeof id === "string") } : {});
   // The version of the file the page last knew: every write up to it the page's own or asked of (the
   // revert check answered about it, what it put back held for the reader). What the page keeps as it
   // goes away says it; null while a question about what earlier pages kept is not answered yet.
@@ -260,8 +272,9 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       if (known !== map.version) ask = true;
       carried.push(...entries.filter((entry) => entry.instance === undefined && entry.made === undefined && entry.block).map((entry) => ({ ...entry, key: `c${textSerial++}` })));
       carriedMade.push(...entries.filter((entry) => typeof entry.made === "string" && !carriedMade.some((other) => other.id === entry.made))
-        .map(({ made, parent, text, time, between, holds }) => ({ key: `m${madeSerial++}`, id: made, parent: parent ?? null, text: String(text ?? ""), time, confirmed: known === map.version, ...(Array.isArray(between) ? { between } : {}), ...(Array.isArray(holds) ? { holds } : {}) })));
+        .map(({ made, parent, text, time, given, between, holds }) => ({ key: `m${madeSerial++}`, id: made, parent: parent ?? null, text: String(text ?? ""), time, ...madeWhen({ given }), confirmed: known === map.version, ...(Array.isArray(between) ? { between } : {}), ...(Array.isArray(holds) ? { holds } : {}) })));
       commits.carry(entries.filter((entry) => entry.instance !== undefined).map(({ instance, parts, time }) => ({ id: instance, parts, time })));
+      commits.carryShapes(entries.filter((entry) => typeof entry.unitShapes === "string").map(({ unitShapes, shapes }) => ({ id: unitShapes, shapes })));
     }
     if (ask) {
       asking = true;
@@ -585,7 +598,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     checking = true;
     let answer = null;
     try {
-      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier }) => ({ key, block, original, ...(earlier ? { earlier } : {}) })), units: [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...besideMade(entry.id, entry) }))], instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
+      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier, shapes, base, baseCount, baseIndex }) => ({ key, block, original, ...(earlier ? { earlier } : {}), ...shapesFor(block, shapes), ...baseOf({ base, baseCount, baseIndex }) })), units: [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...madeWhen(entry), ...besideMade(entry.id, entry) }))], instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
       answer = await response.json();
     } catch {}
     checking = false;
@@ -594,10 +607,13 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       // A block an earlier page made that the file no longer has is no block of this load's to hold a
       // card for: its words are listed (lostKey), as what a page could not put back is; the others are
       // found with the file, asked of while the page shows them.
-      const gone = made.filter(({ key }) => (answer.units ?? []).some((entry) => entry.key === key && entry.gone));
-      // One made inside another gone (a quote's paragraph, a list's item) went with it, its words among that one's.
+      const goneOf = (key) => (answer.units ?? []).find((entry) => entry.key === key && entry.gone);
+      const gone = made.filter(({ key }) => goneOf(key));
+      // One made inside another gone (a quote's paragraph, a list's item) went with it, its words among that one's. One a
+      // write that saw it took out (`seen`: the ids its commit gave are in the file) is the writer's own: asked of no more,
+      // not listed.
       const goneIds = new Set(gone.map(({ id }) => id));
-      const words = gone.filter(({ text, parent }) => text && !goneIds.has(parent)).map(({ text }) => ({ why: "reverted", text }));
+      const words = gone.filter(({ key, text, parent }) => text && !goneIds.has(parent) && !goneOf(key).seen).map(({ text }) => ({ why: "reverted", text }));
       const kept = words.length === 0 || keepLost(storage, map.slug, words);
       if (kept) carriedMade = carriedMade.filter((entry) => !gone.includes(entry)); // asked again otherwise
       for (const entry of made) if (!gone.includes(entry)) entry.confirmed = true;
@@ -619,22 +635,62 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       commits.putBack(entry.unit, { gone: entry.gone, mine: false, within: entry.within });
       reverts.delete(entry.key);
     }
-    if (lapsing.length > 0) {
+    // A card held for a text the file, asked of again, no longer puts back goes undecided too, the file taken as 接受 Agent 的
+    // takes it: the file holds the reader's words again (`kept`), or other words, or no such block. The reader's words are
+    // listed then (as what a page could not put back), never gone without a word, unless the file holds them (the feedback
+    // of 2026-12-04: the Agent's tool wrote the file again while the cards stood; they went on saying the file held what it
+    // no longer did, 恢复我的 could only fail, and 接受 Agent 的 showed the page as the file was by then, empty). Only a card
+    // whose text the page has not committed again since it stood: a commit of it meanwhile merged the reader's new words with
+    // the file's, the put back merged in, and the file holding what that commit wrote says nothing of the words the card
+    // shows (the review of 2026-12-04: the card withdrawn, those words nowhere); such a card stays, as any did before. The
+    // file holding the reader's words, the text stays asked of (a later write may put them back again: the review found it
+    // forgotten, as 接受 Agent 的 forgets it); otherwise it is the file's, as 接受 Agent 的 makes it.
+    const kept = new Set(Array.isArray(answer?.kept) ? answer.kept : []);
+    const fading = answer?.ok && Array.isArray(answer.reverted) ? [...reverts.values()].filter((entry) => entry.unit === undefined && texts.some((text) => text.key === entry.key && text.mine === entry.mine) && !answer.reverted.some((other) => other.key === entry.key)) : [];
+    const told = fading.filter((entry) => !kept.has(entry.key) && entry.mine).map((entry) => ({ why: "reverted", html: entry.mine }));
+    const listing = told.length === 0 || keepLost(storage, map.slug, told);
+    for (const entry of listing ? fading : []) {
+      reverts.delete(entry.key);
+      if (kept.has(entry.key)) continue;
+      carried = carried.filter((other) => sameText(other.block) !== sameText(entry.block));
+      commits.unjournal(entry.key);
+    }
+    if (listing && told.length > 0) listed();
+    const withdrawn = [...lapsing, ...(listing ? fading : [])];
+    if (withdrawn.length > 0) {
       storedFrom = null;
       store();
       refresh();
-      lapsed(lapsing.map((entry) => entry.key));
+      lapsed(withdrawn.map((entry) => entry.key));
+    }
+    // A text whose block the file holds by nothing the page can tell from another (two paragraphs of the same words, the copy
+    // written back holding one of them: `unsure`), the reader's words in none of the file's blocks: listed as what a page could
+    // not put back and asked of no more, never a card whose 恢复我的 would write them over a block that may be another's (the
+    // review of 2026-12-04 found them written over the other paragraph). One a card stands for keeps it.
+    const unsure = answer?.ok && Array.isArray(answer.unsure) ? texts.filter((entry) => answer.unsure.includes(entry.key) && !reverts.has(entry.key)) : [];
+    const unsureWords = unsure.filter((entry) => entry.mine).map((entry) => ({ why: "reverted", html: entry.mine }));
+    if (unsure.length > 0 && (unsureWords.length === 0 || keepLost(storage, map.slug, unsureWords))) {
+      for (const entry of unsure) {
+        carried = carried.filter((other) => sameText(other.block) !== sameText(entry.block));
+        commits.unjournal(entry.key);
+      }
+      if (unsureWords.length > 0) listed();
+      storedFrom = null;
+      store();
+      refresh();
     }
     // Of the blocks it made that the write took out, those inside another such go with it, one card.
-    const goneUnits = (answer?.units ?? []).filter(({ gone, key }) => gone && !made.some((entry) => entry.key === key)).map(({ key }) => key);
+    // (One taken out by a write that saw it, `seen`, raises no card, but one raised stays listed so, and so stands: above.)
+    const goneUnits = (answer?.units ?? []).filter(({ gone, seen: saw, key }) => gone && !saw && !made.some((entry) => entry.key === key)).map(({ key }) => key);
     const back = answer?.ok ? [
-      ...answer.reverted.map(({ key, theirs }) => ({ ...texts.find((entry) => entry.key === key), theirs })).filter((entry) => entry.key),
+      // The file's text with what its block is (`theirsShape`): the card says it where the two blocks differ besides.
+      ...answer.reverted.map(({ key, theirs, shape }) => ({ ...texts.find((entry) => entry.key === key), theirs, ...(typeof shape === "string" ? { theirsShape: shape } : {}) })).filter((entry) => entry.key),
       // A block put back: by its unit, with what it holds (the reader's words, to copy) and, taken out, the
       // blocks taken out inside it (`within`, decided with it; what it holds that the file still has is not).
       // None for a paragraph with nothing in it (holdsNothing): the reader loses nothing, and the page shows the
       // file as any write that put nothing back (the user's of 2026-11-29: an empty paragraph made at the page's
       // end, which the Agent's next write of the whole file left out, raised a card each time).
-      ...(answer.units ?? []).filter(({ key, gone }) => units.some((unit) => unit.key === key) && !(gone && commits.heldWithin?.(key, goneUnits)) && !commits.holdsNothing?.(key)).map(({ key, gone }) => ({ key: `p${key}`, unit: key, gone: Boolean(gone), mine: commits.unitText(key), ...(gone ? { within: goneUnits.filter((inner) => commits.heldWithin?.(inner, [key])) } : {}) })),
+      ...(answer.units ?? []).filter(({ key, gone, seen: saw }) => units.some((unit) => unit.key === key) && !saw && !(gone && commits.heldWithin?.(key, goneUnits)) && !commits.holdsNothing?.(key)).map(({ key, gone }) => ({ key: `p${key}`, unit: key, gone: Boolean(gone), mine: commits.unitText(key), ...(gone ? { within: goneUnits.filter((inner) => commits.heldWithin?.(inner, [key])) } : {}) })),
       // Parts a component wrote put back: by its unit, with the hashes the file holds of them (`written`)
       // and what the page holds of them (`data`, the reader's, kept with the crash buffer); none the page
       // holds as the file does, however the file spells it (heldOtherwise).
@@ -877,7 +933,10 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       }
       const earlier = [...new Set([...(was.earlier ?? []), was.mine, entry.original, ...(entry.earlier ?? [])])].filter((text) => text !== entry.mine && text !== was.original).slice(-TEXTS_KEPT);
       const named = own.has(was.key) && !own.has(entry.key) ? { key: was.key, block: { ...was.block, before: entry.mine } } : {};
-      const joined = { ...entry, ...named, original: was.original, earlier, time: Math.max(was.time ?? 0, entry.time ?? 0) || undefined };
+      const shapes = [...new Set([...(Array.isArray(was.shapes) ? was.shapes : []), ...(Array.isArray(entry.shapes) ? entry.shapes : [])])]; // every type the block was committed in
+      const base = baseOf(typeof was.base === "string" ? was : entry); // the unit as the file had it before the first of them
+      const { base: _base, baseCount: _count, baseIndex: _index, ...newer } = entry; // (the base of the first of them, not of this one)
+      const joined = { ...newer, ...named, original: was.original, earlier, ...(shapes.length > 0 ? { shapes } : {}), ...base, time: Math.max(was.time ?? 0, entry.time ?? 0) || undefined };
       if (earlier.length === 0) delete joined.earlier;
       if (entry.mine === was.original && earlier.length === 0) texts.delete(name);
       else texts.set(name, joined);
@@ -918,15 +977,16 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   function departure(pending = []) {
     const time = Date.now();
     const made = new Map();
-    for (const { key, id, parent, from, between, holds } of commits.placedUnits()) if (from === undefined && !reverts.has(`p${key}`)) made.set(id, { made: id, parent, text: commits.unitText(key), time, ...(between ? { between } : {}), ...(holds ? { holds } : {}) });
+    for (const { key, id, parent, from, given, between, holds } of commits.placedUnits()) if (from === undefined && !reverts.has(`p${key}`)) made.set(id, { made: id, parent, text: commits.unitText(key), time, ...madeWhen({ given }), ...(between ? { between } : {}), ...(holds ? { holds } : {}) });
     for (const entry of carriedMade) {
       const unit = commits.unitOf(entry.id);
       if (made.has(entry.id) || (entry.confirmed && unit === null)) continue;
-      made.set(entry.id, { made: entry.id, parent: entry.parent, text: (unit !== null && commits.unitText(unit)) || entry.text, time: entry.time ?? time, ...besideMade(entry.id, entry) });
+      made.set(entry.id, { made: entry.id, parent: entry.parent, text: (unit !== null && commits.unitText(unit)) || entry.text, time: entry.time ?? time, ...madeWhen(entry), ...besideMade(entry.id, entry) });
     }
     const entries = [
       ...folded(journal(), pending.filter(Boolean)).map((entry) => ({ ...entry, time: entry.time ?? time })),
       ...commits.written().map(({ id, parts, time }) => ({ instance: id, parts, time })),
+      ...commits.shapeHistory().map(({ id, shapes }) => ({ unitShapes: id, shapes, time })), // the types units were seen as, two or more
       ...made.values(),
     ];
     return entries.length > 0 ? { known: seen, time, entries } : null;
@@ -963,35 +1023,57 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
    * again over theirs, otherwise theirs stays. Once every one is decided, the page shows the file.
    */
   async function decide(key, mine) {
-    const entry = reverts.get(key);
-    if (!entry) return;
-    if (entry.unit !== undefined) {
+    return (await decideAll([key], mine)).has(key);
+  }
+
+  /**
+   * The same for many at once (the panel's 全部恢复我的 and 全部接受 Agent 的): the texts the reader keeps written again
+   * in one commit, each named apart (an earlier load's naming may share a unit's key with this one's), and the page
+   * shows the file once, after the last. Resolves with the keys decided (a text the file refused again, someone
+   * having written it since, stays).
+   */
+  async function decideAll(keys, mine) {
+    const entries = keys.map((key) => reverts.get(key)).filter(Boolean);
+    const done = new Set();
+    let units = false;
+    for (const entry of entries) {
+      if (entry.unit === undefined) continue;
       // A block put back: kept (made again, or moved again where the page has it), or the file's. Parts a
       // component wrote: written again over the file's (its hashes of them), or the file's.
       if (entry.written) commits.rewrite(entry.unit, entry.written, mine);
       else commits.putBack(entry.unit, { gone: entry.gone, mine, within: entry.within });
-      reverts.delete(key);
-      storedFrom = null;
-      if (mine) changed(true);
-      store();
-      refresh();
-      if (reverts.size === 0) maybeReload();
-      return true;
+      reverts.delete(entry.key);
+      done.add(entry.key);
+      units = true;
     }
-    if (mine) {
-      const texts = [{ key, block: { ...entry.block, before: entry.theirs }, parts: [{ keep: true, html: entry.mine }] }];
+    const words = entries.filter((entry) => entry.unit === undefined);
+    let went = words;
+    if (mine && words.length > 0) {
+      const texts = words.map((entry, index) => {
+        const block = { ...entry.block, before: entry.theirs };
+        if (block.unit && typeof block.unit === "object") block.unit = { ...block.unit, key: `d${index}`, ...(typeof entry.base === "string" ? { baseHash: entry.base, ...(Number.isInteger(entry.baseCount) ? { baseCount: entry.baseCount, baseIndex: entry.baseIndex } : {}) } : {}) }; // found by what it was before, should a copy from then have lost its id (never another paragraph of the same words: byBase)
+        return { key: entry.key, block, parts: [{ keep: true, html: entry.mine }] };
+      });
       const receipt = await send({ opening: map.version, known: null, texts, units: [], touch: [], request: randomRequestId() }).catch(() => null);
       generation++; // what the file holds of the page's changed: the revert check asks again
-      if (!receipt?.ok || receipt.texts?.[0]?.status === "conflict") return false;
+      const status = new Map((receipt?.ok ? receipt.texts ?? [] : []).map((answer) => [answer.key, answer.status]));
+      // The ids the file gave the units named (one an earlier write lost gets another): the page names them so from now on.
+      if (receipt?.ok) commits.named(words.map((entry, index) => ({ unit: entry.block?.unit?.key, was: entry.block?.unit?.id, id: receipt.ids?.[`d${index}`] })));
+      went = words.filter((entry) => status.has(entry.key) && status.get(entry.key) !== "conflict");
     }
-    reverts.delete(key);
+    for (const entry of went) {
+      reverts.delete(entry.key);
+      done.add(entry.key);
+      carried = carried.filter((other) => sameText(other.block) !== sameText(entry.block));
+      if (!mine) commits.unjournal(entry.key);
+    }
+    if (done.size === 0) return done;
     storedFrom = null;
-    carried = carried.filter((other) => sameText(other.block) !== sameText(entry.block));
-    if (!mine) commits.unjournal(key);
+    if (mine && units) changed(true);
     store();
     refresh();
     if (reverts.size === 0) maybeReload();
-    return true;
+    return done;
   }
 
   /**
@@ -1127,6 +1209,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     heard,
     store,
     decide,
+    decideAll,
     reloadSoon,
     showFile,
     showOwn,

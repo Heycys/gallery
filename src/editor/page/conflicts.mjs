@@ -1,4 +1,5 @@
 import { blocksText, partOwner, plainText } from "./core.mjs";
+import { typeLabel } from "./convert.mjs";
 import { reveal } from "./folded.mjs";
 import { wordDiff } from "./merge.mjs";
 import { PANEL_STYLE, panelGone, panelShown } from "./panel.mjs";
@@ -37,7 +38,29 @@ const STYLE = `
   .ge-conflict del { background: var(--ge-diff-mine); }
   .ge-conflict ins { background: var(--ge-diff-add); text-decoration: underline 2px var(--ge-diff-add-line); text-decoration-skip-ink: none; }
   .ge-conflict-quiet { display: flex; gap: 2px; margin-left: auto; }
+  .ge-conflict .ge-conflict-link { text-decoration: underline; text-underline-offset: 2px; }
+  .ge-conflict .ge-version code { padding: 0 3px; border-radius: 3px; background: var(--ge-hover); font-size: 0.92em; }
+  /* 全部恢复我的 and 全部接受 Agent 的 over the cards, where two or more offer them. */
+  .ge-conflicts-all { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 16px 10px; border-bottom: 1px solid var(--ge-edge); }
+  .ge-conflicts-all .ge-btn { padding: 0 10px; }
+  /* Many cards (COMPACT_FROM): one bar instead, as the bar of the Agent's changes looks (changes/bar.mjs): what happened,
+     逐条查看, and the two for all of them; 44px high, wrapping on a narrow window. */
+  .ge-conflicts[data-compact] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: auto; max-width: calc(100vw - 32px - var(--doc-page-bar, 0px) - var(--doc-side-room, 0px)); min-height: 44px; max-height: none; overflow: visible; padding: 6px 6px 6px 16px; box-shadow: var(--ge-shadow-bar); }
+  .ge-conflicts[data-compact][hidden] { display: none; }
+  .ge-conflicts[data-compact] .ge-conflicts-head { position: static; flex: 1 1 auto; padding: 0 6px 0 0; background: none; color: var(--ge-tx); font-size: 13px; font-weight: 400; }
+  .ge-conflicts[data-compact] .ge-btn { height: 32px; padding: 0 12px; }
+  .ge-conflicts[data-compact] .ge-btn[data-quiet] { padding: 0 10px; }
 `;
+
+// From this many cards on, the panel is one bar (the user's feedback of 2026-12-04: an Agent tool that went back to an
+// earlier conversation wrote the document back too, and 113 cards stood one under another, to be answered one by one):
+// a card takes 100 to 150px, the panel holds four or five before it scrolls, and past that the list is no longer read
+// card by card. 逐条查看 shows them all the same.
+export const COMPACT_FROM = 6;
+
+// Which of a card's actions keeps the reader's side, and which the file's: what 全部恢复我的 and 全部接受 Agent 的 do of it.
+const MINE_SIDE = new Set(["mine", "force", "restore", "nearby"]);
+const THEIRS_SIDE = new Set(["theirs", "accept", "undo"]);
 
 // The server's reasons for what the file cannot hold, whatever stands in it now (source/checks.mjs).
 const UNFIT = new Set(["invalid", "fixed", "empty", "no-package"]);
@@ -90,6 +113,47 @@ function describe(entry, restorable) {
 // The word diff (merge.mjs wordDiff).
 export { wordDiff };
 
+// What of a version's markup the card shows where the two read the same (the feedback of 2026-12-04: 你的版本 and 文件里的
+// both said 举例说明, one bold, the other not): its inline formatting, by the name the reader knows it by; a link is its
+// words underlined, a color the kit's class; nothing else (no attribute, no other element; a formula its TeX).
+const BOLD = t("加粗");
+const ITALIC = t("斜体");
+const STRUCK = t("删除线");
+const FORMATS = { STRONG: BOLD, B: BOLD, EM: ITALIC, I: ITALIC, U: t("下划线"), S: STRUCK, DEL: STRUCK, STRIKE: STRUCK, CODE: t("行内代码"), A: t("链接"), SUB: t("下标"), SUP: t("上标") };
+const COLOR = t("颜色");
+const COLOR_CLASS = /^doc-(?:text|highlight)-[a-z]+$/;
+const COLORED = new Set(["SPAN"]); // where a color stands
+const LINKS = new Set(["A"]);
+
+/** A version's inline HTML as the card prints it with its formatting: { nodes, formats } (the names of those it uses). */
+export function formattedVersion(html, doc = document) {
+  const template = doc.createElement("template");
+  template.innerHTML = html;
+  const formats = new Set();
+  const copy = (node) => {
+    if (node.nodeType === 3) return [doc.createTextNode(node.data)];
+    if (node.nodeType !== 1) return [];
+    const children = [...node.childNodes].flatMap(copy);
+    const colors = COLORED.has(node.tagName) ? [...node.classList].filter((name) => COLOR_CLASS.test(name)) : [];
+    const name = FORMATS[node.tagName] ?? (colors.length > 0 ? COLOR : null);
+    if (!name) return children;
+    formats.add(name);
+    const own = LINKS.has(node.tagName) ? element("span", { class: "ge-conflict-link" }) : colors.length > 0 ? element("span", { class: colors.join(" ") }) : doc.createElement(node.tagName.toLowerCase());
+    own.append(...children);
+    return [own];
+  };
+  return { nodes: [...template.content.childNodes].flatMap(copy), formats };
+}
+
+/** The type a block's shape names (source/commit.mjs shapeOf: "h4", "p.doc-note"), by its label, or null. */
+export function shapeLabel(shape, doc = document) {
+  if (typeof shape !== "string" || !/^[a-z][a-z0-9]*(\.[^.\s]+)*$/.test(shape)) return null;
+  const [tag, ...classes] = shape.split(".");
+  const probe = doc.createElement(tag);
+  if (classes.length > 0) probe.className = classes.join(" ");
+  return typeLabel(probe);
+}
+
 /**
  * The two versions as the card prints them, each with the words it alone has marked in place: the reader's in
  * <del>, the file's in <ins> ([mine's nodes, theirs' nodes]). Null, both printed plain, where more than half of
@@ -108,20 +172,30 @@ export function markedVersions(mine, theirs) {
   return [nodes(ours), nodes(file)];
 }
 
+/** Whether a held entry is someone else's write putting back what the reader saved (its card says 改回去了). */
+export const wasPutBack = (entry) => entry.kind === "reverted" || entry.kind === "reverted-unit" || entry.kind === "reverted-source";
+
 /**
  * act(entry, action) -> Promise<boolean>: do what the reader chose ("mine", "theirs", "force",
- * "restore", "accept", "undo", "nearby"; "copy" and "copy-block" are done here); true when the card goes. nodeOf(entry): the
+ * "restore", "accept", "undo", "nearby"; "copy" and "copy-block" are done here); true when the card goes.
+ * actMany([{ entry, action }]) -> Promise<Set of keys>: the same for many cards at once (全部恢复我的, 全部接受 Agent 的),
+ * the keys of the cards that go; one by one with act where none is given. nodeOf(entry): the
  * block it is about, or null; restorable(entry): whether a text the file lost can be made again
  * as a new block; copyBlock(node): the block to the clipboard as the editor copies one selected (clipboard/
  * copyBlocks), whether it went; say(text, kind): the status line.
  */
-export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
+export function createConflicts({ act, actMany = null, nodeOf, restorable, copyBlock, say }) {
   addStyle(PANEL_STYLE);
   addStyle(STYLE);
   const cards = new Map(); // key -> { entry, node }
   let panel = null;
   let leaving = null; // the panel fading out, the last card gone (taken back when a card comes meanwhile)
   let serial = 0;
+  let listed = false; // 逐条查看 pressed: the cards, however many, until the panel goes
+  let busy = false; // 全部… under way: every button of the panel waits
+  // The action of a card's that keeps the reader's side (`mine`) or the file's, or null where it offers none.
+  const sideAction = (entry, side) => describe(entry, restorable(entry)).actions.find(([, action]) => (side === "mine" ? MINE_SIDE : THEIRS_SIDE).has(action))?.[1] ?? null;
+  const offering = (side) => [...cards.values()].filter(({ entry }) => sideAction(entry, side) !== null);
   // Shown again (收起, or fading out): it fades in, as it came (the bottom panels' one entrance, ui.mjs fadeIn).
   const reshow = () => {
     if (panel && (panel.hidden || panel.getAnimations?.().length)) fadeIn(panel);
@@ -135,6 +209,7 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
 
   function render() {
     if (cards.size === 0) {
+      listed = false;
       // It fades out (100ms ease-in, as the bar); the room it took is given back once it has gone.
       if (panel) {
         const gone = panel;
@@ -159,9 +234,55 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
       fadeIn(panel);
       panelShown(panel);
     } else panel.setAttribute("role", "region");
-    const conflicts = [...cards.values()].every(({ entry }) => !unfit(entry));
-    const head = element("div", { class: "ge-conflicts-head" }, element("span", { text: conflicts ? t("{0} 处冲突待处理", cards.size) : t("{0} 处内容待处理", cards.size) }), textButton(t("收起"), () => fadeOut(panel, 100), { quiet: true }));
-    panel.replaceChildren(head, ...[...cards.values()].map(({ node }) => node));
+    const entries = [...cards.values()].map(({ entry }) => entry);
+    const conflicts = entries.every((entry) => !unfit(entry));
+    const count = conflicts ? t("{0} 处冲突待处理", cards.size) : t("{0} 处内容待处理", cards.size);
+    // 全部恢复我的 (the reader's side, as each card's first button) and 全部接受 Agent 的, for the cards that offer each.
+    const mine = offering("mine").length;
+    const theirs = offering("theirs").length;
+    const both = [
+      ...(mine > 0 ? [textButton(t("全部恢复我的"), () => all("mine"), { primary: true, "data-all": "mine" })] : []),
+      ...(theirs > 0 ? [textButton(t("全部接受 Agent 的"), () => all("theirs"), { "data-all": "theirs" })] : []),
+    ];
+    const compact = cards.size >= COMPACT_FROM && !listed;
+    panel.toggleAttribute("data-compact", compact);
+    if (compact) {
+      // One bar: what happened, how many, and the two for all of them; 逐条查看 lists the cards.
+      const said = entries.every(wasPutBack) ? t("Agent 的写入改回了你保存的 {0} 处修改", cards.size) : count;
+      panel.replaceChildren(element("div", { class: "ge-conflicts-head" }, element("span", { text: said })), textButton(t("逐条查看"), () => {
+        listed = true;
+        render();
+      }, { quiet: true, "data-all": "each" }), ...both);
+    } else {
+      // Listed from the bar: 收起 goes back to the bar; else it hides the panel (a click on a flagged block shows it again).
+      const back = cards.size >= COMPACT_FROM;
+      const head = element("div", { class: "ge-conflicts-head" }, element("span", { text: count }), textButton(t("收起"), () => {
+        if (!back) return void fadeOut(panel, 100);
+        listed = false;
+        render();
+      }, { quiet: true }));
+      const row = both.length > 0 && Math.max(mine, theirs) >= 2 ? [element("div", { class: "ge-conflicts-all" }, ...both)] : [];
+      panel.replaceChildren(head, ...row, ...[...cards.values()].map(({ node }) => node));
+    }
+    if (busy) panel.querySelectorAll(".ge-btn").forEach((each) => { each.disabled = true; });
+  }
+
+  // 全部恢复我的 / 全部接受 Agent 的: each card that offers that side does it, all at once (actMany), and those done go.
+  // A card that offers it not (no version of the reader's to keep: a component the Agent restructured) stays.
+  async function all(side) {
+    if (busy) return;
+    const list = offering(side).map(({ entry }) => ({ entry, action: sideAction(entry, side) }));
+    if (list.length === 0) return;
+    busy = true;
+    panel?.querySelectorAll(".ge-btn").forEach((each) => { each.disabled = true; });
+    let done = new Set();
+    try {
+      done = actMany ? await actMany(list) : new Set(await list.reduce(async (keys, { entry, action }) => [...(await keys), ...((await act(entry, action).catch(() => false)) ? [entry.key] : [])], Promise.resolve([])));
+    } catch {}
+    busy = false;
+    removeAll([...done]);
+    if (done.size < list.length) say(t("没能完成，请再试一次。"), "error");
+    if (panel) panel.querySelectorAll(".ge-btn").forEach((each) => { each.disabled = false; });
   }
 
   function card(entry) {
@@ -169,11 +290,29 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
     const mine = entry.mine && !holdsBlock(entry) ? plainText(entry.mine) : "";
     const theirs = typeof entry.theirs === "string" ? plainText(entry.theirs) : "";
     const node = element("div", { class: "ge-conflict" }, element("p", { text }));
-    // Both versions shown: where they differ, marked in each.
+    // Both versions shown: where they differ, marked in each. Where their words are the same, each with its formatting
+    // (bold, a link, a color...) and what tells them apart said; where the blocks are of two types (a paragraph, a
+    // heading 4), each labeled with its own.
     const marks = both && mine && theirs ? markedVersions(mine, theirs) : null;
+    const alike = both && mine && theirs && mine === theirs && entry.mine !== entry.theirs;
+    const ours = alike ? formattedVersion(entry.mine) : null;
+    const file = alike ? formattedVersion(entry.theirs) : null;
+    const shown = nodeOf(entry); // the reader's version is the block as it stands on the page
+    const types = [shown ? typeLabel(shown) : null, shapeLabel(entry.theirsShape)];
+    const typed = types[0] && types[1] && types[0] !== types[1];
+    const label = (words, type) => element("div", { class: "ge-conflict-label", text: typed ? `${words} · ${type}` : words });
     const versions = element("div");
-    if (mine) versions.append(element("div", { class: "ge-conflict-label", text: t("你的版本") }), element("div", { class: "ge-version" }, ...(marks?.[0] ?? [mine])));
-    if (both && theirs) versions.append(element("div", { class: "ge-conflict-label", text: t("文件里的（Agent 的）") }), element("div", { class: "ge-version" }, ...(marks?.[1] ?? [theirs])));
+    if (mine) versions.append(label(t("你的版本"), types[0]), element("div", { class: "ge-version" }, ...(ours?.nodes ?? marks?.[0] ?? [mine])));
+    if (both && theirs) versions.append(label(t("文件里的（Agent 的）"), types[1]), element("div", { class: "ge-version" }, ...(file?.nodes ?? marks?.[1] ?? [theirs])));
+    if (alike) {
+      const only = (one, other) => [...one.formats].filter((name) => !other.formats.has(name)).join(t("、"));
+      const [onlyMine, onlyFile] = [only(ours, file), only(file, ours)];
+      const said = onlyMine && onlyFile ? t("文字相同，格式不同：你的版本有{0}，文件里的有{1}。", onlyMine, onlyFile)
+        : onlyMine ? t("文字相同，格式不同：你的版本有{0}，文件里的没有。", onlyMine)
+        : onlyFile ? t("文字相同，格式不同：文件里的有{0}，你的版本没有。", onlyFile)
+        : t("文字相同，格式不同。");
+      versions.append(element("div", { class: "ge-conflict-label", text: said }));
+    }
     node.append(versions);
     const buttons = element("div", { class: "ge-actions" });
     const quiet = element("span", { class: "ge-conflict-quiet" }); // looking, not deciding: on the right
@@ -226,18 +365,24 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
    * component's write held, and what someone else's write put back of what it wrote before).
    */
   function remove(key) {
-    const found = cards.get(key);
-    if (!found) return;
-    cards.delete(key);
-    const node = nodeOf(found.entry);
-    if (!node || ![...cards.values()].some(({ entry }) => nodeOf(entry) === node)) flag(found.entry, false);
+    removeAll([key]);
+  }
+  // The cards of `keys` go, the panel drawn once.
+  function removeAll(keys) {
+    const gone = keys.map((key) => cards.get(key)).filter(Boolean);
+    if (gone.length === 0) return;
+    for (const { entry } of gone) cards.delete(entry.key);
+    for (const { entry } of gone) {
+      const node = nodeOf(entry);
+      if (!node || ![...cards.values()].some(({ entry: other }) => nodeOf(other) === node)) flag(entry, false);
+    }
     render();
   }
 
   /** The cards `lapsed(entry)` says are about nothing any more go. Returns their entries. */
   function drop(lapsed) {
     const gone = [...cards.values()].map(({ entry }) => entry).filter(lapsed);
-    gone.forEach((entry) => remove(entry.key));
+    removeAll(gone.map((entry) => entry.key));
     return gone;
   }
 
@@ -265,6 +410,11 @@ export function createConflicts({ act, nodeOf, restorable, copyBlock, say }) {
   function show(target) {
     const found = [...cards.values()].find(({ entry }) => nodeOf(entry)?.contains(target));
     if (!found) return false;
+    // The bar of many lists them: the card asked for is among them.
+    if (panel?.hasAttribute("data-compact")) {
+      listed = true;
+      render();
+    }
     reshow();
     for (const other of cards.values()) other.node.toggleAttribute("data-ge-current", other === found);
     found.node.scrollIntoView({ block: "nearest" });

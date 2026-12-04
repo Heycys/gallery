@@ -104,7 +104,12 @@ export const databaseScenarios = {
   // select cell's list the input method flashed and was gone, the letters typed as they are): its letters stay
   // composing in the field, one at a time, nothing of the field drawn again under them; the word chosen is what the
   // field holds, no letter left. A select's and a multi select's cell (the list then offers to make 测试), a date's cell,
-  // the search, the view settings' columns' search, a new filter's columns' search, a formula's editor.
+  // the search, the view settings' columns' search, a new filter's columns' search, a formula's editor; then a select's
+  // cell composed into with no Enter first (the input method's first key opens it) and a select's value in a record's
+  // details. Each letter comes as a real input method's does (the user's 2026-12-04, Microsoft Pinyin: a keydown of
+  // "Process", keyCode 229, before the composition is updated, then the letter's keyup), and while it composes the field
+  // is as wide as what it holds, or wider (that day, in a select's cell, the field stayed 3px wide, its .tok-q 0px until
+  // a word was chosen, and the pinyin could not be seen: fails on the code before).
   async databaseIme(t) {
     const { page } = t;
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${TASKS}\n    <p>后文</p>`));
@@ -123,8 +128,23 @@ export const databaseScenarios = {
       const client = await page.createCDPSession();
       const seen = [];
       for (let at = 1; at <= letters.length; at++) {
+        const letter = letters[at - 1];
+        const code = `Key${letter.toUpperCase()}`;
+        await client.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", code, windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
         await client.send("Input.imeSetComposition", { text: letters.slice(0, at), selectionStart: at, selectionEnd: at });
-        seen.push(await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null, connected: Boolean(document.activeElement?.isConnected) })));
+        await client.send("Input.dispatchKeyEvent", { type: "keyUp", key: letter, code, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: letter.toUpperCase().charCodeAt(0) });
+        if (at === letters.length && SHOTS) await shoot(t, `ime-${label.replace(/[^a-z]+/gi, "-")}`);
+        seen.push(await page.evaluate(() => {
+          const node = document.activeElement;
+          // What it holds as wide as the field draws it (its font), and the field's own width: none of it hidden.
+          const pen = document.createElement("canvas").getContext("2d");
+          pen.font = getComputedStyle(node).font;
+          const words = Math.ceil(pen.measureText(node.value ?? "").width);
+          const style = getComputedStyle(node);
+          // (A textarea wraps what it holds: none of it hidden sideways.)
+          const room = node.tagName === "INPUT" ? Math.floor(node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) : null;
+          return { kept: node?.__imeProbe !== undefined, value: node?.value ?? null, connected: Boolean(node?.isConnected), words, room };
+        }));
       }
       await client.send("Input.insertText", { text: word });
       await client.detach();
@@ -132,6 +152,8 @@ export const databaseScenarios = {
       const after = await page.evaluate(() => ({ kept: document.activeElement?.__imeProbe !== undefined, value: document.activeElement?.value ?? null }));
       const steady = seen.every((each, at) => each.kept && each.connected && each.value === `${field.value}${letters.slice(0, at + 1)}`);
       t.check(steady && after.kept && after.value === `${field.value}${word}`, `${label}: the letters compose in the field one at a time, the word chosen is what it holds`, JSON.stringify({ was: field.value, seen, after }));
+      const hidden = seen.filter((each) => each.room !== null && each.room < each.words);
+      t.check(hidden.length === 0, `${label}: while composing the field as wide as the letters, none hidden`, JSON.stringify(hidden.length ? hidden : seen.at(-1)));
       return after;
     };
     const escape = async (times = 2) => {
@@ -193,6 +215,35 @@ export const databaseScenarios = {
     await page.focus(".doc-database-app .popover textarea");
     await page.evaluate(() => { const area = document.activeElement; area.setSelectionRange(area.value.length, area.value.length); });
     await ime("a formula's editor", "zhong", "中");
+    await escape(3);
+    // A select's cell holding 进行中 (公式引擎's 状态), selected and composed into at once: the input method's first key
+    // opens its editor, which takes the composition; 完成 chosen, the list offers 已完成.
+    await clickCell(t, 1, 1);
+    await t.sleep(200);
+    const opened = await page.evaluate(() => document.activeElement?.matches?.(".cell-editor-q") ?? false);
+    t.check(!opened, "a select's cell selected: no editor yet", String(opened));
+    {
+      const client = await page.createCDPSession();
+      await client.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", code: "KeyW", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+      await client.detach();
+    }
+    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
+    await ime("a selected select's cell", "wancheng", "完成");
+    const matched = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover.picker .picker-row")].map((row) => row.textContent.replace(/\s+/g, "")));
+    t.check(matched[0] === "已完成", "and its list offers 已完成", JSON.stringify(matched));
+    await escape();
+    // A select's value in a record's details (its 状态).
+    await page.evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[1].click());
+    await page.waitForFunction(() => document.querySelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]"), { polling: 50, timeout: 5000 });
+    await t.sleep(450);
+    await page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]");
+      const prop = [...panel.querySelectorAll(".peek-prop")].find((node) => node.querySelector(".peek-label")?.textContent.includes("状态"));
+      prop.querySelector(".peek-value").click();
+    });
+    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
+    await t.sleep(200);
+    await ime("a select's value in the details", "wancheng", "完成");
     await escape(3);
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },

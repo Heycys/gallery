@@ -20,8 +20,9 @@ import { editsBy } from "./gone-words.mjs";
 // Agent wrote more, a commit of another tab) is loaded out of sight and swapped in once drawn, at the same scroll. It is
 // read-only: a key, a paste or a drop that would edit, in it or on the page under it, does nothing but say so (once
 // every few seconds); in it, the keys that move, scroll, select and copy do what they do on any page. It follows the
-// page's theme. Opened on a page starting with the switch off, the page's blocks are hidden from its first draw until it
-// is drawn, so they do not flash in between. Printed, the page as the file has it.
+// page's theme, and the page's room (mirrorMargin): its column as wide and as far in as the page's at every width.
+// Opened on a page starting with the switch off, the page's blocks are hidden from its first draw until it is drawn, so
+// they do not flash in between. Printed, the page as the file has it.
 
 const STYLE = `
   /* The window's size whether or not the page under it has its scrollbar (100vw, 100vh): taking that away does not lay it out again. */
@@ -41,6 +42,29 @@ const LOOK_EVERY = 40; // ms between two looks at whether it is drawn
 const SAID_EVERY = 4000; // ms between two notes that it cannot be edited
 // What would edit the page under it, or would be taken for an edit of the frame's page.
 const EDITS = ["keydown", "beforeinput", "paste", "drop"];
+
+// The page's rules of its room (page/margin.mjs: MARGIN_STYLE, the editor's gutters, the block handle's room either side of the
+// column in place of the kit's narrow ones; the room sheet, the outline's and the cards' room while they take some, by the root's
+// data-ge-margin), which the frame's page, served with no editor, has none of: copied into it and kept so, so that its column
+// stands where the page's does at every width (the feedback of 2026-12-04 on 0.4.1: on a narrow window the page as it was
+// before came in nearly the window's width, the kit's 16 to 24px gutters, the page's own 64).
+const MARGIN_SHEETS = "style[data-ge-margin-style], style[data-ge-margin-room]";
+function mirrorMargin(frame) {
+  let doc = null;
+  try { doc = frame.contentDocument; } catch {}
+  if (!doc?.head || !doc.documentElement || doc.URL === "about:blank") return;
+  const css = [...document.head.querySelectorAll(MARGIN_SHEETS)].map((node) => node.textContent).join("\n");
+  let sheet = doc.head.querySelector("style[data-ge-before-margin]");
+  if (!sheet) {
+    sheet = doc.createElement("style");
+    sheet.setAttribute("data-doc-dev", "");
+    sheet.setAttribute("data-ge-before-margin", "");
+  }
+  if (sheet.textContent !== css) sheet.textContent = css;
+  if (!sheet.isConnected) doc.head.append(sheet); // after the kit's: its gutters over the kit's, as on the page
+  const on = document.documentElement.hasAttribute("data-ge-margin");
+  if (doc.documentElement.hasAttribute("data-ge-margin") !== on) doc.documentElement.toggleAttribute("data-ge-margin", on);
+}
 
 // Whether a frame's page is there to look at: drawn by the kit (data-doc-ready), or loaded and no kit's page at all (the server's answer of a review gone).
 function loaded(frame) {
@@ -90,6 +114,12 @@ export function createBefore({ resolve, say, failed }) {
     for (const each of [shown, pending]) if (each) tell(each.frame);
   };
   addEventListener("doc-theme-change", themed);
+  // The page's room laid out again (the window resized, the workbench's sidebar dragged, the outline or a card of 批注 coming or
+  // going: margin.mjs tells each by a resize): the frames' too.
+  const roomed = () => {
+    for (const each of [shown, pending]) if (each) mirrorMargin(each.frame);
+  };
+  addEventListener("resize", roomed);
 
   // ---------- the same place in both ----------
   // The blocks of the frame's page that stand on the page too, each with the page's own: [[theirs, ours]], in the frame's order;
@@ -198,6 +228,7 @@ export function createBefore({ resolve, say, failed }) {
     // given up, but never while the page is out of sight (its frame draws nothing then either).
     const look = () => {
       clearTimeout(tick);
+      mirrorMargin(frame); // as soon as its page is there: laid out by the page's room from its first draw
       const state = loaded(frame);
       if (state === "drawn") return void drawn(entry);
       if (state === "failed") return void give(entry);
@@ -231,6 +262,7 @@ export function createBefore({ resolve, say, failed }) {
     if (pending !== entry) return;
     const { frame } = entry;
     tell(frame);
+    mirrorMargin(frame);
     const view = windowOf(frame);
     for (const type of EDITS) view?.addEventListener(type, typing, true);
     view?.addEventListener("scroll", keepUp, { passive: true });
@@ -302,6 +334,7 @@ export function createBefore({ resolve, say, failed }) {
     /** The page goes. */
     leave() {
       removeEventListener("doc-theme-change", themed);
+      removeEventListener("resize", roomed);
       removeEventListener("scroll", moved);
       for (const type of EDITS) removeEventListener(type, underneath, true);
       pending?.stop();

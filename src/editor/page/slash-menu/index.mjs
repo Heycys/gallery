@@ -218,6 +218,9 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
     return query.length - slash.missed >= 3 ? null : found;
   }
 
+  // The card's own options.
+  const card = () => ({ label: t("插入块"), empty: t("没有结果"), width: 240, height: Math.min(448, Math.round(innerHeight * 0.4)) });
+
   function open() {
     const found = rows();
     if (!found) {
@@ -225,10 +228,7 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
       return;
     }
     menu.open(found, rect(slash), {
-      label: t("插入块"),
-      empty: t("没有结果"),
-      width: 240,
-      height: Math.min(448, Math.round(innerHeight * 0.4)),
+      ...card(),
       gap: slash.char ? 12 : 8, // 12px under a typed "/", 8px under the "+"'s empty line
       onClose: () => {
         const added = slash && !slash.char ? slash.host : null;
@@ -310,6 +310,17 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
       slash = { host, at: caret, char: null, quiet: false, missed: null };
       open();
       return Boolean(slash);
+    },
+    /**
+     * The menu laid out once out of sight while the page is idle (menu.mjs warm), the rows' words read
+     * once too: the first "/" pays nothing for the first time then (editor.mjs, as the page starts).
+     */
+    warm() {
+      if (slash) return;
+      const keys = [...SECTIONS.flatMap(({ types }) => types()), ...Object.keys(INLINE)];
+      typeItems(keys, () => {}, "gs");
+      menu.warm(typeItems(keys, () => {}), card());
+      import("../frames.mjs"); // the loop the field follows the line by (field.wake), loaded with the first menu
     },
     /** The block the menu is open in, opened by the "+" (`add`), or null. */
     get adding() { return slash && !slash.char && menu.isOpen ? slash.host : null; },

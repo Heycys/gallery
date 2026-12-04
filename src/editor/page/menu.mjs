@@ -315,6 +315,16 @@ export function createMenu() {
     pointed = false;
   }
 
+  // The first row the card opens on or a filter leaves highlighted (`index`), scrolled into the card's view
+  // on the next frame, as the page is laid out then anyway (at once it laid the page out once more in the
+  // key's own task); a card just made (`fresh`) stands at its top, its first row in view already.
+  function reveal(index, fresh = false) {
+    highlight(index, false);
+    const row = rows[active];
+    if (!row || (fresh && active === 0)) return;
+    requestAnimationFrame(() => { if (rows[active] === row && row.isConnected) row.scrollIntoView({ block: "nearest" }); });
+  }
+
   function highlight(index, scroll = true) {
     rows[active]?.removeAttribute("data-active");
     active = index;
@@ -540,7 +550,7 @@ export function createMenu() {
       }
       node.addEventListener("scroll", fades, { passive: true });
       build(items);
-      if (opts.highlight !== false) highlight(rows.findIndex((row) => !row.disabled && !row.passed));
+      if (opts.highlight !== false) reveal(rows.findIndex((row) => !row.disabled && !row.passed), true);
       place();
       // The choice made, in the middle of the card (a code block's language: the list opens on its
       // checked row), by the card's own scroll alone.
@@ -559,8 +569,26 @@ export function createMenu() {
       if (!node) return;
       anchor = rect;
       build(items);
-      if (first) highlight(rows.findIndex((row) => !row.disabled && !row.passed));
+      if (first) reveal(rows.findIndex((row) => !row.disabled && !row.passed));
       place();
+    },
+    /**
+     * A card of `items` (`opts` as open's) laid out once out of sight and taken away at once: what a first
+     * opening pays only the first time (the fonts its words are shaped in, its rows' styles: 110ms of the
+     * first "/" on a fast machine, 450ms on one four times slower) paid while the page is idle. Nothing while a card is open.
+     */
+    warm(items, opts = {}) {
+      if (node || opened.size > 0) return;
+      menu.open(items, { left: 0, right: 0, top: 0, bottom: 0 }, { ...opts, focus: false });
+      node.style.visibility = "hidden";
+      void node.offsetWidth; // laid out (place() laid it out already)
+      opened.delete(menu);
+      node.remove();
+      node = null;
+      list = null;
+      rows = [];
+      active = -1;
+      options = {};
     },
     /** Stand again, by `rect` or by what `stand` reads: the page moved under it. */
     follow(rect = anchor) {

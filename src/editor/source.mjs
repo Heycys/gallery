@@ -12,9 +12,9 @@
 //   commitEdits  one commit of the page's autosave: finds what the page names (by identity) in the
 //                file as it is now, merges a block both sides changed, applies the rest with
 //                applyEdits, and says what the file then holds; revertedTexts: the texts someone
-//                else's write put back; revertedUnits: the blocks made and moved it put back;
+//                else's write put back (textsBack: and those it holds as committed); revertedUnits: the blocks made and moved it put back;
 //                revertedParts: the parts of instances components wrote that it put back;
-//                revertCheck: the three together, as the revert check answers (source/commit.mjs)
+//                revertCheck: the three together, as the revert check answers; shapeOf: a text block besides its words (source/commit.mjs)
 //   mergeText    a block both sides changed, merged word by word (source/merge.mjs)
 //   addBlockIds, repeatedBlockIds, randomBlockId   block ids (source/ids.mjs)
 //   naturalize   an Agent's natural HTML made the kit's; shownSource: a report's source as its pages
@@ -42,7 +42,7 @@ export { instrument } from "./source/instrument.mjs";
 export { frameOf } from "./source/instrument.mjs"; // what a document is besides its units (the page's pull)
 export { addBlockIds, randomBlockId, repeatedBlockIds } from "./source/ids.mjs";
 export { applyEdits } from "./source/apply.mjs";
-export { commitEdits, revertCheck, revertedParts, revertedTexts, revertedUnits } from "./source/commit.mjs";
+export { commitEdits, revertCheck, revertedParts, revertedTexts, revertedUnits, shapeOf, textsBack } from "./source/commit.mjs";
 export { mergeText } from "./source/merge.mjs";
 export { changeLines, handedInSource, headerChanged, inStep, naturalize, pendingBlockIds, readOnlyTexts, scriptKept, shownSource, writingNotes } from "./source/natural.mjs";
 export { halfWritten } from "./source/whole.mjs";

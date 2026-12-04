@@ -1,5 +1,6 @@
 import { IN_LAYER } from "../../shared/layers.mjs";
-import { deviceSize, drawOver, fillRectOf, onDevice, reachOf, shapeOf } from "./overlay-layer.mjs";
+import { clipOf, extentOf } from "./geometry.mjs";
+import { deviceSize, drawOver, fillRectOf, layerOf, onDevice, reachOf, shapeOf } from "./overlay-layer.mjs";
 import { own } from "./overlays.mjs";
 import { addStyle, element } from "./ui.mjs";
 
@@ -10,11 +11,11 @@ import { addStyle, element } from "./ui.mjs";
 // covers is the block's own to say: where it shows (a list item with its marker), how far the fill
 // reaches past it (reachOf), the room its neighbours leave (roomOf), its corners and what cuts it. Only
 // the colour is the caller's. The bars beside blocks (createBars) stand where a block's fill would, a
-// little left of it.
+// little left of it. A formula of the text an Agent changed is filled whole (createFormulaFills): a box over its drawing.
 
 const STYLE = `
   /* A block's fill, as a box selection's rectangle: blue for the blocks selected, warm for a 批注's, green for what an Agent added or changed (changes/), a fainter red for what it took out, on the page as it was before (changes/version.mjs). */
-  .ge-halo, .ge-note-halo, .ge-diff-halo, .ge-diff-glow, .ge-diff-gone, .ge-diff-bar { position: absolute; left: 0; top: 0; z-index: ${IN_LAYER.halo}; pointer-events: none; }
+  .ge-halo, .ge-note-halo, .ge-diff-halo, .ge-diff-glow, .ge-diff-gone, .ge-diff-bar, .ge-diff-formula { position: absolute; left: 0; top: 0; z-index: ${IN_LAYER.halo}; pointer-events: none; }
   .ge-halo { background: var(--ge-halo); }
   .ge-note-halo { background: var(--ge-note); }
   .ge-diff-halo { background: var(--ge-diff-add-fill); }
@@ -61,6 +62,67 @@ export function createFills({ kind, className, stands, made = null }) {
 
   function clear() {
     for (const fill of fills.values()) fill.remove();
+    fills.clear();
+  }
+
+  return { paint, clear, get count() { return fills.size; } };
+}
+
+// A formula's drawing, a box a line it is laid out on (the kit lets a formula of the text break between its boxes:
+// runtime/spacing.js), in client coordinates: KaTeX's boxes (.katex-base, whose struts reach as far as the drawing does)
+// of each line together, or the formula's own boxes for one drawn otherwise.
+function formulaLines(formula) {
+  const bases = [...formula.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect()).filter((rect) => rect.width > 0 || rect.height > 0);
+  const lines = [];
+  for (const rect of bases.length ? bases : [...formula.getClientRects()]) {
+    const line = lines.find((each) => rect.top < each.bottom - 1 && rect.bottom > each.top + 1);
+    if (!line) lines.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+    else Object.assign(line, { left: Math.min(line.left, rect.left), top: Math.min(line.top, rect.top), right: Math.max(line.right, rect.right), bottom: Math.max(line.bottom, rect.bottom) });
+  }
+  return lines;
+}
+
+/**
+ * The fills over formulas of the text (changes/: a formula an Agent added or changed, words.mjs formulaRanges), each one
+ * whole: a box over all of its drawing on each line it stands on, 2px past it at its sides and 1px above and below, in
+ * the layer of its block, never a highlight of the pieces of text KaTeX lays out inside it (the feedback of 2026-12-04).
+ * kind, className, stands: as createFills. Returns { paint(formulas), clear(), count }.
+ */
+export function createFormulaFills({ kind, className, stands }) {
+  addStyle(STYLE);
+  const fills = new Map(); // a formula (.katex) -> its boxes
+
+  function paint(formulas) {
+    const wanted = new Set(formulas);
+    for (const [formula, nodes] of fills) {
+      if (wanted.has(formula)) continue;
+      nodes.forEach((node) => node.remove());
+      fills.delete(formula);
+    }
+    for (const formula of wanted) {
+      const lines = formula.isConnected && extentOf(formula) ? formulaLines(formula) : [];
+      const nodes = fills.get(formula) ?? [];
+      while (nodes.length > lines.length) nodes.pop().remove();
+      while (nodes.length < lines.length) {
+        const node = element("div", { class: className });
+        own(node, kind, { owner: formula, alive: () => Boolean(fills.get(formula)?.includes(node)) && formula.isConnected && stands(formula) });
+        nodes.push(node);
+      }
+      if (nodes.length === 0) {
+        fills.delete(formula);
+        continue;
+      }
+      fills.set(formula, nodes);
+      const layer = layerOf(formula);
+      const origin = layer.getBoundingClientRect();
+      const relative = (rect) => rect && { left: rect.left - origin.left, top: rect.top - origin.top, right: rect.right - origin.left, bottom: rect.bottom - origin.top };
+      const clip = relative(clipOf(formula));
+      lines.forEach((line, at) => drawOver(nodes[at], { layer, rect: relative(line), clip }, { x: 2, y: 1, radius: 3 }));
+    }
+  }
+
+  function clear() {
+    for (const nodes of fills.values()) nodes.forEach((node) => node.remove());
     fills.clear();
   }
 

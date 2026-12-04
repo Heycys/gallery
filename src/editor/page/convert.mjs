@@ -1,4 +1,4 @@
-import { ELEMENT_ID, blocksIn, boldThroughout, boxKind, dropIfEmpty, firstLineOf, heldIn, identityOf, isEmpty, isFirstLine, isHost, nestedBlocks, newContainer, newHost, newTail, ownHTML, placeBefore, removalTarget, unitElement, withLeads } from "./core.mjs";
+import { ELEMENT_ID, blocksIn, boldThroughout, boxKind, dropIfEmpty, firstLineOf, heldIn, identityOf, isEmpty, isFirstLine, isHost, nestedBlocks, newContainer, newHost, newTail, ownHTML, partsOf, placeBefore, removalTarget, unitElement, withLeads, wordsOf } from "./core.mjs";
 import { begin, done, made } from "./made.mjs";
 import { formatRange } from "./marks.mjs";
 import { HEADING, LEFT_OUT } from "./outline/read.mjs";
@@ -54,12 +54,23 @@ const ownAttribute = (host, name) => Boolean(ATTRIBUTES[host.getAttribute("data-
 // empty to type).
 const TAKES_AS_IS = new Set(Object.keys(typesWith("takesAsIs")));
 
+// The types whose block holds one text of its own, its lines (`gathers`): a code block, a formula block.
+// A group turned into one is one block of it, their texts its lines in order (the user's 2026-12-04 ask:
+// a formula pasted as several paragraphs, made one formula again; Notion turns each into its own).
+const GATHERS = new Set(Object.keys(typesWith("gathers")));
+
 // Whether a box takes the block of a type: what its role accepts, and none of a type that does not
 // nest (`nests`) in a box of its own kind. Kept here (not in `accepts`, which the server and the drop
 // check share): a drop or a file may still nest one.
 const takesType = (box, type) => accepts(box, BLOCK_TYPES[type].kind) && (BLOCK_TYPES[type].nests !== false || BLOCK_TYPES[type].box !== box);
 
 const wraps = (node, type) => Boolean(CONTAINERS[type]) && node?.nodeType === 1 && node.matches(CONTAINERS[type]);
+
+/**
+ * The name the reader knows a text block's type by (文本, 标题 4, 小字), of its element by its tag and classes alone (a
+ * detached one made from what a block is besides its words: conflicts.mjs, source/commit.mjs shapeOf), or null.
+ */
+export const typeLabel = (element) => BLOCK_TYPES[textTypeOf(element)]?.label ?? null;
 
 /** The type a text block shows as (TURN_INTO, or heading4 and a classed leaf of the author's); null for others. */
 export function typeOf(host) {
@@ -350,11 +361,13 @@ export function touchedBy(node) {
     .filter((entry) => entry?.nodeType === 1))];
 }
 
-// The plain text of a text block, formulas as their source.
+// The plain text of a text block, formulas as their source: a chip by what it is written as (core.mjs wordsOf: a
+// formula's TeX in its delimiters, \(r\)), never what the page draws of it (a formula's textContent is KaTeX's MathML,
+// drawing and annotation: "rrr", the review of 2026-12-04).
 function plainTextOf(host) {
   const copy = host.cloneNode(true);
   copy.querySelectorAll("br").forEach((line) => line.replaceWith("\n"));
-  return copy.textContent.replace(/ /g, " ");
+  return [...copy.childNodes].map(wordsOf).join("").replace(/ /g, " ");
 }
 
 // How a type that is no text block of its own is made: its definition's `create`, or its page
@@ -385,9 +398,10 @@ const paragraphFor = (host) => (isOfType(host, "paragraph") ? host : standIn(hos
  * new element stands for it; a type with a `create` is made by it, from `host` off the page, its
  * text and emptiness still readable. A highlight block and a disclosure take the block into them as it is (TAKES_AS_IS), unless it
  * is `fresh`: an empty block the "/" menu or 在下方新建 makes the new block of, which the new one
- * stands for (the empty block itself becomes it), an empty paragraph in it.
+ * stands for (the empty block itself becomes it), an empty paragraph in it. `text`: what a type made by its
+ * `create` takes as the block's text (a group's texts gathered: convertGroup), the block's own without.
  */
-export function convertBlock(host, type, { fresh = false } = {}) {
+export function convertBlock(host, type, { fresh = false, text = null } = {}) {
   begin();
   const from = typeOf(host);
   if (type === from) return done(null);
@@ -398,7 +412,7 @@ export function convertBlock(host, type, { fresh = false } = {}) {
   const make = makerOf(type);
   if (make) {
     return done(make({
-      type, doc, text: plainTextOf(host),
+      type, doc, text: text ?? plainTextOf(host),
       put: (node) => place.parent.insertBefore(node, place.before),
       stand: (block) => standsFor(block, host),
       paragraph: () => newHost(doc, "paragraph"),
@@ -681,16 +695,34 @@ function leftoversOf(outer, home) {
   return [...new Set(outer.map((member) => removalTarget(member, gone)))].filter((node) => !outer.includes(node) && !node.contains(home));
 }
 
+// The text blocks of a group turned into a type that gathers them (GATHERS), in document order: a block
+// itself, a whole quote's paragraphs, a list's items (none of them holds blocks: such an item turns into
+// no such type).
+const gatheredOf = (members) => members.flatMap((member) => (isHost(member) ? [member] : blocksIn(member).filter(isHost)));
+
+// What goes as the texts after the first are gathered into the block it becomes: each one, or the
+// container it leaves empty (removalTarget, as when they are deleted), none holding the first.
+function gatheredLeftovers(texts) {
+  const [first, ...rest] = texts;
+  const gone = new Set(rest.flatMap(withLeads));
+  return [...new Set(rest.map((host) => removalTarget(host, gone)))].filter((node) => !node.contains(first));
+}
+
 /**
  * The containers whose child lists turning a group into `type` may change (editor.mjs `struct`
  * records them): each block's (touchedBy), and into a highlight block or a disclosure, those
- * holding the containers its blocks leave empty.
+ * holding the containers its blocks leave empty; into a code block or a formula block, those
+ * holding what goes as their texts are gathered.
  */
 export function groupParents(units, type) {
   const parents = units.flatMap(touchedBy);
   if (TAKES_AS_IS.has(type)) {
     const outer = membersOf(units, type).members;
     parents.push(...leftoversOf(outer, homeOf(outer[0])).map((node) => node.parentElement));
+  }
+  if (GATHERS.has(type)) {
+    const texts = gatheredOf(membersOf(units, type).members);
+    if (texts.length > 1) parents.push(...gatheredLeftovers(texts).map((node) => node.parentElement));
   }
   return [...new Set(parents.filter(Boolean))];
 }
@@ -701,7 +733,8 @@ export function groupParents(units, type) {
  * them); the blocks standing for the group now, to select (a turned block's own, a list turned whole
  * the list, the items of a list given whole its items again, the items of a list joined to another,
  * a new highlight block or disclosure); and where each text block's text is now (Map: text block
- * before -> text block after).
+ * before -> text block after). Into a code block or a formula block (GATHERS) the texts are one block's,
+ * `gathered`: the first stands for it, its text all of theirs, line by line.
  */
 export function convertGroup(units, type) {
   const created = [];
@@ -719,6 +752,21 @@ export function convertGroup(units, type) {
     after.push(isFirstLine(focus) ? focus.parentElement : unitElement(focus)); // made a node: the node, which joins its flowchart's neighbours
   };
   const { members, whole } = membersOf(units, type);
+
+  // One code block (formula block) at the first text's place, standing for it, its code (TeX) every text
+  // of the group in document order, a line each (an empty one an empty line); the others go, as when they
+  // are deleted, and so does a container they leave empty. One text alone turns as one block's does.
+  const texts = GATHERS.has(type) ? gatheredOf(members) : [];
+  if (texts.length > 1) {
+    const text = texts.map(plainTextOf).join("\n");
+    const leftovers = gatheredLeftovers(texts);
+    const focus = take(convertBlock(texts[0], type, { text }));
+    const emptied = new Set(leftovers.map((node) => node.parentElement));
+    for (const node of leftovers) partsOf(node).forEach((part) => part.remove());
+    emptied.forEach(dropIfEmpty);
+    hosts.set(texts[0], focus);
+    return { changed: true, created, units: [unitElement(focus)], hosts, gathered: true };
+  }
 
   if (TAKES_AS_IS.has(type)) {
     // One highlight block (or disclosure, its title empty) at the first block's place; each block in

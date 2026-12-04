@@ -812,6 +812,8 @@ export const databaseBodyScenarios = {
 
   async databaseRecordLook(t) {
     const { page } = t;
+    // A 1180px window: the details at the side by default half of it, 590px, under TWO (620), one column and folded.
+    await page.setViewport({ width: 1180, height: 900 });
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
     await t.open();
     await drawn(t);
@@ -873,7 +875,7 @@ export const databaseBodyScenarios = {
     await t.sleep(300);
     now = await shown();
     t.check(now.columns === 1, "a narrow window: one column of values", JSON.stringify(now));
-    await page.setViewport({ width: 1280, height: 900 });
+    await page.setViewport({ width: 1180, height: 900 });
     await t.sleep(300);
     // 在侧边打开: back at the side, the view's own default again (nothing written for it).
     await bar("switch");
@@ -1133,8 +1135,8 @@ export const databaseBodyScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
   // The details at the side wide enough (the user's 2026-11-29: then as the middle's card, two columns of values): from
-  // 750px every value shows, two to a row, each column no narrower than one of the middle's card, nothing folded; under
-  // it one column, the first six and 另外 N 个属性. A drag of the edge past it switches in the same step, the details
+  // 620px every value shows, two to a row, nothing folded (750 until the user's 2026-12-04, each column then as wide as
+  // one of the middle's card; about 245px at 620); under it one column, the first six and 另外 N 个属性. A drag of the edge past it switches in the same step, the details
   // not drawn anew; the width kept, they open so again.
   async databaseRecordTwoColumns(t) {
     const { page } = t;
@@ -1154,35 +1156,109 @@ export const databaseBodyScenarios = {
     });
     await page.evaluate(() => { document.querySelector(".doc-database-pages[data-doc-peek] .peek-title").dataset.seen = "1"; });
     let now = await shown();
-    t.check(now.width === 560 && now.columns === 1 && now.count === 6 && now.fold === "另外 2 个属性", "560px wide: one column, the first six, 另外 2 个属性", JSON.stringify(now));
+    // (By default half the 1280px window: databaseRecordSideWidth.) 640 is past TWO's 620: two to a row.
+    t.check(now.width === 640 && now.columns === 2 && now.count === 8 && !now.fold, "640px wide: every value, two to a row, nothing folded", JSON.stringify(now));
     const edge = await page.evaluate(() => { const rect = document.querySelector(".peek-edge").getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: 400 }; });
     await page.mouse.move(edge.x, edge.y);
     await page.mouse.down();
-    await page.mouse.move(edge.x - 100, edge.y, { steps: 3 });
-    await page.mouse.move(edge.x - 190, edge.y);
-    const wide = await shown();
-    await page.mouse.move(edge.x - 189, edge.y);
+    await page.mouse.move(edge.x + 10, edge.y, { steps: 3 });
+    await page.mouse.move(edge.x + 21, edge.y);
     const under = await shown();
-    await page.mouse.move(edge.x - 200, edge.y);
+    await page.mouse.move(edge.x + 20, edge.y);
+    const wide = await shown();
+    await page.mouse.move(edge.x + 10, edge.y);
     const past = await shown();
     await page.mouse.up();
     await t.sleep(300);
-    t.check(wide.width === 750 && wide.columns === 2 && wide.count === 8 && !wide.fold && wide.same, "dragged to 750px: every value, two to a row, nothing folded, in the same step, not drawn anew", JSON.stringify(wide));
-    t.check(under.width === 749 && under.columns === 1 && under.count === 6 && under.fold === "另外 2 个属性" && under.same, "749px: one column again, 另外 2 个属性", JSON.stringify(under));
-    t.check(past.width === 760 && past.columns === 2 && past.count === 8, "760px: two again", JSON.stringify(past));
-    // Kept: opened again after a reload, at 760px, two to a row.
+    t.check(under.width === 619 && under.columns === 1 && under.count === 6 && under.fold === "另外 2 个属性" && under.same, "dragged to 619px: one column, the first six, 另外 2 个属性, in the same step, not drawn anew", JSON.stringify(under));
+    t.check(wide.width === 620 && wide.columns === 2 && wide.count === 8 && !wide.fold && wide.same, "620px: every value, two to a row, nothing folded", JSON.stringify(wide));
+    t.check(past.width === 630 && past.columns === 2 && past.count === 8, "630px: two", JSON.stringify(past));
+    // Kept: opened again after a reload, at 630px, two to a row.
     await page.reload({ waitUntil: "load" });
     await t.ready();
     await drawn(t);
     await openRecord(t, 0);
     now = await shown();
-    t.check(now.width === 760 && now.columns === 2 && now.count === 8 && !now.fold, "the width kept: opened again, two to a row", JSON.stringify(now));
-    const side = now.column;
-    // As wide as the middle's columns, or wider.
+    t.check(now.width === 630 && now.columns === 2 && now.count === 8 && !now.fold, "the width kept: opened again, two to a row", JSON.stringify(now));
+    // Each column then about 250px (48px padding a side, the 1px line, 32px between): narrower than the middle's 310,
+    // as the user chose (2026-12-04: two to a row from 620 rather than 750, for a 1536px window with the sidebar open).
+    t.check(now.column >= 245, "each column at 630px at least 245px", JSON.stringify(now));
     await page.evaluate(() => document.querySelector('.doc-database-pages[data-doc-peek] [data-tool="switch"]').click());
     await t.sleep(500);
     now = await shown();
-    t.check(now.mode === "center" && now.columns === 2 && side >= now.column - 0.5, "each column at the side no narrower than the middle's", JSON.stringify({ side, center: now }));
+    t.check(now.mode === "center" && now.columns === 2, "in the middle: two to a row as before", JSON.stringify(now));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+  // The details at the side as wide as Notion's side peek by default (the user's 2026-12-04: on a wide window they
+  // never stood two to a row, being 560px whatever the window, under TWO's 750): half the page's window, no narrower
+  // than 560px and no wider than 980px, in the workbench its frame's. Measured in the workbench at 1280, 1440, 1600 and
+  // 1920px windows, its sidebar open (270px) and closed: 560/640, 585/720, 665/800, 825/960, and 1536 open (a 1920 screen
+  // at 125%) 633, two to a row from 620 (750 until the user's 2026-12-04);
+  // opened at 1920 and the window made 1280 they follow it (560, one column), the sidebar closed at 1600 too (800, two).
+  async databaseRecordSideWidth(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    <p>后文</p>`));
+    const view = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const opened = async (width, expanded) => {
+      await page.setViewport({ width, height: 900 });
+      await page.goto(t.home(), { waitUntil: "load" });
+      await page.evaluate((expanded) => localStorage.setItem("gallery/workbench:sidebar", JSON.stringify({ expanded, width: 270 })), expanded);
+      await page.goto(t.home(), { waitUntil: "load" });
+      await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+      if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
+        await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
+      }
+      await page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
+      await t.sleep(500);
+      await view().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
+      await t.sleep(600);
+    };
+    const shown = () => view().evaluate(() => {
+      const panel = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const props = [...panel.querySelectorAll(".peek-props > .peek-prop")];
+      return {
+        frame: innerWidth, width: Math.round(panel.getBoundingClientRect().width), count: props.length,
+        columns: new Set(props.map((node) => Math.round(node.getBoundingClientRect().left))).size,
+        fold: panel.querySelector(".peek-more")?.textContent ?? null,
+      };
+    });
+    const seen = [];
+    for (const [width, expanded, frame, side, columns] of [
+      [1280, true, 1010, 560, 1], [1280, false, 1280, 640, 2], [1440, true, 1170, 585, 1], [1440, false, 1440, 720, 2],
+      [1536, true, 1266, 633, 2], [1600, true, 1330, 665, 2], [1600, false, 1600, 800, 2], [1920, true, 1650, 825, 2], [1920, false, 1920, 960, 2],
+    ]) {
+      await opened(width, expanded);
+      const now = await shown();
+      seen.push(`${width}${expanded ? "+" : "-"}:${now.frame}/${now.width}/${now.columns}`);
+      if (process.env.GALLERY_SHOTS && width === 1536) await page.screenshot({ path: `${process.env.GALLERY_SHOTS}/side-1536-open.png` });
+      t.check(now.frame === frame && Math.abs(now.width - side) <= 1 && now.columns === columns && now.count === (columns === 2 ? 8 : 6), `a ${width}px window, the sidebar ${expanded ? "open" : "closed"}: the details ${side}px, ${columns === 2 ? "two to a row, every value" : "one column, the first six"}`, JSON.stringify(now));
+    }
+    console.log(`  widths (window±sidebar: frame/details/columns): ${seen.join(" ")}`);
+    // Opened at 1920 (the sidebar open: 825px, two), the window made 1280: 560px, one column; 1600: 665px, two.
+    await opened(1920, true);
+    await page.setViewport({ width: 1280, height: 900 });
+    await t.sleep(400);
+    let now = await shown();
+    t.check(Math.abs(now.width - 560) <= 1 && now.columns === 1 && now.fold === "另外 2 个属性", "the window made 1280px while they show: 560px, one column", JSON.stringify(now));
+    await page.setViewport({ width: 1600, height: 900 });
+    await t.sleep(400);
+    now = await shown();
+    t.check(Math.abs(now.width - 665) <= 1 && now.columns === 2, "1600px: 665px, two to a row", JSON.stringify(now));
+    // The sidebar closed (Ctrl+\): the frame the window's width, the details 800px, two to a row.
+    await page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])").blur());
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Backslash");
+    await page.keyboard.up("Control");
+    await t.sleep(800);
+    now = await shown();
+    t.check(now.frame === 1600 && Math.abs(now.width - 800) <= 1 && now.columns === 2 && now.count === 8, "the sidebar closed: the frame 1600px, the details 800px, two to a row", JSON.stringify(now));
+    // The band in the top bar as wide as the details.
+    const band = await page.evaluate(() => {
+      const node = document.querySelector(".record-band");
+      const panel = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.querySelector(".doc-database-pages[data-doc-peek]");
+      return node && panel ? Math.round(node.getBoundingClientRect().width - panel.getBoundingClientRect().width) : null;
+    });
+    t.check(band !== null && Math.abs(band) <= 1, "the band in the top bar as wide as them", String(band));
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
   // A record's body is a page of its own: a section of the page holding the database is none of its blocks' (2026-11-29:

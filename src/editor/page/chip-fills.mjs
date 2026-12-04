@@ -39,14 +39,23 @@ export function chipBox(chip) {
   return { left, right, width, ...box, height: box.bottom - box.top };
 }
 
-// Where a chip stands on its line (window px): all of its drawing, and a line high around the line's
-// middle, which is an inline chip's; one of the page's own boxes (placeholder.mjs) stands at the line's top.
-function bandOf(chip) {
-  const { top, bottom } = chip.getBoundingClientRect();
+// Where a chip stands on its lines (window px), a band for each line: all of its drawing there, and a
+// line high around the line's middle, which is an inline chip's; one of the page's own boxes
+// (placeholder.mjs) stands at the line's top. A chip the line wraps stands on each line it is on with
+// the piece there, never on one band as high as all of them: that one took the lines it spans for one,
+// and every chip selected on them was filled as high as two lines, over the words of the line below
+// (a formula ending a line, a reader's on 0.4.1, 2026-12-04).
+function bandsOf(chip) {
   const half = parseFloat(getComputedStyle(chip.parentElement).lineHeight) / 2 || 0;
-  const middle = getComputedStyle(chip).display === "inline" ? (top + bottom) / 2 : top + half;
-  const drawing = drawingOf(chip);
-  return { top: Math.min(middle - half, drawing?.top ?? top), bottom: Math.max(middle + half, drawing?.bottom ?? bottom) };
+  const inline = getComputedStyle(chip).display === "inline";
+  const pieces = inline ? [...chip.getClientRects()] : [];
+  const boxes = [...chip.querySelectorAll(".katex-base")].map((base) => base.getBoundingClientRect());
+  return (pieces.length > 1 ? pieces : [chip.getBoundingClientRect()]).map(({ top, bottom }) => {
+    const middle = inline ? (top + bottom) / 2 : top + half;
+    const drawn = pieces.length > 1 ? boxes.filter((box) => (box.top + box.bottom) / 2 >= top && (box.top + box.bottom) / 2 <= bottom) : boxes;
+    const drawing = drawn.length > 0 ? drawn : [{ top, bottom }];
+    return { top: Math.min(middle - half, ...drawing.map((box) => box.top)), bottom: Math.max(middle + half, ...drawing.map((box) => box.bottom)) };
+  });
 }
 
 // The lines the chips `chosen` stand on, by chip: as the browser fills a line for the words selected on it, as high as all the chips of its block on it.
@@ -55,11 +64,12 @@ function linesOf(chosen) {
   for (const host of new Set(chosen.map((chip) => editable(chip.parentElement) ?? chip.parentElement))) {
     const found = [];
     for (const chip of host.querySelectorAll("[data-ge-atom]")) {
-      const band = bandOf(chip);
-      const line = found.find((each) => band.top < each.bottom - 1 && band.bottom > each.top + 1) ?? found[found.push(band) - 1];
-      line.top = Math.min(line.top, band.top);
-      line.bottom = Math.max(line.bottom, band.bottom);
-      lines.set(chip, line);
+      for (const band of bandsOf(chip)) {
+        const line = found.find((each) => band.top < each.bottom - 1 && band.bottom > each.top + 1) ?? found[found.push({ ...band }) - 1];
+        line.top = Math.min(line.top, band.top);
+        line.bottom = Math.max(line.bottom, band.bottom);
+        if (!lines.has(chip)) lines.set(chip, line);
+      }
     }
   }
   return lines;

@@ -4,7 +4,7 @@ import { sectionAfter } from "../../src/editor/components/section/page.mjs";
 import { lostKey, pendingKey, readLost, recover, stateKey } from "../../src/editor/page/autosave.mjs";
 import { ELEMENT_ID, atomSource, newAtom, newContainer, newHost, serializeInner } from "../../src/editor/page/core.mjs";
 import { pack, unpack } from "../../src/editor/page/sync-state.mjs";
-import { commitEdits, hashOf } from "../../src/editor/source.mjs";
+import { addBlockIds, commitEdits, hashOf } from "../../src/editor/source.mjs";
 import { advance, browser, list, open as openOn, page, play, removeUnit, seal, server, stop, storage } from "./page-harness.mjs";
 
 // Autosave (docs/editor.md, "Autosave", "Crash buffer"): when commits go, what happens when an
@@ -332,18 +332,24 @@ try {
     assert.ok(net2.posts.some((post) => post.url.includes("/reverted") && post.body.units?.length === 1), "asked of the block the load before made");
     assert.deepEqual([later.reverts.length, readLost(kept, "demo").map((item) => item.text)], [0, []], "the next load, on the Agent's picture: nothing held, nothing listed");
     later.autosave.close();
-    // Taken out with nothing in its place: held for the reader, as before.
-    const third = open(SOURCE, { local: storage() });
-    const made = newHost(third.document, "paragraph");
-    made.textContent = "读者写的第三段。";
-    third.text("甲段落").after(made);
-    third.change(true);
-    await advance(3000);
-    third.net.file = third.net.file.replace(/\n\s*<p[^>]*>读者写的第三段。<\/p>/, "");
-    third.autosave.heard(hashOf(third.net.file));
-    await advance(5000);
-    assert.deepEqual([third.reverts.map((entry) => [entry.gone, entry.mine]), browser.reloads], [[[true, "读者写的第三段。"]], 0], "taken out, nothing in its place: held");
-    third.autosave.close();
+    // Taken out with nothing in its place by a write from what was read before it was made: held for the reader, as
+    // before. By one that saw it (the units beside it with the ids its commit gave them; the feedback of 2026-12-04):
+    // the writer's own, nothing held.
+    for (const [label, before, held] of [["from before it was made", true, true], ["by a write that saw it", false, false]]) {
+      const third = open(SOURCE, { local: storage() });
+      browser.reloads = 0;
+      const read = third.net.file;
+      const made = newHost(third.document, "paragraph");
+      made.textContent = "读者写的第三段。";
+      third.text("甲段落").after(made);
+      third.change(true);
+      await advance(3000);
+      third.net.file = before ? read.replace("乙段落，写的是中间。", "乙段落，Agent 改的。") : third.net.file.replace(/\n\s*<p[^>]*>读者写的第三段。<\/p>/, "");
+      third.autosave.heard(hashOf(third.net.file));
+      await advance(5000);
+      assert.deepEqual([third.reverts.map((entry) => [entry.gone, entry.mine]), browser.reloads], held ? [[[true, "读者写的第三段。"]], 0] : [[], 1], `taken out, nothing in its place, ${label}: ${held ? "held" : "nothing held, the page shows the file"}`);
+      third.autosave.close();
+    }
   }
 
   // An empty paragraph the reader made and saved (Enter at the end of the page), which the Agent's next write of the
@@ -352,14 +358,15 @@ try {
   for (const [label, inner, held] of [["empty", "", false], ["a line break alone", "<br>", false], ["a formula", '<span class="doc-math-inline">\\(x\\)</span>', true]]) {
     const t = open(SOURCE, { local: storage() });
     browser.reloads = 0;
+    const read = t.net.file; // the Agent's copy, from before the paragraph was made (a write that saw it takes it out as its own anyway)
     const added = newHost(t.document, "paragraph");
     added.innerHTML = inner;
     t.text("丙段落").after(added);
     t.change(true);
     await advance(3000);
     const before = t.net.file;
-    t.net.file = t.net.file.replace(/(丙段落，在第二章。<\/p>)\n\s*<p data-block-id="[a-z0-9]{8}">(?:(?!<\/p>)[\s\S])*<\/p>/, "$1");
-    assert.ok(t.net.file !== before, `${label}: saved, then left out by the Agent's write: ${before}`);
+    t.net.file = read.replace("甲段落，写的是开头。", "甲段落，Agent 改的。");
+    assert.ok(/丙段落，在第二章。<\/p>\n\s*<p data-block-id="[a-z0-9]{8}">/.test(before) && t.net.file !== before, `${label}: saved, then left out by the Agent's write: ${before}`);
     t.autosave.heard(hashOf(t.net.file));
     await advance(5000);
     assert.deepEqual([t.reverts.length, browser.reloads], held ? [1, 0] : [0, 1], `${label}: ${held ? "held for the reader" : "nothing held, the page shows the file"}`);
@@ -370,16 +377,19 @@ try {
   // paragraph out (a card, the page held), then puts the picture where it stood. Asked of again, the file no
   // longer puts the paragraph back: the card goes undecided, the page shows the file. Before, a card held was
   // never judged again, the page stayed behind it, and 恢复我的 undid what was asked. A later write that puts
-  // nothing in its place leaves the card standing.
+  // nothing in its place leaves the card standing. (A document whose blocks had ids: nothing of the commit that made
+  // the paragraph tells the first write saw it, which is a card; in one whose blocks had none, the ids that commit gave
+  // the units beside it would, and no card would come: the feedback of 2026-12-04.)
   for (const [label, second, lapses] of [["the picture where it stood", (file) => file.replace(/(<p[^>]*>甲段落[^<]*<\/p>)/, '$1\n    <p><img src="assets/shot.png" alt="截图"></p>'), true], ["a change elsewhere", (file) => file.replace("丙段落，在第二章。", "丙段落，Agent 改了。"), false]]) {
-    const t = open(SOURCE, { local: storage() });
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
     const added = newHost(t.document, "paragraph");
     added.textContent = "读者写的占位：这里放截图。";
     t.text("甲段落").after(added);
     t.change(true);
     await advance(3000);
     assert.ok(t.net.file.includes("读者写的占位：这里放截图。"), t.net.file);
-    t.net.file = t.net.file.replace(/\n\s*<p[^>]*>读者写的占位：这里放截图。<\/p>/, "");
+    // (and a word of its own elsewhere: the file as the page opened on it would be the page's own for a moment)
+    t.net.file = t.net.file.replace(/\n\s*<p[^>]*>读者写的占位：这里放截图。<\/p>/, "").replace("乙段落，写的是中间。", "乙段落，写的是中间（Agent）。");
     t.autosave.heard(hashOf(t.net.file));
     await advance(5000);
     assert.deepEqual([t.reverts.map((entry) => [entry.gone, entry.mine]), browser.reloads], [[[true, "读者写的占位：这里放截图。"]], 0], `${label}: taken out first: a card, the page held`);
@@ -387,6 +397,67 @@ try {
     t.autosave.heard(hashOf(t.net.file));
     await advance(15000); // the second write one of a burst with the first: shown once the file is still
     assert.deepEqual([t.lapsed, browser.reloads], lapses ? [[t.reverts[0].key], 1] : [[], 0], `${label}: ${lapses ? "the card gone, the page shows the file" : "the card stands"}`);
+    t.autosave.close();
+  }
+
+  // A card held for a text the file, asked of again for a later write, no longer puts back goes undecided too (the feedback of
+  // 2026-12-04: the Agent's tool wrote the file again while the cards stood; they went on saying the file held what it no longer
+  // did, 恢复我的 could only fail, and 接受 Agent 的 showed the page as the file was by then, empty): the file holding the reader's
+  // words again, the card goes and nothing is listed; holding other words, or no such block, the card goes and the reader's
+  // words are listed, as what a page could not put back; either way the page shows the file.
+  // (The later writes start from the file as the reader's commit left it, its ids in it, as the Agent's tool keeps a copy of it.)
+  for (const [label, later, listedToo] of [["the reader's words written back", (file) => file.replace("丙段落，在第二章。", "丙段落，在第二章（AI 三）。"), false], ["the block taken out of the document", (file) => file.replace(/\n\s*<p[^>]*>甲段落[^<]*<\/p>/, ""), true], ["other words", (file) => file.replace("甲段落，人改的。", "甲段落，Agent 第三版。"), true]]) {
+    const local = storage();
+    const t = open(SOURCE, { local });
+    browser.reloads = 0;
+    const read = t.net.file;
+    t.text("甲段落").textContent = "甲段落，人改的。";
+    t.change(true);
+    await advance(3000);
+    const written = t.net.file;
+    t.net.file = read.replace("丙段落，在第二章。", "丙段落，在第二章（AI）。"); // written back from what the Agent read before
+    t.autosave.heard(hashOf(t.net.file));
+    await advance(5000);
+    assert.deepEqual(t.reverts.map(({ mine }) => mine), ["甲段落，人改的。"], `${label}: a card first`);
+    t.net.file = later(written);
+    assert.ok(t.net.file !== read.replace("丙段落，在第二章。", "丙段落，在第二章（AI）。"), `${label}: written again`);
+    t.autosave.heard(hashOf(t.net.file));
+    await advance(15000);
+    const words = readLost(local, "demo").filter((item) => item.why === "reverted").map((item) => item.html ?? item.text);
+    assert.deepEqual([t.lapsed, browser.reloads, words], [[t.reverts[0].key], 1, listedToo ? ["甲段落，人改的。"] : []], `${label}: the card gone, the page shows the file${listedToo ? ", the reader's words listed" : ""}`);
+    t.autosave.close();
+    if (listedToo) continue;
+    // The file holding the reader's words, the text stays asked of: the old copy written back once more is a card again in
+    // the page shown anew (the review of 2026-12-04: forgotten as 接受 Agent 的 forgets it, no card, nothing listed).
+    const next = openOn(t.net, local);
+    next.autosave.opened(new Set());
+    await advance(1000);
+    t.net.file = read.replace("丙段落，在第二章。", "丙段落，在第二章（AI 四）。");
+    next.autosave.heard(hashOf(t.net.file));
+    await advance(5000);
+    assert.deepEqual(next.reverts.map(({ mine }) => mine), ["甲段落，人改的。"], `${label}: put back once more, a card again`);
+    next.autosave.close();
+  }
+
+  // A card for a text the reader commits again while it stands (typing in that block: the commit merges the new words with
+  // the file's, the put back merged in) stays, showing the words it was raised for, never withdrawn as one the file holds as
+  // committed (the review of 2026-12-04: withdrawn with nothing said, those words nowhere).
+  {
+    const local = storage();
+    const t = open(SOURCE, { local });
+    browser.reloads = 0;
+    const read = t.net.file;
+    t.text("甲段落").textContent = "甲段落，人改的。";
+    t.change(true);
+    await advance(3000);
+    t.net.file = read.replace("丙段落，在第二章。", "丙段落，在第二章（AI）。");
+    t.autosave.heard(hashOf(t.net.file));
+    await advance(5000);
+    assert.deepEqual(t.reverts.map(({ mine }) => mine), ["甲段落，人改的。"], "a card first");
+    t.text("甲段落").textContent = "再甲段落，人改的。";
+    t.change(true);
+    await advance(8000);
+    assert.deepEqual([t.lapsed, t.reverts.length, browser.reloads], [[], 1, 0], `typed on in that block: the card stays ${t.net.file.match(/<p[^>]*>[^<]*甲段落[^<]*<\/p>/)?.[0]}`);
     t.autosave.close();
   }
 

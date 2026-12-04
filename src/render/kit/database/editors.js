@@ -345,10 +345,14 @@ function optionEditor(store, { row, prop, place, surface, init, onDone, onGridPa
     pasteNames(optionNames(words));
   });
   // What an input method composes stays as it has it (the field as wide as it, nothing else drawn) until a word is
-  // chosen: then the words typed are read as ever.
+  // chosen: then the words typed are read as ever. Its width is the mirror's, which takes the field's room only where
+  // it holds something (has-q): so too while composing, or the field would stay 3px wide and its letters out of sight
+  // (the user's 2026-12-04, Microsoft Pinyin in a select's cell, nothing typed before).
   input.addEventListener("input", (event) => {
-    if (event.isComposing) mirror.textContent = input.value;
-    else typedNow();
+    if (event.isComposing) {
+      mirror.textContent = input.value;
+      tokQ.classList.toggle("has-q", Boolean(input.value));
+    } else typedNow();
   });
   input.addEventListener("compositionend", () => typedNow());
   function typedNow() {

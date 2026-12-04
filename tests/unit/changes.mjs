@@ -15,7 +15,7 @@ import { wordMarks } from "../../src/editor/page/changes/words.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
 import { GONE_WORDS, captureLayout, newHost, ownHTML, prepareBlock, serializeInner } from "../../src/editor/page/core.mjs";
 import { createEditService } from "../../src/editor/service.mjs";
-import { addBlockIds, commitEdits, diffRows, instrument, isNewDocument, markedBefore, rebaseOnto, shownSource } from "../../src/editor/source.mjs";
+import { addBlockIds, blockChanges, commitEdits, diffRows, instrument, isNewDocument, markedBefore, rebaseOnto, shownSource } from "../../src/editor/source.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 
 // The Agent's changes (docs/editor.md "Agent's changes"): what diffRows says an Agent changed of a
@@ -106,6 +106,19 @@ const BASE = page(BODY);
 
   const picture = (src) => BASE.replace("  <p>最后一段收尾的话。</p>\n", `  <figure class="doc-figure"><img src="${src}" alt=""></figure>\n`);
   assert.equal(diffRows(picture("a.png"), picture("b.png")).changed[0].whole, true, "a change with no words to tell is the whole block");
+  // A display formula changed: its block whole (its TeX no words to mark in the drawing), its texts kept for a list (the
+  // feedback of 2026-12-04); a formula in a paragraph its words compared as ever (words.mjs makes the formula one word).
+  const formulas = (inline, display) => BASE.replace("  <p>最后一段收尾的话。</p>\n", String.raw`  <p>行内 <span class="doc-math-inline">\(${inline}\)</span> 文字</p>
+  <div class="doc-math-block">\[${display}\]</div>
+`);
+  const formulaDiff = diffRows(formulas("x - y", "a+b"), formulas("x + y", "a-b"));
+  assert.deepEqual(formulaDiff.changed.map(({ whole, texts }) => ({ whole: Boolean(whole), texts })), [
+    { whole: false, texts: [{ nth: 0, base: String.raw`行内 \(x - y\) 文字` }] },
+    { whole: true, texts: [{ nth: 0, base: String.raw`\[a+b\]` }] },
+  ], "the display formula whole, the paragraph's words compared");
+  assert.deepEqual(formulaDiff.counts, { added: 0, changed: 2, removed: 0 });
+  const listed = blockChanges(formulas("x - y", "a+b"), formulas("x + y", "a-b")).blocks;
+  assert.deepEqual(listed.map((block) => block.texts), [[{ before: String.raw`行内 \(x - y\) 文字`, now: String.raw`行内 \(x + y\) 文字` }], [{ before: String.raw`\[a+b\]`, now: String.raw`\[a-b\]` }]], "a list names the display formula's TeX before and now");
 
   const nested = (words) => BASE.replace("  <p>最后一段收尾的话。</p>\n", `  <ul><li>${words}<ul><li>子项的文字</li></ul></li></ul>\n`);
   const item = diffRows(nested("这是列表项自己的一段文字"), nested("这是列表项自己改过的一段文字"));
@@ -236,6 +249,19 @@ const BASE = page(BODY);
   assert.deepEqual(wordMarks("abc def", "abc"), { ins: [], cuts: [{ at: 3, text: " def" }] });
   assert.deepEqual(wordMarks("abc", "abc new"), { ins: [[3, 7]], cuts: [] });
   assert.deepEqual(wordMarks("the old words", "the new words").ins, [[4, 7]], "English goes by words");
+  // A formula is one word: changed, the whole of it added, never its TeX's pieces; one taken out shows no TeX.
+  const was = String.raw`例如 \(\Delta = S_e - S_b\)，不会`;
+  const now = String.raw`例如 \(\Delta = S_e + S_b\)，不会`;
+  const formula = wordMarks(was, now);
+  assert.deepEqual(formula.ins, [[3, 3 + String.raw`\(\Delta = S_e + S_b\)`.length]], "the formula added whole");
+  assert.deepEqual(formula.cuts, [], "the one before it shown nowhere: no TeX on the page");
+  assert.deepEqual(wordMarks(String.raw`甲 \(x\) 乙`, "甲 乙"), { ins: [], cuts: [] }, "a formula taken out alone: nothing shown");
+  assert.deepEqual(wordMarks(String.raw`甲 \(x\) 丙丁 乙`, "甲 乙"), { ins: [], cuts: [{ at: 2, text: " 丙丁 " }] }, "taken out with words: the words alone, their spaces as one");
+  assert.deepEqual(wordMarks("abc def", "abc").cuts, [{ at: 3, text: " def" }], "words with no formula as ever");
+  assert.deepEqual(wordMarks(String.raw`甲 \( x  +  y \) 乙`, String.raw`甲 \(x + y\) 乙`), { ins: [], cuts: [] }, "the same TeX, white space aside, is the same formula");
+  assert.deepEqual(wordMarks(String.raw`甲 \(x\) 乙丙`, String.raw`甲 \(x\) 乙丁`), { ins: [[9, 10]], cuts: [{ at: 10, text: "丙" }] }, "the words beside a formula marked as ever, at their places");
+  assert.deepEqual(wordMarks(String.raw`\(a\)\(b\)`, String.raw`\(a\)\(c\)`).ins, [[5, 10]], "two formulas side by side: the one changed alone");
+  assert.deepEqual(wordMarks(" 甲", " 乙 \\(x\\)").ins, [[2, 9]], "a character of the Private Use Area in the words is no formula");
 }
 
 // A page opened on `source` (as the service serves it), editing, building commits as the browser's does.

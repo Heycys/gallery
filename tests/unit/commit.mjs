@@ -1418,6 +1418,58 @@ const recordLists = (...parents) => {
   assert.deepEqual(revertedTexts({ current: SOURCE, opening: SOURCE, texts: [first] }), [], "and the file as it was first holds the reader's words");
 }
 
+// The whole block, not its words alone (the feedback of 2026-12-04): the reader makes a paragraph bold; the Agent, from the
+// file as it is now, makes it a heading 4 of the same words, its id kept. Its words are what they were before the bold,
+// but the block is another: no text put back. Written back as the paragraph it was, it is the reader's bold put back. A
+// heading the block once was (the reader made it one, the review of 2026-12-04) is a type it had: put back; a color is a
+// look, not a type.
+{
+  const s = studio(addBlockIds(page("  <p>开头一段。</p>\n  <p>举例说明</p>\n")).text);
+  const host = s.text("举例说明");
+  host.innerHTML = "<strong>举例说明</strong>";
+  const { receipt } = s.commit();
+  assert.equal(receipt.texts?.[0]?.shape, "p", "the commit's answer says what the block is besides its words");
+  const [entry] = s.commits.committed();
+  assert.deepEqual([entry?.original, entry?.mine, entry?.shapes], ["举例说明", "<strong>举例说明</strong>", ["p"]], JSON.stringify(entry));
+  assert.deepEqual(s.commits.shapesOf(entry.block.unit.id), ["p"], "the type the page saw the unit as");
+  const id = s.file.match(/<p data-block-id="([a-z0-9]{8})"><strong>举例说明/)?.[1];
+  const { revertedTexts, textsBack, revertCheck } = await import("../../src/editor/source.mjs");
+  const heading = s.file.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<h4 data-block-id="${id}">举例说明</h4>`);
+  assert.ok(heading.includes("<h4"), "the Agent's heading");
+  assert.deepEqual(revertedTexts({ current: heading, opening: s.file, texts: [entry] }), [], "made a heading of the words it had before the bold: no text put back");
+  assert.deepEqual(revertedTexts({ current: heading, opening: s.file, texts: [{ ...entry, shapes: undefined }] }).length, 1, "a text kept with no types (an earlier Gallery's) is judged by its words alone");
+  assert.deepEqual(revertedTexts({ current: heading, opening: s.file, texts: [{ ...entry, shapes: ["h4", "p"] }] }).length, 1, "a heading 4 the block once was: put back");
+  const reworded = { ...entry, shapes: ["h4"], block: { ...entry.block, before: "举例说明（读者加的字）" } };
+  assert.deepEqual(revertedTexts({ current: s.file.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<p data-block-id="${id}">举例说明</p>`), opening: s.file, texts: [reworded] }).length, 1, "words the reader changed, back as they were in a type the page never saw the block as (made a heading before it opened): put back all the same");
+  const paragraph = s.file.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<p data-block-id="${id}">举例说明</p>`);
+  assert.deepEqual(revertCheck({ current: paragraph, opening: s.file, texts: [entry] }).reverted, [{ key: entry.key, theirs: "举例说明", shape: "p" }], "written back as the paragraph it was: the bold put back, the file's block said");
+  const note = s.file.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<p class="doc-note" data-block-id="${id}">举例说明</p>`);
+  assert.deepEqual(revertedTexts({ current: note, opening: s.file, texts: [entry] }), [], "made 小字 (a type's class): another block too");
+  const red = s.file.replace(`<p data-block-id="${id}"><strong>举例说明</strong></p>`, `<p class="doc-text-red" data-block-id="${id}">举例说明</p>`);
+  assert.deepEqual(revertedTexts({ current: red, opening: s.file, texts: [entry] }).length, 1, "colored (a look): the same type, the bold put back");
+  assert.deepEqual(textsBack({ current: s.file, opening: s.file, texts: [entry] }), { reverted: [], kept: [entry.key], unsure: [] }, "the file holding the reader's text as committed: kept");
+}
+
+// A text's unit by the hash it had before the page first committed it (`base`), where a copy from then lost its id and what
+// the page names it by now no longer finds it (a write taken in since): two paragraphs of the same words told apart by their
+// order, as many of them then as now; one of them taken out, which cannot be told (`unsure`: the reader's words listed,
+// never written over the other; the review of 2026-12-04).
+{
+  const twins = page("  <p>甲段。</p>\n  <p>（待补充）</p>\n  <p>丙段。</p>\n  <p>（待补充）</p>\n");
+  const s = studio(twins);
+  type(s.document.querySelectorAll("main p")[1], "（待补充）读者写的");
+  s.commit();
+  const [entry] = s.commits.committed();
+  assert.deepEqual([typeof entry.base, entry.baseCount, entry.baseIndex], ["string", 2, 0], `the hash before, of two, the first ${JSON.stringify(entry)}`);
+  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const unseen = { ...entry, block: { ...entry.block, unit: { key: entry.block.unit.key, id: entry.block.unit.id } } }; // named by its id alone, as after a pull
+  const ask = (current) => revertCheck({ current, texts: [unseen], pageIds: s.commits.pageIds() });
+  assert.deepEqual(ask(twins).reverted.map((answer) => answer.key), [entry.key], "the whole copy from then: the first of the two, put back");
+  const without = twins.replace("  <p>（待补充）</p>\n  <p>丙段。</p>", "  <p>丙段。</p>");
+  assert.deepEqual([ask(without).reverted, ask(without).unsure], [[], [entry.key]], "one of them taken out: which cannot be told, unsure");
+  assert.deepEqual(ask(without.replace("<p>（待补充）</p>", "<p>（待补充）读者写的</p>")).unsure, [], "the reader's words in a block of the file: not unsure");
+}
+
 // A block the page made, taken out by someone else's write: put back (the reader asked) where the file
 // holds what stood there before it was made (an Agent writing the file it read before); the writer's own
 // change where blocks the page does not know stand in its place (an Agent asked to put a picture in place
@@ -1471,6 +1523,49 @@ const recordLists = (...parents) => {
   const stale = read.replace(/(\n\s*<p[^>]*>乙段落)/, '\n    <p><img src="assets/shot.png"></p>$1');
   const answer = revertCheck({ current: stale, opening: read, texts: s.commits.committed(), units: s.commits.placedUnits(), pageIds: s.commits.pageIds() });
   assert.deepEqual([answer.reverted.map((entry) => entry.theirs), answer.units.map((entry) => entry.gone)], [["乙段落，写的是中间。"], [true, true]], "a write from an earlier read: the text and the blocks all put back");
+}
+
+// A block the page made that a write which saw it took out, nothing in its place (the feedback of 2026-12-04: an Agent
+// that read the file as it was rewrote the reader's three saved blocks elsewhere, and the page listed them as what it
+// could not put back): the writer's own deletion (`seen`: no card raised), where the file holds an id the commit that made
+// it gave a unit that had none, which only versions after that commit hold. Nothing else is taken for such a sign (the
+// review of 2026-12-04): a text the reader committed later may have been written after the Agent's write. Nothing of the
+// kind, it stays put back as before (a write from an earlier read cannot be told from it), and so does one where the
+// write put back something else of the page's.
+{
+  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const s = studio(SOURCE); // no ids: the commit gives the units around the block theirs
+  const read = s.file;
+  const added = newHost(s.document, "paragraph");
+  added.textContent = "读者新写的一段。";
+  s.unit("甲段落").after(added);
+  const made = s.commit().receipt;
+  assert.ok(allApplied([...made.texts, ...made.units]), JSON.stringify(made));
+  const [placed] = s.commits.placedUnits();
+  assert.ok(placed.given?.length > 0 && placed.given.includes(s.unit("甲段落").getAttribute("data-block-id")) && placed.at === undefined, `the ids its commit gave the units around it kept with it ${JSON.stringify(placed)}`);
+  const line = s.file.split("\n").find((each) => each.includes("读者新写的一段"));
+  const check = (current, file = s) => revertCheck({ current, opening: read, texts: file.commits.committed(), units: file.commits.placedUnits(), pageIds: file.commits.pageIds(), taken: file.commits.takenOut() }).units;
+  const saw = [{ key: placed.key, gone: true, seen: true }];
+  assert.deepEqual(check(s.file.replace(`${line}\n`, "")), saw, "taken out by a write that saw it (the units around it with the ids its commit gave them): the writer's own, seen");
+  const elsewhere = s.file.replace(`${line}\n`, "").replace(/(<p>丙段落[^<]*<\/p>)/, "$1\n    <p>读者那段的意思，Agent 改写在这里。</p>");
+  assert.deepEqual(check(elsewhere), saw, "and rewritten elsewhere: the same");
+  assert.deepEqual(check(read), [{ key: placed.key, gone: true }], "the file as it was before it was made: put back");
+  // A file whose units all had ids before: its commit gave none; a text the reader committed after it, as committed, tells
+  // nothing either (it may have been committed after the Agent's write: the review of 2026-12-04).
+  const t = studio(addBlockIds(SOURCE).text);
+  const before = t.file;
+  const second = newHost(t.document, "paragraph");
+  second.textContent = "读者又写的一段。";
+  t.unit("甲段落").after(second);
+  const madeToo = t.commit().receipt;
+  assert.ok(allApplied([...madeToo.texts, ...madeToo.units]), JSON.stringify(madeToo));
+  const lineToo = t.file.split("\n").find((each) => each.includes("读者又写的一段"));
+  assert.deepEqual(check(t.file.replace(`${lineToo}\n`, ""), t).map((entry) => entry.gone), [true], "ids there before, nothing else of the reader's: no telling, put back as before");
+  type(t.text("乙段落"), "乙段落，人改的。");
+  assert.ok(allApplied(t.commit().receipt.texts));
+  assert.deepEqual(check(t.file.replace(`${lineToo}\n`, ""), t).map((entry) => [entry.gone, entry.seen]), [[true, undefined]], "a text the reader committed after it there as committed: no sign, put back");
+  assert.deepEqual(check(t.file.replace(`${lineToo}\n`, "").replace("乙段落，人改的。", "乙段落，写的是中间。"), t).map((entry) => entry.gone), [true], "that text put back too: a write from an earlier read, put back");
+  assert.deepEqual(check(before, t).map((entry) => entry.gone), [true], "and the file as it was before both");
 }
 
 // The reader deletes a paragraph of the file and writes a new one in its place; the Agent's write from what
@@ -1537,17 +1632,19 @@ for (const [label, source] of [["ids", addBlockIds(SOURCE).text], ["乙 without 
     const gone = [{ key: placed[0].key, gone: true }];
     const picture = '    <p><img src="assets/shot.png"></p>';
     assert.deepEqual(check(s.file.replace(line, picture)), [], `${label}: a picture in its place: no card`);
-    assert.deepEqual(check(s.file.replace(`${line}\n`, "")), gone, `${label}: nothing in its place: put back`);
+    // Nothing in its place, the units beside it with the ids its commit gave them: a write that saw the block took it out,
+    // the writer's own, `seen`, no card raised (the feedback of 2026-12-04; a card before).
+    assert.deepEqual(check(s.file.replace(`${line}\n`, "")), [{ ...gone[0], seen: true }], `${label}: nothing in its place, by a write that saw it: seen, no card`);
     // The paragraph beside it reworded by the same write: found by its id.
     const reworded = s.file.replace(line, picture).replace("乙段落，写的是中间。", "乙段落，如上图所示。");
     assert.deepEqual(check(label === "between two" ? reworded : s.file.replace(line, picture).replace("<td>一</td>", "<td>一（改）</td>")), [], `${label}: the one beside it changed by the same write: no card`);
-    assert.deepEqual(check(label === "between two" ? s.file.replace(`${line}\n`, "").replace("乙段落，写的是中间。", "乙段落，如上图所示。") : s.file.replace(`${line}\n`, "").replace("<td>一</td>", "<td>一（改）</td>")), gone, `${label}: taken out, the one beside it changed, nothing in its place: put back`);
+    assert.deepEqual(check(label === "between two" ? s.file.replace(`${line}\n`, "").replace("乙段落，写的是中间。", "乙段落，如上图所示。") : s.file.replace(`${line}\n`, "").replace("<td>一</td>", "<td>一（改）</td>")), [{ ...gone[0], seen: true }], `${label}: taken out, the one beside it changed, nothing in its place, by a write that saw it: seen, no card`);
     // A write from what the Agent read before the block was made, its own paragraph where the reader's stood.
     const anchor = label === "between two" ? read.split("\n").find((each) => each.includes("甲段落")) : read.split("\n").find((each) => each.includes("doc-table-wrap"));
     assert.deepEqual(check(read.replace(anchor, `${anchor}\n    <p>Agent 写的一段。</p>`)), gone, `${label}: a write from before it was made, a paragraph of its own where it stood: put back`);
     // A page that named the units beside it by their hash alone (one before the commit named them): changed,
     // its place cannot be told, put back.
-    const byHash = placed.map((entry) => ({ ...entry, between: entry.between.map((side) => side.map((ref) => ref && { hash: ref.hash })) }));
+    const byHash = placed.map(({ given, at, ...entry }) => ({ ...entry, between: entry.between.map((side) => side.map((ref) => ref && { hash: ref.hash })) })); // nor what its commit gave (an earlier Gallery's)
     if (label === "between two") assert.deepEqual(check(reworded, byHash), gone, `${label}: named by hash alone, the one beside it changed: put back`);
   }
   // Straight in the page (no section around it, which the commit names too and that write would have without):
@@ -2673,7 +2770,7 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
 
     const done = await post(retitle);
     assert.equal(done.status, 200);
-    assert.deepEqual(done.body.texts, [{ key: "t", status: "applied" }]);
+    assert.deepEqual(done.body.texts, [{ key: "t", status: "applied", shape: "h1" }]);
     assert.equal(done.body.outside.title, "改过的标题", "the title as the file has it now");
     assert.deepEqual(done.body.notes, ["标题已更新"], "the reader is told in their words: the title updated");
     let text = await fs.readFile(file, "utf8");
@@ -2769,7 +2866,7 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     assert.deepEqual(reverted.body.reverted, [], "still the reader's text");
     await fs.writeFile(file, SOURCE);
     const back = await post({ slug: "demo", opening: map.version, texts: [{ key: "b1", block: { unit: unitOf("甲段落，写的是开头。"), self: true, before: "甲段落（人）。" }, original: "甲段落，写的是开头。" }] }, {}, "reverted");
-    assert.deepEqual(back.body.reverted, [{ key: "b1", theirs: "甲段落，写的是开头。" }], "put back as it was");
+    assert.deepEqual(back.body.reverted, [{ key: "b1", theirs: "甲段落，写的是开头。", shape: "p" }], "put back as it was, with what its block is");
     assert.deepEqual([back.body.units, back.body.parts], [[], []], "and of the blocks and the parts of instances asked of none (tests/unit/write-back.mjs)");
     assert.equal((await post({ slug: "demo", opening: map.version, instances: "rows-a" }, {}, "reverted")).status, 400, "instances that are no list");
 

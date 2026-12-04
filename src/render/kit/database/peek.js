@@ -6,8 +6,9 @@
 // pressed: edited where it stands, as a table's cell is) and, under a line, the body. At the side the first six
 // columns show and the others fold under 另外 N 个属性 (open or folded the reader's own, kept in the page's state);
 // in the middle every column shows, in two columns of them where there is room, and so at the side too where the
-// details are TWO wide or wider (the user's 2026-11-29), switching as a drag of their edge goes past it, in the same
-// frame. At the side the left edge drags to change the width (the reader's own too) and, pressed without a drag, puts the details away; Esc does too. The edge
+// details are TWO wide or wider (the user's 2026-11-29), switching as a drag of their edge or the window goes past it,
+// in the same frame; at the side they are half the window wide by default (WIDTH to WIDEST), so a wide one gives
+// that. At the side the left edge drags to change the width (the reader's own too) and, pressed without a drag, puts the details away; Esc does too. The edge
 // is drawn as the workbench's sidebar's is (the user's 2026-11-29: the same gray line, as wide, shown as the pointer
 // comes onto it and while it drags, from the window's top to its bottom): 4px across the details' left edge, fixed
 // against the window, its 2px line inside them over their own line. In the workbench its part over the top bar is
@@ -50,17 +51,23 @@ import { w } from "./words.js";
 import { RECORD_ATTRIBUTE, bodyOf, databasePages, newRecordId } from "../../../shared/database.mjs";
 import { PROVISIONAL } from "../../../shared/provisional.mjs";
 
-const WIDTH = 560; // px, the side's width by default
+// px, the side's width by default: as Notion's side peek (its getSidePeekWidth), half the page's window (in the
+// workbench its frame's), no narrower than WIDTH and no wider than WIDEST, so that a wide window gives details wide
+// enough for their values two to a row (TWO) without a drag (the user's 2026-12-04: at 560px whatever the window
+// they never were). It follows the window as it changes, where the reader has no width of their own.
+const WIDTH = 560;
+const WIDEST = 980;
 const LEAST = 380;
 const DRAG = 3; // px a press on the edge moves before it drags
 const SLIDE = 280; // ms, the workbench's sidebar's (--sbDur)
 const EASE = "cubic-bezier(.32, .72, 0, 1)"; // its curve (--easeSheet)
 const FADE = 120; // ms, the details coming and going for a reader who asks for less motion: their opacity alone
 const FIRST = 6; // the columns the details at the side show before 另外 N 个属性
-// px, the details at the side this wide or wider show every column, two to a row as in the middle: each of the two no
-// narrower than one of the middle's card (780px: 304px with its scrollbar, 310px without; at the side 749px gives
-// as much, its padding 48px a side and its line 1px), so that none of them folds.
-const TWO = 750;
+// px, the details at the side this wide or wider show every column, two to a row as in the middle. 750 until the
+// user's 2026-12-04, each of the two then as wide as one of the middle's card (310px; its padding 48px a side, its line
+// 1px, 32px between); 620 so that a 1920 screen at 125% (a 1536px window) with the sidebar open, 633px of details,
+// stands two to a row, each column about 245px at 620 (the user chose it knowing the columns are narrower).
+const TWO = 620;
 let peeks = 0; // each database's details their own name among the page's, in what they lend
 /** The mark on the slot of the body shown, and on the pages element while it is the details. */
 export const SHOWN = "data-doc-shown";
@@ -122,7 +129,8 @@ export function createPeek(store, db) {
 
   const order = () => store.rowsOf().rows.map((row) => row.id);
   const modeOf = () => store.view.open || defaultOpen(store.view.layout);
-  const widthOf = () => Math.max(LEAST, Math.min(maxWidth(), store.reading.peekWidth || WIDTH));
+  const widthOf = () => Math.max(LEAST, Math.min(maxWidth(), store.reading.peekWidth || byDefault()));
+  const byDefault = () => Math.round(Math.max(WIDTH, Math.min(WIDEST, innerWidth / 2)));
   const maxWidth = () => Math.max(LEAST, Math.min(1100, innerWidth - 320));
   const notesOf = () => store.doc.props.find((prop) => prop.notes) ?? null;
 
@@ -301,10 +309,16 @@ export function createPeek(store, db) {
   }
   const motionOf = (motion) => (motion ? { way: motion, duration: still() ? FADE : SLIDE, easing: EASE, fade: still() } : null);
   // Told again where what it says may have changed (the theme: its colors; the window: its width, by which its values
-  // may stand two to a row or one).
-  const tellAgain = () => {
-    if (shown?.mode === "side") arrange();
-    if (shown?.mode === "side" && shown.lent) lend(shown);
+  // may stand two to a row or one). The window changed (in the workbench its frame, as its sidebar opens or closes),
+  // their width follows it (half of it by default, the reader's own no wider than it allows), but while their edge drags.
+  const tellAgain = (event) => {
+    if (shown?.mode !== "side") return;
+    if (event?.type === "resize" && !shown.edge?.drag) {
+      setWidth(shown.panel, widthOf());
+      sideRoom(Math.min(widthOf(), innerWidth));
+    }
+    arrange();
+    if (shown.lent) lend(shown);
   };
   addEventListener("doc-theme-change", tellAgain);
   addEventListener("resize", tellAgain);
@@ -704,7 +718,7 @@ export function createPeek(store, db) {
           close();
           return;
         }
-        store.setReading({ peekWidth: width === WIDTH ? 0 : width });
+        store.setReading({ peekWidth: width === byDefault() ? 0 : width });
       },
     };
     edge.drag?.end();

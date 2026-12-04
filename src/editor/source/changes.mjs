@@ -7,7 +7,7 @@ import { scan } from "./blocks.mjs";
 import { commitEdits } from "./commit.mjs";
 import { resembles } from "./locate.mjs";
 import { commonRun } from "./merge.mjs";
-import { emptyYields } from "../components/registry.mjs";
+import { HOSTS, emptyYields } from "../components/registry.mjs";
 import { blockIdSpans, unitHash } from "./units.mjs";
 
 // The Agent's changes, block by block (docs/editor.md, "Agent's changes"): what a report's text says
@@ -210,7 +210,8 @@ function ghostRow(rows, at, shows) {
 /**
  * What `nowText` changed of `baseText` (both as pages see them), by blocks; null when nothing. Else
  * { counts: { added, changed, removed }, added: [{ ref }] (the outermost), changed: [{ ref, texts:
- * [{ nth, base }] (its own text blocks that changed, by their order in it, as they were) | whole: true }],
+ * [{ nth, base }] (its own text blocks that changed, by their order in it, as they were) | whole: true (and its texts
+ * still, for a display formula's TeX changed) }],
  * title?: { base }, removed: [{ before | after: ref, or into: "main", count, rows: [{ kind, tag, depth, text, marker?, number? }] (ghostRow), more? }] },
  * a ref being { id }, { hash, nth } or { title: true } of the file now. `named(row, rows)`: what names a
  * row of the text now in their place instead (rows: rowsOf's of it), for a caller that marks them in it
@@ -344,7 +345,12 @@ export function diffRows(baseText, nowText, { named = null, paired = null } = {}
         if (texts.length === 0) whole = true;
       }
       if (whole) texts = [];
-      changed.push({ ref: nameOf(is), ...(whole ? { whole: true } : { texts }) });
+      // A text block whose text is a formula's TeX alone (a display formula: HOSTS' `tex`) changed has no words to tell a
+      // reader: its block is marked whole, as one changed with no words to tell, never its TeX's pieces inside the drawing
+      // (the feedback of 2026-12-04 on 0.4.1: green bits inside the formula, out of place, "直接作用于块即可"); its texts
+      // stay for a list that names them (blockChanges).
+      const formula = texts.length > 0 && texts.some(({ nth }) => HOSTS[after[nth]?.kind]?.tex);
+      changed.push({ ref: nameOf(is), ...(whole ? { whole: true } : formula ? { whole: true, texts } : { texts }) });
       if (is.title) title = { base: was.text };
     }
   }
@@ -501,7 +507,7 @@ export function blockChanges(baseText, nowText) {
   const listed = [
     ...diff.added.map(({ ref }) => entry("added", ref)),
     ...diff.changed.map(({ ref, whole, texts }) => {
-      if (whole) return entry("changed", ref, { whole: true });
+      if (whole && !texts?.length) return entry("changed", ref, { whole: true }); // a display formula's TeX before and now all the same (diffRows)
       const blocks = textBlocks(ref.rows, ref.row);
       return entry("changed", ref, { texts: texts.map(({ nth, base }) => ({ before: words(base), now: words(blocks[nth] ? blockText(nowText, blocks[nth]) : "") })) });
     }),

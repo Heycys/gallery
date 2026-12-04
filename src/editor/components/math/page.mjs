@@ -105,10 +105,19 @@ export function build({ doc, block }) {
 }
 
 /**
- * A formula block standing for a block (its type's `create`), that block's text the formula; made
- * of an empty block, empty: its formula is typed next.
+ * A formula block standing for a block (its type's `create`), that block's text the formula (several
+ * blocks' texts, a line each: convert.mjs convertGroup), the display delimiters around all of it left out
+ * (a formula pasted as text, $$ … $$ or \[ … \], split into paragraphs); made of an empty block, empty:
+ * its formula is typed next.
  */
-export const make = ({ doc, text, put }) => put(newMath(doc, text.trim()));
+export const make = ({ doc, text, put }) => put(newMath(doc, bareTex(text)));
+
+// A formula's text without the display delimiters around all of it, when it has them and holds none inside.
+function bareTex(text) {
+  const tex = text.trim();
+  const match = /^\$\$([\s\S]*)\$\$$/.exec(tex) ?? /^\\\[([\s\S]*)\\\]$/.exec(tex);
+  return match && !match[1].includes(tex.startsWith("$$") ? "$$" : "\\]") ? match[1].trim() : tex;
+}
 
 /**
  * Editing display formulas, with what the editor gives it: recordText(host) (one undo step),

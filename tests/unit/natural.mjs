@@ -897,6 +897,48 @@ const parse5Classes = (tag) => parseFragment(`${tag.replace(/^<th/, "<div")}>`).
   assert.ok(naturalize(open).text.indexOf("<dialog") < naturalize(open).text.indexOf("<main"), "a main of no end tag has no end to go to");
 }
 
+// A plain section (no class, no data-doc- attribute) standing in the page or in a flow of the kit's is the kit's
+// section, as the starter writes one: its flow styles the lists, headings and paragraphs it holds, which a bare
+// one left to the browser's own (a reader's 2026-12-04: bullets, indents and gaps of a bare <section>). Its id,
+// aria-label, style and block id are kept; one inside another is one too. Not a Sheet area's tab, the opening
+// summary, a section with a class of its own, an element of a component (a data-doc- attribute: an instance, a
+// slot), nor one that is no block's neighbour (in a list item, a cell).
+{
+  const body = `    <section><h2>实验结果</h2><ul><li>甲<ul><li>乙</li></ul></li></ul></section>
+    <section id="a" aria-label="节" style="margin-top: 8px" data-block-id="sssssss1"><p>带属性</p><section><p>里面的节</p></section></section>
+    <section class="doc-summary" aria-label="概括"><p><strong>要点</strong></p></section>
+    <section class="appendix"><p>自己的类</p></section>
+    <section data-doc-sheets="tabs"><section><h2>一</h2><p>x</p></section><section><h2>二</h2><p>y</p></section></section>
+    <section data-doc-sheets="bad"><section id="own"><h2>一</h2></section></section>
+    <section data-doc-component="local/brief"><p>组件</p></section>
+    <div class="doc-panel"><section><p>在高亮块里</p></section></div>
+    <ul><li><section><p>在列表项里</p></section></li></ul>
+    <section data-note="x"><p>别的属性</p></section>`;
+  const { text, changes } = natural(body);
+  const main = mainOf(text);
+  const kept = [
+    '<section class="doc-section"><h2>实验结果</h2><ul><li>甲<ul><li>乙</li></ul></li></ul></section>',
+    '<section class="doc-section" id="a" aria-label="节" style="margin-top: 8px" data-block-id="sssssss1"><p>带属性</p><section class="doc-section"><p>里面的节</p></section></section>',
+    '<section class="doc-summary" aria-label="概括"><p><strong>要点</strong></p></section>',
+    '<section class="appendix"><p>自己的类</p></section>',
+    '<section data-doc-sheets="bad"><section id="own"><h2>一</h2></section></section>',
+    '<section data-doc-component="local/brief"><p>组件</p></section>',
+    '<div class="doc-panel"><section class="doc-section"><p>在高亮块里</p></section></div>',
+    '<ul><li><section><p>在列表项里</p></section></li></ul>',
+    '<section class="doc-section" data-note="x"><p>别的属性</p></section>',
+  ];
+  for (const part of kept) assert.ok(main.includes(part), `a plain section is the kit's, the rest as written: ${part}
+${main}`);
+  assert.ok(main.includes('<div data-doc-sheet="tab-1"><p>x</p></div>') && !main.includes('<section class="doc-section"><h2>一</h2>'), "a Sheet area's tabs are its panels, never sections");
+  assert.deepEqual(changes.map((change) => change.rule), ["section", "section", "section", "sheets", "section", "section"], "a change for each section made the kit's, at its line");
+  assert.deepEqual(changes.filter((change) => change.rule === "section").map((change) => change.line), [9, 10, 10, 16, 18]);
+  assert.ok(changeLines("doc.html", changes, { pending: true }).join(String.fromCharCode(10)).includes("a section of no class is the kit's section (section.doc-section)"), "an Agent is told what its section is now");
+  const small = '    <section><h2>章</h2><ul><li>甲</li></ul><section><p>内</p></section></section>';
+  assert.deepEqual(shape(natural(small).text), shape(page(small)), "the editor found the same blocks in a bare section as in the kit's");
+  // The same markup as the kit's own section: nothing more is written for it.
+  assert.equal(naturalize(page('    <section class="doc-section"><h2>章</h2><ul><li>甲</li></ul></section>')).changes.length, 0, "a section of the kit's is left as it is");
+}
+
 // Sheet tabs written the short way, <section data-doc-sheets="name"> of <section>s alone, each of
 // no attribute and starting with its heading (h2–h4), its tab's name: the kit's (sheets/file.mjs's markup), its row of tabs on the
 // shell's line, a key of ASCII made of each name (else tab-<n>, no other tab's of the area), each
@@ -1032,7 +1074,7 @@ const parse5Classes = (tag) => parseFragment(`${tag.replace(/^<th/, "<div")}>`).
     <div class="doc-panel mine"><p>p</p>自己的类里的字</div>
     <section><p>a</p>没闭合 <b>粗</section>`);
   const main = mainOf(text);
-  assert.ok(main.includes(String.raw`    <section>
+  assert.ok(main.includes(String.raw`    <section class="doc-section">
       <h2>章</h2>
       <p>散字一句 <span class="doc-highlight-yellow">强调</span> 和 <span class="doc-math-inline">\(x^2\)</span>。</p>
       <!-- 注释 -->
@@ -1049,7 +1091,7 @@ const parse5Classes = (tag) => parseFragment(`${tag.replace(/^<th/, "<div")}>`).
     <blockquote><p>引</p><p>引后的字</p></blockquote>
     <article><p>a</p><p>文章里的字 <b>粗</b></p></article>
     <div class="doc-panel mine"><p>p</p>自己的类里的字</div>
-    <section><p>a</p>没闭合 <b>粗</section>`), main);
+    <section class="doc-section"><p>a</p>没闭合 <b>粗</section>`), main);
   assert.deepEqual(shape(text).slice(0, 10), ["section@main", "heading@section", "paragraph@section", "paragraph@section", "paragraph@section", "math@section", "list@section", "item@list", "image@section", "paragraph@section"], "the section's blocks are units");
   assert.deepEqual(readOnlyTexts(text), [
     "line 19: <p>: a picture amid the words: give it a paragraph of its own",
@@ -1102,7 +1144,7 @@ const parse5Classes = (tag) => parseFragment(`${tag.replace(/^<th/, "<div")}>`).
       <p>段</p>
       &#8203;
       <p>段</p>`), main);
-  for (const part of ['<section>更多见：<a href="#x" class="card"><div class="card-title">标题</div><p>描述</p></a><p>后</p></section>', "<section>前 <b><p>粗段</p></b><p>后</p></section>", "<article>前 <span><div>块</div></span><p>后</p></article>"]) assert.ok(main.includes(part), part);
+  for (const part of ['<section class="doc-section">更多见：<a href="#x" class="card"><div class="card-title">标题</div><p>描述</p></a><p>后</p></section>', '<section class="doc-section">前 <b><p>粗段</p></b><p>后</p></section>', "<article>前 <span><div>块</div></span><p>后</p></article>"]) assert.ok(main.includes(part), part);
   const loose = (line, tag) => `line ${line}: <${tag}>: words straight in it, outside any paragraph: give them a <p> (the preview cannot reach them, nor move its blocks one by one)`;
   assert.deepEqual(readOnlyTexts(text), [
     "line 11: <p>: an HTML comment amid the words",

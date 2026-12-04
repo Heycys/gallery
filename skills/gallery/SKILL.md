@@ -9,9 +9,9 @@ A Gallery document is ordinary HTML that you write; the `gallery` command turns 
 
 ## Before anything: the gallery command
 
-This skill holds the instructions; the tools are the npm package `@heycys/gallery`, the `gallery` command. This skill is Gallery 0.4.1's and needs `@heycys/gallery` ^0.4.1: 0.4.1 or a later 0.4.x.
+This skill holds the instructions; the tools are the npm package `@heycys/gallery`, the `gallery` command. This skill is Gallery 0.4.2's and needs `@heycys/gallery` ^0.4.2: 0.4.2 or a later 0.4.x.
 
-- Run `gallery --version`. When `gallery` is missing or older than `^0.4.1` takes, ask the user (no need when they already said to install), then `npm i -g @heycys/gallery@^0.4.1`; if that cannot be done, `npx -y @heycys/gallery@^0.4.1 doctor` says what to do, and the same prefix runs any command. A version newer than `^0.4.1` takes means this skill is the older one: install nothing.
+- Run `gallery --version`. When `gallery` is missing or older than `^0.4.2` takes, ask the user (no need when they already said to install), then `npm i -g @heycys/gallery@^0.4.2`; if that cannot be done, `npx -y @heycys/gallery@^0.4.2 doctor` says what to do, and the same prefix runs any command. A version newer than `^0.4.2` takes means this skill is the older one: install nothing.
 - `gallery --version` printing `技能：…` (this skill is older than the gallery) or `新版本：…` (npm has a newer one): tell the user in this task, with the command the line names. A command printing `需要处理：…`: run `gallery doctor` and do what its last `下一步：` line says. None stops the task: tell the user once, and update nothing without their yes unless they already said to.
 - Workspace: `--workspace <dir>`, else `GALLERY_WORKSPACE`, else the nearest folder up holding `gallery.json`, else `~/Documents/Gallery`. `gallery workspaces` lists those this machine has used; `gallery list <words> --all` searches them all. Make a workspace only when asked.
 - Commands return by themselves (the server runs on): run each in the foreground, with no `timeout`, background job or `Start-Process`. Ask the user to allow `gallery *` (`gallery.cmd *` in PowerShell); in PowerShell 5.1 give no `2>&1`. Resolve `references/` and `sdk/` from this file's folder.

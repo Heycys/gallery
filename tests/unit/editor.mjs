@@ -2228,6 +2228,62 @@ const WIRED = `<main>
   convertGroup([...foldedSteps.document.querySelector("main > ol").children], "details");
   assert.ok(body(foldedSteps).startsWith('<p>前言</p><details class="doc-details"><summary><span class="doc-details-summary-label"></span></summary><div class="doc-details-content"><ol class="doc-flow" data-direction="column" start="3"><li><p><strong>需求</strong></p></li><li><p><strong>设计</strong></p><ol><li>前端</li></ol></li><li><p><strong>上线</strong></p></li></ol></div></details><ul>'), body(foldedSteps));
 
+  // A paragraph, an item and a paragraph into a code block: one, at the first's place, standing for it, their
+  // texts its lines; the item's list keeps its other item, the paragraph after it goes (the user's 2026-12-04
+  // ask, for a formula pasted as paragraphs: one block of a type that holds one text, `gathers`).
+  const gatheredCode = openPage(source);
+  const intoCode = convertGroup([text(gatheredCode, "前言"), text(gatheredCode, "甲"), text(gatheredCode, "中间")], "code");
+  assert.ok(intoCode.gathered && intoCode.units.length === 1 && intoCode.units[0].matches(".doc-code"), "one code block, what stands for them now");
+  assert.equal(intoCode.units[0].querySelector("pre > code").textContent.replace(/\n$/, ""), "前言\n甲\n中间");
+  const codeSaved = saveAll(gatheredCode, source);
+  assert.ok(codeSaved.ok, JSON.stringify(codeSaved.conflicts));
+  assert.ok(codeSaved.text.includes("<pre><code>前言\n甲\n中间</code></pre>") && !codeSaved.text.includes("<p>前言</p>") && !codeSaved.text.includes("<p>中间</p>"), codeSaved.text);
+  assert.ok(codeSaved.text.replace(/\n\s*/g, "").includes("</ol><ul><li>乙</li></ul><ul><li>丙</li></ul><h2>标题</h2>"), codeSaved.text);
+  // A paragraph and a whole quote into one: the quote's paragraphs lines too, the quote gone.
+  const quotedGroup = openPage(source);
+  const intoQuote = convertGroup([text(quotedGroup, "标题"), quotedGroup.document.querySelector("blockquote")], "code");
+  assert.equal(intoQuote.units[0].querySelector("pre > code").textContent.replace(/\n$/, ""), "标题\n引言");
+  const quotedSaved = saveAll(quotedGroup, source);
+  assert.ok(quotedSaved.ok && !quotedSaved.text.includes("blockquote") && quotedSaved.text.replace(/\n\s*/g, "").includes('<ul><li>丙</li></ul><div class="doc-code"><div class="doc-code-title"></div><pre><code>标题'), quotedSaved.text);
+  // One alone turns as one block does.
+  const lone = openPage(source);
+  const loneTurned = convertGroup([text(lone, "中间")], "code");
+  assert.ok(!loneTurned.gathered && loneTurned.units[0].matches(".doc-code"));
+
+  // A formula pasted as paragraphs, its $$ on lines of their own: one formula block, its TeX the lines
+  // between them (the delimiters around all of it left out), written as one.
+  const pastedSource = `<main class="doc-page">
+  <p>上面</p>
+  <p>$$</p>
+  <p>\\begin{aligned} a &amp;= b + c \\\\</p>
+  <p>d &amp;= e \\end{aligned}</p>
+  <p>$$</p>
+  <p>下面</p>
+</main>
+`;
+  const pasted = openPage(pastedSource);
+  const formulaTexts = [...pasted.document.querySelectorAll("main > p")].slice(1, 5);
+  assert.deepEqual(groupTargets(formulaTexts).types.slice(-2), ["code", "math"]);
+  // (A formula block made puts its look in the page: the page is the document then.)
+  const withDocument = (page, run) => {
+    const saved = globalThis.document;
+    globalThis.document = page.document;
+    try {
+      return run();
+    } finally {
+      globalThis.document = saved;
+    }
+  };
+  const intoMath = withDocument(pasted, () => convertGroup(formulaTexts, "math"));
+  assert.ok(intoMath.gathered && intoMath.units.length === 1 && intoMath.units[0].matches(".doc-math-block"));
+  const mathSaved = saveAll(pasted, pastedSource);
+  assert.ok(mathSaved.ok, JSON.stringify(mathSaved.conflicts));
+  assert.equal(mathSaved.text.match(/<main[^>]*>([\s\S]*)<\/main>/)[1], "\n  <p>上面</p>\n  <div class=\"doc-math-block\">\\[\\begin{aligned} a &amp;= b + c \\\\\nd &amp;= e \\end{aligned}\\]</div>\n  <p>下面</p>\n");
+  // One paragraph that is a formula between $$ turned into a formula block: the TeX alone too.
+  const oneFormula = openPage(`<main class="doc-page">\n  <p>$$x^2$$</p>\n</main>\n`);
+  withDocument(oneFormula, () => convertBlock(oneFormula.document.querySelector("main > p"), "math"));
+  assert.ok(saveAll(oneFormula, `<main class="doc-page">\n  <p>$$x^2$$</p>\n</main>\n`).text.includes('<div class="doc-math-block">\\[x^2\\]</div>'));
+
   // Nothing of another type among them: nothing changes.
   const same = openPage(source);
   assert.equal(convertGroup([text(same, "前言"), text(same, "中间")], "paragraph").changed, false);
@@ -4295,4 +4351,4 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   assert.deepEqual([editing.menuItems(laid.document.querySelector("p")), editing.menuItems(firstNode.querySelector("p"))], [[], []], "none for another block, nor for a block in a node");
 }
 
-console.log("Checked in-place editing: block selection (titles, cards, cells, disclosures, callouts, the text of the document's own elements), block frames, the page looked up once per collect (each value's first element, as a search for it finds it), byte-exact patches, formulas, splits/merges/removals, multi-line and formatted paste (list items copied alone pasted as lists of their kind where no list takes them, blocks pasted by a block an item holds kept in the item), inline formatting and colors (underline and strikethrough among the marks, formulas made from selected text, the format brush's memory), bound blocks (bound by what refers to them, never by their attributes; conversions carrying them), divider lines turned into other types, links, merge, conflicts, CRLF/BOM, undo snapshots, card and table sizes and centered cards, block colors (a paragraph's class attribute added and taken away with its color, new and split-off blocks carrying theirs, a class of another kind refused), to-do lists (a list's class switch, an item checked by its attribute, carried by items made or split off on the page, never by a paragraph), deleting whole blocks (the summary, a footer as any block, Sheet tabs with their panels, section divider lines, comments, table scope lines, emptied containers, spacing, script references), moving blocks within and across containers (order to moves, spacing, indentation, edits inside, emptied containers, where each kind may go, tabs), new blocks and conversions (in place with comments kept, headings 1-4, lists joined and split, list kinds, paragraphs from lists, disclosures, highlight panels, code blocks edited as plain text with their line numbers, dividers, new blocks of every type in page order, new sections, refused places and markup, typing shortcuts, blocks with ids changing type), several blocks turned into one type at once (the types they share, whole lists turned as lists, whole quotes paragraph by paragraph, a step's content going with it, an item holding blocks turned on its own from the middle of its list, lists side by side joined and their items selected, two written side by side kept, one highlight block or one disclosure for all, the sections it empties gone), a disclosure's content and a highlight block never left empty by a step, one item into a highlight block as it is, a checked item written bare, a refused conversion taking its move with it, sections (containers of ordinary blocks: titles and divider lines at their top as blocks, a new one holding a paragraph, dissolved with identities kept, what stays in place refused), nested lists (an item's text, Tab and Shift+Tab, Enter and merging across levels), small text, callouts, code languages, detail cards, Component Catalog coverage, blocks both sides changed merged word by word (through a commit), a partial write listing what it refused, spaces written as the page shows them (no non-breaking spaces from typing), an emptied kit section still taking blocks, columns (widths as shares of the row, rows made on the page written once each column has something, a column added, emptied columns and rows of one column tidied away, their checks), Ctrl+A's steps (the container blocks around a block one level a press, a row of columns, a Sheet area and a table whole, sections and lists no step, the page last, an open detail card's content the top, the card the press is in when two are open, a top holding only the block whose text was selected taking that block), flowchart steps written as nodes (a box of their own, their title a paragraph, an icon given to one first in it and never the page's; no list item: the lines above and below and the items around stopping at them; a title split with its rest plain, turned into nothing, put back by a step that leaves a node without one; a list made a flowchart node by item and back, a node turned into an item or a highlight block and a highlight block into a flowchart; nodes made on the page written with their color, direction and weight, checked; a row's shares and weights, 方向 of the flowchart and of a node as look steps), and writes that check the file again before replacing it.");
+console.log("Checked in-place editing: block selection (titles, cards, cells, disclosures, callouts, the text of the document's own elements), block frames, the page looked up once per collect (each value's first element, as a search for it finds it), byte-exact patches, formulas, splits/merges/removals, multi-line and formatted paste (list items copied alone pasted as lists of their kind where no list takes them, blocks pasted by a block an item holds kept in the item), inline formatting and colors (underline and strikethrough among the marks, formulas made from selected text, the format brush's memory), bound blocks (bound by what refers to them, never by their attributes; conversions carrying them), divider lines turned into other types, links, merge, conflicts, CRLF/BOM, undo snapshots, card and table sizes and centered cards, block colors (a paragraph's class attribute added and taken away with its color, new and split-off blocks carrying theirs, a class of another kind refused), to-do lists (a list's class switch, an item checked by its attribute, carried by items made or split off on the page, never by a paragraph), deleting whole blocks (the summary, a footer as any block, Sheet tabs with their panels, section divider lines, comments, table scope lines, emptied containers, spacing, script references), moving blocks within and across containers (order to moves, spacing, indentation, edits inside, emptied containers, where each kind may go, tabs), new blocks and conversions (in place with comments kept, headings 1-4, lists joined and split, list kinds, paragraphs from lists, disclosures, highlight panels, code blocks edited as plain text with their line numbers, dividers, new blocks of every type in page order, new sections, refused places and markup, typing shortcuts, blocks with ids changing type), several blocks turned into one type at once (the types they share, whole lists turned as lists, whole quotes paragraph by paragraph, a step's content going with it, an item holding blocks turned on its own from the middle of its list, lists side by side joined and their items selected, two written side by side kept, one highlight block or one disclosure for all, the sections it empties gone, one code block or formula block of all their texts, a line each), a disclosure's content and a highlight block never left empty by a step, one item into a highlight block as it is, a checked item written bare, a refused conversion taking its move with it, sections (containers of ordinary blocks: titles and divider lines at their top as blocks, a new one holding a paragraph, dissolved with identities kept, what stays in place refused), nested lists (an item's text, Tab and Shift+Tab, Enter and merging across levels), small text, callouts, code languages, detail cards, Component Catalog coverage, blocks both sides changed merged word by word (through a commit), a partial write listing what it refused, spaces written as the page shows them (no non-breaking spaces from typing), an emptied kit section still taking blocks, columns (widths as shares of the row, rows made on the page written once each column has something, a column added, emptied columns and rows of one column tidied away, their checks), Ctrl+A's steps (the container blocks around a block one level a press, a row of columns, a Sheet area and a table whole, sections and lists no step, the page last, an open detail card's content the top, the card the press is in when two are open, a top holding only the block whose text was selected taking that block), flowchart steps written as nodes (a box of their own, their title a paragraph, an icon given to one first in it and never the page's; no list item: the lines above and below and the items around stopping at them; a title split with its rest plain, turned into nothing, put back by a step that leaves a node without one; a list made a flowchart node by item and back, a node turned into an item or a highlight block and a highlight block into a flowchart; nodes made on the page written with their color, direction and weight, checked; a row's shares and weights, 方向 of the flowchart and of a node as look steps), and writes that check the file again before replacing it.");

@@ -97,6 +97,7 @@ export default {
       turn: 14, menu: ["advanced", 17],
       tag: "div", className: "doc-code", kind: "code", inside: "code",
       empty: true, // written with no code too (an empty one stays)
+      gathers: true, // several blocks turned into one at once: one code block, their texts its lines (convert.mjs convertGroup)
       // Copied with its title, its language when one was picked (not 自动识别) and the number its first
       // line shows, an excerpt numbered as in its file; a page export writes its title too. Its page.mjs
       // makes it again.
