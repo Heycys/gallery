@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFile } from "node:child_process";
@@ -24,6 +25,13 @@ export function createStartup({ platform = process.platform, home = os.homedir()
   workspace = defaultWorkspace(), node = process.execPath, cli = launcherFile,
   available = release && /[\\/]node_modules[\\/]@heycys[\\/]gallery$/.test(packageRoot) && !/(?:^|[\\/])_npx[\\/]/.test(packageRoot) && process.env.GALLERY_NO_AUTOSTART !== "1",
   run = (program, args) => execute(program, args, { windowsHide: true, timeout: 10000 }) } = {}) {
+  // Cellar upgrades remove the versioned executable recorded by process.execPath.
+  if (platform === "darwin") {
+    const link = node.replace(/\/Cellar\/node(?:@\d+)?\/[^/]+\/bin\/node$/, "/bin/node");
+    try {
+      if (link !== node && realpathSync(link) === node) node = link;
+    } catch { /* No usable link. Keep the original executable. */ }
+  }
   const supported = platform === "win32" || platform === "darwin";
   const settings = path.join(data, "startup.json");
   const script = path.join(data, "startup.js");
