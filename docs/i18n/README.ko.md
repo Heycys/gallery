@@ -67,10 +67,11 @@ gallery skill install
 **다른 시작 방법**
 
 - **스킬을 내려받아 에이전트에게 설치를 맡기기.** [Releases](https://github.com/heycys/gallery/releases)에서 `gallery-skill-<version>.zip`을 내려받아 에이전트에게 보내고, 설치해 달라고 하세요.
+- **데스크톱 앱 사용하기.** [Releases](https://github.com/heycys/gallery/releases)에서 Windows x64용 서명되지 않은 미리 보기 버전이나, 서명과 Apple 공증을 마친 Mac용(Apple 실리콘, Intel) 설치 파일을 내려받을 수 있습니다. 데스크톱 앱에는 Node.js가 들어 있습니다.
 - **작업 화면부터 둘러보기.** `gallery open`을 실행하거나, `gallery import ./notes.md`로 이미 있는 문서를 가져오세요(Markdown, Word, PDF, HTML, CSV, EPUB, Notion 내보내기 ZIP).
 - **이어서 해 볼 만한 요청:** *"내 주석대로 고치고, 차트 데이터를 업데이트하고, 내가 고친 결론은 그대로 둬."* · *"할 일, 최근 문서, 출시 카운트다운이 있는 홈 페이지를 만들어 줘."*
 
-**요구 사항:** Node.js `22.13` 이상. 데스크톱 **Chrome**, **Microsoft Edge**, **macOS용 Safari**에서 편집할 수 있습니다. `gallery check`가 찍는 그림과 PDF 내보내기에는 Chrome 또는 Edge가 필요합니다.
+**요구 사항:** Node.js `22.13` 이상. 데스크톱 **Chrome**, **Microsoft Edge**, **macOS용 Safari**에서 편집할 수 있습니다. `gallery check`가 찍는 그림과 PDF 내보내기에는 Chrome 또는 Edge가 필요합니다. 데스크톱 앱에는 Node.js가 필요하지 않습니다.
 
 ## 작동 방식
 

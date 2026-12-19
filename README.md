@@ -67,10 +67,11 @@ The second command installs the companion skill into Claude Code (`~/.claude/ski
 **Other ways to start:**
 
 - **Download the skill and let your agent install it.** Get `gallery-skill-<version>.zip` from [Releases](https://github.com/heycys/gallery/releases), send it to your agent and ask it to install it.
+- **Use the desktop app.** The [Releases](https://github.com/heycys/gallery/releases) page has an unsigned preview for Windows x64 and signed, notarized installers for Apple silicon and Intel Macs. The desktop app includes Node.js.
 - **Look around the workbench first.** Run `gallery open`, or bring in a document you already have with `gallery import ./notes.md` (Markdown, Word, PDF, HTML, CSV, EPUB and Notion export ZIPs).
 - **Things to say next:** *"Revise it by my notes, update the chart's data, and keep the conclusions I edited."* · *"Make me a home page with my to-dos, recent documents and a launch countdown."*
 
-**Requirements:** Node.js `22.13` or newer. Edit in desktop **Chrome**, **Microsoft Edge** or **Safari on macOS**. The pictures `gallery check` takes and PDF export need Chrome or Edge.
+**Requirements:** Node.js `22.13` or newer. Edit in desktop **Chrome**, **Microsoft Edge** or **Safari on macOS**. The pictures `gallery check` takes and PDF export need Chrome or Edge. The desktop app doesn't need Node.js.
 
 ## How it works
 

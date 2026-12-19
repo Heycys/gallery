@@ -67,10 +67,11 @@ gallery skill install
 **ほかの始め方：**
 
 - **スキルをダウンロードして、エージェントにインストールしてもらう。** [Releases](https://github.com/heycys/gallery/releases) から `gallery-skill-<version>.zip` を入手し、エージェントに渡してインストールを頼みます。
+- **デスクトップ版を使う。** [Releases](https://github.com/heycys/gallery/releases) から、Windows x64 の未署名プレビュー版、または署名済みで Apple の公証を受けた Mac 版（Apple シリコン、Intel）をダウンロードできます。デスクトップ版には Node.js が含まれています。
 - **まずワークベンチを見てみる。** `gallery open` を実行するか、手元のドキュメントを `gallery import ./notes.md` で取り込みます（Markdown、Word、PDF、HTML、CSV、EPUB、Notion のエクスポート ZIP に対応）。
 - **次に頼めること：** *「私のメモのとおりに直して、グラフのデータを更新してください。私が編集した結論はそのままにしてください。」* · *「ToDo、最近のドキュメント、リリースまでのカウントダウンを置いたホーム画面を作ってください。」*
 
-**動作環境：** Node.js `22.13` 以降。編集にはデスクトップ版の **Chrome**、**Microsoft Edge**、または **macOS の Safari** が使えます。`gallery check` が撮る画像と PDF の書き出しには Chrome または Edge が必要です。
+**動作環境：** Node.js `22.13` 以降。編集にはデスクトップ版の **Chrome**、**Microsoft Edge**、または **macOS の Safari** が使えます。`gallery check` が撮る画像と PDF の書き出しには Chrome または Edge が必要です。デスクトップ版には Node.js は不要です。
 
 ## 仕組み
 

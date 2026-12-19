@@ -67,10 +67,11 @@ El segundo comando instala la skill complementaria en Claude Code (`~/.claude/sk
 **Otras formas de empezar:**
 
 - **Descarga la skill y deja que tu agente la instale.** Descarga `gallery-skill-<version>.zip` desde [Releases](https://github.com/heycys/gallery/releases), envíaselo a tu agente y pídele que lo instale.
+- **Usa la app de escritorio.** En [Releases](https://github.com/heycys/gallery/releases) hay una versión preliminar sin firmar para Windows x64 e instaladores firmados y notarizados por Apple para Mac con Apple silicon e Intel. La app de escritorio incluye Node.js.
 - **Echa primero un vistazo al entorno de trabajo.** Ejecuta `gallery open`, o trae un documento que ya tengas con `gallery import ./notes.md` (Markdown, Word, PDF, HTML, CSV, EPUB y archivos ZIP exportados de Notion).
 - **Lo siguiente que puedes pedirle:** *«Revísalo según mis notas, actualiza los datos del gráfico y conserva las conclusiones que edité.»* · *«Hazme una página de inicio con mis tareas, los documentos recientes y una cuenta regresiva para el lanzamiento.»*
 
-**Requisitos:** Node.js `22.13` o posterior. Se puede editar en **Chrome** o **Microsoft Edge** de escritorio y en **Safari para macOS**. Las imágenes que toma `gallery check` y la exportación a PDF requieren Chrome o Edge.
+**Requisitos:** Node.js `22.13` o posterior. Se puede editar en **Chrome** o **Microsoft Edge** de escritorio y en **Safari para macOS**. Las imágenes que toma `gallery check` y la exportación a PDF requieren Chrome o Edge. La app de escritorio no necesita Node.js.
 
 ## Cómo funciona
 

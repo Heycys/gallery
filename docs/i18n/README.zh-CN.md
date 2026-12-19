@@ -67,10 +67,11 @@ gallery skill install
 **其他上手方式：**
 
 - **下载 Skill 包让 Agent 安装**：也可以从 [Releases](https://github.com/heycys/gallery/releases) 下载 `gallery-skill-<版本>.zip` 发送给 Agent，让它帮你安装。
+- **使用桌面版**：前往 [Releases](https://github.com/heycys/gallery/releases) 下载 Windows x64 未签名预览版，或已签名并通过 Apple 公证的 Mac 版（Apple 芯片、Intel）。桌面版自带 Node.js。
 - **先自己打开工作台看看**：运行 `gallery open`，或用 `gallery import ./notes.md` 导入现有文档（支持 Markdown、Word、PDF、HTML、CSV、EPUB 及 Notion 导出 ZIP）。
 - **继续交给 Agent 的话**：*“照我的批注改一下，更新图表数据，保留我改过的结论”* · *“给我做一个首页，放待办、最近文档和上线倒计时”*。
 
-**要求：** Node.js `22.13` 或更高版本。编辑器支持桌面版 **Chrome**、**Microsoft Edge** 和 **macOS 上的 Safari**。`gallery check` 拍的图和导出 PDF 需要 Chrome 或 Edge。
+**要求：** Node.js `22.13` 或更高版本。编辑器支持桌面版 **Chrome**、**Microsoft Edge** 和 **macOS 上的 Safari**。`gallery check` 拍的图和导出 PDF 需要 Chrome 或 Edge。桌面版不需要 Node.js。
 
 ## 工作原理
 
