@@ -9,6 +9,7 @@ import { drawBox } from "../overlay-layer.mjs";
 import { hideTooltip, tooltip } from "../tooltip.mjs";
 import { addStyle, element } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../profile.mjs";
 
 // A table's column widths (a 3px line on each column's right edge; decided 2026-10-18:
 // the kit's own widths until the reader sizes a column; the line is drawn 3px, the strip that takes a press is wider: GRAB
@@ -306,6 +307,7 @@ export function createColumnWidths(tools) {
 
   /** The strips of the table's columns whose right edge is in sight and of its bottom edge, in the tools' layer (index.mjs draw). */
   function draw(layer, unit, g, drawn) {
+    if (!allows("tableWidths")) return; // none on a page whose profile has no widths (a Markdown document's)
     const { slots } = tableState(unit);
     g.columns.forEach((column, index) => {
       if (column.right < g.view.left || column.right > g.view.right + 1) return;

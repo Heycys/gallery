@@ -10,28 +10,25 @@ import { laidOut } from "./json-layout.mjs";
 import { readStoredHead, withOutlineLock, writeHead } from "./outline.mjs";
 import { newPageId } from "./page-links.mjs";
 import { headOrder, headPage, headWithPage } from "./sidebar-head.mjs";
-import { DOCUMENT_FOLDERS, isSlugName, keptName, layoutOf, listTrash, markerOf, slugPattern, slugTaken } from "./workspace.mjs";
+import { DOCUMENT_FOLDERS, globalFolderFor, isSlugName, keptName, layoutOf, settingsMark, settingsTextOf, slugPattern } from "./places.mjs";
 
-// A workspace's custom pages (自定义页, since 2026-11-07): a page is a folder pages/<slug>/ at the workspace's root, as
-// components/ is, holding page.html (the page an Agent writes, free HTML: its head, its look, its own
-// scripts and frames, and where it wants them one or more boards, <div class="gallery-board">, of
-// cards, each <section class="gallery-card" data-card-id data-x data-y data-w data-h> around one
-// instance of a custom block) and page.json ({ title, icon, defaultCards?, hint? }: pageMetaOf). An Agent
-// makes one (gallery page new), and the workbench's 新建页面 a blank one (blankPageHtml) for an Agent to
-// write; the workbench lists them in the sidebar's head with 新建 and 搜索, in the order the reader drags
-// them to (./sidebar-head.mjs, kept in the outline file), shows one at #@<slug> and renames or trashes
-// it (src/workbench/service.mjs). A page's slug and a document's are one pool (./workspace.mjs
-// slugTaken): no new document takes a page's, nor a new page a document's, and `pages` is a name no new
-// document takes. The blocks' scripts and styles are put in by the server as it shows a page
+// The custom pages (自定义页, since 2026-11-07): a page is a folder pages/<slug>/ of the asset folder (~/.gallery: ./places.mjs
+// layoutOf's customPages, a scratch folder's own under it), as components/ is, holding page.html (the page an Agent writes, free
+// HTML: its head, its look, its own scripts and frames, and where it wants them one or more boards, <div class="gallery-board">,
+// of cards, each <section class="gallery-card" data-card-id data-x data-y data-w data-h> around one instance of a custom block)
+// and page.json ({ title, icon, defaultCards?, hint? }: pageMetaOf). An Agent makes one (gallery page new), and the workbench's
+// 新建页面 a blank one (blankPageHtml) for an Agent to write; the workbench lists them in the sidebar's head with 新建 and 搜索,
+// in the order the reader drags them to (./sidebar-head.mjs, kept in the outline file), shows one at #@<slug> and renames or
+// trashes it (src/workbench/service.mjs: the trash the data folder's trash/, pageTrashEntries). A slug the trash holds names no
+// new page: its address would open the new page. The blocks' scripts and styles are put in by the server as it shows a page
 // (src/render/page-html.mjs).
-// No page is special by its slug. The default home page (首页, homeTitle(), at pages/home, holding a card of
-// each of HOME_CARDS) is a page like any other, made once per workspace by src/editor/home-page.mjs, as
-// the server starts and by gallery init (gallery.json's pages.homeMade says it was: markHomeMade; nothing
-// makes it again), whose page.json says what any page's may: it has the default cards (defaultCards:
-// 恢复默认卡片 in its menu, the note of the default cards it has not got), and its first-open note
-// (hint, until the reader closes it: pageHintClosed).
+// No page is special by its slug. The default home page (首页, homeTitle(), at pages/home, holding a card of each of HOME_CARDS)
+// is a page like any other, made once by src/editor/home-page.mjs as the server starts (settings.json's pages.homeMade says it
+// was: markHomeMade; nothing makes it again), whose page.json says what any page's may: it has the default cards (defaultCards:
+// 恢复默认卡片 in its menu, the note of the default cards it has not got), and its first-open note (hint, until the reader closes
+// it: pageHintClosed).
 // Node's built-ins only, but ./escape.mjs, ./file-language.mjs, ./files.mjs, ./json-layout.mjs, ./outline.mjs, ./sidebar-head.mjs
-// and ./workspace.mjs.
+// and ./places.mjs.
 
 /** A custom page's two files. */
 export const PAGE_FILES = { html: "page.html", json: "page.json" };
@@ -43,7 +40,7 @@ export const HOME_TITLES = { zh: "首页", en: "Home" };
 export const homeTitle = (language = fileLanguage()) => fileWords(HOME_TITLES, language);
 /**
  * The blocks of the default home page's cards (laid out as the pack Gallery 风格's home page, since
- * 2026-11-09: 问候与日期, 天气, 倒计时, 习惯打卡, 工作区统计, 我的待办, 编辑热力图,
+ * 2026-11-09: 问候与日期, 天气, 倒计时, 习惯打卡, 文档统计, 我的待办, 编辑热力图,
  * 最近编辑, 便签, 静态卡片), in the order they are placed, each at the first free spot by its size (HOME_SIZES',
  * else its block's default: shared/board-places.mjs freeSpot), a home of 12 x 12 cells, none left empty;
  * 恢复默认卡片 (the page service's restore-defaults) puts back those of them no card of the home page holds.
@@ -67,10 +64,10 @@ export const isPageFile = (name) => name === PAGE_FILES.html || name === PAGE_FI
  * (assets/, which the server serves at /pages/<slug>/assets/<file>). Where pages/ has no folder of
  * that name, a scratch copy's of .gallery/try/ that holds a page.html (gallery page try's and gallery
  * page check's, try-<8 hex>: src/cli/page-try.mjs, served and written as any page's, listed nowhere,
- * gone once its command ends), as a document's slug finds one (workspace.mjs documentDirectory).
+ * gone once its command ends).
  */
 export function pageFiles(slug, root) {
-  const { customPages, scratch } = layoutOf(root);
+  const { customPages, pageScratch: scratch } = layoutOf(root); // (the asset folder's pages/ and try/ with the unified folders' switch on)
   const own = path.join(customPages, slug);
   const copy = path.join(scratch, slug);
   const folder = !existsSync(own) && existsSync(path.join(copy, PAGE_FILES.html)) ? copy : own;
@@ -86,24 +83,36 @@ export const pageAssetAddress = (slug, value) => `/pages/${slug}/${value}`;
 /** Whether custom page `slug` is there: its folder holds page.html. */
 export const pageExists = (slug, root) => isSlugName(slug) && existsSync(pageFiles(slug, root).html);
 
+/** The name of a trash entry's folder: its time and a few random letters (src/workbench/service.mjs trashPage). */
+export const trashIdPattern = /^[a-z0-9]+-[a-z0-9]+$/;
+
 /**
- * Why `slug` names no new custom page in workspace `root`, or null: not lowercase kebab-case; a name
- * the workspace keeps (exports, components, pages…); assets or materials, which a document called
- * pages keeps in that folder; taken by a document, the 写作偏好 page or another custom page (one pool,
- * ./workspace.mjs slugTaken); a slug the trash holds, whose address would open the new page.
+ * The custom pages thrown away (the data folder's trash/, a scratch folder's own: ./places.mjs layoutOf's pageTrash), the latest
+ * first: each folder's entry.json ({ id, kind: "page", slug, title, at, parent: "", index: -1 }), its page's folder page/ beside
+ * it. Anything else there (an entry of another kind, one that does not read) is passed over.
+ */
+export async function pageTrashEntries(root) {
+  const { pageTrash } = layoutOf(root);
+  const names = (await fs.readdir(pageTrash).catch(() => [])).filter((name) => trashIdPattern.test(name));
+  const entries = await Promise.all(names.map((name) => readJson(path.join(pageTrash, name, "entry.json"))));
+  return entries.filter((entry) => entry?.kind === "page" && typeof entry.slug === "string").sort((a, b) => b.at - a.at);
+}
+
+/**
+ * Why `slug` names no new custom page, or null: not lowercase kebab-case; a name Gallery keeps for itself (exports, components,
+ * pages…), assets or materials; taken by another custom page; a slug the trash holds, whose address would open the new page.
  */
 export async function pageSlugRefused(slug, root) {
   if (typeof slug !== "string" || !slugPattern.test(slug)) return `"${slug}" is no slug: lowercase letters, digits and single hyphens (reading-list).`;
-  if (keptName(slug) || DOCUMENT_FOLDERS.includes(slug)) return `"${slug}" is a name the workspace keeps for itself: choose another slug.`;
+  if (keptName(slug) || DOCUMENT_FOLDERS.includes(slug)) return `"${slug}" is a name Gallery keeps for itself: choose another slug.`;
   if (existsSync(pageFiles(slug, root).folder)) return `A custom page "${slug}" exists already: ${pageFiles(slug, root).folder}`;
-  if (slugTaken(slug, root)) return `"${slug}" is a document's slug (documents and custom pages share one set of names): choose another slug.`;
-  if ((await listTrash(root)).some((entry) => entry.slug === slug)) return `"${slug}" is the slug of something in the trash: choose another slug.`;
+  if ((await pageTrashEntries(root)).some((entry) => entry.slug === slug)) return `"${slug}" is the slug of a custom page in the trash: choose another slug.`;
   return null;
 }
 
 /**
- * A slug for a new custom page no name of workspace `root` holds (pageSlugRefused): page- and a random id,
- * as a new document's is doc- and one (the workbench's 新建页面, whose title is typed after it is made).
+ * A slug for a new custom page no name holds (pageSlugRefused): page- and a random id (the workbench's 新建页面, whose title is
+ * typed after it is made).
  */
 export async function newPageSlug(root, random = undefined) {
   for (;;) {
@@ -154,7 +163,7 @@ export const pageDefaults = (slug, root) => pageMetaNow(slug, root)?.defaultCard
 export function pagesSettings(root) {
   let value = null;
   try {
-    value = markerOf(readFileSync(layoutOf(root).marker, "utf8")).value;
+    value = settingsTextOf(readFileSync(layoutOf(root).settings, "utf8"), root).value;
   } catch {}
   const pages = value?.pages && typeof value.pages === "object" && !Array.isArray(value.pages) ? value.pages : {};
   const order = Array.isArray(pages.order) ? pages.order.filter((slug, at, all) => typeof slug === "string" && all.indexOf(slug) === at) : [];
@@ -162,30 +171,30 @@ export function pagesSettings(root) {
 }
 
 /**
- * Write into workspace `root`'s gallery.json that the default home page was made (its
- * pages.homeMade), every other key and value of it kept as it was (its pages.order too), and the file's
- * own layout with them (homeMadeIn: a write no reader asked for, on a workspace's first start of a
- * Gallery that makes the home page, changes no line but those it adds). Resolves to true once it says
- * so; false where gallery.json does not read as Gallery's, which nothing then writes over (the home
- * waits for a gallery.json that reads: made once, and said so). Throws where it cannot be written
+ * Write into the global settings (settings.json of the data folder: layoutOf's `settings`) that the default home page was made
+ * (its pages.homeMade), every other key and value of it kept as it was (its pages.order too), and the file's own layout with
+ * them (homeMadeIn: a write no reader asked for changes no line but those it adds). Resolves to true once it says so; false
+ * where the file does not read as Gallery's, which nothing then writes over (the home waits for one that reads: made once,
+ * and said so). Throws where it cannot be written
  * (writeAtomic's EPERM, EBUSY…: makeDefaultHome says so).
  */
 export async function markHomeMade(root) {
-  const file = layoutOf(root).marker;
+  const file = layoutOf(root).settings;
   for (let tries = 0; tries < 3; tries++) {
     const text = await fs.readFile(file, "utf8").catch(() => null);
-    if (text === null) return false;
-    const { value, ours } = markerOf(text);
+    // The file is settings.json of the data folder (layoutOf), which a first start has not got yet: made now, with its mark.
+    const { value, ours } = text === null ? { value: settingsMark(root), ours: true } : settingsTextOf(text, root);
     if (!ours || !value || typeof value !== "object" || Array.isArray(value)) return false;
     const pages = value.pages && typeof value.pages === "object" && !Array.isArray(value.pages) ? value.pages : {};
     if (pages.homeMade === true) return true;
     const wanted = { ...value, pages: { ...pages, homeMade: true } };
     let next = null;
     try {
-      next = homeMadeIn(text);
+      if (text !== null) next = homeMadeIn(text);
     } catch {}
     // What the text says once written is checked: any doubt (a key twice, say), the whole file written as JSON.stringify lays it out.
-    if (next === null || !isDeepStrictEqual(markerOf(next).value, wanted)) next = `${JSON.stringify(wanted, null, 2)}\n`;
+    if (next === null || !isDeepStrictEqual(settingsTextOf(next, root).value, wanted)) next = `${JSON.stringify(wanted, null, 2)}\n`;
+    await globalFolderFor(file);
     if (await writeAtomic(file, next, { expect: text })) return true;
   }
   return false;
@@ -247,10 +256,9 @@ function pastValue(text, at) {
 
 /**
  * The object whose "{" is at `open` in `text`: { open, members: [{ key, from (its key's quote), value
- * (where its value starts), end (past it), colon (the blanks after its colon) }] }. Also what
- * ./workspace-name.mjs writes gallery.json's name by.
+ * (where its value starts), end (past it), colon (the blanks after its colon) }] }.
  */
-export function objectAt(text, open) {
+function objectAt(text, open) {
   const members = [];
   let at = open + 1;
   const skip = () => {
@@ -275,7 +283,7 @@ export function objectAt(text, open) {
 }
 
 /** The indentation `member` of the object opening at `open` stands at on a line of its own, or null where it shares its line. */
-export function ownLine(text, open, member) {
+function ownLine(text, open, member) {
   const start = text.lastIndexOf("\n", member.from - 1) + 1;
   const before = text.slice(start, member.from);
   return start > open && /^[ \t]*$/.test(before) ? before : null;
@@ -299,15 +307,15 @@ export const hintOf = (root, key) => hintsOf(root)[key];
 
 /** .gallery/hints.json with `patch`'s keys written, its others kept. */
 export async function writeHints(root, patch) {
-  const { hints, gallery } = layoutOf(root);
-  await fs.mkdir(gallery, { recursive: true });
+  const { hints } = layoutOf(root);
+  await fs.mkdir(path.dirname(hints), { recursive: true });
   await writeAtomic(hints, `${JSON.stringify({ ...hintsOf(root), ...patch }, null, 2)}\n`);
 }
 
 /**
- * Whether the reader closed custom page `slug`'s first-open note: once for the workspace,
- * whichever browser or port shows it, kept in .gallery/hints.json (what Gallery keeps of its own, never
- * gallery.json, which is the workspace's settings and wakes every page's watcher as it is written).
+ * Whether the reader closed custom page `slug`'s first-open note: once,
+ * whichever browser or port shows it, kept in hints.json of the data folder (layoutOf's hints: what Gallery keeps of its own,
+ * never the settings, whose writes wake every page's watcher).
  */
 export function pageHintClosed(root, slug) {
   const hints = hintsOf(root);
@@ -319,8 +327,8 @@ export const pageHintShown = (slug, root) => pageMetaNow(slug, root)?.hint === t
 
 /** Custom page `slug`'s first-open note closed for good (`at`: when, an ISO time), the file's other notes kept. */
 export async function closePageHint(root, slug, at = new Date().toISOString()) {
-  const { hints, gallery } = layoutOf(root);
-  await fs.mkdir(gallery, { recursive: true });
+  const { hints } = layoutOf(root);
+  await fs.mkdir(path.dirname(hints), { recursive: true });
   const value = hintsOf(root);
   await writeAtomic(hints, `${JSON.stringify({ ...value, pages: { ...closedOf(value), [slug]: at } }, null, 2)}\n`);
 }
@@ -330,9 +338,9 @@ export const closeHomeHint = (root, at) => closePageHint(root, HOME, at);
 export const homeHintClosed = (root) => pageHintClosed(root, HOME);
 
 /**
- * The default cards (of HOME_CARDS) the reader knows of in workspace `root`: those its pages with the
+ * The default cards (of HOME_CARDS) the reader knows of: those its pages with the
  * default cards were made with, or the reader was told of since (a page's note of new cards, closed or
- * taken up, and 恢复默认卡片 run), kept in .gallery/hints.json as `homeCards`; FIRST_HOME_CARDS where it
+ * taken up, and 恢复默认卡片 run), kept in hints.json (layoutOf's hints) as `homeCards`; FIRST_HOME_CARDS where it
  * says none, the cards of a home page made before the others came.
  */
 export function homeCardsTold(root) {
@@ -350,8 +358,8 @@ export const homeCardsNew = (root, held) => HOME_CARDS.filter((id) => !homeCards
 
 /** Every default card told of (HOME_CARDS, kept as hints.json's `homeCards`): a page's note of new cards says nothing again. */
 export async function tellHomeCards(root) {
-  const { hints, gallery } = layoutOf(root);
-  await fs.mkdir(gallery, { recursive: true });
+  const { hints } = layoutOf(root);
+  await fs.mkdir(path.dirname(hints), { recursive: true });
   await writeAtomic(hints, `${JSON.stringify({ ...hintsOf(root), homeCards: [...HOME_CARDS] }, null, 2)}\n`);
 }
 
@@ -376,17 +384,17 @@ export function inHeadOrder(pages, order = [], head = null) {
   return headOrder(head, listed.map(({ slug }) => slug)).map(headPage).filter(Boolean).map((slug) => bySlug.get(slug));
 }
 
-/** The custom pages of workspace `root`, in the sidebar's order (inHeadOrder): [{ slug, title, icon, defaultCards, hint }]. Folders of pages/ that hold no page.html are passed over. */
+/** The custom pages, in the sidebar's order (inHeadOrder): [{ slug, title, icon, defaultCards, hint }]. Folders of pages/ that hold no page.html are passed over. */
 export async function listPages(root) {
   const { customPages: pages } = layoutOf(root);
   const names = await fs.readdir(pages, { withFileTypes: true }).catch(() => []);
   const found = await Promise.all(names.filter((entry) => entry.isDirectory() && isSlugName(entry.name)).map((entry) => readPageMeta(entry.name, root)));
-  return inHeadOrder(found.filter(Boolean), pagesSettings(root).order, await readStoredHead(root));
+  return inHeadOrder(found.filter(Boolean), pagesSettings(root).order, await readStoredHead());
 }
 
-/** The sidebar's head rows of workspace `root` in their order (./sidebar-head.mjs headOrder): new, search and @<slug> of each of `pages` (listPages'). */
+/** The sidebar's head rows in their order (./sidebar-head.mjs headOrder): new, search and @<slug> of each of `pages` (listPages'). */
 export async function headOf(root, pages = null) {
-  return headOrder(await readStoredHead(root), (pages ?? await listPages(root)).map(({ slug }) => slug));
+  return headOrder(await readStoredHead(), (pages ?? await listPages(root)).map(({ slug }) => slug));
 }
 
 /**
@@ -395,10 +403,10 @@ export async function headOf(root, pages = null) {
  * the sidebar showed it, so that the page made last stands last.
  */
 export async function placePageInHead(root, slug, after = null) {
-  await withOutlineLock(root, async () => {
-    const stored = await readStoredHead(root);
+  await withOutlineLock(async () => {
+    const stored = await readStoredHead();
     const shown = stored ? null : await headOf(root, (await listPages(root)).filter((page) => page.slug !== slug));
-    await writeHead(root, headWithPage(stored, shown, slug, after));
+    await writeHead(headWithPage(stored, shown, slug, after));
   });
 }
 
@@ -458,7 +466,7 @@ export function isBlankPage(html) {
 }
 
 /**
- * Make custom page `slug` in workspace `root`: pages/<slug>/ with page.html (newPageHtml: one empty
+ * Make custom page `slug`: pages/<slug>/ of the asset folder (layoutOf(root)'s customPages) with page.html (newPageHtml: one empty
  * board, or none where `blank`) and page.json ({ title, icon?, defaultCards?, hint? }: pageMetaOf), and its
  * row in the sidebar's head right after page `after`'s, else last (placePageInHead; a head that cannot be
  * written leaves it where a page the head names not goes). Throws (code EEXIST) when pageSlugRefused

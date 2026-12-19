@@ -1,30 +1,44 @@
 // A document's look (字体与布局 and 全宽, under the workbench's 更多): its font, the size of its
 // text, the spacing of its lines and blocks, the width of its reading column and whether it is shown
-// at the full width of the page whatever that is (全宽). The document's own, a field of the document
-// as its title is: `look` in its
-// doc.json (report.json in a document made before Gallery 0.1), over the workspace's default look,
-// `look` in its gallery.json (which the card's 应用到全部文档 writes, every document's own taken away:
-// ./workspace-look.mjs), choice by choice (effectiveLook). The workspace's keeps each choice that is
-// not the default, the field gone when none is; a doc.json each choice that is not the workspace's,
-// the field gone when none is:
+// at the full width of the page whatever that is (全宽). The reader's own of a document (`look` in what Gallery keeps of it,
+// documents/<file id>/meta.json; a Gallery HTML document's author may say one in its <head>, gallery:look:
+// src/server/folder-runtime.mjs lookOfDoc), over the default look of every document (`look` in appearance.json of the data
+// folder, which the card's 应用到全部文档 writes, every document's own taken away: ./workspace-look.mjs), choice by choice
+// (effectiveLook). The default keeps each choice that is not Gallery's default, the field gone when none is; a document's
+// own each choice that is not the default's, the field gone when none is:
 //
-//   "look": { "font": "serif" | "mixed", "size": "small" | "large", "spacing": "compact" | "loose", "width": "narrow" | "wide", "full": "full", "tables": "wide", "databases": "wide" }
+//   "look": { "font": "serif" | "mixed", "size": "small" | "large" | "13"…"31", "spacing": "compact" | "loose", "width": "narrow" | "wide", "full": "full", "tables": "wide", "databases": "wide" }
 //
-// A doc.json may say a default too ("font": "sans", "size": "default"…): 默认 chosen on a page while
-// the workspace's default says otherwise. The look a document shows is never written in doc.html: the
+// A document's own may say a default too ("font": "sans", "size": "default"…): 默认 chosen on a page while
+// the default of every document says otherwise. The look a document shows is never written in its file by the reader: the
 // render puts it on the page's <html> as data attributes
-// (withLook, render/report-html.mjs: the preview, 演示视图, a build, an export, its PDF), which the
+// (withLook, render/page-root.mjs: the preview, 演示视图, a build, an export, its PDF), which the
 // kit's tokens read (styles/tokens.css, @kit-look, written by render/look-css.mjs); a page takes a
 // change at once (`doc-look-request`, the kit's ui.js: the workbench's choice, sent by the page's
-// session, and doc.json changed, said by the preview's live reload). A value it does not know is the
+// session, and its look changed, said by the page's live script). A value it does not know is the
 // default. docs/render.md "A document's look" says what each choice does.
 
 import { LOOK_ATTRIBUTES } from "./components/page.mjs";
+import { TEXT_STEP_LEAST, TEXT_STEP_MOST } from "./text-size.mjs";
+
+/**
+ * 字体大小: the body text's px, a pixel a step from SIZE_LEAST to SIZE_MOST (the card's one row of ＋ its px −, the user's of
+ * 2026-12-16: "用户可以灵活自由控制字体大小"; the workbench's LookMenu.tsx): as many steps down and up from the kit's 16px
+ * (tokens.css --doc-body-font-size, BODY_PX) as a text page's 显示 has from its own (./text-size.mjs: three down, fifteen up),
+ * so that the two rows that look alike go alike, 13px to 31px. The three sizes of before (小号, 默认, 大号: 15px, 16px and 18px,
+ * the only ones until 2026-12-17) keep their words, which is what is kept of them (a meta.json, an appearance.json, a file's
+ * gallery:look of before read as they were, gallery set --size small as ever); every other px is kept as its number, "17".
+ */
+export const BODY_PX = 16;
+export const SIZE_LEAST = BODY_PX + TEXT_STEP_LEAST;
+export const SIZE_MOST = BODY_PX + TEXT_STEP_MOST;
+export const SIZE_WORDS = Object.freeze({ default: 16, small: 15, large: 18 });
+const SIZE_NUMBERS = Array.from({ length: SIZE_MOST - SIZE_LEAST + 1 }, (_, at) => SIZE_LEAST + at).filter((px) => !Object.values(SIZE_WORDS).includes(px)).map(String);
 
 /** Each choice and its values, the default first. */
 export const LOOK = Object.freeze({
   font: Object.freeze(["sans", "serif", "mixed"]), // 等线体, 衬线体, 混合体 (the title and headings serif)
-  size: Object.freeze(["default", "small", "large"]), // 字体大小: 小号, 默认, 大号
+  size: Object.freeze(["default", "small", "large", ...SIZE_NUMBERS]), // 字体大小: 默认 16px, 小号 15px, 大号 18px, then "13"…"31" (SIZE_WORDS)
   spacing: Object.freeze(["default", "compact", "loose"]), // 正文间距: 紧凑, 默认, 宽松
   width: Object.freeze(["default", "narrow", "wide"]), // 正文宽度: 偏窄, 默认, 偏宽
   // 全宽 (the 更多 menu's switch under 目录): the page at the full width of its area, whatever its 正文宽度 is; its attribute is
@@ -46,13 +60,27 @@ export const LOOK = Object.freeze({
 /** The attribute each choice is on <html> by: the page's description says them (components/page.mjs). */
 export { LOOK_ATTRIBUTES };
 
+/** The body text's px of size `size` (a value LOOK.size keeps: "small" 15, "17" 17), BODY_PX for one not known. */
+export const sizePxOf = (size) => SIZE_WORDS[size] ?? (LOOK.size.includes(size) ? Number(size) : BODY_PX);
+/** The value kept for a body text of `px` (its word where it has one: 15 "small", 16 "default"; else "17"), or null past the bounds. */
+export const sizeOfPx = (px) => (!Number.isInteger(px) || px < SIZE_LEAST || px > SIZE_MOST ? null : (Object.keys(SIZE_WORDS).find((word) => SIZE_WORDS[word] === px) ?? String(px)));
 /**
- * 字体大小: the factor every size of the text takes, and its line height with it (body text 15px, 16px,
- * 18px): the type alone, not the gaps between blocks (正文间距's) nor the column's width (正文宽度's).
- * 14px for 小号 set small text and captions at 11px, too small for Chinese; 17px was hard
- * to tell from 16px.
+ * 字体大小: the factor every size of the text takes, and its line height with it (body text 13px to 31px: render/look-css.mjs): the
+ * type alone, not the gaps between blocks (正文间距's) nor the column's width (正文宽度's).
  */
-export const SIZE_FACTOR = Object.freeze({ default: 1, small: 15 / 16, large: 18 / 16 });
+export const sizeFactorOf = (size) => sizePxOf(size) / BODY_PX;
+
+/**
+ * The value LOOK keeps for choice `key` said as `value`, or null (none it knows). 字体大小 takes its px too, as a number or its
+ * figures ("15" kept as "small", 17 as "17": sizeOfPx), so that gallery set --size 17 and an author's gallery:look size=15 are
+ * kept in one way.
+ */
+export function lookChoice(key, value) {
+  const choices = Object.hasOwn(LOOK, key) ? LOOK[key] : null;
+  if (!choices) return null;
+  if (key === "size" && (typeof value === "number" || (typeof value === "string" && /^\d{1,3}$/.test(value)))) return sizeOfPx(Number(value));
+  return typeof value === "string" && choices.includes(value) ? value : null;
+}
 
 /**
  * 正文间距: what a line's leading (its line height less its font size) and the gaps between blocks
@@ -89,8 +117,8 @@ export function lookOf(value) {
   const look = {};
   if (!isPlain(value)) return look;
   for (const [key, choices] of Object.entries(LOOK)) {
-    const chosen = value[key];
-    if (typeof chosen === "string" && choices.includes(chosen) && chosen !== choices[0]) look[key] = chosen;
+    const chosen = lookChoice(key, value[key]);
+    if (chosen !== null && chosen !== choices[0]) look[key] = chosen;
   }
   return look;
 }
@@ -109,16 +137,16 @@ export const sameLook = (a, b) => JSON.stringify(lookOf(a)) === JSON.stringify(l
 export function ownLookOf(value) {
   const look = {};
   if (!isPlain(value)) return look;
-  for (const [key, choices] of Object.entries(LOOK)) {
-    const chosen = value[key];
-    if (typeof chosen === "string" && choices.includes(chosen)) look[key] = chosen;
+  for (const key of Object.keys(LOOK)) {
+    const chosen = lookChoice(key, value[key]);
+    if (chosen !== null) look[key] = chosen;
   }
   return look;
 }
 
 /**
- * The look a document shows (lookOf's form: the defaults left out), choice by choice: its own (doc.json's
- * `look`, ownLookOf), else the workspace's default look (gallery.json's `look`, 应用到全部文档), else the
+ * The look a document shows (lookOf's form: the defaults left out), choice by choice: its own (meta.json's
+ * `look`, ownLookOf), else the default look of every document (appearance.json's `look`, 应用到全部文档), else the
  * default.
  */
 export const effectiveLook = (own, workspace) => lookOf({ ...lookOf(workspace), ...ownLookOf(own) });
@@ -163,24 +191,6 @@ export function withLookField(metadata, look) {
 /** The look's attributes on <html>: [name, value] for each choice that is not the default. */
 export const lookAttributes = (look) => Object.entries(lookOf(look)).map(([key, value]) => [LOOK_ATTRIBUTES[key], value]);
 
-const ATTRIBUTE_VALUE = String.raw`(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?`;
-
-/**
- * A page's text with the look on its <html> start tag (the first one), as the render serves and
- * exports it: whatever look attributes the file writes there taken off (doc.json is their one home),
- * the look's put on. A page without an <html> tag is returned as it is.
- */
-export function withLook(html, look) {
-  const text = String(html ?? "");
-  const found = /<html\b[^>]*>/i.exec(text);
-  if (!found) return text;
-  let tag = found[0];
-  for (const name of Object.values(LOOK_ATTRIBUTES)) tag = tag.replace(new RegExp(String.raw`\s${name}${ATTRIBUTE_VALUE}(?=[\s/>])`, "gi"), "");
-  const added = lookAttributes(look).map(([name, value]) => ` ${name}="${value}"`).join("");
-  if (added) tag = tag.replace(/\s*>$/, (end) => `${added}${end.trimStart()}`);
-  return text.slice(0, found.index) + tag + text.slice(found.index + found[0].length);
-}
-
 /** The look an element (the page's <html>) carries by its attributes. */
 export function lookOfElement(element) {
   return lookOf(Object.fromEntries(Object.entries(LOOK_ATTRIBUTES).map(([key, name]) => [key, element?.getAttribute?.(name) ?? undefined])));
@@ -205,3 +215,12 @@ export const lookWord = (look) => Object.entries(lookOf(look)).map(([key, value]
 
 /** The look a word says (lookWord's inverse; anything else the default). */
 export const lookOfWord = (word) => lookOf(Object.fromEntries(new URLSearchParams(String(word ?? ""))));
+
+/**
+ * The choices of `look` LOOK knows (a file's gallery:look, a request's), each value as LOOK keeps it (lookChoice: 字体大小's "15"
+ * as "small"), the rest left out; a default kept, as ownLookOf keeps it, and nothing else of it changed.
+ */
+export const knownLook = (look) => Object.fromEntries(Object.entries(isPlain(look) ? look : {}).flatMap(([field, value]) => {
+  const chosen = lookChoice(field, value);
+  return chosen === null ? [] : [[field, chosen]];
+}));

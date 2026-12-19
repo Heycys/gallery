@@ -1,3 +1,4 @@
+import { scriptJson } from "./escape.mjs";
 // What an export of a report wraps its parts in, written once for the two things that make an
 // export: the CLI's (src/render/pipeline.mjs) and the reader's 导出当前视图副本 (src/render/kit/ui.js,
 // which the kit's build bundles with this file), so that one export cannot allow what the other forbids;
@@ -107,7 +108,7 @@ export const packageScript = (code) => `(function () {${code}\n}).call(globalThi
  */
 export const scriptText = (code) => `(function () {
   var script = document.createElement("script");
-  script.textContent = ${JSON.stringify(code).replace(/</g, "\\u003c")};
+  script.textContent = ${scriptJson(code)};
   document.currentScript.after(script);
   script.remove();
 })();`;

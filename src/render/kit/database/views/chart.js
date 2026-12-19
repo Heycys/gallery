@@ -5,10 +5,10 @@
 // ink). A category under the pointer is lit (the others dimmed) and its numbers float by the pointer; a donut says the
 // one under the pointer in its middle and lists them all beside it.
 import { arc, chartData, niceTicks, shadeOf, shadeSteps, tickWords as fmtTick, valueWords } from "../data/chart.js";
-import { optionOf } from "../data/values.js";
-import { CHOCOLATE, colorStyle, SEQUENCE } from "../ui/colors.js";
-import { h, kids } from "../ui/dom.js";
-import { icon } from "../ui/icons.js";
+import { optionOf } from "../../../../shared/grid/types.mjs";
+import { CHOCOLATE, colorStyle, SEQUENCE } from "../../../../shared/grid/colors.mjs";
+import { h, kids } from "../../../../shared/grid/dom.mjs";
+import { icon } from "../../../../shared/grid/icons.mjs";
 import { w } from "../words.js";
 
 const NS = "http://www.w3.org/2000/svg";

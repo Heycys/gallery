@@ -448,6 +448,7 @@ function languageOf(classList) {
 
 const text = (node, type, options) => {
   const props = {};
+  if (type === "header_4" && /^h[56]$/.test(tagOf(node))) props.level = Number(tagOf(node)[1]);
   const highlight = node.getAttribute(ATTR.highlight);
   const c = highlight ? color(highlight) : undefined;
   if (highlight) node.removeAttribute(ATTR.highlight);
@@ -835,7 +836,10 @@ function sanitize(root) {
  */
 export function parseClipboardHTML(html, { base = globalThis.location?.href } = {}) {
   const doc = new globalThis.DOMParser().parseFromString(html, "text/html");
-  if (base) {
+  // A <base> only where its links would resolve elsewhere: the parsed document's own address is the page's, which a page's
+  // paste gives (a page's policy says base-uri 'none', src/core/security.mjs, and a <base> in it is refused and reported
+  // even in a parsed document: 5a-J), an import of a folder's file another.
+  if (base && base !== doc.baseURI) {
     const element = doc.createElement("base");
     element.href = base;
     doc.head.prepend(element);

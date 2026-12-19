@@ -1,0 +1,63 @@
+/* The PDF reader's own style (docs/render.md "The PDF reader"), after pdf.js's pdf_viewer.css: the pages on the workbench's quiet
+   ground (its --bacSec; in the dark its page's #191919's neighbour), a page's faint edge in place of pdf.js's border picture, what is
+   found in the same yellow as elsewhere in Gallery. A page itself is as its file draws it, in both themes. */
+:root { color-scheme: light; --ground: #f9f8f7; --edge: rgba(42, 28, 0, .07); --thumb: rgba(42, 28, 0, .14); --found: rgba(255, 204, 0, .42); --found-now: rgba(255, 153, 0, .62); --chosen: rgba(35, 131, 226, .28); }
+:root[data-theme="dark"] { color-scheme: dark; --ground: #202020; --edge: rgba(0, 0, 0, .3); --thumb: rgba(255, 255, 255, .18); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); }
+/* The pages' scrollbar the page's, the Gallery document's (the user's 2026-12-18 item 87): the system's own bar, its thumb the
+   gray every view's main scroller has (src/shared/scrollbar/style.mjs PAGE_THUMB: render/kit-build.mjs writes it for the mark). */
+#pdf { position: absolute; inset: 0; overflow: auto; outline: none; scrollbar-color: @page-thumb transparent; scrollbar-width: auto; }
+.pdfViewer { --page-margin: 0 auto 14px; --page-border: 0; padding: 16px 0 10px; }
+.pdfViewer .page { box-sizing: content-box; margin: 0 auto 14px; border: 0; box-shadow: 0 0 0 1px var(--edge), 0 1px 3px rgba(0, 0, 0, .06); background-color: #fff; }
+.textLayer .highlight { --highlight-bg-color: var(--found); --highlight-selected-bg-color: var(--found-now); border-radius: 2px; }
+.textLayer ::selection { background: var(--chosen); }
+.annotationLayer .linkAnnotation > a:focus-visible { outline: 1.5px solid #2383e2; }
+
+/* Beside the pages (the workbench's 目录 and 缩略图): a column on the left in the workbench's page color, its edge a hairline; the
+   rows flat as the workbench's sidebar (no border, grey on hover, the current one a quiet fill), its words in the workbench's font.
+   The frame is a document of another origin: the workbench's colors are written here as its tokens are (styles/tokens.css):
+   --hover its --fillQuiet, --now its --fill (the sidebar's open row), --press its --fillStrong, --twist its --sidIco, --text-row its
+   --texAcc (a row's words that is not the open one). */
+:root { --side: #fff; --side-edge: rgba(42, 28, 0, .07); --text: #2c2c2b; --text-row: #5f5e59; --text-quiet: #7d7a75; --twist: #91918e; --hover: rgba(33, 27, 23, .05); --press: rgba(33, 27, 23, .1); --now: rgba(42, 28, 0, .07); --ring: #2383e2; }
+:root[data-theme="dark"] { --side: #191919; --side-edge: rgba(255, 255, 255, .07); --text: #f0efed; --text-row: #bcbab6; --text-quiet: #ada9a3; --twist: #9b9b9b; --hover: rgba(255, 255, 255, .055); --press: rgba(255, 255, 255, .11); --now: rgba(255, 255, 243, .082); --ring: #529cca; }
+#side { position: absolute; left: 0; top: 0; bottom: 0; width: 232px; box-sizing: border-box; overflow: auto; padding: 8px 8px 16px; background: var(--side); box-shadow: inset -1px 0 0 var(--side-edge); scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; font: 13px/1.45 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Microsoft YaHei", Arial, sans-serif; color: var(--text); user-select: none; -webkit-font-smoothing: antialiased; }
+#side[hidden] { display: none; }
+body.with-side #pdf { left: 232px; }
+/* the reset weighs nothing: the rows' own looks below win */
+:where(#side) button { appearance: none; border: 0; margin: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
+#side button:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ring); }
+
+/* The contents: a row as the workbench's file tree draws one (its sidebar.css .row and .row-chevron; the user's 2026-12-16: the grey
+   rounded box did not hold the chevron, 和工作台左侧文件树的对齐): 30 px high and 1 px apart, rounded 8 (--r-ctl), the column's
+   edge 8 px from it on both sides; the grey of hover, of a press and of the reader's place over the whole of it from its left edge,
+   the chevron and the indent inside it. The chevron the tree's: 12 px of its grid of 16, a stroke of 1.8, the sidebar's icon grey,
+   darker under the pointer, no fill of its own; it stands in the row's left padding (16 px, 14 px more a level), right-aligned 2 px
+   short of it, and that whole strip is its button. The words begin 4 px after it (where they stood before), so a level's chevron
+   stands under the first letter of the entry above it, as in the sidebar a child's chevron stands under its parent's icon. Its words
+   the tree's too (the visual check of 2026-12-16): 14 px, weight 400, the quieter ink of a row not open (--text-row) and the full one
+   on the reader's place alone, its grey box all that marks it (no heavier weight); an entry the file marks bold stays bold. */
+.ol-row { position: relative; height: 30px; margin-bottom: 1px; border-radius: 8px; }
+.ol-row:hover { background: var(--hover); }
+.ol-row:active:not(:has(.ol-twist:active)) { background: var(--press); }
+.ol-row.current { background: var(--now); }
+.ol-twist { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: calc(16px + var(--depth) * 14px); box-sizing: border-box; padding-right: 2px; display: flex; align-items: center; justify-content: flex-end; color: var(--twist); }
+.ol-twist:not(:disabled):hover { color: var(--text); }
+.ol-twist:disabled { pointer-events: none; }
+.ol-twist svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .13s ease-out; }
+.ol-twist.open svg { transform: rotate(90deg); }
+.ol-title { display: block; width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px 0 calc(20px + var(--depth) * 14px); border-radius: 8px; font-size: 14px; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-row); }
+.ol-title.bold { font-weight: 600; }
+.ol-row.current .ol-title { color: var(--text); }
+.ol-group[hidden] { display: none; }
+
+/* The pages' pictures: a column, each picture on a faint edge, its number under it; the reader's page ringed */
+.thumbs { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
+.th { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 8px 4px; border-radius: 9px; }
+.th:hover { background: var(--hover); }
+.th:active { background: var(--press); }
+.th-pic { display: block; background: #fff; box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgba(0, 0, 0, .06); border-radius: 2px; overflow: hidden; }
+.th-pic canvas { display: block; width: 100%; height: 100%; }
+.th-num { font-size: 12px; line-height: 16px; color: var(--text-quiet); font-variant-numeric: tabular-nums; }
+.th.current .th-pic { box-shadow: 0 0 0 2px var(--ring); }
+.th.current .th-num { color: var(--text); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .ol-twist svg { transition: none; } }

@@ -9,6 +9,7 @@ import { frameAddress } from "../../src/editor/components/embed/index.mjs";
 import { applyEdits, findBlocks, findUnits } from "../../src/editor/source.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { embedFailures, embedFrames } from "../../src/render/embeds.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -23,8 +24,8 @@ const HTML = Buffer.from("<!doctype html><p>hi</p>");
 const PDF = Buffer.from("%PDF-1.4\n%%EOF\n");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-embeds-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "alpha", "report.json"), "{}");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.json"), "{}");
 await fs.writeFile(path.join(root, "alpha", "assets", "embed-0123456789ab.html"), HTML);
 await fs.writeFile(path.join(root, "alpha", "assets", "embed-0123456789ab.pdf"), PDF);
 const directory = path.join(root, "alpha");
@@ -54,10 +55,10 @@ assert.match(failure('<iframe class="doc-embed-frame" src="assets/notes.txt"></i
 assert.match(failure('<iframe class="doc-embed-frame" src="assets/pages/演示.html" sandbox="allow-scripts"></iframe>'), /^line \d+: an embed's frame \(assets\/pages\/演示\.html\): the preview serves the files right in assets\/, none in a folder of it \(assets\/pages\/\): move the file into assets\/, as assets\/file\.html \(an HTML or PDF file; or a web page, https:\/\/…\)$/, "a name the preview serves none by: why");
 
 // The preview shows its file from the report's folder and says the file; an export holds it; a web page stays.
-assert.ok(unstamped(embedFrames(html, { slug: "alpha", mode: "preview", reportsDirectory: root })).includes('src="/__gallery/edit/embed/alpha/assets/embed-0123456789ab.html" data-ge-src="assets/embed-0123456789ab.html"'));
-assert.ok(embedFrames(pdf, { slug: "alpha", reportsDirectory: root }).includes(`src="data:application/pdf;base64,${PDF.toString("base64")}"`));
-assert.ok(embedFrames(html, { slug: "alpha", reportsDirectory: root }).includes(`src="data:text/html;base64,${HTML.toString("base64")}"`));
-assert.equal(embedFrames(web, { slug: "alpha", reportsDirectory: root }), web);
+assert.ok(unstamped(embedFrames(html, { ...placed("alpha", root), mode: "preview" })).includes('src="/__gallery/edit/embed/alpha/assets/embed-0123456789ab.html" data-ge-src="assets/embed-0123456789ab.html"'));
+assert.ok(embedFrames(pdf, { ...placed("alpha", root) }).includes(`src="data:application/pdf;base64,${PDF.toString("base64")}"`));
+assert.ok(embedFrames(html, { ...placed("alpha", root) }).includes(`src="data:text/html;base64,${HTML.toString("base64")}"`));
+assert.equal(embedFrames(web, { ...placed("alpha", root) }), web);
 
 // Where a page shows in a frame: a YouTube video's player, a Google document's preview.
 assert.equal(frameAddress("https://www.youtube.com/watch?v=abc123"), "https://www.youtube.com/embed/abc123");
@@ -73,7 +74,7 @@ const server = http.createServer((request, response) => {
   response.end("<p>page</p>");
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const files = createMediaStore({ reportsDirectory: root });
+const files = createMediaStore({ places: documentsOf(root).places });
 const asked = async (route) => (await files.frameable({ url: `http://127.0.0.1:${server.address().port}${route}` }))[1];
 assert.deepEqual([(await asked("/ok")).frameable, (await asked("/deny")).frameable, (await asked("/csp")).frameable, (await asked("/any")).frameable], [true, false, false, true]);
 server.close();
@@ -92,7 +93,7 @@ const page = `<main>\n  <p>前文</p>\n${web.replace(/^<main[^>]*>\n|\n<\/main>$
 assert.deepEqual(findUnits(page).units.map((unit) => unit.kind), ["paragraph", "embed"]);
 assert.ok(findBlocks(page).some((block) => block.kind === "mediaCaption"));
 const add = (node) => applyEdits({ current: page, edits: [], units: [{ id: "n0", insert: { type: "embed", key: "n0", caption: "", ...node }, place: { after: 0 } }] });
-assert.ok(add({ src: "https://example.com/a?b=1&c=2", height: "480px" }).text.includes('<figure class="doc-embed" style="--doc-embed-height: 480px">\n    <iframe class="doc-embed-frame" src="https://example.com/a?b=1&amp;c=2" sandbox="allow-scripts allow-popups allow-top-navigation-by-user-activation allow-forms allow-same-origin allow-storage-access-by-user-activation allow-popups-to-escape-sandbox" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe>'));
+assert.ok(add({ src: "https://example.com/a?b=1&c=2", height: "480px" }).text.includes('<figure class="doc-embed" style="--doc-embed-height: 480px">\n    <iframe class="doc-embed-frame" src="https://example.com/a?b=1&amp;c=2" sandbox="allow-scripts allow-popups allow-forms allow-same-origin allow-storage-access-by-user-activation allow-popups-to-escape-sandbox" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe>'));
 assert.ok(add({ src: "assets/embed-0123456789ab.html" }).text.includes('<figure class="doc-embed doc-embed--file">\n    <iframe class="doc-embed-frame" src="assets/embed-0123456789ab.html" sandbox="allow-scripts allow-popups allow-forms allow-modals" loading="lazy"></iframe>'));
 assert.ok(add({ src: "assets/embed-0123456789ab.pdf" }).text.includes('<iframe class="doc-embed-frame" src="assets/embed-0123456789ab.pdf" loading="lazy"></iframe>'));
 for (const bad of [{ src: "http://example.com/" }, { src: "javascript:alert(1)" }, { src: "assets/x.txt" }, { src: "https://example.com/", height: "tall" }]) {

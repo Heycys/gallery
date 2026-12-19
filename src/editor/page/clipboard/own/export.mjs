@@ -2,24 +2,32 @@ import { clipboardOf } from "../../../components/registry.mjs";
 import { isMention, shownWords } from "../../core.mjs";
 import { COLORS } from "../../../../shared/colors.mjs";
 import { ZWSP } from "../../../../shared/inline-spacing.mjs";
+import { codeSpan, splitMarkedCode } from "../../../../shared/code-runs.mjs";
 import { addressOn, decoded, elsewhere, fromFile, fullAddress, pageAddress } from "../../../../shared/page-address.mjs";
 import { heldList } from "../../links/pages.mjs";
 import { mediaUrl } from "../../../../shared/media.mjs";
+import { FOOTNOTE, FOOTNOTES, FOOTNOTE_BOX } from "../../../../shared/components/footnote.mjs";
+import { MARKDOWN_ATOM } from "../../../../shared/components/markdown.mjs";
+import { FOOTNOTE_REFERENCE } from "../../../../shared/footnote-numbers.mjs";
 import { reportOf } from "./describe.mjs";
 import { groupItems } from "./rules.mjs";
 import { WRITERS, heldToWords } from "./writers.mjs";
+import { quoteFamily } from "../../profile.mjs";
 
 // Copied blocks for other programs (Markdown, and HTML that reads as the same), each block by the writer of its kind
 // (writers.mjs). Pasted back here without the clipboard's own data, both read as the same blocks
-// (import/), but for a callout: its Markdown a highlight block, its HTML a group of its blocks.
+// (import/), but for a callout: its Markdown a GitHub alert (a note), its HTML a group of its blocks.
 //   text/plain  Markdown: # … #### headings, "- " / "1. " / "- [ ] " items (an item's lists 4 spaces
-//               in), "> " quotes, <aside> callouts (a highlight block and a callout: its emoji, a highlight
-//               block's, and the text of its first block, its other blocks),
-//               ``` code (its language), $$ formula blocks (an empty one: none), | tables |, ---, a disclosure as an item
-//               holding its blocks, a tabs area as each tab's name and blocks (a row of columns, copied
+//               in), "> " quotes, a highlight block as "> [!highlight] 💡" (its background "[!highlight|yellow]", its
+//               emoji, its blocks under it: md-highlight), a callout as "> [!NOTE]" (in an Obsidian vault "> [!note]"),
+//               ``` code (its language), $$ formula blocks (an empty one: none), | tables | (their alignment in the
+//               delimiter row), ---, a disclosure as <details><summary> around its blocks (an Obsidian callout as
+//               > [!type]), a GitHub alert's > [!TYPE], a tabs area as each tab's name and blocks (a row of columns, copied
 //               as itself, as its text); **bold** *italic* ~~strike~~ `code` $formula$, links as their text
-//               alone; a list's items one line apart, other blocks an empty line; a
-//               line that would read as a tag or a fence escaped (writers.mjs heldToWords).
+//               alone, a footnote's reference [^label] (the footnotes the copy refers to after its blocks, as their
+//               definitions), a piece of a Markdown file's own source (an atom's data-md-src) as it is; a list's items
+//               one line apart, other blocks an empty line; a line that would read as a tag or a fence escaped
+//               (writers.mjs heldToWords).
 //   text/html   plain markup: p, a div of a highlight block's or a callout's blocks, h1–h4, ul / ol / li ("[x] " / "[ ] " before a to-do's text), blockquote,
 //               details, pre > code.language-x, hr, table, a formula block as $$ … $$ (an empty one:
 //               nothing, as in Markdown) and an inline one
@@ -44,11 +52,22 @@ function nodesOf(html) {
   return template.content;
 }
 
-// Inline HTML as Markdown (links as their text alone).
-function markdown(html) {
+// A footnote's reference (a Markdown page's), a piece of a Markdown file's own source.
+const REFERENCE = FOOTNOTE_REFERENCE;
+const SOURCE_ATOM = `.${MARKDOWN_ATOM}[data-md-src]`;
+// The "<" of a piece of source, while heldToWords holds a line's leading "<" to being words: a character no report writes.
+const TAG = String.fromCharCode(0xe0b6);
+
+// Inline HTML as Markdown (links as their text alone); `referred`, a set the labels of the footnotes it refers to go into.
+function markdown(html, referred = null) {
   const walk = (node) => [...node.childNodes].map((child) => {
     if (child.nodeType === 3) return child.data.replace(/\u00a0/g, " ");
     if (child.nodeType !== 1) return "";
+    if (child.matches(REFERENCE)) {
+      referred?.add(child.getAttribute("data-md-fn"));
+      return `[^${child.getAttribute("data-md-fn")}]`;
+    }
+    if (child.matches(SOURCE_ATOM)) return child.getAttribute("data-md-src").replaceAll("<", TAG);
     if (child.matches(".doc-math-inline")) {
       const tex = FORMULA.exec(child.textContent)?.[1];
       return tex !== undefined ? `$${tex.trim()}$` : child.textContent;
@@ -62,11 +81,39 @@ function markdown(html) {
       case "strong": return `**${inner}**`;
       case "em": return `*${inner}*`;
       case "s": return `~~${inner}~~`;
-      case "code": return `\`${inner}\``;
+      case "code": return codeSpan(inner); // a backtick in it fenced by more
       default: return inner;
     }
   }).join("");
-  return heldToWords(walk(nodesOf(html)));
+  // Inline code with a mark on part of its words: a code of each run inside its marks (shared/code-runs.mjs).
+  return heldToWords(walk(splitMarkedCode(nodesOf(html)))).replaceAll(TAG, "<");
+}
+
+// The definitions of the footnotes labelled `labels` (a Markdown page's, in its footnotes' area), those they refer to
+// after them: `[^label]: ` and its first paragraph, its other blocks' words under it, 4 spaces in. A label the page has
+// no footnote of: none.
+function footnoteDefinitions(labels) {
+  const area = globalThis.document?.querySelector(`.${FOOTNOTES}`);
+  if (!area || labels.size === 0) return [];
+  const notes = new Map([...area.querySelectorAll(`:scope > .${FOOTNOTE_BOX}[${FOOTNOTE}]`)].map((note) => [note.getAttribute(FOOTNOTE), note]));
+  const out = [];
+  const done = new Set();
+  const queue = [...labels];
+  while (queue.length) {
+    const label = queue.shift();
+    const note = notes.get(label);
+    if (!note || done.has(label)) continue;
+    done.add(label);
+    const more = new Set();
+    const blocks = [...note.children].map((child) => (["ul", "ol"].includes(child.localName)
+      ? [...child.children].map((item, index) => `${child.localName === "ol" ? `${index + 1}. ` : "- "}${markdown(item.innerHTML, more).trim()}`)
+      : markdown(child.innerHTML, more).split("\n"))).filter((lines) => lines.some((line) => line.trim()));
+    const [first = [""], ...rest] = blocks;
+    const [opening, ...after] = first;
+    out.push("", `[^${label}]:${opening ? ` ${opening}` : ""}`, ...after.map((line) => (line ? `    ${line}` : line)), ...rest.flatMap((lines) => ["", ...lines.map((line) => (line ? `    ${line}` : line))]));
+    queue.push(...[...more].filter((each) => !done.has(each)));
+  }
+  return out;
 }
 
 // The address that opens a link's document, or a block of this page, from another program, on this
@@ -148,12 +195,19 @@ function served(route, path) {
 }
 
 // What the writers call back (writers.mjs).
-const how = { inline: markdown, portable, block: mdBlock, lines: mdLines, html: htmlBlock, served, plain: (html) => plainText(html).replace(/\s+/g, " ").trim() };
+const how = {
+  inline: markdown, portable, block: mdBlock, lines: mdLines, html: htmlBlock, served, plain: (html) => plainText(html).replace(/\s+/g, " ").trim(),
+  // Whether the page's quotes are an Obsidian vault's (profile.mjs quoteFamily): a callout copied as its callout.
+  get vault() { return quoteFamily() === "obsidian"; },
+};
 
-/** The clipboard's text/html and text/plain for described blocks. */
+/** The clipboard's text/html and text/plain for described blocks (in Markdown, the footnotes they refer to after them). */
 export function formats(blocks) {
   const listed = groupItems(blocks);
-  return { html: listed.map(htmlBlock).join(""), text: mdLines(listed).join("\n") };
+  const lines = mdLines(listed);
+  const labels = new Set();
+  for (const line of lines) for (const [, label] of line.matchAll(/\[\^([^\]\s]+)\]/g)) labels.add(label);
+  return { html: listed.map(htmlBlock).join(""), text: [...lines, ...footnoteDefinitions(labels)].join("\n") };
 }
 
 /**

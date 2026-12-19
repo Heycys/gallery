@@ -1,3 +1,4 @@
+import { scriptJson } from "../shared/escape.mjs";
 import { elementsOf } from "../shared/html-tree.mjs";
 import { netSnapshot } from "../shared/net-cache.mjs";
 import { hostIn, netHostsOf } from "../shared/net-policy.mjs";
@@ -18,7 +19,7 @@ import { parseReport } from "./report-tree.mjs";
 // the browser makes holds none.
 
 /** The tag of a snapshot, its JSON unable to end its element or open a comment. */
-export const snapshotTag = (snapshot, at) => `<script type="application/json" data-doc-snapshot data-at="${at}">${JSON.stringify(snapshot).replace(/</g, "\\u003c")}</script>`;
+export const snapshotTag = (snapshot, at) => `<script type="application/json" data-doc-snapshot data-at="${at}">${scriptJson(snapshot)}</script>`;
 
 /** Whether any of `packages` (a document's: its catalog's) reads the workspace (its needs hold "workspace"). */
 export const readsWorkspace = (packages) => packages.some(({ needs }) => Array.isArray(needs) && needs.includes("workspace"));

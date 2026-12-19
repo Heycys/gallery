@@ -4,17 +4,15 @@ import { hideToast, renameToast, toast, toastShown } from '../components/Toast';
 import { createStore } from '../lib/store';
 import { storage } from '../lib/util';
 import { onPageUpdated } from '../workspace/api';
-import { childrenOf } from '../workspace/meta';
 import { pageOf, pageTitle, reportTitle, workspaceStore } from '../workspace/store';
-import type { WorkspaceMeta } from '../workspace/types';
-import { navStore, openCustomPage, openReport, pageKey } from './navigation';
+import { navStore, openCustomPage, openReport, pageKey, type Current } from './navigation';
+import { splitStore } from './split';
 
 /**
  * 别人改了、读者还没看的页面（docs/workbench.md「Updated elsewhere」）：服务器的事件流说 updated <键>（src/server/updates.mjs：
- * Agent 或别的程序写了一份文档的 doc.html、一个自定义页的 page.html，不是读者自己的修改），读者没在看它时，侧栏里它那一行的右端
- * 有个蓝色的圆点（它在收着的上级下面时，点在看得见的最近一级上），在打开的页面底部说一句「「周报」刚被 Agent 更新 · 打开」。
- * 读者在看的那一页不说（它自己原地拉取了改动）。键是侧栏的写法：这个工作区的文档是 slug，别处的底稿是 ~ws-xxxxxx/<slug>，
- * 自定义页是 @<slug>。
+ * Agent 或别的程序写了文件夹里的一篇文档、一个自定义页的 page.html，不是读者自己的修改），读者没在看它时，侧栏里它那一行的右端
+ * 有个蓝色的圆点（它在收着的那一层或那一栏里时，点在看得见的那一级上），在打开的页面底部说一句「「周报」刚被 Agent 更新 · 打开」。
+ * 读者在看的那一页不说（它自己原地拉取了改动；分屏时两栏的都算，折叠了看不见的那一栏不算）。键是侧栏的写法：文件夹里的文档是 ~fp-<文件夹 id>/<文件 id>，自定义页是 @<slug>。
  *
  * 「看过」= 在工作台里打开过它，只记在这个浏览器里（localStorage 的 NEW_KEYS.updated：键 → 听到的时间），不写进任何文件；
  * 别的标签页打开了也算（storage 事件），开着它的标签页把别的标签页记下的它当场划掉。
@@ -43,20 +41,12 @@ updatesStore.subscribe(() => {
   }
 });
 
-/** 正在看的那一页的键（文档、底稿、链接是 slug，自定义页是 @<slug>），没有时 null */
-function shownKey() {
-  const { current } = navStore.get();
-  return !current ? null : current.kind === 'page' ? pageKey(current.slug) : current.slug;
-}
-
-/** 从 key 往下（不含它自己）有没有没看过的 */
-export function unseenBelow(unseen: Unseen, meta: WorkspaceMeta, key: string, seen = new Set<string>()): boolean {
-  for (const child of childrenOf(meta, key)) {
-    if (seen.has(child)) continue;
-    seen.add(child);
-    if (unseen[child] || unseenBelow(unseen, meta, child, seen)) return true;
-  }
-  return false;
+/** 正在看的几页的键（文档、扩展的条目是它的条目，自定义页是 @<slug>）：焦点栏的，分屏时看得见的另一栏的也是 */
+function shownKeys(): string[] {
+  const { other, folded } = splitStore.get();
+  return [navStore.get().current, other && !folded ? other.target : null]
+    .filter((target): target is Current => target !== null)
+    .map(target => (target.kind === 'page' ? pageKey(target.slug) : target.slug));
 }
 
 const forget = (keys: string[]) => updatesStore.set(state => {
@@ -80,9 +70,14 @@ let notice = 0;
 /** 标签页在后台，提示条等它回到前台 */
 let waiting = false;
 const noticeUp = () => waiting || toastShown(notice);
-const message = () => (burst.length === 1
-  ? t('「{0}」刚被 Agent 更新', titleOf(burst[0]))
-  : t('「{0}」等 {1} 个页面刚被 Agent 更新', titleOf(burst[0]), burst.length));
+// 本地文件夹里的文档（键 ~fp-<文件夹 id>/<文件 id>）说「外部修改」：Gallery 分不清是 Agent 还是别的程序（docs/folders.md「The review」）；
+// 一阵里全是本地文件夹的才这样说
+const outside = (key: string) => key.startsWith('~fp-');
+const message = () => (burst.every(outside)
+  ? (burst.length === 1 ? t('「{0}」刚在外部修改过', titleOf(burst[0])) : t('「{0}」等 {1} 篇文档刚在外部修改过', titleOf(burst[0]), burst.length))
+  : burst.length === 1
+    ? t('「{0}」刚被 Agent 更新', titleOf(burst[0]))
+    : t('「{0}」等 {1} 个页面刚被 Agent 更新', titleOf(burst[0]), burst.length));
 
 function showNotice() {
   if (document.visibilityState === 'hidden') { waiting = true; return; }
@@ -96,7 +91,7 @@ function showNotice() {
 
 /** 听到 key 被别人写了 */
 function heard(key: string) {
-  if (!key || key === shownKey()) return; // 在看的那一页：它自己原地显示了改动
+  if (!key || shownKeys().includes(key)) return; // 在看的那一页：它自己原地显示了改动
   const fresh = !updatesStore.get()[key];
   updatesStore.set(state => ({ ...state, [key]: Date.now() }));
   if (!fresh && !(noticeUp() && burst.includes(key))) return; // 点已经在了，提示也说过了
@@ -107,11 +102,11 @@ function heard(key: string) {
 
 /** 打开着的那一页算看过了；它在提示条说的那一阵里时，提示条收起（读者已经去看了，别的还有点） */
 function seeShown() {
-  const key = shownKey();
-  if (!key) return;
-  forget([key]);
-  if (burst.includes(key)) {
-    burst = burst.filter(one => one !== key);
+  const keys = shownKeys();
+  if (!keys.length) return;
+  forget(keys);
+  if (burst.some(one => keys.includes(one))) {
+    burst = burst.filter(one => !keys.includes(one));
     waiting = false;
     hideToast(notice);
   }
@@ -132,6 +127,7 @@ export function followUpdates(): () => void {
   seeShown();
   const unheard = onPageUpdated(heard);
   const unNav = navStore.subscribe(seeShown);
+  const unSplit = splitStore.subscribe(seeShown);
   const unList = workspaceStore.subscribe(followList);
   const onStorage = (event: StorageEvent) => {
     if (event.key !== KEY && event.key !== null) return;
@@ -144,6 +140,7 @@ export function followUpdates(): () => void {
   return () => {
     unheard();
     unNav();
+    unSplit();
     unList();
     window.removeEventListener('storage', onStorage);
     document.removeEventListener('visibilitychange', onVisible);

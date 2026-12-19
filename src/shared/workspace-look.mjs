@@ -1,104 +1,89 @@
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { userDirectory } from "./user-directory.mjs";
-import { effectiveLook, lookOf, withLookField } from "./document-look.mjs";
+import { dataDirectory } from "./gallery-paths.mjs";
+import { lookOf } from "./document-look.mjs";
 import { writeAtomic } from "./files.mjs";
-import { refusal, said } from "./i18n/index.mjs";
-import { WORKSPACE_MARK, documentDirectory, documentFiles, layoutOf, markerOf } from "./workspace.mjs";
+import { textStepOf } from "./text-size.mjs";
 
-// One user-level appearance default; legacy workspace defaults are a fallback until
-// a global choice is made. Document overrides win field by field. Instructions pages
-// are exempt. Rendering, report metadata and export all share this resolver.
+// The user's one default look (外观: appearance.json of the data folder), what every document shows where it says nothing of its
+// own (./document-look.mjs effectiveLook: a document's own look wins field by field; a page of instructions shows none). Rendering,
+// a document's facts and the export all read it here. An old workspace's default look (its gallery.json's `look`) is not read
+// here: what an old workspace said is the migration's to carry (src/migrations/).
+//
+// The same file keeps the global text/source size separately. A fresh revision on every explicit global choice
+// supersedes earlier per-file sizes without opening or rewriting their metadata. Older preferences have no revision.
 
-// gallery.json as it reads now: what it holds when it is ours (a workspace without one holds nothing),
-// else why it cannot be taken (its components' messages: src/shared/component-catalog.mjs).
-const UNREAD = said("gallery.json 读不出来：改好这个文件后再试");
-const NOT_OURS = said("gallery.json 不是 Gallery 的文件");
-const NOT_WRITABLE = ["EPERM", "EACCES", "EBUSY", "EROFS"];
-function settingsOf(text) {
-  if (text === null) return { value: null };
-  const { value, ours, reads } = markerOf(text);
-  return ours ? { value } : { problem: reads ? NOT_OURS : UNREAD };
-}
 const readText = (file) => {
   try {
     return readFileSync(file, "utf8");
-  } catch (error) {
-    return error.code === "ENOENT" ? null : undefined;
+  } catch {
+    return null;
   }
 };
-
-/** The workspace's default look at `root` (lookOf's form), {} for none, for no gallery.json and for one that does not read or is not ours. */
-export function workspaceLook(root) {
-  const global = readText(globalLookFile());
-  if (global != null) {
-    try { const value = JSON.parse(global); if (value && typeof value.look === "object" && !Array.isArray(value.look)) return lookOf(value.look); } catch {}
+const parsed = (text) => {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
   }
-  const text = readText(layoutOf(root).marker);
-  return text === undefined ? {} : lookOf(settingsOf(text).value?.look);
+};
+const plain = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * The default look (lookOf's form), {} for none: appearance.json's `look`, whatever `root` is (the folder, scratch folder or app
+ * root that asks: every one shows the user's one default).
+ */
+export function workspaceLook(root) {
+  const text = readText(globalLookFile());
+  if (text === null) return {};
+  const value = parsed(text);
+  return plain(value.look) ? lookOf(value.look) : {};
 }
 
-// One default for all storage directories. An explicit empty look overrides legacy
-// gallery.json defaults too; until the user chooses a global default, keep those intact.
-export const globalLookFile = () => path.join(userDirectory("data"), "appearance.json");
-export async function writeGlobalLook(look) {
+// Only a synchronized size has a basis, so legacy steps still follow the local font.
+const textOf = (value) => {
+  const size = plain(value) ? textStepOf(value.size) : null;
+  if (size === null) return {};
+  if ((value.basis === "mono" || value.basis === "sans") && typeof value.revision === "string" && value.revision) {
+    return { size, basis: value.basis, revision: value.revision };
+  }
+  return size ? { size } : {};
+};
+
+export function textLook() {
+  return { size: 0, ...textOf(parsed(readText(globalLookFile())).text) };
+}
+
+/** appearance.json of the data folder: { look, text }, the user's default look (外观) and a text page's default size. */
+export const globalLookFile = () => path.join(dataDirectory(), "appearance.json");
+
+// appearance.json written as `change(now)` makes it (now: what it says, { look?, text? }), all at once, nothing written when it says
+// that already; refused when the file changed under the write.
+async function writeAppearance(change) {
   const file = globalLookFile();
   const text = await fs.readFile(file, "utf8").catch(error => { if (error.code === "ENOENT") return null; throw error; });
-  const next = JSON.stringify({ look: lookOf(look) }, null, 2) + "\n";
+  const now = text === null ? {} : parsed(text);
+  const next = JSON.stringify(change(now), null, 2) + "\n";
   if (text === next) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
   if (!await writeAtomic(file, next, { expect: text })) throw new Error("Global appearance changed; try again");
 }
+// Keep the synchronized basis and revision even for a zero step.
+const withText = (body, now) => {
+  const text = textOf(now.text);
+  return Object.keys(text).length ? { ...body, text } : body;
+};
 
-/**
- * What document `slug`'s doc.json says of its look at `root`: { own: its `look` as written (null for
- * none, for a doc.json that does not read and for none at all), instructions: whether it is the 写作偏好
- * page's, reads: whether what it says can be taken, which a doc.json an Agent is writing may not, a
- * moment; a document with no doc.json at all (one made by hand: its doc.html alone) says it has no look
- * of its own, and reads, while one whose folder is gone says nothing }.
- */
-export function ownLookAt(slug, root) {
-  const files = documentFiles(documentDirectory(slug, root));
-  try {
-    const metadata = JSON.parse(readFileSync(files.json, "utf8"));
-    const reads = Boolean(metadata) && typeof metadata === "object" && !Array.isArray(metadata);
-    return { own: reads ? (metadata.look ?? null) : null, instructions: reads && metadata.instructions === true, reads };
-  } catch (error) {
-    return { own: null, instructions: false, reads: error.code === "ENOENT" && existsSync(files.html) };
-  }
+/** `look` written as the user's default look (lookOf: each default left out), all at once; a text page's default size kept as it is. */
+export async function writeGlobalLook(look) {
+  await writeAppearance((now) => withText({ look: lookOf(look) }, now));
 }
 
-/**
- * The look document `slug` of the workspace at `root` shows (lookOf's form, {} for the default): its
- * own over the workspace's (effectiveLook); the workspace's for a doc.json that does not read, none
- * for the 写作偏好 page.
- */
-export function documentLook(slug, root) {
-  const { own, instructions } = ownLookAt(slug, root);
-  return instructions ? {} : effectiveLook(own, workspaceLook(root));
-}
-
-/**
- * gallery.json with `look` as the workspace's default look (lookOf: each default left out, the field
- * gone when all are), written at once and with all else it holds kept, made when there is none. A
- * file that does not read, is another program's, changed under this write or cannot be written is
- * refused (an error that says why: refusal), and stays as it is.
- */
-export async function writeWorkspaceLook(root, look) {
-  const file = layoutOf(root).marker;
-  const text = await fs.readFile(file, "utf8").catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw refusal(UNREAD);
-  });
-  const { value, problem } = settingsOf(text);
-  if (problem) throw refusal(problem);
-  if (value === null && Object.keys(lookOf(look)).length === 0) return; // no file, and none needed for the default
-  const written = withLookField(value ?? WORKSPACE_MARK, lookOf(look)); // in its place, else last; gone for the default
-  if (JSON.stringify(written) === JSON.stringify(value)) return;
-  const done = await writeAtomic(file, `${JSON.stringify(written, null, 2)}\n`, { expect: text }).catch((error) => {
-    if (NOT_WRITABLE.includes(error.code)) throw refusal(said("gallery.json 写不进去：可能是只读的，或被别的程序占着"));
-    throw error;
-  });
-  if (!done) throw refusal(said("gallery.json 刚刚被改过：再试一次"));
+/** Apply the displayed size everywhere, even when reapplying the same number or step zero. */
+export async function writeGlobalTextLook({ size, basis }) {
+  const text = { size, basis, revision: randomUUID() };
+  await writeAppearance((now) => withText(plain(now.look) ? { look: lookOf(now.look) } : {}, { text }));
 }

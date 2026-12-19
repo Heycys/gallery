@@ -1,0 +1,9 @@
+/* 隔离预览（IsolatedPreview.tsx）：盖住整个工作台，上面一条说明和「退出」，下面是沙盒里的文档 */
+.isolated { position: fixed; inset: 0; z-index: 1900; display: flex; flex-direction: column; background: var(--bacPri); }
+.isolated-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px; box-sizing: border-box;
+  border-bottom: var(--hairline, 1px) solid var(--borPri); color: var(--texPri); font-size: 14px; }
+.isolated-bar > .ic svg { flex: none; width: 18px; height: 18px; color: var(--texSec); } /* the icon's span is display: contents */
+.isolated-title { flex: none; font-weight: 600; }
+.isolated-note { flex: 1; min-width: 0; color: var(--texSec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isolated-close { flex: none; }
+.isolated-frame { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: var(--pageBac); }

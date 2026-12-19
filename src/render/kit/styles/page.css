@@ -99,6 +99,6 @@
      through a card, a callout, a highlight panel or the opening summary, or a table's row, where the page has room
      for it whole (one taller than a sheet still breaks). Pictures, bookmarks, embeds and a flowchart's steps say so
      in their own files. */
-  .doc-title, .doc-page :is(h1, h2, h3, h4) { break-after: avoid; }
+  .doc-title, .doc-page :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
   .doc-figure, .doc-callout, :is(.doc-summary, .doc-panel), .doc-table tr { break-inside: avoid; }
 }

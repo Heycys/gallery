@@ -2,14 +2,20 @@ import { CELL_ALIGN_CLASSES } from "../../../../shared/components/table.mjs";
 import { languageFromFence } from "./languages.mjs";
 import { decodeEntities, parseCellMarkdown, parseInlineMarkdown, unescapeMarkdown } from "./inline.mjs";
 import { spec } from "./rich.mjs";
+import { isTaskStatus, readHighlightLine } from "../../../../shared/components/markdown.mjs";
+import { oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
 
 // Markdown and plain text as block specs, read line by line straight into blocks (no HTML between).
 // Notion's Markdown export reads back with its structure (own/export.mjs writes the same):
-//   # … ######  (5 and 6 are heading 4), - * + • items, 1. 1) items (a numbered one's number
-//   kept, props.number: to-blocks.mjs starts the list at its first item's), - [ ] / - [x] to-dos,
+//   # … ######  (5 and 6 keep their level in Markdown), - * + • items, 1. 1) items (a numbered one's number
+//   kept, props.number: to-blocks.mjs starts the list at its first item's), - [ ] / - [x] to-dos (on a vault's Markdown page,
+//   `statuses`, - [/] and any one character but a space, x or X done ones of that status, props.status: Obsidian's, as the
+//   page reads its file, src/formats/markdown/obsidian-tasks.mjs; elsewhere words),
 //   ``` and ~~~ code (its language after the fence), $$ math $$ and the forms AI answers copy (below),
 //   ---, | tables |, > quotes (lines in a row are one quote; after an empty line or a nested > its
-//   blocks), <aside> callouts </aside> (the first line an emoji and text), ![images](…).
+//   blocks), a quote whose first line is [!highlight] (its background after a |, its emoji after it: how Gallery
+//   writes its highlight block, own/writers.mjs) or a GitHub alert marker a callout of what follows it,
+//   <aside> callouts </aside> (the first line an emoji and text), ![images](…).
 //   Indentation (any number of spaces; own/export.mjs writes 4) makes blocks of the line above; empty
 //   lines are skipped; inline text is inline.mjs's. An item whose line holds "&nbsp;" alone is one of
 //   no words, as a page export (复制页面内容's) writes an item of none over what it holds (own/
@@ -50,7 +56,7 @@ import { spec } from "./rich.mjs";
 //   quotes      > lines and the lazy lines after them, read as a document: its paragraphs a quote,
 //               any other block of it (a list, code, a table…) standing in place out of the quote,
 //               which holds paragraphs alone, noted; GitHub's alerts (> [!NOTE], [!TIP],
-//               [!IMPORTANT], [!WARNING], [!CAUTION]) callouts
+//               [!IMPORTANT], [!WARNING], [!CAUTION]) callouts, and Gallery's highlight block (> [!highlight] 💡)
 //   pictures    a paragraph's pictures blocks of their own, the text around them paragraphs; an
 //               item's blocks it holds; a table cell's its own, amid its words (单元格里的图片: the
 //               import makes each a file of the page's, transfer/import.mjs); elsewhere (a heading,
@@ -85,6 +91,28 @@ import { spec } from "./rich.mjs";
 //   code        a ```mermaid fence code, never a flow
 //   inline      inline.mjs's: $ … $ with spaces inside, <font style> colors
 
+// A GitHub alert or Gallery highlight becomes a callout spec (a highlight block in to-blocks.mjs).
+// read(null) reads the remaining lines. For `> [!highlight] 💡 一行写完`, read("一行写完") includes
+// the words after the icon as the start of the first paragraph.
+function highlightQuote(line, read, { allowEmptyAlert = false } = {}) {
+  const text = line.trim();
+  // Gallery copies a callout as a GitHub note. Parse its body as blocks so a list stays inside the panel.
+  // A pasted marker without a body remains literal text. Whole-document import also accepts empty alerts.
+  const alert = /^\[!(note|tip|important|warning|caution)\]$/i.exec(text);
+  if (alert) {
+    const blocks = read(null);
+    if (!blocks.length && !allowEmptyAlert) return null;
+    return spec("callout", [], { icon: ALERTS[alert[1].toLowerCase()] }, blocks.length ? blocks : [spec("text")]);
+  }
+  const head = readHighlightLine(text, oneEmoji);
+  if (!head) return null;
+  const blocks = read(head.wordsAt === null ? null : text.slice(head.wordsAt));
+  const made = callout(head.icon ?? "", blocks); // its emoji the icon, as an <aside>'s
+  if (!head.icon) made.props.iconless = true;
+  if (head.color) made.props.highlight = head.color;
+  return made;
+}
+
 // A callout's first line: an emoji first is its icon, then its text.
 const EMOJI = /^(\p{Extended_Pictographic}(?:[\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]|\p{Extended_Pictographic})*)\s*/u;
 function callout(head, children, inline = parseInlineMarkdown) {
@@ -114,8 +142,14 @@ const alignOf = (cell) => {
 const indentOf = (raw) => raw.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
 const dedent = (lines, n) => lines.map((line) => line.replace(new RegExp(`^[ \\t]{0,${n}}`), ""));
 
-/** Markdown (or any plain text) as block specs. */
-export const fromMarkdown = (text) => parseLines(text.replace(/\r\n?/g, "\n").split("\n"));
+// A pasted disclosure's title (its <summary>'s HTML, Markdown too): read with a document's rules (inline.mjs: its tags as their
+// marks, its entities as their characters), none of a document's own (its links, footnotes, formulas: `PASTED` is none), a
+// picture in it its words.
+const PASTED = {};
+const summaryInline = (html) => textOnly(parseInlineMarkdown(html, PASTED), 0, { notes: [] });
+
+/** Markdown (or any plain text) as block specs. `statuses`: a vault's page's paste (profile.mjs taskStatuses), Obsidian's task statuses read. */
+export const fromMarkdown = (text, { statuses = false } = {}) => parseLines(text.replace(/\r\n?/g, "\n").split("\n"), null, 0, statuses);
 
 // Display formulas: $$ on lines of their own (Notion's export) and what AI answers copy: $$ … $$ in
 // one line, $$ followed by the formula up to a line ending in $$, \[ … \] in one line or on lines
@@ -178,7 +212,7 @@ const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?$/;
 // The line of an item of no words over what it holds, as a page export writes it (own/writers.mjs lineOf).
 const NO_WORDS = "&nbsp;";
 
-function parseLines(lines, doc = null, base = 0) {
+function parseLines(lines, doc = null, base = 0, statuses = false) {
   const root = [];
   const stack = [{ depth: -1, children: root }];
   const add = (block, indent) => {
@@ -313,9 +347,10 @@ function parseLines(lines, doc = null, base = 0) {
       const head = first < 0 ? "" : inner[first].trim();
       block = doc
         ? callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1), doc, base + start + first + 2), (text) => inline(text, start + first + 1))
-        : callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1)));
-    } else if (doc && /^<details(?=[\s>]|$)/i.test(line)) {
-      // A disclosure of HTML: its summary its title, what is between its tags read as Markdown.
+        : callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1), null, 0, statuses));
+    } else if (/^<details(?=[\s>]|$)/i.test(line)) {
+      // A disclosure of HTML: its summary its title, what is between its tags read as Markdown. A paste's too: Gallery writes
+      // a disclosure so for other programs (own/writers.mjs, its title's HTML in <summary>), which give it back as plain text.
       const start = i;
       const body = [];
       let depth = 0;
@@ -328,7 +363,8 @@ function parseLines(lines, doc = null, base = 0) {
       const summary = /<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary\s*>/i.exec(text);
       let inner = text.replace(/^\s*<details(?:\s[^>]*)?>/i, "").replace(/<\/details\s*>\s*$/i, "");
       if (summary) inner = inner.replace(summary[0], "");
-      block = spec("toggle", summary ? inline(summary[1].replace(/\s+/g, " ").trim(), start) : [], {}, parseLines(dedent(inner.split("\n"), indent), doc, base + start));
+      const title = summary ? summary[1].replace(/\s+/g, " ").trim() : "";
+      block = spec("toggle", !summary ? [] : doc ? inline(title, start) : summaryInline(title), {}, doc ? parseLines(dedent(inner.split("\n"), indent), doc, base + start) : parseLines(dedent(inner.split("\n"), indent), null, 0, statuses));
     } else if (doc && (html = htmlStart(line))) {
       // An HTML block: up to an empty line, or up to its end tag's line (<pre>, <script>, a comment).
       const start = i;
@@ -373,7 +409,7 @@ function parseLines(lines, doc = null, base = 0) {
         i--;
         const end = body.findIndex((l) => !l.trim() || /^>/.test(l.trim()));
         const head = end < 0 ? body : body.slice(0, end);
-        block = spec("quote", parseInlineMarkdown(head.join("\n")), {}, end < 0 ? [] : parseLines(body.slice(end)));
+        block = highlightQuote(body[0], (words) => parseLines(words === null ? body.slice(1) : [words, ...body.slice(1)], null, 0, statuses)) ?? spec("quote", parseInlineMarkdown(head.join("\n")), {}, end < 0 ? [] : parseLines(body.slice(end), null, 0, statuses));
       }
     } else if (doc && tableAt(lines, i)) {
       // GFM's table: its header row, its delimiter row, then its rows.
@@ -401,12 +437,15 @@ function parseLines(lines, doc = null, base = 0) {
       block = tableSpec(rows, header);
     } else if ((m = HEADING.exec(line))) {
       const text = doc ? m[2].replace(/\s*\{#[^}\s]*\}$/, "") : m[2];
-      block = spec(HEADINGS[m[1].length - 1], doc ? inline(text, i) : parseInlineMarkdown(text), doc ? { level: m[1].length, line: lineOf(i) } : {});
+      block = spec(HEADINGS[m[1].length - 1], doc ? inline(text, i) : parseInlineMarkdown(text), doc ? { level: m[1].length, line: lineOf(i) } : m[1].length > 4 ? { level: m[1].length } : {});
     } else if (doc && HR.test(line)) block = spec("divider");
-    else if ((m = /^[-*+•]\s+\[([ xX])\]\s*(.*)$/.exec(line)) || (m = /^\[([ xX]?)\]\s+(.*)$/.exec(line))) {
+    else if ((m = /^[-*+•]\s+\[([ xX])\]\s*(.*)$/.exec(line)) || (m = /^\[([ xX]?)\]\s+(.*)$/.exec(line))
+      || (statuses && (m = /^[-*+]\s+\[(.)\]\s+(\S.*)$/.exec(line)) && isTaskStatus(m[1]))) {
+      // (A vault's `- [/] x`: a done one of that status, its box needing words after a space as the view's, obsidian-tasks.mjs.)
       const start = i;
       const text = doc ? itemText(lines, i, indent, line.length - m[2].length, (end) => (i = end)) : m[2];
-      block = item("to_do", text, start, { checked: /x/i.test(m[1]) });
+      const status = isTaskStatus(m[1]) ? { status: m[1] } : {};
+      block = item("to_do", text, start, { checked: Boolean(status.status) || /x/i.test(m[1]), ...status });
     } else if ((m = /^[-*+•]\s+(.*)$/.exec(line)) || /^[-*+•]$/.test(line)) {
       const start = i;
       const text = doc && m ? itemText(lines, i, indent, line.length - m[1].length, (end) => (i = end)) : m ? m[1] : "";
@@ -695,11 +734,10 @@ const KINDS = {
  */
 function documentQuote(body, doc, base) {
   const first = body.findIndex((line) => line.trim());
-  const alert = first < 0 ? null : /^\[!(note|tip|important|warning|caution)\]\s*$/i.exec(body[first].trim());
-  if (alert) {
-    const blocks = parseLines(body.slice(first + 1), doc, base + first + 1);
-    return [spec("callout", [], { icon: ALERTS[alert[1].toLowerCase()] }, blocks.length ? blocks : [spec("text")])];
-  }
+  const highlighted = first < 0 ? null : highlightQuote(body[first], (words) => (words === null
+    ? parseLines(body.slice(first + 1), doc, base + first + 1)
+    : parseLines([words, ...body.slice(first + 1)], doc, base + first)), { allowEmptyAlert: true });
+  if (highlighted) return [highlighted];
   const inner = parseLines(body, doc, base);
   if (!inner.length) return [spec("quote")];
   const paragraphs = (s) => (s.type === "quote" ? [spec("text", s.title), ...s.children.flatMap(paragraphs)] : [s]);

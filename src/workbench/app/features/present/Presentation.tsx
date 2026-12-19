@@ -10,7 +10,8 @@ import { cls, storage } from '../../lib/util';
 import { KEYS } from '../../../../shared/renamed-storage.mjs';
 import { KEEPS_KEYS, stepSection } from '../../../../shared/present-step.mjs';
 import { isReportMessage } from '../../session/protocol';
-import { can, command } from '../../session/sessionStore';
+import { can } from '../../session/sessionStore';
+import { bindPane, panesShown, paneState } from '../../session/panes';
 import { currentDocument, navStore } from '../../state/navigation';
 import { isDarkState, themeStore } from '../../state/theme';
 import { draftParts, workspaceStore } from '../../workspace/store';
@@ -18,7 +19,7 @@ import { t } from '../../../../shared/i18n/index.mjs';
 import './present.css';
 
 /**
- * 演示（顶栏「更多操作」）：整个工作台全屏，只显示这份报告读者看到的样子（/generated/<slug>.html?present：没有编辑器），
+ * 演示（顶栏「更多操作」）：整个工作台全屏，只显示这份文档读者看到的样子（它的文件夹的运行时给的 /~fp-<文件夹 id>/generated/<文件 id>.html?present：没有编辑器），
  * 左下角一条浮动工具条：指针、激光笔、画笔、荧光笔、橡皮擦（点一下擦掉碰到的那一笔，双击按钮清除全部）、
  * 缩放（− 百分比 +，每档 10%，指针在百分比上时滚轮也一档档地调，点百分比回到 100%，记住上次的），上一节 / 下一节、退出。
  * 缩放像浏览器的缩放：报告在 1/缩放 宽的窗口里排版，再整体放大，报告自己的脚本和图表照常。
@@ -39,7 +40,9 @@ const presentStore = createStore<string | null>(null);
 /** 开始演示：先请打开着的报告把还在等的修改存下（演示的页面读文件），全屏要在这次点击里请求 */
 export function openPresentation(slug: string) {
   closePopover();
-  const saved = can('save') ? command('save') : Promise.resolve(null);
+  // 显示着它的每一栏（焦点栏，分屏的另一栏也是：侧栏的菜单能演示另一栏显示着的那篇，SV8）
+  const showing = panesShown().filter(pane => paneState(pane).slug === slug && can('save', paneState(pane)));
+  const saved = Promise.all(showing.map(pane => bindPane(pane).command('save')));
   pending = Promise.race([saved, new Promise(resolve => setTimeout(resolve, 1500))]);
   presentStore.set(slug);
   document.documentElement.requestFullscreen?.().catch(() => {});
@@ -341,7 +344,8 @@ function Presentation({ slug }: { slug: string }) {
     let live = true;
     void pending.then(async () => {
       if (!live) return;
-      setSrc(draft ? `${projectBase(draft.ws)}/generated/${encodeURIComponent(draft.slug)}.html?present` : `/generated/${encodeURIComponent(slug)}.html?present`);
+      // 文件夹里的文档（~fp-<文件夹 id>/<文件 id>）才有演示的页面
+      if (draft) setSrc(`${projectBase(draft.ws)}/generated/${encodeURIComponent(draft.slug)}.html?present`);
     });
     return () => { live = false; };
   }, [slug]);

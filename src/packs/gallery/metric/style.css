@@ -38,10 +38,10 @@
       color: var(--doc-muted);
       cursor: pointer;
       opacity: 0;
-      transition: opacity .12s, background-color .1s ease-out, color .1s ease-out;
+      transition: opacity .12s;
     }
     > .gallery-metric-gear > svg { width: 16px; height: 16px; }
-    > .gallery-metric-gear:hover { background: var(--doc-hover); color: var(--doc-text); transition: opacity .12s; }
+    > .gallery-metric-gear:hover { background: var(--doc-hover); color: var(--doc-text); }
     > .gallery-metric-gear:active { background: var(--doc-press); }
     > .gallery-metric-gear:focus-visible { outline: 2px solid var(--doc-accent); outline-offset: 1px; }
     > .gallery-metric-gear[aria-expanded="true"] { background: var(--doc-hover); color: var(--doc-text); opacity: 1; }

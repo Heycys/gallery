@@ -135,12 +135,11 @@
   background-size: 16px 16px;
   font: inherit;
   cursor: pointer;
-  transition: background-color 100ms ease-out;
 }
 
-/* Under the pointer a step darker than at rest, at once (the fill going back over 100ms), pressed a step more. */
-:where(select:not([multiple], [size]):hover) { background-color: var(--doc-hover-row); transition: none; }
-:where(select:not([multiple], [size]):active) { background-color: var(--doc-press); transition: none; }
+/* Under the pointer a step darker than at rest, at once, and at once back (no transition, 2026-12-12), pressed a step more. */
+:where(select:not([multiple], [size]):hover) { background-color: var(--doc-hover-row); }
+:where(select:not([multiple], [size]):active) { background-color: var(--doc-press); }
 
 /* On paper a <select> is the words of its chosen option, no arrow, and the menu is never there. */
 @media print {

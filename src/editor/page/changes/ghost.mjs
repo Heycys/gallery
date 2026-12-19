@@ -42,7 +42,7 @@ export const GHOST_STYLE = `
   .ge-diff-ghost-words { text-decoration: line-through; text-decoration-color: var(--ge-diff-del-text); }
   /* A heading's ghost in a heading's weight: the kit's one weight for every heading, 700 (flow.css, since 2026-11-17). */
   .ge-diff-ghost-line[data-tag="h1"], .ge-diff-ghost-line[data-tag="h2"] { font-size: 1.25em; font-weight: 700; }
-  .ge-diff-ghost-line:is([data-tag="h3"], [data-tag="h4"]) { font-size: 1.1em; font-weight: 700; }
+  .ge-diff-ghost-line:is([data-tag="h3"], [data-tag="h4"], [data-tag="h5"], [data-tag="h6"]) { font-size: 1.1em; font-weight: 700; }
   .ge-diff-ghost-line[data-tag="pre"] { font-family: var(--doc-mono, ui-monospace, SFMono-Regular, Consolas, monospace); font-size: .875em; }
   .ge-diff-ghost-marker { position: absolute; transform: translateX(-100%); padding-right: .45em; font-variant-numeric: tabular-nums; }
   .ge-diff-ghost-line[data-empty] .ge-diff-ghost-words { text-decoration: none; opacity: .8; }
@@ -88,7 +88,7 @@ function foldedAway(entry) {
   const heading = foldOver(before);
   if (!heading) return false;
   const most = Number(heading.localName[1]);
-  return !entry.rows.some((row) => /^h[1-4]$/.test(row.tag ?? "") && Number(row.tag[1]) <= most);
+  return !entry.rows.some((row) => /^h[1-6]$/.test(row.tag ?? "") && Number(row.tag[1]) <= most);
 }
 
 /** A line of the ghost: one deleted block (source/changes.mjs ghostRow). */

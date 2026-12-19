@@ -4,6 +4,7 @@
 // light and dark), its name, nothing written to the document, and the same in the workbench.
 import fs from "node:fs/promises";
 import path from "node:path";
+import { clickDocOf } from "./scenarios/sidebar-places.mjs";
 
 // GALLERY_TEST_SHOTS=<folder> keeps the pictures downloaded, and the page's own picture of each block beside them.
 const SHOTS = process.env.GALLERY_TEST_SHOTS || null;
@@ -134,7 +135,7 @@ const twice = (facts, size) => Math.abs(facts.width - 2 * size.width) <= 3 && Ma
 
 export const blockImageScenarios = {
   // 下载为图片: in the block menu of a figure and of a whole block (a block of the document's own, a database), right
-  // below 复制块链接, with the download icon; none for a paragraph. Clicked, the page saves what waits, the server's
+  // below 复制块链接 and 复制为富文本, with the download icon; none for a paragraph. Clicked, the page saves what waits, the server's
   // browser takes the block as a reader sees it and the browser downloads it: "<the document's title>-<the figure's
   // title>.png" (a block with no title by its kind's name), a PNG twice the block's size in pixels, opaque, not
   // blank, its corner the page's ground; in the dark theme dark. The document's file is not written.
@@ -156,7 +157,7 @@ export const blockImageScenarios = {
     await openMenu(t, page, "#pic-figure");
     const rows = await rowsOf(page);
     const icon = await page.evaluate(() => [...document.querySelectorAll(".ge-pop-row")].find((row) => row.textContent.includes("下载为图片"))?.querySelector(".ge-pop-icon svg")?.innerHTML ?? "");
-    t.check(rows.indexOf("下载为图片") === rows.indexOf("复制块链接") + 1 && rows.indexOf("复制块链接") >= 0 && rows.at(-1) === "删除", "a figure: 下载为图片 right below 复制块链接, 删除 after it", JSON.stringify(rows));
+    t.check(rows.indexOf("复制块链接") >= 0 && rows.indexOf("复制为富文本") === rows.indexOf("复制块链接") + 1 && rows.indexOf("下载为图片") === rows.indexOf("复制为富文本") + 1 && rows.at(-1) === "删除", "a figure: 复制块链接, 复制为富文本 (R3), 下载为图片, 删除 after it", JSON.stringify(rows));
     t.check(icon.includes("M10 3.75v9"), "with the download icon", icon);
     await clearDownloads(t);
     await clickRow(t, page, "下载为图片");
@@ -266,8 +267,9 @@ export const blockImageScenarios = {
     await writeDocument(t);
     const title = (await t.readJson()).title || "sample";
     await page.goto(t.home(), { waitUntil: "load" });
-    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
-    await page.evaluate((title) => [...document.querySelectorAll('.row[data-scope="tree"]')].find((row) => row.querySelector(".row-title")?.textContent === title)?.click(), title);
+    // the row is its folder's column's (scenarios/sidebar-places.mjs clickDocOf).
+    await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
+    await clickDocOf(t, "sample", title);
     await page.waitForFunction(() => {
       const frame = document.querySelector("iframe.report-frame");
       return frame?.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]") && frame.contentDocument.querySelector("#pic-figure");

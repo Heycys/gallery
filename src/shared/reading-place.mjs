@@ -60,8 +60,8 @@ const tabsIn = (win) => {
  * its order, whose top is in the window or below it (none in a detail card, none that sticks or is
  * fixed, none that takes no room), or null where none is; `tabs` the tab each Sheet area shows. In a
  * block, `top` has `inner` too: the steps from that block down to it (an element in a block that
- * began above the window: a table's row, a list's item); in none (`id` null), `card` and `name`: the card
- * it is in and its own id, or null.
+ * began above the window: a table's row, a list's item) and `after`: the id of the block after that one (blockAfter),
+ * or null; in none (`id` null), `card` and `name`: the card it is in and its own id, or null.
  */
 export function placeIn(win) {
   const doc = win.document;
@@ -80,15 +80,29 @@ export function placeIn(win) {
       if (box.height === 0 || box.top < 0) continue;
       const block = element.closest("[data-block-id]");
       const id = block?.getAttribute("data-block-id") ?? null;
-      top = { path: pathFrom(root, element), id, at: Math.round(box.top), ...(id === null ? { card: cardOf(element), name: element.id || null } : { inner: pathFrom(block, element) }) };
+      top = { path: pathFrom(root, element), id, at: Math.round(box.top), ...(id === null ? { card: cardOf(element), name: element.id || null } : { inner: pathFrom(block, element), after: blockAfter(root, block) }) };
       break;
     }
   }
   return { x: Math.round(win.scrollX), y: Math.round(win.scrollY), top, tabs: tabsIn(win) };
 }
 
+// The block after `block` in `root`, in the page's order (the first block of what follows it, at its level or a
+// level out), by its id, or null.
+const blockAfter = (root, block) => {
+  for (let node = block; node && node !== root; node = node.parentElement) {
+    for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
+      const found = next.matches("[data-block-id]") ? next : next.querySelector("[data-block-id]");
+      if (found) return found.getAttribute("data-block-id");
+    }
+  }
+  return null;
+};
+
 // The element `top` names: at its path when that is still in the block it was in, else in that block where
-// it stood in it (what changed above moved the block), else that block; in no block, at its path when that
+// it stood in it (what changed above moved the block), else that block; that block taken out meanwhile, the
+// block that was after it (`after`: it stands where the one taken out stood, whatever else above changed, a
+// chart still to be drawn too; 5a-J); in no block, at its path when that
 // is still in the card it was in with the id it had, else the element of that id, else that card. (The
 // page's pull holds that element where it stood while it puts someone else's words in: editor/page/pull/.)
 export function elementOf(doc, top) {
@@ -100,7 +114,9 @@ export function elementOf(doc, top) {
     if (element && blockOf(element) === id) return element;
     const block = doc.querySelector(`[data-block-id="${cssString(doc.defaultView, id)}"]`);
     const inner = block && Array.isArray(top.inner) ? down(block, top.inner) : null;
-    return inner && blockOf(inner) === id ? inner : block;
+    if (block) return inner && blockOf(inner) === id ? inner : block;
+    const after = typeof top.after === "string" && top.after ? top.after : null;
+    return after ? doc.querySelector(`[data-block-id="${cssString(doc.defaultView, after)}"]`) : null;
   }
   const card = typeof top.card === "string" ? top.card : null;
   const name = typeof top.name === "string" && top.name ? top.name : null;

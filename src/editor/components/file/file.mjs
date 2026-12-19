@@ -1,5 +1,5 @@
 import { escapeMarkup } from "../../../shared/escape.mjs";
-import { assetFile } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { emptyFigure } from "../media/write.mjs";
 
 // 文件 in report.html (the server's, source/): a new file block is written as the kit writes one,
@@ -13,7 +13,7 @@ const plainName = (value) => typeof value === "string" && value.trim() !== "" &&
 export default {
   file: {
     // One left empty (the page editor's placeholder, 上传文件): an empty figure, shown to no reader.
-    check: (node, { validLeaf }) => empty(node) || assetFile(node.href) && plainName(node.name) && (node.size === undefined || /^\d+(\.\d)? (B|KiB|MiB|GiB)$/.test(node.size))
+    check: (node, { validLeaf }) => empty(node) || refs().file(node.href, "file") && plainName(node.name) && (node.size === undefined || /^\d+(\.\d)? (B|KiB|MiB|GiB)$/.test(node.size))
       && typeof node.caption === "string" && (node.caption === "" || validLeaf({ tag: "figcaption" }, node.caption)),
     write(node, w) {
       if (empty(node)) return emptyFigure("file", w);

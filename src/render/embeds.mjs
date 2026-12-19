@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import path from "node:path";
 import { pageLanguage } from "../shared/components/page.mjs";
 import { escapeMarkup } from "../shared/escape.mjs";
-import { reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
-import { assetFile, assetProblem, embedFile } from "../shared/media.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { PURPOSE, resolveResource, resourceProblem, resourcesIn } from "../core/resources.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
 import { firstElement, showReferences } from "./media-ref.mjs";
 import { parseReport } from "./report-tree.mjs";
@@ -32,9 +32,10 @@ const framesOf = (tree) => embedsOf(tree).map(({ frame }) => frame);
  * server (/__gallery/edit/embed/<slug>/assets/<file>) with data-ge-src; "export", each a data: URL.
  * A file that is not there, and a web page, stay as they are.
  */
-export function embedFrames(html, { slug, mode = "export", reportsDirectory = defaultReportsDirectory }) {
+export function embedFrames(html, { place, mode = "export" }) {
+  needPlace(place, "embedFrames");
   if (!html.includes("doc-embed")) return html; // a page with no embed block needs no tree for them
-  return showReferences(html, framesOf(parseReport(html)), { attribute: "src", route: "embed", slug, mode, reportsDirectory });
+  return showReferences(html, framesOf(parseReport(html)), { attribute: "src", route: "embed", place, mode });
 }
 
 // The words of an embed's file in an export that writes embeds as links, in the page's language.
@@ -52,9 +53,11 @@ const NOT_CARRIED = { zh: "嵌入的文件，没有随导出带出", en: "An emb
  * href is none to click: bookmark.css). A block left empty, and a frame that is neither (which no export
  * passes), stay as they are. Run on the source before it is rendered, so that no file is embedded for a
  * frame that is gone. Imported again, such an export's embeds are bookmarks: it is made for a platform,
- * not to come back.
+ * not to come back. `place`: the document's, whose rule says which frames show a file of its folder (an embed's,
+ * src/core/resources.mjs).
  */
-export function embedsAsLinks(html) {
+export function embedsAsLinks(html, place) {
+  needPlace(place, "embedsAsLinks");
   if (!html.includes("doc-embed")) return html;
   const tree = parseReport(html);
   const words = NOT_CARRIED[pageLanguage(html)];
@@ -64,7 +67,7 @@ export function embedsAsLinks(html) {
     const framePlace = frame.sourceCodeLocation;
     const value = (attr(frame, "src") ?? "").trim();
     const web = /^https:\/\/[^\s"]+$/i.test(value);
-    if (!classPlace || !framePlace || (!web && !embedFile(value))) continue;
+    if (!classPlace || !framePlace || (!web && !resolveResource(place, value, PURPOSE.embed).allowed)) continue;
     const given = (attr(frame, "title") ?? "").trim();
     let card;
     if (web) {
@@ -99,20 +102,23 @@ export const frameStarts = (html, tree = parseReport(html)) => framesOf(tree).ma
  * What is wrong with the report's embed blocks' frames, each with its line: one that is neither a
  * web page nor an HTML or PDF file of its folder that is there; a web page's or an HTML file's frame
  * with no sandbox, an HTML file's sandbox giving it the page's origin; a PDF's frame with a sandbox,
- * where the browser shows no PDF (its viewer does not run in a sandboxed frame).
+ * where the browser shows no PDF (its viewer does not run in a sandboxed frame). `place`: the document's (its rule,
+ * src/core/resources.mjs; a folder alone, `directory`, is the old layout's, resourcesIn).
  */
-export function embedFailures({ html, directory, tree = parseReport(html) }) {
+export function embedFailures({ html, directory, place = resourcesIn(directory), tree = parseReport(html) }) {
   const failures = [];
   for (const frame of framesOf(tree)) {
     const line = `line ${frame.sourceCodeLocation.startLine}`;
     const value = attr(frame, "src") ?? "";
     const sandbox = attr(frame, "sandbox");
     const web = /^https:\/\/[^\s"]+$/.test(value);
-    // A file of the folder the preview serves none by: why (assetProblem), the web page beside it.
-    const unserved = !web && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !assetFile(value) ? assetProblem(value) : null;
+    // A file of the folder the preview serves none by: why (resourceProblem, by the document's rule), the web page beside it.
+    const unserved = !web && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !resolveResource(place, value, PURPOSE.file).allowed ? resourceProblem(place, value, PURPOSE.file) : null;
+    const real = web ? null : resolveResource(place, value, PURPOSE.embed, diskFiles);
     if (unserved) failures.push(`${line}: an embed's frame (${value.slice(0, 80)}): ${unserved} (an HTML or PDF file; or a web page, https://…)`);
-    else if (!web && !embedFile(value)) failures.push(`${line}: an embed's frame (${value.slice(0, 80)}) shows a web page (https://…, never http) or an HTML or PDF file of the document's folder (assets/<file>)`);
-    else if (!web && !fs.existsSync(path.join(directory, value))) failures.push(`${line}: the embed's file ${value} is not in the document's folder`);
+    else if (!web && !resolveResource(place, value, PURPOSE.embed).allowed) failures.push(`${line}: an embed's frame (${value.slice(0, 80)}) shows a web page (https://…, never http) or an HTML or PDF file of the document's folder (assets/<file>)`);
+    else if (!web && !real.allowed) failures.push(`${line}: an embed's frame (${value.slice(0, 80)}): ${resourceProblem(place, value, PURPOSE.embed, diskFiles)}`);
+    else if (!web && !fs.existsSync(real.path)) failures.push(`${line}: the embed's file ${value} is not in the document's folder`);
     else if ((web || /\.html?$/i.test(value)) && sandbox === undefined) failures.push(`${line}: an embed's frame (${value.slice(0, 80)}) is sandboxed: sandbox="allow-scripts allow-popups …"`);
     else if (!web && /\.html?$/i.test(value) && /\ballow-same-origin\b/.test(sandbox)) failures.push(`${line}: an embedded HTML file (${value}) keeps its own origin: its sandbox has no allow-same-origin`);
     else if (!web && /\.pdf$/i.test(value) && sandbox !== undefined) failures.push(`${line}: an embedded PDF (${value}) is sandboxed, and a sandboxed frame shows no PDF: take its sandbox attribute off`);

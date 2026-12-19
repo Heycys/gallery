@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
 import { readCatalog } from "../shared/component-catalog.mjs";
 import { HOME, createPage, homeTitle, hintOf, markHomeMade, pageExists, pageFiles, pageSlugRefused, pagesSettings, writeHints } from "../shared/pages.mjs";
-import { layoutOf, markerOf } from "../shared/workspace.mjs";
+import { layoutOf, settingsTextOf } from "../shared/places.mjs";
 import { lineIconValue } from "../shared/emoji/line-icons.mjs";
+import { folderDigest, globalSettings, noteMade } from "../shared/made-defaults.mjs";
 import { createPageService } from "./page-service.mjs";
 
 // The default home page (首页;
@@ -11,23 +13,21 @@ import { createPageService } from "./page-service.mjs";
 // Gallery writes into files follow the system's language at the moment, shared/file-language.mjs; a home
 // page already made keeps its title, never renamed when the system's language is not the one it was made
 // in), as gallery page new writes a page (its title in `<title>`, one board `main`), and
-// on it a card of each of Gallery's own blocks of shared/pages.mjs HOME_CARDS (问候与日期, 天气, 倒计时, 习惯打卡, 工作区统计, 我的待办, 编辑热力图, 最近编辑, 便签, 静态卡片), put in
+// on it a card of each of Gallery's own blocks of shared/pages.mjs HOME_CARDS (问候与日期, 天气, 倒计时, 习惯打卡, 文档统计, 我的待办, 编辑热力图, 最近编辑, 便签, 静态卡片), put in
 // by the page service's restore-defaults (told in its writes.jsonl as Gallery's own, `by` "gallery", so
 // that gallery page check names these cards as put there by Gallery, neither the user's nor the Agent's,
 // while a reader's own 恢复默认卡片 from the sidebar stays the user's): each block added to the workspace as gallery block add adds it
 // (components/gallery/<name>/, its version and fingerprint in .gallery/blocks.json), each card of its size there (HOME_SIZES) at the
 // first free spot (shared/board-places.mjs, the rule every card goes by).
-// Made once for a workspace, as a server starts (src/server/index.mjs adoptWorkspace, the dev server's;
-// src/server/production.mjs, the release's) and by gallery init, never by another command
-// (ensureWorkspace, which they all run, makes none): a new workspace has it from its first start, an
-// existing one from the first start of a Gallery that makes it, and gallery.json's pages.homeMade says
-// it was, after which nothing makes it again, so that a home taken away stays away. A pages/home that is
-// there already (an Agent's) is kept as it is and only marked. A workspace whose gallery.json does not
-// read as Gallery's gets none (nothing could say it was made), nor one whose slug `home` a document or
-// the trash holds (documents and custom pages share their slugs), which a start then tries again.
+// Made once, as a server starts (src/server/index.mjs prepareHost, the dev server's; src/server/production.mjs, the
+// release's), never by a command: the settings' pages.homeMade (settings.json of the data folder; a scratch folder's
+// gallery.json) says it was, after which nothing makes it again, so that a home taken away stays away. A pages/home that is
+// there already (an Agent's) is kept as it is and only marked. Where the settings do not read as Gallery's none is made
+// (nothing could say it was made), nor where the slug `home` is refused (pageSlugRefused: the trash holds one), which a
+// start then tries again.
 // GALLERY_NO_DEFAULT_HOME (set, not "", "0" or "false") makes none: the tests' workspaces, whose
 // scenarios and unit tests of the home page start it again without it. Nothing of it stops a start:
-// what it cannot make or write (a gallery.json Windows keeps read-only or another program holds, a file
+// what it cannot make or write (a settings file Windows keeps read-only or another program holds, a file
 // where pages/ goes) is an answer, failed, which the start says in a line (homeFailure) and goes on
 // without, never a throw; nothing marked then, so that a later start tries again.
 // It is a page like any other (no code goes by its slug: it is renamed, trashed and restored as any page
@@ -56,7 +56,7 @@ export const homeOff = (env = process.env) => !["", "0", "false", undefined].inc
 /**
  * Make workspace `root`'s default home page when it is due (above). `shipped`: the folder of Gallery's
  * own blocks (the package's by default); `stateDirectory`: where the page service keeps the versions it
- * writes over (the workspace's .gallery/state/); `env`: whose NO_DEFAULT_HOME is read. Resolves to { did }:
+ * writes over (layoutOf's pageState: the data folder's; a scratch folder's own); `env`: whose NO_DEFAULT_HOME is read. Resolves to { did }:
  * "made" (with `cards`, the ids of the cards put on it, and `skipped`, the default blocks not put there:
  * the page service's restore-defaults), "kept" (a pages/home was there: marked alone), "done" (gallery.json
  * says it was made), "off" (NO_DEFAULT_HOME), "unread" (gallery.json does not read as Gallery's), "taken"
@@ -65,12 +65,16 @@ export const homeOff = (env = process.env) => !["", "0", "false", undefined].inc
  * pages.homeMade), `file`, the home page's page.html where there is one by then, else null, and `why`, the
  * error's words; homeFailure says it in a line). Never rejects.
  */
-export async function makeDefaultHome(root, { shipped = undefined, stateDirectory = layoutOf(root).state, env = process.env } = {}) {
+export async function makeDefaultHome(root, { shipped = undefined, stateDirectory = layoutOf(root).pageState, env = process.env } = {}) {
   if (homeOff(env)) return { did: "off" };
+  // The file that says whether it was made (layoutOf's settings): settings.json of the data folder, which a first start has not
+  // got (a new user's: the home made, and the file with it); a scratch folder's gallery.json.
   let marker = { ours: false };
   try {
-    marker = markerOf(readFileSync(layoutOf(root).marker, "utf8"));
-  } catch {}
+    marker = settingsTextOf(readFileSync(layoutOf(root).settings, "utf8"), root);
+  } catch (error) {
+    if (error.code === "ENOENT") marker = { ours: true };
+  }
   if (!marker.ours) return { did: "unread" };
   if (pagesSettings(root).homeMade) {
     await adoptOldHome(root).catch(() => {});
@@ -93,6 +97,12 @@ export async function makeDefaultHome(root, { shipped = undefined, stateDirector
     stage = "mark";
     await markHomeMade(root);
     await writeHints(root, { homeAdopted: true, homeLineIcon: true }).catch(() => {}); // made as every page is now: nothing to adopt
+    // Made where the user's global things are (the switch on): noted as Gallery's, as made (shared/made-defaults.mjs), so that a
+    // migration takes an old workspace's home page in its place while nobody has changed it.
+    if (globalSettings(layoutOf(root).settings)) {
+      const digest = await folderDigest(path.dirname(pageFiles(HOME, root).html)).catch(() => null);
+      if (digest) await noteMade({ pages: { [HOME]: digest } });
+    }
     return { did: "made", file: pageFiles(HOME, root).html, cards: (answer.added ?? []).map(({ card }) => card), skipped: answer.skipped ?? [] };
   } catch (error) {
     return { did: "failed", stage, file: pageExists(HOME, root) ? pageFiles(HOME, root).html : null, why: error?.message ?? String(error) };

@@ -14,7 +14,8 @@ import { fileLanguage, htmlLang } from "../shared/file-language.mjs";
 import { QUERY_ROUTE, WORKSPACE_GLOBAL } from "../shared/workspace-query.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { isShippedId, recordOf } from "../shared/shipped-blocks.mjs";
-import { documentDirectory, documentFiles, layoutOf } from "../shared/workspace.mjs";
+import { scratchDocuments } from "./scratch-documents.mjs";
+import { forgetScratch, scratchWorkspace } from "../shared/places.mjs";
 import { settle } from "../transfer/browser.mjs";
 import { createActivity } from "../workbench/activity.mjs";
 import { createIndex } from "../workbench/index.mjs";
@@ -33,7 +34,7 @@ import { ANSWER, answered, copyPackage, outerInstances, refuseDialogs } from "./
 //     card takes (board-places.mjs defaultSize; one the page measures, as tall as its content), the page's
 //     ground around it: the custom page's own tags, the kit's and the board's, copied into one file
 //     (render/pipeline.mjs offlineCustomPage), where what it reads of the workspace is answered as the
-//     server answers it (workbench/index.mjs query, of the workspace the check runs in) and what it asks of
+//     server answers it (workbench/index.mjs query, of the folder the blocks are read at: blockPictures) and what it asks of
 //     the net by the server's own route (server/net-route.mjs: the hosts the reader allowed it, by the
 //     workspace's keys, its cache; one not allowed is refused for its consent, which the card then shows, as
 //     it would on the reader's page). Nothing else of the page reaches the network.
@@ -66,7 +67,7 @@ const SLUG = "block-picture";
 const WINDOW = { page: 1040, document: 800, height: 900 };
 /** The reading column a block of documents is pictured in, in CSS pixels: a picture of it is then WIDEST wide, shown at its size. */
 export const READING = WIDEST - 2 * MARGIN;
-// The server's route of a document's icon as one picture (src/server/routes.mjs).
+// The server's route of a document's icon as one picture (src/server/app-routes.mjs and icon-route.mjs).
 const ICON_ROUTE = "/__gallery/edit/icon";
 // How long what a card asked for (the workspace, the net) may take to be answered.
 const ASKING = 15_000;
@@ -235,7 +236,9 @@ export function clipOf(box) {
 }
 
 /**
- * The pictures of package `found` of the workspace at `root` (its `catalog`, readCatalog's), made of the
+ * The pictures of package `found` of the blocks at `root` (its `catalog`, readCatalog's: gallery block check's, Gallery's internal
+ * root, shared/gallery-paths.mjs internalWorkspace, which holds no document; pack-pictures', a scratch folder of the blocks' copies
+ * and a few documents with a record of edits, which a card reads as a reader's folders), made of the
  * first instance `example` holds, in a context of its own in `browser`: { light, dark } (WebP bytes), or
  * null where the example holds no instance or nothing was drawn. Throws what stopped it (a page that
  * does not answer: `answered`'s error). `language`: the one its page is written in (the language Gallery
@@ -247,6 +250,7 @@ export async function blockPictures(browser, { root, found, example, catalog = r
   if (!instance) return null;
   const card = asCard(found);
   const temp = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-block-picture-"));
+  scratchWorkspace(temp); // its components/ the copies it holds (shared/places.mjs layoutOf)
   let context = null;
   try {
     await copyPackages(card ? instance : example, found, catalog.packages, temp);
@@ -255,7 +259,7 @@ export async function blockPictures(browser, { root, found, example, catalog = r
     // The workspace's facts at the page's clock, where it has its own (its week, its today): what a card reads
     // of the workspace is answered by them, and a block of documents' export embeds them.
     const now = clock === null ? undefined : () => new Date(clock);
-    const index = createIndex({ root, read: readDocument(root), activity: createActivity({ file: layoutOf(root).activity, now }), now });
+    const index = createIndex({ root, read: readDocument(root), activity: createActivity({ file: activityOf(root), now }), now });
     let html;
     const size = defaultSize(found.card);
     if (card) html = await offlineCustomPage(cardPage(instance, size, lang), { catalog: copied });
@@ -266,7 +270,7 @@ export async function blockPictures(browser, { root, found, example, catalog = r
       await fsp.writeFile(path.join(folder, "doc.html"), shownSource(documentPage(example, lang)).text);
       await fsp.writeFile(path.join(folder, "doc.json"), JSON.stringify({ title: nameOf(found, language), description: SLUG, type: "component", created: made.toISOString() }));
       for (const name of ["doc.html", "doc.json"]) await fsp.utimes(path.join(folder, name), made, made);
-      html = inColumn(await (await offlineReports({ directory: temp, catalog: copied, workspace: () => snapshotOf(index, temp, now) }))(SLUG));
+      html = inColumn(await (await offlineReports({ ...scratchDocuments(temp), catalog: copied, workspace: () => snapshotOf(index, temp, now) }))(SLUG));
     }
     const file = path.join(temp, "picture.html");
     await fsp.writeFile(file, html);
@@ -278,11 +282,12 @@ export async function blockPictures(browser, { root, found, example, catalog = r
     // Nothing of the page reaches the network but through what answers it below; a document's icon (a card
     // listing documents: /__gallery/edit/icon, the server's one picture of an icon's value) is drawn as the server draws it.
     await ask(tab.setRequestInterception(true), "the picture's tab was set to keep to its file");
+    const { places } = scratchDocuments(root); // the documents a card lists (pack-pictures' scratch folder's), made once for the picture
     tab.on("request", (request) => {
       if (request.isInterceptResolutionHandled()) return;
       const url = new URL(request.url());
       if (url.protocol === "file:" && url.pathname.endsWith(ICON_ROUTE)) {
-        const image = iconImage({ value: url.searchParams.get("value") ?? "", slug: url.searchParams.get("slug"), tab: url.searchParams.has("tab"), reportsDirectory: root });
+        const image = iconImage({ value: url.searchParams.get("value") ?? "", place: places.placeOf(url.searchParams.get("slug")), tab: url.searchParams.has("tab") });
         request.respond(image ? { status: 200, contentType: image.type, body: image.body } : { status: 404 }).catch(() => {});
         return;
       }
@@ -332,6 +337,7 @@ export async function blockPictures(browser, { root, found, example, catalog = r
   } finally {
     await context?.close().catch(() => {});
     await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    forgetScratch(temp);
   }
 }
 
@@ -357,14 +363,19 @@ function nameOf(found, language) {
   return [name?.[language], name?.zh, name?.en].find((value) => typeof value === "string" && value) ?? SLUG;
 }
 
-// How the workspace's facts read a document: its file as its pages show it (as gallery export's snapshot reads it).
+// How the facts a card reads read a document of the folder at `root` (<root>/<slug>/doc.html, a scratch folder's layout): its file as
+// its pages show it (as gallery export's snapshot reads it).
 const readDocument = (root) => async (slug) => {
-  const source = await fsp.readFile(documentFiles(documentDirectory(slug, root)).html, "utf8").catch(() => null);
+  const source = await fsp.readFile(path.join(root, slug, "doc.html"), "utf8").catch(() => null);
   return source === null ? null : { source, text: shownSource(source).text };
 };
 
+// The record of edits by day a card reads (workbench/activity.mjs: the 编辑热力图's) of the folder at `root`: a scratch folder's,
+// where pack-pictures writes one; none at Gallery's internal root, which is never made.
+const activityOf = (root) => path.join(root, ".gallery", "state", "activity.json");
+
 /**
- * Whether gallery block check writes the pictures of block `id` of the workspace at `root`: not of one of
+ * Whether gallery block check writes the pictures of block `id` of the blocks at `root`: not of one of
  * Gallery's own (its packs ship theirs, and a copy as added is to stay as Gallery ships it), nor of one a
  * pack installed (.gallery/blocks.json: its pack brought its own, and its folder stays as installed, so that
  * the pack can update it).

@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -10,11 +10,12 @@ import { sizeFor } from "../../src/shared/board-places.mjs";
 import { readCatalog } from "../../src/shared/component-catalog.mjs";
 import { jsonIn } from "../../src/shared/json-layout.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
-import { addShipped, fingerprintOf, followOnRead, shippedBlocks, shippedNewer, shippedState, versionAfter } from "../../src/shared/shipped-blocks.mjs";
+import { addShipped, fingerprintOf, followOnRead, followShipped, shippedBlocks, shippedNewer, shippedState, versionAfter } from "../../src/shared/shipped-blocks.mjs";
+import { installOfficialPacks } from "../../src/shared/block-packs.mjs";
+import { layoutOf } from "../../src/shared/places.mjs";
 import { createPageService } from "../../src/editor/page-service.mjs";
 import { textIn } from "../../src/render/kit/runtime/gestures.js";
 import { createComponentSettings } from "../../src/server/component-settings.mjs";
-import { adoptWorkspace } from "../../src/server/index.mjs";
 import { findBrowser } from "../../src/transfer/browser.mjs";
 import { DENSITY, WIDEST, webpSize } from "../../src/cli/block-picture.mjs";
 
@@ -91,8 +92,16 @@ for (const said of ["a file of the page's `assets/` (`pages/<slug>/assets/`), wr
 assert.ok(staticNotes.includes("Its places are `page` alone") && !staticNotes.includes("In a document it is the document's `assets/`"), "the static card's places: a page's alone, so its notes say nothing of a document's pictures");
 
 // The catalog reads each as its manifest means it, in a workspace that has added them all.
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-shipped-"));
+const root = removedAtExit(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-shipped-")));
 const workspace = path.join(root, "workspace");
+// The places of one folder's (layoutOf's, ./places.mjs): the asset folder (its components/), the data folder (blocks.json).
+// The workspace a part works on is the one the places name (placesOf); put back at the end.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+const placesOf = (folder) => {
+  process.env.GALLERY_ASSETS_DIR = folder;
+  process.env.GALLERY_DATA_DIR = path.join(folder, ".gallery");
+};
+placesOf(workspace);
 fs.mkdirSync(workspace, { recursive: true });
 fs.writeFileSync(path.join(workspace, "gallery.json"), `${JSON.stringify({ gallery: "workspace", version: 1 }, null, 2)}\n`);
 for (const block of shipped) assert.equal(addShipped(workspace, block).did, "added", block.id);
@@ -474,7 +483,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   export_.body.append(there);
   loadBlock("todos", [], { document: export_ }).def.mount(there, workspaceContext({ todos: offline() }));
   await settled();
-  assert.deepEqual([there.querySelector(".gallery-todos-line").textContent, there.querySelector(".gallery-todos-hint").textContent], ["在 Gallery 里打开时显示", "现在读不到工作区"], "an export: where it shows, and why not here");
+  assert.deepEqual([there.querySelector(".gallery-todos-line").textContent, there.querySelector(".gallery-todos-hint").textContent], ["在 Gallery 里打开时显示", "导出的文件读不到文档"], "an export: where it shows, and why not here");
   const one = workspaceContext({ todos: [] }, { document: "plan" });
   const lone = document.createElement("div");
   document.body.append(lone);
@@ -1032,17 +1041,27 @@ const noInput = () => ({ set() {}, value: "" });
 
 // A workspace's copies follow Gallery (followShipped; the user, 2026-11-09: a home page made with 1.0.0's
 // cards kept their plain look after 1.1.0 came): a copy as an older Gallery added it is brought up to
-// Gallery's as the workspace's server starts (adoptWorkspace, the dev server's start), a file the new one
-// has not taken out, its record the new version's; one changed since it was added stays as it is, the log
-// saying so once and 设置 › 组件列表's row giving Gallery's newer version (`newer`). Each block and version
-// once a process: a second start says nothing. Then the catalog of the server's workspace follows as it
-// reads (followOnRead), and the page service's library; another workspace's catalog writes nothing.
+// Gallery's as the server starts (src/server/index.mjs prepareHost: installOfficialPacks, followOnRead,
+// followShipped, in that order), a file the new one has not taken out, its record the new version's; one
+// changed since it was added stays as it is, the log saying so once and 设置 › 组件列表's row giving
+// Gallery's newer version (`newer`). Each block and version once a process: a second start says nothing.
+// Then the catalog of the server's workspace follows as it reads (followOnRead), and the page service's
+// library; another workspace's catalog writes nothing.
 {
+  // What prepareHost does for the blocks alone, without the default folder and home page it also does:
+  // the three calls index.mjs makes, in its order, each line to `heard` with its own [gallery] prefix.
+  const adopt = async (at, heard) => {
+    const log = (line) => heard.push(`[gallery] ${line}`);
+    await installOfficialPacks(at, { log });
+    followOnRead(at, log);
+    followShipped(at);
+  };
   const block = (name) => shipped.find((one) => one.name === name);
   const workspaceAt = (name) => {
     const folder = path.join(root, name);
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, "gallery.json"), `${JSON.stringify({ gallery: "workspace", version: 1 }, null, 2)}\n`);
+    placesOf(folder);
     return folder;
   };
   // A copy of block `name` in `at` as an older Gallery added it: version 1.0.0, `change` made to its
@@ -1071,13 +1090,7 @@ const noInput = () => ({ set() {}, value: "" });
   const note = older(studio, "note");
   fs.appendFileSync(path.join(note, "style.css"), "/* mine */\n"); // the user's own change, after it was added
   const heard = [];
-  const log = console.log;
-  console.log = (line) => heard.push(String(line));
-  try {
-    await adoptWorkspace(studio);
-  } finally {
-    console.log = log;
-  }
+  await adopt(studio, heard);
   assert.equal(fingerprintOf(today), fingerprintOf(block("today").folder), "today is Gallery's again, as the server starts");
   assert.ok(!fs.existsSync(path.join(today, "old.css")) && fs.readFileSync(path.join(today, "kit.js"), "utf8").includes("face.append(chip, greeting, date, number, week, big, foot);"), "the old one's file gone, its desk calendar back");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(studio, ".gallery", "blocks.json"), "utf8"))["gallery/today"], { version: block("today").version, fingerprint: fingerprintOf(block("today").folder) }, "recorded as the new version's add");
@@ -1096,17 +1109,15 @@ const noInput = () => ({ set() {}, value: "" });
   } finally {
     fs.readFileSync = readFile;
   }
+  // followedLines (shared/shipped-blocks.mjs) names the folder the blocks are actually in: the asset folder's components/
+  // (layoutOf's), not studio itself and not <data>/workspace (a path never made).
+  const where = layoutOf(studio).components;
   assert.deepEqual(heard.filter((line) => line.includes("gallery/")), [
-    `[gallery] Gallery's own blocks in ${path.resolve(studio)}, as they were added, updated to this Gallery's: gallery/today 1.0.0 -> ${block("today").version}`,
-    `[gallery] gallery/note in ${path.resolve(studio)} was changed after it was added, so it stays at 1.0.0: Gallery's is ${block("note").version} (设置 › 组件列表 says how to take it)`,
+    `[gallery] Gallery's own blocks in ${where}, as they were added, updated to this Gallery's: gallery/today 1.0.0 -> ${block("today").version}`,
+    `[gallery] gallery/note in ${where} was changed after it was added, so it stays at 1.0.0: Gallery's is ${block("note").version} (设置 › 组件列表 says how to take it)`,
   ], "the log says each once");
   heard.length = 0;
-  console.log = (line) => heard.push(String(line));
-  try {
-    await adoptWorkspace(studio);
-  } finally {
-    console.log = log;
-  }
+  await adopt(studio, heard);
   assert.deepEqual(heard.filter((line) => line.includes("gallery/")), [], "once a process for each block and version");
   const panel = createComponentSettings({ root: studio, taken: () => {} }).read();
   assert.deepEqual(["gallery/note", "gallery/today"].map((id) => panel.packages.find((item) => item.id === id).newer), [block("note").version, null], "设置 › 组件列表: the changed one's row says Gallery's newer version");
@@ -1115,11 +1126,16 @@ const noInput = () => ({ set() {}, value: "" });
   // The catalog of the server's workspace follows as it reads; another's writes nothing.
   const served = workspaceAt("follow-read");
   const elsewhere = workspaceAt("follow-elsewhere");
-  for (const at of [served, elsewhere]) older(at, "today", chipless);
+  for (const at of [served, elsewhere]) {
+    placesOf(at);
+    older(at, "today", chipless);
+  }
   const told = [];
+  placesOf(served);
   followOnRead(served, (line) => told.push(line));
   assert.equal(readCatalog(served).packages.get("gallery/today").version, block("today").version, "read as Gallery's new version");
   assert.ok(told.length === 1 && told[0].includes(`gallery/today 1.0.0 -> ${block("today").version}`), told.join("\n"));
+  placesOf(elsewhere); // another asset folder: what another Gallery's server would follow
   assert.equal(readCatalog(elsewhere).packages.get("gallery/today").version, "1.0.0", "another workspace's catalog: its server's to follow");
   assert.ok(shippedState(elsewhere, block("today")).behind, "nothing of it written");
   // The page service's library (the top bar's list of cards to add) follows its workspace too.
@@ -1156,15 +1172,20 @@ const noInput = () => ({ set() {}, value: "" });
 }
 
 // gallery block check: each passes with nothing to say, in a browser where the machine has one.
+placesOf(workspace);
 if (findBrowser()) {
   const run = promisify(execFile);
   const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
   for (const { id } of shipped) {
-    const { stdout = "", stderr = "", message = "" } = await run(process.execPath, [bin, "--workspace", workspace, "block", "check", id], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" }, maxBuffer: 1 << 24 }).catch((error) => error);
+    const { stdout = "", stderr = "", message = "" } = await run(process.execPath, [bin, "block", "check", id], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" }, maxBuffer: 1 << 24 }).catch((error) => error);
     assert.ok(stdout.trimEnd().endsWith(`OK   ${id}`), `${id} passes gallery block check:\n${stdout}${stderr}${message}`);
     assert.ok(!/^\s*(?:note|FAIL)\b/m.test(stdout), `${id}: nothing to say:\n${stdout}`);
   }
 } else console.log("shipped-blocks: no Chrome or Edge here, gallery block check of each not run");
 
+for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 fs.rmSync(root, { recursive: true, force: true });
 console.log("shipped-blocks: ok");

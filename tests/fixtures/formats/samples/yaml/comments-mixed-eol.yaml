@@ -1,0 +1,15 @@
+# 服务配置（注释要留着）
+service:   # 行尾注释
+  name: checkout
+  # 缩进更深的注释
+  ports:
+  - 8080   # 不缩进的列表
+  # 两项之间的注释
+  - 8443
+
+    # 比键缩进还深的注释
+env:
+  LOG_LEVEL: info
+  EMPTY:
+  QUOTED: "a # not a comment"
+# 结尾的注释

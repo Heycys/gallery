@@ -25,7 +25,7 @@ The words of a drawing are the reader's to fix in place: a `<p>`, a heading or a
 ## Drawings in SVG
 
 - Give each figure's `<defs>` ids a prefix of its own (`<marker id="flow-arrow">` in one figure, `<marker id="steps-arrow">` in the next): two figures with the same id fail the check of repeated ids. A copy the reader makes gets ids of its own, its references (`url(#…)`, `href="#…"`) rewritten with them; write markers, gradients and clip paths as attributes, which a copy rewrites, not in a `<style>` inside the SVG.
-- A `viewBox` scales the drawing, its text with it: a drawing 800 units wide shown 340px wide on a phone draws 14-unit text at 6px. Size the text in the viewBox's units so that it reads at 11px or more at 360px, or draw it from its width as a chart of the document's own; `gallery qa` warns `svg-text-small` below that, `overflow-in-block` for words of the drawing's HTML that run past their box, and `cut-in-block` for its words or marks (an svg's shapes among them) cut at the bottom of a box that clips them.
+- A `viewBox` scales the drawing, its text with it: a drawing 800 units wide shown 340px wide on a phone draws 14-unit text at 6px. Size the text in the viewBox's units so that it reads at 11px or more at 360px, or draw it from its width as a chart of the document's own; the look of `gallery check` warns `svg-text-small` below that, `overflow-in-block` for words of the drawing's HTML that run past their box, and `cut-in-block` for its words or marks (an svg's shapes among them) cut at the bottom of a box that clips them.
 
 ## Card width
 

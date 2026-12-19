@@ -2,142 +2,183 @@
 // first line "Usage: gallery <command> …", the rest what it does, what it prints and its exit codes.
 // Kept here, not as comments at the top of each command's file (the release bundles the commands,
 // and a bundle keeps no comments), and loaded alone by gallery.mjs: help and --version import
-// nothing else. Every command also takes --workspace <dir> (the workspace it works in: gallery help).
-// The usage of gallery block and gallery page is kept by subcommand in ./usage-sections.mjs (which imports
+// nothing else. A document is a file, named by its path (0.5.0: no workspace);
+// the commands of the old workspaces are gone (RETIRED: each says so in one line,
+// exit 1). The usage of gallery block and gallery page is kept by subcommand in ./usage-sections.mjs (which imports
 // nothing either): USAGE.block and USAGE.page are the whole of it, helpText says a line for each subcommand
 // or one in full.
 
 import { BLOCK_SECTIONS, PAGE_SECTIONS, overviewUsage, subUsage, wholeUsage } from "./usage-sections.mjs";
 
-export const COMMANDS = ["init", "new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "read", "workspaces", "move", "set", "link", "extension", "block", "page", "skill", "trash", "duplicate", "copy", "favorite", "column", "notes", "status", "history", "revert", "doctor", "emoji"];
+/** The commands help lists. */
+export const COMMANDS = ["new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "read", "set", "extension", "block", "page", "skill", "duplicate", "favorite", "notes", "status", "history", "revert", "update", "doctor", "emoji", "folder", "migrate", "host"];
+/** The commands of the old workspaces, gone in 0.5.0 (5a): what each says instead, one line (exit 1). */
+export const RETIRED = {
+  init: "gallery init 在 0.5.0 去掉了：没有工作区了，文档就是文件。",
+  workspaces: "gallery workspaces 在 0.5.0 去掉了：侧栏里是文件夹，gallery list（或 gallery folder list）列出它们。",
+  move: "gallery move 在 0.5.0 去掉了：文档是文件，在侧栏里拖动，或者用文件工具移动（再 gallery open <新路径>）。",
+  link: "gallery link 在 0.5.0 去掉了：侧栏不再放网页链接，把链接写进文档里（迁移把旧工作区的网页链接写成那个文件夹里的 网页链接.md）。",
+  copy: "gallery copy 在 0.5.0 去掉了：文档是文件，用文件工具复制到别的文件夹；同一个文件夹里复制一份：gallery duplicate <文件>。",
+  column: "gallery column 在 0.5.0 去掉了：侧栏的一栏就是一个文件夹，gallery folder add <目录> 加一栏，gallery folder remove 移走。",
+  trash: "gallery trash 在 0.5.0 去掉了：删掉的文件进系统的回收站（在侧栏里删，或者用文件工具删）。",
+};
+/** What follows each of RETIRED, and what --workspace says (5a). */
+export const RETIRED_NEXT = "新建文档：gallery new <文件.html>；把文件夹放进侧栏：gallery folder add <目录>；旧工作区：gallery migrate <路径>。";
+/** What --workspace says (5a): exit 1. */
+export const WORKSPACE_RETIRED = "--workspace 在 0.5.0 去掉了：命令直接收文件的路径（gallery read <文件>、gallery check <文件>）。" + RETIRED_NEXT;
 /** Other names of commands: gallery component … is gallery block …, its name before custom blocks were called so. */
 export const ALIASES = { component: "block" };
 
-const WORKSPACE = `The workspace (the folder of your documents) is --workspace <dir>, else GALLERY_WORKSPACE, else the
-nearest folder up from here holding gallery.json (gallery init makes one), else ~/Documents/Gallery (on Windows
-the Documents folder Explorer shows, OneDrive's when OneDrive backs it up): the default workspace, the
-sidebar's 默认文档 (GALLERY_DEFAULT_WORKSPACE names another folder in its place).`;
-
-const NAMED = `A document is named by its slug, by its link (周报-k3xv9q2a, what gallery list shows after /#) or by a
-whole address, as a user hands one over (http://127.0.0.1:8080/#周报-k3xv9q2a, a block's id after a / or not): the
-words in a link are a label, and a title changed since leaves the address good.`;
+// How every command that takes a document names it (5a: no slug, no workspace).
+const FILE_NAMED = `A file is named by its path (from here, or whole) or by a local folder's address as the sidebar has it (~fp-<id>/<link>,
+alone or in a whole address: http://127.0.0.1:8080/#~fp-<id>/<link>). A slug, an address of Gallery 0.4's workspaces (#~ws…,
+/generated/…) and an old document's doc.html (its .json of the same name beside it, or in an old workspace) are refused in one line (exit 1):
+gallery migrate <path> makes them files. A doc.html or report.html alone, with no gallery:format, is a plain page like any.`;
 
 export const USAGE = {
   preview: `Usage: gallery preview <page.html> [--out <file>] [--open] [--shots <dir>] [--only <names>]
        gallery preview new <name>
 Build a standalone interactive HTML preview with current Gallery styles, theme and width controls.
-Local scripts/styles are embedded. --shots uses the same Chrome/Edge tooling as gallery qa.
+Local scripts/styles are embedded. --shots uses the same Chrome/Edge tooling as gallery check.
 It executes trusted page code only in its isolated browser profile; it edits no Gallery documents.
 See references/previews.md for configuration and screenshots.`,
   preferences: `Usage: gallery preferences list [--json] [--all]
        gallery preferences on|off <name>
-With no arguments, list is the default. List enabled global writing preference files in their configured order. Read the files relevant to
-this writing task by title and scope. --all also shows disabled files (for managing preferences).
-Every file lives in <home>/preferences/. A new workspace starts with 通用写作.md, Gallery's generic default;
-an older <home>/preferences.md is moved to 项目报告写作.md.
-Names may be the displayed title or relative path. Only change files, order or enabled state when
-asked by the user. Files are never moved when disabled.`,
-  sandbox: `Usage: gallery sandbox [start] [--name <name>] [--extension <dir>]... [--from <workspace>] [--demo] [--open] [--keep]
+With no arguments, list is the default. List enabled global writing preference files in their configured order. Read the files
+relevant to this writing task by title and scope. --all also shows disabled files (for managing preferences).
+Every file lives in ~/.gallery/preferences/ (GALLERY_ASSETS_DIR names another folder for ~/.gallery); Gallery's first start makes
+通用写作.md there, its generic default, when there is none.
+Names may be the displayed title or relative path. Only change files, order or enabled state when asked by the user. Files are
+never moved when disabled.`,
+  sandbox: `Usage: gallery sandbox [start] [--name <name>] [--extension <dir>]... [--from <folder>] [--demo] [--open] [--keep]
        gallery sandbox list
        gallery sandbox env <name>
        gallery sandbox stop <name>
-Start an isolated Gallery in the foreground on a free loopback port and print its URL and folder.
+Start an isolated Gallery in the foreground on a free loopback port and print its URL and folder: a data folder, an assets
+folder (~/.gallery's place) and 我的文档 of its own, all temporary. --from <folder> copies a folder's files into its 我的文档
+(a folder of Gallery documents, Markdown, anything; an old workspace is copied as it is, to try gallery migrate on).
 --open opens the URL. Ctrl+C or sandbox stop closes the service and removes its temporary files.
---keep leaves the files for inspection. --demo makes sample documents. --from copies a workspace's
-documents and content settings, leaving out links to other workspaces, Gallery's network keys and runtime state.
+--keep leaves the files for inspection. --demo makes sample documents.
 Each --extension copies and enables a trusted source directory. Changes reinstall the copy and keep
 its current enable setting; its workbench script activates again. Installed extension backends
-run with your OS permissions. Use sandbox env in a separate shell to point Gallery CLI at the sandbox.
-Sandbox start chooses its own workspace. Use --from to try a copy of another workspace.`,
-  startup: `Usage: gallery startup [status|enable|disable|run]
+run with your OS permissions. Use sandbox env in a separate shell to point Gallery CLI at the sandbox:
+gallery new <its 我的文档>/<name>.html, gallery read and gallery check work there as anywhere.`,
+  startup: `Usage: gallery startup [status|enable|disable|run|unregister]
 Show or change this user's login startup setting (JSON). Windows and macOS installed packages
-enable it on the first service start by default. enable/disable also update the operating system;
-the choice persists across upgrades. run is the silent login launcher: reuse the shared service
-and saved port, never open a browser. gallery stop stops it until the next login or gallery open.
+(npm's and the desktop app's) enable it on the first service start by default. enable/disable also
+update the operating system; the choice persists across upgrades. run is the silent login launcher:
+reuse the shared service and saved port, never open a browser. gallery stop stops it until the next
+login or gallery open. There is one login item: an npm package's service leaves one that runs an
+installed desktop app as it is. unregister (the desktop app's uninstaller runs it) removes the item
+when it runs this Gallery and keeps the choice, so the npm package's next service registers itself.
 Source checkouts, npx caches and GALLERY_NO_AUTOSTART=1 never register login items.
 Exits 1 if the system cannot apply the setting; 2 for an unknown action.`,
-  init: `Usage: gallery init [<dir>] [--from <old reports dir>] [--name "<name>"]
-Makes a workspace: <dir> (else the workspace found as every command finds it) with its gallery.json
-only (never over a gallery.json that is there); the home workspace also gets its application folders. Prints 工作区：<abs>（新建 or 已有）.
---name writes the workspace's name in its gallery.json (the project's: what the sidebar and gallery
-workspaces call it; else its folder's), said as 名字：<name>; gallery workspaces --name changes it.
-The workspace goes on this machine's registry, as every command's does (gallery workspaces).
---from copies the documents of an older Gallery (its reports/ folder: one folder a document, each
-holding report.html or doc.html) into the workspace: every document whose slug is free here (the
-others listed as skipped), its preferences.md when the workspace has none, the sidebar's order, the
-写作偏好 page, the custom emoji and the documents' recent versions. The old folder is only read:
-nothing there is changed, moved or deleted.
-Only the default workspace gets its home page (首页, pages/home/: Gallery's today and note cards),
-as a server's first start gives it, said in a line; once made, nothing makes it again.
-Exits 1 when the workspace cannot be written or --from names no folder; 2 for a name that is empty,
-over 80 characters or more than one line.`,
-
-  new: `Usage: gallery new <slug> "<title>" ["<description>"] [--under <document> | --column "<column>"] [--after <document> | --first] [--no-preview] [--open]
-A new document in <workspace>/<slug>/ from the starter: its doc.html, holding the starter's section
-to replace, and doc.json, with the title and the description (新文档 when none is given, New document
-on a system whose language is not Chinese: the starter's lang and the words of its section follow the
-system's language too, or GALLERY_LANGUAGE=zh|en). Where it goes
-in the sidebar's tree: under --under's document, last (first with --first), or right after --after's
-(at that one's level); --column "<column>" puts it last (first with --first) at the top of that
-sidebar column (gallery column new makes one; a column of this workspace's, not another workspace's or
-an extension's); neither, at the top level of the own column, last. A document is named there by its
-slug, link or address (gallery help says how), and must be there, not in the trash; the 写作偏好 page
-holds none.
-Then says where it went (Placed it …), where it wrote (the workspace), where the user's writing preferences are (写作偏好,
-<home>/preferences/, to read first: 通用写作.md made from Gallery's default when there are none yet) and
-the next steps (下一步：, the first: send the user the address now; 提示： gallery check once it is written), and last starts the one Gallery
-server (or uses the one running: it runs on after this command) and prints the address to give the user,
-as gallery open does. It opens no browser: the user opens the address you send (--open opens the
-default browser at the document, and says whether it did). In a workspace other than the
-default one, the document also joins the default workspace's sidebar (when there is one), in its
-workspace's column: a line says where, 默认工作区（…）的侧边栏：已加进…; it is a display only, the file stays in
-its own workspace. --no-preview (or
-GALLERY_NO_PREVIEW=1) leaves the server alone; --no-browser is still taken and changes nothing.
+  new: `Usage: gallery new <file.html> ["<title>"] [--add-folder] [--no-preview] [--open]
+       gallery new <file.md> ["<title>"] [--add-folder] [--no-preview] [--open]
+A new Gallery document (one .html) at that path, its folder there already: the starter of one (its <head>'s gallery:format, a new
+gallery:id, the hint line at the start of <body>: keep both; its lang and its words follow the system's language, or
+GALLERY_LANGUAGE=zh|en), never over a file, made by the running Gallery server (found or started: it runs on after this command)
+so that the sidebar knows it at once. gallery new <file.md> makes a Markdown file the same way (# <title>, or empty).
+In a folder of the sidebar (我的文档, the default folder: ~/Documents/Gallery or the folder GALLERY_DEFAULT_WORKSPACE names; or a
+folder gallery folder add added) it is that folder's document; in none, Gallery opens that one file by itself (单独打开的文件:
+itself and the assets/ beside it, nothing else of its folder) and says how to add the folder (gallery folder add <dir>), which
+--add-folder does first.
+A subpage (a page's subpages are the files of the folder beside it of its name: 方案.html and 方案/, 笔记.md and 笔记/):
+gallery new 方案/<name>.html "<title>" beside 方案.html or 方案.md, the folder made first when it is not there (one level: never two
+at once), says （「方案.html」的子页面） after its path and a line for the folder it made. With no page of that name beside it, the
+ordinary 没有这个文件夹, saying where a subpage goes; refused (exit 1) where that page can have none: two pages of its name, a name no
+folder may have (assets, a build's, a dot or a blank last, a name the system keeps), a file of that name there, the folder's
+settings' 同名文件夹作为子页面 off.
+Then says what it made, the next step (下一步：, the first: send the user the address now; then write the file as the skill says,
+and run gallery check <file>), and last its addresses: the Agent's own page, then the one to give the user. It opens no browser:
+the user opens the address you send (--open opens the default browser at the document, and says whether it did; --no-browser is
+still taken and changes nothing). With no server to be had, the starter is written all the same, and a 问题 line says to open it
+with gallery open <file> once Gallery runs. --no-preview (or GALLERY_NO_PREVIEW=1) starts none: a server running already makes it
+as above; with none the starter is written here and a 提示 line says to run gallery open <file> when it goes to the user (exit 0).
+Never in a place the folder's sidebar column does not list (gallery open opens a file there by its path; Gallery makes
+none): a folder of a build's output or of packages on any level of the path (node_modules, dist, build, out, target, _site,
+coverage, vendor, __pycache__, venv, bower_components, any case), a dot name, what .gitignore or the folder's settings exclude. Refused in one line (exit 1) saying
+which folder, why, and a place to use instead.
+A file of another format Gallery shows (.csv, .jsonl, a plain page, a .txt, .log, .json, .yaml, a LaTeX source) is yours to write with your own
+tools; then gallery open <file> (gallery new of one: exit 1).
+A name that is no path (Gallery 0.4's gallery new weekly "周报", a slug) is refused in one line naming a file to give instead.
+A title that starts with "-" and a letter would be read as an option: put "--" before the arguments (gallery new 回顾.html -- "-Q3 回顾").
 Editing supports desktop Chrome, Edge and Safari on macOS.
-A title or a description that starts with "-" and a letter would be read as an option: put "--"
-before the arguments (gallery new q3-review -- "-Q3 回顾").
-Exits 1 when the document exists, or the slug is the workspace's own (exports, the 写作偏好 page's) or
-a document's in the trash, or a document --under or --after names is not there (nothing made), or
-the new one could not be placed (made, at the top level); 2 for a document named that is in the trash,
-and for --open with --no-browser.`,
+Exits 1 when the file is there already, its folder is not, the sidebar would not list it, the server refuses it, or a slug is given; 2 for a
+command line that is wrong.`,
 
-  import: `Usage: gallery import <file> [<slug> ["<title>"]] [--no-preview] [--open]
-New documents made of a file, as the workbench's 导入 makes them: Markdown (.md .markdown .mdx .txt
-.text), HTML (.html .htm .xhtml, a Gallery export too), a table (.csv .tsv), Word (.docx), PDF (.pdf,
-its text), EPUB (.epub) or a .zip of them (a Notion export: one document a page, nested as there).
-The first document's title is the argument's, else the file's (front matter, first heading, name);
-its slug the argument's, else made of the title's Latin words (lowercase kebab-case, a number added
-when it is taken, as gallery new would refuse it). The pictures a Markdown file links to by relative addresses are copied into
-<slug>/assets/. Then says what it made, what it could not bring as the file has it (by line), the
-text the preview leaves read-only, the workspace, 写作偏好, the next steps (the first: send the user
-the address now), and last, as gallery new does, the server's address to give the user, at the first
-document (--no-preview, or GALLERY_NO_PREVIEW=1, leaves the server alone). No browser is opened but
-with --open, as gallery new opens it.
+  import: `Usage: gallery import <file> ["<title>"] [--to <folder> | --to <file.html>] [--no-preview] [--open]
+Gallery documents made of a file, each one .html (its own head, a new gallery:id), by the code the workbench's 导入
+makes them with: Markdown (.md, .markdown, .mdx, .txt, .text), HTML (.html, .htm), CSV (.csv), Word (.docx), PDF
+(.pdf: its text), EPUB (.epub) or a .zip of them (a Notion export: one document a page, a page's pages in a folder
+named as its file is). Where: the folder --to names, or the file --to names (the first document's; refused when it is
+there already), else 我的文档. Each is named by its title (the argument's for the first, else the file's: front matter,
+first heading, name), " 2", " 3"… added when the name is taken: never over a file. A page and its pages' folder are named
+together (its subpages: the folder of its name beside it), so they always match: a folder of that name there already, or a name
+the sidebar lists no folder by (Build, node_modules…), and both take the next, X 2.html and X 2/. Pictures go into assets/ beside it.
+In a folder of the sidebar the running Gallery server writes them (found or started, as gallery new does; with
+--no-preview only one running), so its sidebar shows them at once; else this command writes them, and a folder not in
+the sidebar is said with how to add it (gallery folder add <folder>). Then says what it made, what it could not bring as
+the file has it (by line), the next step and, with a server, the addresses (the one to give the user last). No browser
+is opened but with --open. 我的文档 still a workspace of Gallery 0.4 (not migrated): without --to, the documents go
+into it as before (gallery migrate "<我的文档>" makes it a folder of single .html files).
+Never into a place the folder's sidebar column does not list (as gallery new: a folder of a build's output or of packages on
+any level of the path, a dot name, what .gitignore or the folder's settings exclude): refused in one line saying which folder,
+why, and a place to use instead.
 Put "--" before a title that starts with "-" and a letter.
-Exits 1 when the file is not there, cannot be read, or gallery new would refuse the slug; 2 for a
-kind it does not take, and for --open with --no-browser.`,
+Exits 1 when the file or the folder is not there, the file --to names is there already, the sidebar would not list the place,
+or 我的文档 is not in the sidebar and --to names nothing; 2 for a kind it does not take, and for --open with --no-browser.`,
 
-  open: `Usage: gallery open [<slug>] [--no-browser] [--present] [--settings extensions]
-Starts this workspace's Gallery server (or uses the one running: it runs on after this command, its
-log in <data>/logs/server.log), waits until it answers, and opens the default browser
-at the workbench, or at the document <slug>, at its block when an address names one (--no-browser,
-or GALLERY_NO_BROWSER=1, opens none).
---settings extensions opens the extension list in Settings.
---present (with a document) opens the document in the workbench's 演示视图 (full-screen show, no editor): the address
-to give the user is the workbench's with ?present before the #; the workbench shows the document that way once it has
-opened it, and takes ?present off the address (a browser goes full screen only on the reader's own click, so the show
-fills the window instead). The Agent's own page and the other lines are the same.
-${NAMED}
-Prints the workspace, a line on the server only when there is news (it started now, an older one
-was replaced, or it is on another port than the last command found it on: an address given before
-no longer works), the document's page alone (the Agent's own, with a slug) and last
-the address to give the user. With a slug in a workspace other than the default one, a line before
-them says the document joined the default workspace's sidebar (as gallery new's does). Editing supports desktop Chrome, Edge and Safari on macOS: open the address there.
-With a slug and no qa baseline yet, it first keeps one of the document as it is now, so that the
-first gallery qa after the changes pictures what changed.
-Exits 1 when there is no such document, no server answers, or the shared Gallery server takes the
-request and gives no answer (a second server is never started beside it); 2 for --present without a document or
-with --settings.`,
+  open: `Usage: gallery open [--no-browser] [--settings extensions] [--json]
+       gallery open <file> [--add-folder] [--present] [--no-browser] [--json]
+       gallery open <file> --line <N | N-M> | --heading "<words>" | --block <id> [--no-browser] [--json]
+       gallery open <file.xlsx> --cell <sheet!B12> [--no-browser] [--json]
+Starts the Gallery server (or uses the one running: it runs on after this command, its log in <data>/logs/server.log), waits
+until it answers, and opens the default browser at the workbench's home, or at the file in it (--no-browser, or
+GALLERY_NO_BROWSER=1, opens none). --settings extensions (with no file) opens the extension list in Settings.
+<file> is a file by its path (any file Gallery shows: a Gallery document that is one .html, a .md, a .csv or .tsv, a .jsonl, a
+plain page shown as it is, a .txt, .log, .json, .yaml or .yml, a LaTeX source: .tex, .bib, .sty, .cls…) or a local folder's address (~fp-<id>/<link>): its folder's in the
+sidebar (a file its folder's scan has not reached yet is found at once), or the file opened by itself (单独打开的文件: itself and
+the assets/ beside it), with a line on how to add its folder (gallery folder add <dir>, or --add-folder first). A link is opened
+as its target. A file of a folder its column does not list opens all the same, by its path: one in a dot folder (.claude), in
+node_modules or another folder of a build's output or of packages, one .gitignore or the folder's settings exclude, a lockfile,
+a file of no format Gallery knows that reads as text (a LICENSE, an .env: shown as text, read only); a 提示 line says the column
+does not list it, and its page says why on a line on top. A file in .git (.hg, .svn) opens read only. A link to a file outside
+the folder (a symbolic link, a junction on its way) is refused; a file of no format that is not text is refused.
+An Excel workbook (.xlsx, .xlsm) opens in its sheets' view, read only; --cell 销售!B12 (a quoted name when it holds a space or a symbol:
+--cell "'成本 & 费用'!C3"; B12 alone is the sheet shown) opens it at that sheet with that cell selected: the address printed is the one to give
+the user (its ?at= says the cell), a sheet that is not there, a hidden one, a chart sheet or a word that is no cell is refused (exit 1) before
+anything starts, and the page says a row or column the file hides. --line, --heading and --block are refused for it.
+A picture, a PDF, a sound or a video (.png .jpg .gif .webp .svg …, .pdf, .mp3 .wav …, .mp4 .webm …) opens in its file view, only
+looked at, never changed: its folder's, or, in no folder added, that one file by itself (单独打开的文件; nothing else of its folder);
+--line, --heading and --block are refused for it. --json says its kind (preview) and no format.
+--present (with a Gallery document) opens it in the workbench's 演示视图 (full-screen show, no editor): the address to give the
+user is the workbench's with ?present before the #; the workbench shows the document that way once it has opened it, and takes
+?present off the address (a browser goes full screen only on the reader's own click, so the show fills the window instead).
+Another file has no 演示视图: a 提示 line says so, and it opens as it would without.
+--line, --heading or --block (one of them; with a file) opens the file at that place, so that "look at line 120" and "look at the
+section 配置" take the reader there: the address printed is the one to give the user. --line 40 or --line 40-45 (counted from 1 as
+gallery read numbers the lines; the lines of a file of 20 MB or less are counted, and a line past the last is refused, exit 1): code, a
+LaTeX source, a .txt, a .json or a .yaml opens with those lines at the top and selected; a CSV, a JSONL or a plain page opens in its raw lines (its
+源码 view); a Markdown file or a Gallery document opens at the block that holds the line (the first of them for a range; the block's
+id is in the address: #~fp-<id>/<link>/<block id>). --heading "words" (a Markdown file or a Gallery document: the heading whose words
+are those exactly, else the one that holds them in any case; two or more that do refuse, naming each with its line, exit 1) opens at
+that heading's block. --block <id> (a Markdown file or a Gallery document: gallery read <file> --map lists the ids) opens at that
+block; one the file has not is refused. A place past what the file has, or on a format it has none (--heading on code), is refused
+in one line: 问题： …, exit 1. Gallery says the place back on a 定位： line (the block and lines it landed on), and the file's version
+on a 版本： line (the first 8 characters of the hash of its bytes, the name gallery history gives it): what gallery status says
+a selection of the reader's is of. --json adds fileVersion ({ the first 16 }) and locate ({ by, line, endLine, block, said }).
+${FILE_NAMED}
+Prints the file (its folder, or that it is opened by itself), a line on the server only when there is news (it started now, an
+older one was replaced, or it is on another port than the last command found it on: an address given before no longer works),
+the document's page alone (the Agent's own) and last the address to give the user. Editing supports desktop Chrome, Edge and
+Safari on macOS: open the address there.
+--json (a program's: the desktop app reads it) prints one line of JSON and nothing else: { ok, address (the workbench's, or the
+file's to give the user), port, pid, keeper, version, distribution, kind, started, replaced, movedFrom, data, browser }, a file's
+with workbench, agentAddress, file, folder, loose, format and notes (its 提示 lines); a failure { ok: false, reason, message }.
+Exits 1 when the file is not there or is no file Gallery shows (a link out of its folder, a file of no format that is not text), no server answers, or the shared Gallery server takes the request
+and gives no answer (a second server is never started beside it); 2 for --present without a file, --settings with a file, and
+another mistake in the command line.`,
 
   serve: `Usage: gallery serve [--port <n>]
 Runs the shared Gallery server in the foreground until Ctrl+C (gallery open runs one in the
@@ -146,79 +187,106 @@ this Gallery data directory used, else the first free one from 8080).
 Exits 1 when this shared server runs already (its address said) or the port is taken.`,
 
   stop: `Usage: gallery stop
-Stops this workspace's Gallery server, the one gallery open or gallery new started: it finishes the
-saves in its queue first. A server npm run dev runs (Gallery's own development) is stopped where it runs.
+Stops the shared Gallery server, the one gallery open or gallery new started: it finishes the saves in its queue first. A server
+npm run dev runs (Gallery's own development) is stopped where it runs.
 Exits 0 when it stopped or none runs, 1 when it could not be stopped.`,
 
-  check: `Usage: gallery check [<slug>...] [--allow-failures]
-Checks each named document (none named: every document of the workspace) on its own: the command that ends
-an Agent's writing, of a new document or a revision alike.
-${NAMED}
-Reads it as its preview shows it (natural HTML made the kit's in memory) and writes nothing of it: no export,
-no block id. First, once, what the preview wrote as the kit's markup when the reader edited the document, and
-the 批注 it deleted because their words are gone. Problems to act on first ("fix") come before the others ("note").
-Of each document named that passes, the cards and whole blocks (a figure or chart, a picture, a file, a
-bookmark, an embedded page, a layout of the document's own, a database, a custom block's instance) added or
-changed since the last look are opened in Chrome or Edge at 1024 and 360px: what fails there (a chart that drew
-nothing, its text cut or outside its card, a picture that did not load, the page wider than the window) is a
-failure, what may matter (words cut or over each other in a block) a 提示 line, and a picture of each block at
-each width is listed under look, for you to open and judge (kept in <workspace>/.gallery/qa/<slug>/look/). A
-change of text alone (text, headings, lists, quotes, formulas, code, tables) opens no browser. A block once
-looked at is not looked at again until it changes (nor one gallery qa's last look saw as it is). No browser:
-an UNVERIFIED line, once, and no failure.
-It ends with what to do next: open the pictures listed, or, with nothing failed, hand the document over (no
-export or gallery qa unless the user asks).
-It also holds a document to what must stay whole in it, each failure saying how to mend it: a
-data-block-id that is not an id Gallery made (eight lowercase letters and digits, a letter first: only
-Gallery makes one, so take the attribute off: Gallery gives the block one when it needs it), an id moved
-off a list item onto the paragraph in it (put it back on the <li>), and a folder of the workspace whose
-doc.json says "instructions": true (that marks the 写作偏好 page, which hides the folder from Gallery:
-take it out; naming such a folder, or naming none, checks it). A doc.json title or icon that is not the
-page's is noted with the command that changes both together (gallery set <slug> --title/--icon).
-Exits 1 when a document fails, unless --allow-failures.`,
+  check: `Usage: gallery check <file>... [--allow-failures] [--no-look]
+Checks each file named on its own, by its format: the command that ends an Agent's writing, of a new document or a revision alike.
+Files of several formats go in one check, one format's after another's. There is no "every document": nothing named is refused
+(one line, exit 1).
+${FILE_NAMED}
+A Gallery document (one .html) is read as its page shows it (natural HTML made the kit's in memory, its hint line left out, each
+finding naming the file's own line), writing nothing (no block id, no record): its structure, its custom blocks, what any export
+needs (its pictures and files within reach: its folder's; for a file opened by itself the assets/ beside it), its chart scripts,
+its TypeScript. Problems to act on first ("fix") come before the others ("note"). It also holds it to what must stay whole in it,
+each failure saying how to mend it: a data-block-id that is not an id Gallery made (eight lowercase letters and digits, a letter
+first: only Gallery makes one, so take the attribute off), an id moved off a list item onto the paragraph in it (put it back on the
+<li>). Of each that passes, the cards and whole blocks (a figure or chart, a picture, a file, a bookmark, an embedded page, a
+layout of the document's own, a database, a custom block's instance) added or changed since the last look are opened in Chrome or
+Edge at 1024 and 360px: what fails there (a chart that drew nothing, its text cut or outside its card, a picture that did not
+load, the page wider than the window) is a failure, what may matter (words cut or over each other in a block) a 提示 line, and a
+picture of each block at each width is listed under look, for you to open and judge (kept in Gallery's data folder,
+documents/<file id>/qa/). A change of text alone (text, headings, lists, quotes, formulas, code, tables) opens no browser. A block
+once looked at is not looked at again until it changes. --no-look leaves the browser out; no browser: an UNVERIFIED line, once,
+and no failure. An .html with no gallery:format (a plain page) has no check: a skip line says so, and it is no failure (exit 0;
+Gallery shows it as it is, and it need not become a Gallery document); an offline file Gallery exported is skipped so too. One that
+declares gallery:format and is no Gallery document (no <main class="doc-page">, a version this Gallery does not read) fails.
+A .md is checked as Markdown, each finding with its line (<path>:<line>): FAIL for a file that is not UTF-8 (Gallery only shows it)
+or a front matter whose YAML does not read (or a --- at the start that never closes); fix for a relative link or picture whose
+file is not there (a [[link]] or ![[embed]] of an Obsidian vault looked for as Obsidian does), ** or * beside Chinese punctuation
+that makes no bold or italic (GitHub shows the stars: write <strong> or <em>) when a pair of them stands in one line's words, two
+kinds of line ending in one file; note for what Gallery's page cannot change (a block it can only move or delete whole), a lone
+** beside Chinese punctuation, a heading a link's #anchor names that is not there, a link out of the folder, a file over 2 MB or
+with two names (Gallery only shows it).
+A CSV or TSV and a JSONL are checked as their pages read them, each finding with its line: a JSONL line that reads as no JSON
+and a quote a CSV leaves open fail, a CSV record with another number of cells than its header is a fix, a file not UTF-8 or over
+2 MB a note.
+An Excel workbook (.xlsx, .xlsm; read only, never written) is checked as the page reads it: it must open (an open password, an old .xls or
+.xlsb under the name, a damaged file, an empty one, a text or web page under the name each fail with one sentence, exit 1); a note for each
+shown sheet's formulas the file keeps no result of (Gallery calculates nothing: they show 未计算; the cells are named), for a workbook that
+asks to be calculated on opening (fullCalcOnLoad: openpyxl and XlsxWriter write it: every formula shows 未计算 then), for error cells and
+for a sheet read in part; a hidden sheet is not looked at. No version of it is kept.
+A .json, .yaml or .yml (by its path, as any file) has its syntax checked, each error with its line and column
+(<path>:<line>:<column>): FAIL, stderr (a JSON is read up to its first error: run check again once it is fixed; a YAML lists its
+errors, the first 100). One larger than 2 MB (never read: only its size is asked), not UTF-8, or a YAML too big to read through is
+no pass: a skip line says why, and the next step says to check it with your own tool (exit 0). A .txt or .log has no syntax: a
+skip line; a LaTeX source (.tex, .bib…) is compiled by nothing here: a skip line too (compile it with your own TeX tools).
+One OK line for a file with nothing. It ends with what to do next: open the pictures listed, or, with nothing failed, hand the
+document over (no export unless the user asks).
+Exits 1 when a file fails, unless --allow-failures.`,
 
-  export: `Usage: gallery export <slug>... [--allow-failures] [--original-images]
-       gallery export --all [--allow-failures] [--original-images]
-       gallery export <slug>... --format pdf|markdown|html [--paper A4|A3|Letter|Legal|Tabloid] [--scale <percent>]
-               [--no-files] [--subpages [--folders]] [--out <folder>]
-       gallery export <slug>... [--allow-images <https sources>] [--embeds-as-links] [--out <folder>]
-Hands each named document in: its doc.html (report.html in an older document) written as its
-preview shows it, natural HTML as the kit's markup and every block given an id (through the
-shared Gallery server while one runs); then checks it and writes one standalone offline file per
-passing document, <workspace>/exports/<slug>.html. A document the quick checks fail is not handed in.
-${NAMED}
-It says first, once, what the preview wrote when the reader edited a document and the 批注 it deleted;
-then the failures ("FAIL <slug>: N problems"), the exports made, the notes to act on first ("fix")
-and the others ("note"), what the hand-in wrote by line (the kit's markup, block ids, a title or icon),
-and last, for each document exported, 离线文件（用户要文件时再给）： and the export's absolute path.
-Exits 1 when a document fails, unless --allow-failures.
-The offline file's pictures are copies as light as the page needs (the document's own files stay as they are):
-at most twice the reading column wide (1424px; none narrower at 全宽), a PNG (a screenshot) and a JPEG wider
-than that written as a WebP of quality 0.9, which the user's Chrome or Edge draws; an SVG, a GIF, an animation
-and one already light as they are. Under its "Exported" line: "  pictures: N of M made lighter for the page …",
-and those the browser could not read (each as it is), or that there was no browser to (they are as they are then;
-the notes then name the heavy ones, as gallery check does). --original-images embeds every picture as it is.
-The PDF, a Markdown export and --no-files take none of this.
---format makes the file the workbench's 导出 dialog makes, by the same function, with the dialog's options:
-  --format pdf|markdown|html   the page as a PDF (Chrome or Edge prints it), as Notion-style Markdown, or as the
-                               offline file (--format html alone, with its files, is the export above)
-  --paper, --scale             a PDF's paper (A4, the default, A3, Letter, Legal, Tabloid) and scale, a percentage
-                               above 10 and below 200 (100, the default); for --format pdf only
-  --no-files                   the document's pictures and files left out (the dialog's 文件和图片除外; their links stay)
-  --subpages [--folders]       the documents under it in the sidebar's tree too, each its own file (包含子页面), each page's
-                               subpages in a folder named as it with --folders (为子页面创建文件夹; else all at the top)
-  --out <folder>               the folder to write in (made when it is not there) instead of <workspace>/exports/
-With --format the file is written as the workbench's 导出 writes it, whatever the checks find: each document (and,
-with --subpages, each under it) is handed in and checked first, and what fails is said after the failures as
-问题：<slug> 没通过检查… with its lines, exit 0 (mend it, gallery check says it again, and export again); only an
-export that cannot be made fails (exit 1). One file is written as it is, named by the slug:
-<slug>.md, <slug>.pdf, <slug>.html; a Markdown page that links pictures or files, a chart's picture, or subpages make
-<slug>.zip, as the dialog downloads one: its pages named by their titles, the pictures and files in assets/ beside
-them. An html file without its files (--no-files) is <slug>-no-files.html, never the offline file's name. A PDF needs
-Chrome or Edge (GALLERY_BROWSER names one). Without --format, --no-files, --subpages, --folders and --out imply
---format html.
-For a program that publishes the offline file on another platform (an extension's backend: it puts the file's
-pictures there and their web addresses in the file), two options of the html file, which no other format takes:
+  export: `Usage: gallery export <file.html>... [--allow-failures] [--original-images]
+       gallery export <file.html>... --format pdf|markdown|docx|html [--paper A4|A3|Letter|Legal|Tabloid] [--scale <percent>] [--no-files]
+       gallery export <file.html>... [--allow-images <https sources>] [--embeds-as-links]
+       gallery export <file.md>... --format docx [--no-files]
+       gallery export <file.html|file.md>... --subpages [--format …]
+       (each with [--out <folder> | --out <file>] [--force])
+Exports each Gallery document named (one .html) as the workbench's 导出 does, writing nothing of the file: what the export is made
+of is the file as its page shows it (natural HTML as the kit's markup, a block id for each block that has none, the same ones at
+every export), its hint line and its comment for Agents left out, in memory. Needs no server. Each is held first to what any export
+needs (its custom blocks, its pictures and files within reach): one that fails is not written ("FAIL <file>: N problems" and its
+lines), exit 1 unless --allow-failures (nothing written then either).
+${FILE_NAMED}
+Written into Gallery's data folder's exports/ (gallery doctor names the data folder), named as its file is (a number after the name
+when it is taken: 周报 2.html), or into --out's folder (made when it is not there); --out ending in .html, .htm, .pdf, .md, .docx or .zip is
+the file itself, for one document (never over a Gallery document, the one exported least of all; another file there only with
+--force). Where one of its blocks reads the documents (the cards' to-dos, recent documents, a table), the file holds them as they
+are now, of its own folder's documents alone.
+The offline file (the default; --format html): one standalone HTML file, which reaches nothing on the network but an embed's page.
+Its pictures are copies as light as the page needs (the document's own files stay as they are): at most twice the reading column
+wide (1424px; none narrower at 全宽), a PNG (a screenshot) and a JPEG wider than that written as a WebP of quality 0.9, which the
+user's Chrome or Edge draws; an SVG, a GIF, an animation and one already light as they are. Under its "Exported" line: "  pictures:
+N of M made lighter for the page …, <before> → <after>", and those the browser could not read (each as it is), or that there was
+no browser to (they are as they are then). --original-images embeds every picture as it is.
+--format pdf|markdown: the page as a PDF (Chrome or Edge prints it: GALLERY_BROWSER names one; --paper A4, the default, A3, Letter,
+Legal or Tabloid, and --scale, a percentage above 10 and below 200, 100 the default) or as Notion-style Markdown (a page that links
+pictures or files, or a chart's picture, makes a .zip: the page, its pictures and files in assets/ beside it). --no-files leaves
+the document's pictures and files out (the dialog's 文件和图片除外; their links stay).
+--format docx: the page as a Word file (.docx, one file whatever it holds; no Word needed): its title in Word's Title style, its headings
+Word's Heading 1–6, its lists, tables (merged cells too), links, footnotes and formulas Word's own, editable there; its pictures and
+its charts' pictures inside it (Chrome or Edge takes a chart's picture, and draws an SVG, a WebP or an AVIF as a PNG; without one a
+chart is its data's table and such a picture its name), a picture of the web a link to it. A4, its text in the theme's fonts. Under
+its "Exported" line: "  pictures: N embedded", and what stands instead of the others. --no-files: no picture in it (as
+the Markdown export without its files): each picture of the document its name, a chart its data's table.
+A Markdown file (.md, in a folder of the sidebar or in none) is exported as a Word file alone (--format docx; any other format is refused,
+exit 1, as for the other files that are themselves what a reader opens): the file as it is saved, read as its page reads it, its pictures
+the file's own by its page's rules (none out of its folder), the rest as above; one too large to be shown as a document (past 2 MB, or too
+costly to read) or not UTF-8 is refused (exit 1).
+--subpages (the dialog's 包含子页面): a page with subpages (a Gallery document or a Markdown file of a folder of the sidebar, its
+subpages in the folder of its name beside it: 方案.html and 方案/) is exported with them as one .zip named as its title, laid out as the
+disk has them from the page's own folder (方案.html, 方案/调研.html, 方案/调研/访谈.md…): each Gallery document in the format asked, named
+as its file with that format's extension; a Markdown file as it is (with the pictures it shows: one above the page's folder in the
+assets/ beside it), but with --format docx its Word file (a Markdown page takes --format docx alone, as without); every other file
+the folder's column lists, and its pictures, PDFs, sounds and videos, as they are (none it passes over: a dotted folder, node_modules,
+what its settings or .gitignore leave out; no attachments' assets/; with --no-files none of the pictures and files, a Markdown file's
+addresses as written; a file of no kind Gallery opens, a .zip or a .docx, never). The links between its pages are their relative paths
+in the zip in an offline file and in Markdown, their words in a PDF and in Word. Refused (exit 1, nothing written) past 300 documents
+or 3000 pictures and files, a file past 64 MB or 256 MB of files in all, a page of it that cannot be read (no UTF-8, too large), or
+where a page fails the checks (FAIL naming its file). A page with no subpages (or a file opened by itself) is exported alone, as without. Not with --original-images,
+--allow-images or --embeds-as-links (exit 2). A running Gallery makes it (its server's 导出); else it is made here, needing none.
+For a program that publishes the offline file on another platform (an extension's backend: it puts the file's pictures there and
+their web addresses in the file), two options of the html file, which no other format takes:
   --allow-images <sources>     its pictures may load from these https sources too, which its policy (no network)
                                blocks otherwise: https: (any https address) or origins, https://cdn.example.com or
                                https://*.example.com (a port may follow, no path), separated by commas or the
@@ -227,207 +295,65 @@ pictures there and their web addresses in the file), two options of the html fil
   --embeds-as-links            each embed block a link to the page it shows (the bookmark's card), for a platform
                                that strips frames; an embedded file of the document, which a reader elsewhere
                                cannot open, its name alone
-Either implies --format html. Unlike the dialog's, such a file is held to the checks as the offline file is
-(a program publishes it unread): a document that fails, or one under it with --subpages, is not written, exit 1
-unless --allow-failures. In <workspace>/exports/ such a file is <slug>-web.html (<slug>-no-files-web.html with
---no-files, <slug>-web.zip with --subpages): <slug>.html is always the offline file that reaches nothing. Under its
-"Exported" line, a file whose pictures may load from the network says so: "  network: its pictures may load from
-<sources> …".
-Prints, after the failures and notes, each file made ("Exported <absolute path> (<bytes> bytes)", a zip's files
-listed), the hand-in's lines, and last 交给用户（PDF）：, （Markdown）：, （Markdown 压缩包）：, （离线文件）： or
-（离线文件，不含文件和图片）： with the file's absolute path, for each document.
-Exits 1 when a document fails, unless --allow-failures; 2 for options that do not go together (--paper without
---format pdf, --folders without --subpages) or a value it does not take.`,
+Such a file is held to the checks as every export of a file is. In a folder it is <name>-web.html (周报-web.html), never the name of
+the offline file that reaches nothing. Under its "Exported" line, a file whose pictures may load from the network says so: "  network:
+its pictures may load from <sources> …".
+Prints each file made ("Exported <absolute path> (<bytes> bytes)", its pictures' line under it), and last 交给用户（离线文件）：,
+（PDF）：, （Word 文档）：, （Markdown）： or （Markdown 压缩包）： with the file's absolute path (an html file's kind followed by 不含文件和图片, 可显示网络图片
+or 嵌入块换成链接 when it is made so; with subpages 交给用户（含子页面的压缩包，离线文件）： and so on).
+A CSV, a JSONL, a plain page, a plain text file (.txt, .log, .json, .yaml) and a LaTeX source are each the file a reader opens:
+no export of one (exit 1, saying this kind of file has none); a Markdown file is too, but for its Word file (--format docx, above).
+Exits 1 when a document fails or is not exported, unless --allow-failures; 2 for options that do not go together (--paper or --scale
+without --format pdf, --allow-images or --embeds-as-links with another format or with --subpages) or a value it does not take.`,
 
-  qa: `Usage: gallery qa <slug>... [--tiles] [--blocks <id,…>] [--no-export] [--pictures]
-       gallery qa --all [--tiles] [--no-export]
-Looks at each named document's export (<workspace>/exports/<slug>.html; one with none yet, or one not
-made from its doc.html and its custom blocks as they are now, is exported first, as gallery
-export does, unless --no-export) as a reader's browser shows it: Chrome or Edge, headless, at 1024, 736 and 360px wide
-and in a laptop's 1024×768 window, every disclosure open, each Sheet and detail card shown in turn: the whole
-document's look, for when the user asks for one (on a phone, the full layout). Writing ends with gallery check,
-which looks at the cards and whole blocks added or changed itself.
-${NAMED}
-Each finding is said with its place in the document's file (doc.html:<line>, report.html:<line> in
-an older document): fail (errors, broken pictures, charts that drew nothing, the page wider than the
-window…), warn (columns or rows out of sight, overlapping text…), info, unverified (no browser, a
-wait that ran out…). It takes every picture it needs in this one run, and leaves no second run to
-make: the flagged elements; every block changed or moved since the last look (a moved one with the
-edges of the blocks around it; a block held by one of them that its picture did not show at a width,
-pictured on its own there); the cards not changed yet not pictured before (all of them the first time,
-and when nothing changed: the twelve a run pictures at most, changed blocks among them; the rest need no
-look, and stay for a later run); --tiles: the page in tiles; --blocks <id,…> (one document only; the ids
-split at commas or spaces, and one the document has not refused before anything is looked at): the
-blocks named. Each run's pictures go to a folder of their own,
-<workspace>/.gallery/qa/<slug>/<the run's time>/ (2026-11-11_14-02-33; flagged/, changed/, cards/,
-blocks/, tiles/ in it), and qa keeps the last 5 runs of each document and takes the earlier ones away as a
-run ends, so nothing needs remembering of what is emptied. First, once, as gallery check says them, what the
-preview wrote when the reader edited the document and the 批注 it deleted. Then the findings, each look's
-counts, and (a --blocks run) the changed blocks and cards it did not picture, which a plain run does. The
-pictures to open are named once, last before the verdict, in ONE list: 要看的图（N 张）, numbered: one
-picture of each place a FAIL or a WARN names (the narrowest width it was flagged at), then the blocks
---blocks named, the tiles; by its whole path and what it is; 要看的图（0 张） when nothing needs a look. Then
-不用看：, what needs no look: the pictures of the blocks changed and the cards (the checks looked at them;
-they stay in the run's folder), the cards past the twelve, INFO notes, blocks hidden from readers; then the
-verdict, and last, on a line of its own, the export's absolute path after 离线文件（用户要文件时再给）：. Fix the
-FAILs and run it again until nothing fails; a picture listed is there for when a finding's words are not enough. --pictures lists every picture
-the run took instead (这次拍的图: each flagged place at each width, the blocks changed, the cards), to open
-what a question about how one block looks needs of them.
-GALLERY_BROWSER=<executable> picks the browser. A browser that does not start is tried once more
-with a fresh profile.
-Exit codes: 0 nothing failed (a warning never fails); 1 something failed (or the export it ran first did);
-2 an export is missing or stale with --no-export, or --blocks names an id the document has not; 3 nothing
-could be looked at at all (UNVERIFIED <why>: no Chrome or Edge, or one that did not start); 4 the pages
-were looked at and some places could not be verified (an UNVERIFIED line among the findings names each: a
-wait that ran out, a picture not taken).`,
+  qa: `Usage: gallery qa   (0.5.0: gallery check <file> instead)
+The look an Agent's writing ends with is gallery check <file>'s: the cards and whole blocks of a Gallery document added or changed
+since its last look, opened in Chrome or Edge at 1024 and 360px and pictured for you to open (gallery help check). gallery qa, the
+whole export of a workspace's document at every width, takes no file: gallery qa <file> says so in one line (问题：… with the
+gallery check to run instead), exit 1; a slug is refused as every command refuses one.
+Exits 1.`,
 
   list: `Usage: gallery list [<words>...] [--json]
-       gallery list --tree [<document>] [--json]
-       gallery list [<words>...] --all [--json]
-The workspace's documents, for an Agent to find the one the user means: each one's slug and title,
-its description, where it is in the sidebar's tree when it is under another (位置：the documents above
-it, from the top), its address (地址：/#<link>, after the port of the shared Gallery server), when its file
-was last written and where that file is, the one edited last first.
-With words, only those whose title, description or slug holds any of them (case alike, Chinese found
-inside words), the best first, then those whose text holds them, each with its first place there
-(正文：…); with a document's link or whole address, that document, or that it is in the trash.
-When exactly one document is found by those words, the last line is the address to give the user with the
-handoff (交给用户（交稿时给；…）： and the workbench's whole address, while a server runs; else a 提示 line saying
-none runs and how to get it then).
---tree lists them as the sidebar shows them, in its order, each under the one it is under, indented
-two spaces a level: a line each, its slug, its title (its emoji before it), its description and its
-last edit. --tree <document>: that document and the documents under it, after its 位置 line.
-The sidebar's web links (gallery link) are listed too, each with 网页链接：its address: after the
-documents (with words, those whose name, address or slug holds one), and in their place in --tree.
-With columns besides the own one (the sidebar's 栏: each other registered workspace has one, with its
-documents; 默认文档 is the default workspace's), --tree lists them column by column, each under its name
-(one removed from the sidebar is left out), and 位置 starts with the column's (位置：团队栏 › …) for an
-entry outside the own column; a document outside its own column says that column (「默认文档」的文档).
-${NAMED}
-First, the workspace and where 写作偏好 is (made from Gallery's default when there is none yet).
---all searches every workspace of this machine (gallery workspaces lists them, the current one
-always among them) by the title, description and slug of each document (not its text), the best
-first (no words: all, the one edited last first), each after the line 工作区：<path> of its
-workspace, which --workspace takes to work on it there; it only reads: nothing is written in any of
-them, and 写作偏好 is not made. A workspace no longer there is named at the end, not searched.
---json prints one object instead (an Agent reads it, not the text; fields are only ever added to):
-{ "workspace": path, "documents": [{ "slug", "title", "icon" (or null), "description", "link" (the
-words and page id of its address), "address" (/#<link>), "path" (its doc.html), "parent" (the slug
-it is under, or null), "column" (its sidebar column's name), "columnId", "favorite" (true when the
-sidebar's 收藏 holds it), "look" (the font and layout of its own: doc.json's look, { "font": "serif" },
-none left out when it follows the workspace), "edited" (ISO time), "hit" (with words: the first place
-its text holds them) }], "links": [{ "slug", "title", "url", "icon", "parent", "column", "columnId",
-"favorite" }] }. --tree: the same in the sidebar's order, each with its "depth", and "drafts" (the
-other workspaces' documents the sidebar holds: "entry", "title", "workspace", "path", "missing",
-"parent", "column", "favorite", "depth"). --all: each document with its "workspace" and the
-"workspaces" searched. The trash is never in it (gallery trash list --json).
-Exits 1 when --tree names a document that is not there, 2 one in the trash.`,
+       gallery list <folder path> [<words>...] [--json]
+       gallery list [<words>...] --folder <path or id> [--json]
+The folders in the sidebar (我的文档 first, then each folder gallery folder add added): each one's name, path and id, then its
+files by their path in it, the one edited last first, 50 a folder at most (with words, those whose path holds one; a file is not
+read for its title, so that a synced drive downloads nothing). <folder path> (an added folder's own path: any other folder's is a
+word, a subfolder's name finding the files under it) or --folder <path or id> lists that folder alone, every file. --json prints one object instead: { "folders": [{ "id", "name", "path", "there", "total", "documents": [{ "path",
+"file", "doc" (its id in Gallery: the page's address ends with its last eight characters), "edited", "parent" (for a subpage: its
+page's path, the page beside its folder; left out for none) }] }] }.
+gallery read <file> reads one; gallery new <file.html> makes one.
+Exits 1 when --folder names no added folder.`,
 
-  workspaces: `Usage: gallery workspaces [--json]
-       gallery workspaces --scan [<folder>]
-       gallery workspaces --name "<name>"
-       gallery workspaces --forget <path>
-       gallery workspaces --show <path or id> [--doc <slug>] [--register]
-       gallery workspaces --hide <path or id> [--doc <slug>]
-The workspaces of this machine: every workspace a gallery command or a Gallery server has worked in
-is registered in a file of the user's (GALLERY_DATA_DIR,
-else %LOCALAPPDATA%\\gallery\\workspaces.json on Windows, ~/Library/Application Support/gallery on macOS,
-$XDG_STATE_HOME/gallery or ~/.local/state/gallery elsewhere). Lists them, the current one first (*),
-then the one edited last first: each one's name (its gallery.json's, else its folder's; the folder
-above it, or its own path, after the name when two are called alike), its id (ws- and six hex
-digits), its path (路径：), how many documents it has and when one was last edited (文档：), and its
-one shared service address printed above the list (服务：); one whose folder or gallery.json is gone is marked 不在了
-and stays registered (a drive may come back).
---scan registers the workspaces in <folder> and below it, 6 levels down at most (not in node_modules,
-.git, a dot folder or the recycle bin): the Documents folder when none is named. --name names the
-current workspace (gallery.json's name, the workspace made first when it is not there). --forget
-takes a workspace off the registry, named by its path or its id; nothing on disk changes (a command
-run in it registers it again). Nothing else is written, and no file of a workspace is ever removed.
-gallery list <words> --all searches the documents of every one.
---json prints the list as one object (fields only ever added to): { "current": path, "service": { "port",
-"pid", "address" } or null, "workspaces": [{ "id", "name", "path", "current", "default", "named" (it has a
-name of its own), "exists", "documents" (count), "lastEdited" (ISO time or null) }] }.
---show is the sidebar's 添加其他 Gallery 项目…: the workspace named by its folder or its id, whole, as a
-column of the sidebar (its folder is registered now when it is a workspace not yet on the registry;
-a folder that holds Gallery documents but is no workspace is made one only with --register); with --doc
-<slug> that one document of it (and those under it). --hide is 从侧边栏移除: the workspace's column hidden
-(its workspace, files and registry untouched: what --forget is not), or with --doc <slug> that one
-document taken out of the tree (从文档树移除; the document is not touched). Both are written as the
-sidebar's menu writes them, through the running server when there is one. This Gallery's sidebar lists
-every registered workspace and does not read those hidden marks: --hide then says so (提示：), exits 1
-and names --forget as the way to take a workspace off every sidebar.
-Exits 1 when --scan names no folder, --forget no registered workspace, --show or --hide a workspace or
-document that is not there, or the name cannot be written; 2 for a name that is empty, over 80
-characters or more than one line, and for two of --scan, --name, --forget, --show and --hide at once.`,
-
-  move: `Usage: gallery move <document> (--under <document> | --top | --column "<column>") [--after <document> | --first]
-Moves a document in the sidebar's tree, with the documents under it: under --under's document, to the
-top level (--top), the top level of a sidebar column (--column "<column>", a column of this workspace's),
-or where it is now (none of them); right after --after's document (one at that level, whose level it is
-when none of them says one), first (--first), else last. Written
-through the workspace's running server when there is one (an open workbench shows it at once), else
-here. Nothing in the documents' files changes: links between documents go by their folders, which
-stay where they are.
-${NAMED}
-Prints where it went and where it was, then its place (位置：…, as gallery list says it).
-Exits 0 when it moved or is there already; 1 when a document named is not there or is the 写作偏好 page
-(listed apart: it moves nowhere and holds none), when the place is under itself or a document under
-it, or --after names one at another level, or --column names no column of this workspace's; 2 for a
-document in the trash.`,
-
-  set: `Usage: gallery set <document> [--title "<title>"] [--icon <icon>|none] [--description "<text>"]
-                         [--font sans|serif|mixed] [--size small|default|large] [--spacing compact|default|loose]
-                         [--width narrow|default|wide] [--full on|off] [--wide-tables on|off]
-                         [--wide-databases on|off] [--all]
-Changes a document's title, page icon, description or look as the workbench's 重命名, the page's icon
-picker and its 字体与布局 menu do: the title in doc.html (the h1 of its header, and <title> where that holds the h1's words,
-else the whole of it) and in doc.json; the icon in the header (div.doc-icon before the h1: made,
-changed, or taken away with none) and in doc.json; the description in doc.json. An icon is an emoji,
-an icon of the 图标 tab (/icons/<name>_<color>.svg, Tabler's /icons/tabler/<name>_<color>.svg, the
-colors gray, lightgray, brown, yellow, orange, green, blue, purple, pink, red), a picture of the
-document's folder (assets/<file>) or the name of a custom emoji of the workspace (自定义表情, gallery emoji
-list; :name: too), whose image is copied into the document's assets/ as the icon picker copies it.
-doc.html is written as an Agent writes it, the rest of it as it
-is: the page open in the browser shows it, and the workbench's sidebar the new title and icon.
+  set: `Usage: gallery set <file> [--title "<title>"] [--icon <icon>|none] [--description "<text>"]
+                     [--font sans|serif|mixed] [--size 13…31|small|default|large] [--spacing compact|default|loose]
+                     [--width narrow|default|wide] [--full on|off] [--wide-tables on|off]
+                     [--wide-databases on|off] [--all]
+Changes a document's title, page icon, description or look as the workbench's 重命名, the page's icon picker and its 字体与布局
+menu do, each part as its format holds it, through its folder's runtime (the running server's, so that the page open in the
+browser shows it at once; else one made here): a Gallery document (one .html) has its title (the h1 of its header, and <title>
+where that holds the h1's words, else the whole of it), its icon (div.doc-icon before the h1: made, changed, or taken away with
+none), its description and the look its author chose in the file itself, written in place, the rest of the file as it is; any
+other file its icon in Gallery's data folder, a Markdown document its look as the reader's own. What its format does not hold is
+refused, said.
+An icon is an emoji or an icon of the 图标 tab (/icons/<name>_<color>.svg, Tabler's /icons/tabler/<name>_<color>.svg, the colors
+gray, lightgray, brown, yellow, orange, green, blue, purple, pink, red). A picture or a custom emoji (自定义表情, gallery emoji
+list) is chosen on the page with its icon picker, which copies it beside the file: refused here (exit 1).
 A title that starts with "-" and a letter is written --title="-Q3 回顾".
---font (等线体 sans, 衬线体 serif, 混合体 mixed: the title and headings serif), --size (字体大小), --spacing (正文间距),
---width (正文宽度), --full on|off (全宽: the page at the full width of its area) and --wide-tables on|off (宽表格:
-a table wider than the text, standing in the body itself, centred and past the text on both sides, as far as the
-page's edges, scrolling only past those) and --wide-databases on|off (宽多维表格: a 多维表格 wider than the text,
-standing in the body itself, centred and past the text in the same way) set the look the document shows, in the look of its doc.json, as the 字体与布局 menu does, and the page open in the browser changes at
-once (the command goes through the shared Gallery server while one runs). --wide-tables and --wide-databases are the
-page's switches: they set every table (多维表格), each one's own data-doc-wide="on|off" in doc.html (one block's
-宽表格 or 宽多维表格, the block menu's) taken away. Only the choices named are written: the
-document's other choices of its own stay, and a choice that is the default (--font sans) is a choice all the same,
-kept in doc.json against the user's default look. --all (应用到全部文档) makes the look the document shows (these
-choices included; alone it applies the look it has now) the default look of every document, kept with the
-user's settings, no document's file: the documents with choices of their own keep them.
-${NAMED}
-Prints what changed (each field, and the file it is in: doc.json for the look).
-Exits 1 when the document is not there or is the 写作偏好 page, its page has no h1.doc-title, its
-doc.json does not read, or the picture is not in its folder; 2 for an icon that is none of these or a look value
-that is not one of the choices.`,
-
-  link: `Usage: gallery link add <url> "<name>" [--column "<column>"] [--under <entry>] [--after <entry> | --first] [--icon <emoji>]
-       gallery link set <link> [--url <url>] [--title "<name>"] [--icon <icon>|none]
-       gallery link remove <link>
-A web link of the sidebar: a page of the web (http or https) the workbench shows beside the sidebar,
-in a frame (a site that refuses frames is offered 在浏览器中打开), in the tree with the documents. It is
-a folder <workspace>/<slug>/link.json (no document: nothing checks, exports or searches it), its slug
-made of the name's Latin words, else the site's name. A link is named by its slug or its link (what the
-workbench's address holds after #).
-add puts it first in the own column (the workspace's own documents'; as the sidebar's 添加在线网页…
-puts one first in its column); --column first in the column of that name (as the sidebar calls it, or
-one the user named), --under last under an entry (a document or a link), --after right after one.
-Prints where it went (位置：…, as gallery list says it). The site's own icon (its page's <link rel=icon>,
-else /favicon.ico; 16 KB at most) is fetched once and kept in link.json, shown when no --icon is given.
-An address of this workspace's own server (its host and port) is refused: link the document instead.
-set changes its address, its name or its icon (an emoji or an icon of the 图标 tab; none takes it away).
-remove moves it to the trash, which the workbench's 设置 › 回收区 restores it from, where it was.
-Each is written through the workspace's running server when there is one (an open workbench shows it
-at once), else here.
-Exits 1 when a link, a column or an entry named is not there or the server refuses it; 2 for an
-address that is not http or https, an empty name, or two places at once.`,
+--font (等线体 sans, 衬线体 serif, 混合体 mixed: the title and headings serif), --size (字体大小: the body text's px, 13 to 31, a
+pixel a step as the menu's + and - go; small, default and large are 15, 16 and 18), --spacing (正文间距), --width
+(正文宽度), --full on|off (全宽: the page at the full width of its area), --wide-tables on|off (宽表格: a table wider than the text,
+centred and past the text on both sides, as far as the page's edges) and --wide-databases on|off (宽多维表格: a 多维表格 the same
+way) set the look the document shows, as the 字体与布局 menu does. --wide-tables and --wide-databases are the page's switches: in a
+Gallery document they set every table (多维表格), each one's own data-doc-wide="on|off" (the block menu's) taken away in the same
+write, said. Only the choices named are written: the document's other choices of its own stay, and a choice that
+is the default (--font sans) is a choice all the same. --all (应用到全部文档) makes the look the document shows (these choices
+included; alone it applies the look it has now) the default look of every document, kept with the user's settings, no document's
+file: the documents with choices of their own keep them.
+${FILE_NAMED}
+Prints what changed (each field).
+Exits 1 when the file is not there, holds none of what was asked (a page with no h1.doc-title, a format without it), or the icon is
+a picture or a custom emoji; 2 for an icon that is none of these or a look value that is not one of the choices.`,
 
   extension: `Usage: gallery extension new <id> "<name>" [--ui] [--server]
        gallery extension list [--json]
@@ -437,7 +363,7 @@ address that is not http or https, an empty name, or two places at once.`,
        gallery extension enable <id>
        gallery extension disable <id>
        gallery extension remove <id>
-Extensions live in <home>/extensions/<id>/ and are shared across workspaces.
+Extensions live in ~/.gallery/extensions/<id>/ (GALLERY_ASSETS_DIR names another folder for ~/.gallery), every document's.
 A sidebar.json supplies a column of links; a program's columns/<column>.json (written by its backend,
 GALLERY_EXTENSION_COLUMNS) more columns, shown while it is enabled. An extension.json declares workbench script/style,
 backend server.command, icon and Agent instructions. Either or both may be present.
@@ -451,7 +377,7 @@ that label (or text) and prints each request it makes to the backend's api/ with
 the toasts shown and errors thrown; a failed request, an error toast or a throw fails the check.
 Failures include backend exit code and the last 20 log lines, paths and script addresses given as the
 extension's own files. A sidebar-only check prints its tree and notes as before.
-check never enables the original extension or writes its workspace. It runs the extension's code
+check never enables the original extension or writes anything of yours. It runs the extension's code
 with the user's OS permissions, as sandbox does. Check only extensions you trust.
 Install replaces extension files, preserving the enabled setting unless --enable is passed.
 list prints capabilities and AGENT.md paths; --json prints { folder, extensions: [...] } (the extensions
@@ -472,285 +398,385 @@ See references/extensions.md for the public UI API, manifest and sidebar.json fo
 
   page: wholeUsage(PAGE_SECTIONS),
 
-  trash: `Usage: gallery trash <entry>...
-       gallery trash list [--json]
-       gallery trash restore <item>...
-       gallery trash empty [<item>...]
-Deletion goes through the trash: never rm a document's folder (that leaves the sidebar's tree and the
-history holding it). Moves entries of the sidebar to the trash as the workbench's 移至回收区 does (its
-trash command, written through the workspace's running server when there is one, so that an open
-workbench shows it at once, else here): a document with its files, a custom page (gallery page list) or
-a web link, each named by its slug, its link or whole address, or its whole title when only one has
-it. A document keeps its place in what the trash records; the documents under it move up to where it
-was, none goes with it (as in the sidebar). Prints each one with its trash id and where it was, and
-that gallery trash restore puts it back.
-list: what the trash holds, the one moved last first: each item's id, kind, slug, title and where it
-was. --json prints one object: { "workspace": path, "items": [{ "id", "kind" ("document", "page" or
-"link"), "slug", "title", "trashed" (ISO time), "at" (ms), "parent" (the document it was under, or
-null), "column" (its column's name, or null), "place" (words), "workspace" (whose trash holds it) }] }.
-A custom page lives in the default workspace, so its trash is that workspace's.
-restore puts items back where they were (named by id, slug or whole title): under the same document,
-else at the top level of the column, else at the top level; under the next free slug when theirs was
-taken meanwhile. Prints the place (位置：…, as gallery list says it).
-empty deletes items of the trash for good, all of it with none named: the one command of Gallery that
-deletes anything and cannot be undone. Use it only when the user explicitly asks for it.
-A document of another workspace (an entry ~ws-…/<slug>) is trashed in its own workspace: --workspace.
-Exits 1 when an entry or item named is not there, is the 写作偏好 page or is another workspace's (nothing
-is moved when one of them is wrong); 2 for a name that is no slug, link or address, and for a document
-named that is in the trash already.`,
+  duplicate: `Usage: gallery duplicate <file>
+A copy of a Gallery document (one .html) or a Markdown file of a folder in the sidebar, beside it in the same folder, as its
+row menu's 创建副本 makes one: named the original's name with 副本 (" copy" on a system whose language is not Chinese: 周报
+副本.html; " 2" and on when that is taken), its bytes the original's but for a Gallery document's Native ID (gallery:id),
+which is new: another document. The pictures it names stay where they are (assets/ beside it is shared, nothing copied); its
+title is the original's (gallery set <copy> --title "…" changes it); nothing kept of the original (history, notes) goes with
+it. Through the running Gallery server when there is one (the sidebar shows the copy at once), else made here.
+<file> is the document's path or its folder's address (~fp-<id>/<link>). Prints the copy's path, then its addresses when a
+server runs (the Agent's own page, then the one to give the user).
+Exits 1 when the file is not there, is in no folder of the sidebar (gallery folder add <dir> first), is no Gallery document
+nor Markdown (a data file, a plain page, an old workspace's document: gallery migrate), or no name was free.`,
 
-  duplicate: `Usage: gallery duplicate <document> [<new slug>] [--title "<title>"] [--no-preview] [--open]
-A copy of a document, as the document menu's 创建副本 makes one (its duplicate command, through the
-workspace's running server when there is one, else here): the whole folder, assets included, under a
-new slug (doc-<a new page id>, or <new slug>), with a new page id and none of the original's
-annotations, history or review of the Agent's changes, titled the original's with （副本） after it (" (copy)" on a
-system whose language is not Chinese; or --title's words as they are), right after the original in the sidebar's tree. Never copy the folder
-yourself: that copies its block ids, annotations and history too.
-${NAMED}
-Prints where the copy is (位置：…) and its file, then ends as gallery new does: the next step (下一步：
-send the user the address now), the one Gallery server found or started (--no-preview leaves it alone),
-and last the address to give the user (交给用户…：). No browser is opened but with --open, as gallery
-new opens it.
-Exits 1 when the document is not there, is a web link or the 写作偏好 page, or the new slug is taken
-(nothing is copied); 2 for a slug that is not lowercase kebab-case or is a name the workspace keeps, an
-empty title, a document in the trash, and --open with --no-browser.`,
+  favorite: `Usage: gallery favorite <file> [--off]
+Puts a document of a folder in the sidebar (named by its path or its folder's address, ~fp-<id>/<link>) in the sidebar's 收藏,
+or takes it out with --off, as its row menu does; a file opened by itself (in no folder of the sidebar) has no 收藏. Through
+the running Gallery server when there is one, else here. Says what changed, or that nothing needed to.
+Exits 1 when the file is not there or is in no folder of the sidebar.`,
 
-  copy: `Usage: gallery copy <document> --to <workspace> [--under <document>]
-Copies a document, with the documents under it, to another workspace, as the sidebar's drag into
-another workspace's column does once it is confirmed (复制到另一个工作区？): new documents there (new
-slugs and page ids, their files, assets and metadata), the originals and their history staying where
-they are. <workspace> is a registered workspace's ws- id or its folder (gallery workspaces lists
-them; a folder that is a workspace is registered now). The copy goes last at the top level of that
-workspace, or last under --under's document there (a slug or link of that workspace). Made by the
-receiving workspace's own copy-from command, through the machine's running server when there is one,
-else here.
-${NAMED}
-Prints what was copied and where, the copy's file and, as the next step (下一步：), how to work on the
-copy: every command takes --workspace <its folder>.
-Exits 1 when the document is not there, is a web link or the 写作偏好 page, is in that workspace
-already, or --to names no workspace or --under no document there (nothing is copied); 2 for a document
-in the trash.`,
+  notes: `Usage: gallery notes <file.html|file.md> [--all] [--json]
+       gallery notes done <file.html|file.md> <id>... [--undo] [--json]
+       gallery notes remove <file.html|file.md> <id>... | --done | --all [--json]
+The reader's 批注 (annotations) of a Gallery document (one .html), a plain page or a Markdown file (a data file and a plain text
+file have none: exit 1, saying so): suggestions for you, each about words of the document or blocks of it, kept in Gallery's
+data folder (documents/<file id>/annotations.json; never edit that file: these commands are the way).
+gallery notes <file> lists the open ones in page order: each one's id, the blocks it is about (their data-block-id; "whole" when
+it is the blocks themselves), where it is (the headings above it), the words it is about (quote) and the suggestion (text). Act on
+the suggestion in the file by the block ids (a Markdown file's: by its lines, below), then mark it done: that is how the reader sees what you have dealt with.
+One whose words are gone from the document (rewritten or deleted) is kept, listed as no longer finding where it was, with the
+words it was on; one whose words are in several places alike that nothing around them tells apart, as not telling which: the
+reader places either again in Gallery (or deletes it). Never delete them for it; say in your hand-off what became of them.
+A plain page's note has no block: it says its words, the words round them (前后文) and where they stand in the file (源码: the
+line and column, or why it has none); --json adds kind "web", prefix, suffix, line, column, offset and source.
+A Markdown file's note has no block id either (the .md has none, and nothing of the note is ever written into it): it says its line
+(源码: "line 12", or "lines 12–14 (whole block)" where the lines are of the whole block its words are in, not of the words), with
+"line numbers may be out of date" where the file has changed since they were worked out, the words it is about and the suggestion:
+change the .md by those lines, only those, and check them against the words first when they may be out of date. One whose words are
+gone says so with the line it was last at, and is never moved to another line for it; so does one whose words are in several places
+alike. A file Gallery shows as its text (over 2 MB, not UTF-8, too costly to read) lists its notes the same: each is looked for by its words
+in the file (one not found keeps its last lines, as out of date), except in a file not UTF-8, where the lines are the last ones.
+--json adds kind "markdown", "version" (the file as read now: what gallery read --format json says), and on each
+note "lines" ({ "start", "end", "exact": false where they are of the whole block }, or null) and "stale"; the list "why" where the file
+is shown as its text.
+Every note says where it stands (status), a Gallery document's as a plain page's: open (未处理) or resolved (已完成: you said
+you acted on it, or the reader marked it so; one of before waiting as 待你确认, and a note of 0.4 marked done, read so). gallery notes
+<file> lists the open ones and counts the others (--all lists every one, each with its status); gallery notes done puts them in
+已完成, where the reader sees what you changed by the page's review of your changes and restores one to open if it is not right
+(listed again then). --undo puts them back to open; remove --done deletes the resolved ones. --json's notes have "status" (and
+"again", "reviewAt", "resolvedAt" where they have them), and the list "hidden": { "resolved" } where it leaves them out.
+What it prints is in the system's language (Chinese on a Chinese system, else English; GALLERY_LANGUAGE=zh or en the other): its
+labels, 原文 (quote), 前后文 (context), 建议 (suggestion), 源码 (source) and why a note has no line; --json's fields are the same in both.
+gallery check <file.md> says the notes of a Markdown file whose words are gone or in several places alike, with the line each was last at
+(the same lines a Gallery document's check says), before its findings.
+gallery notes done <file> <id>... puts them in 已完成 (resolved); 复制批注 leaves them out. --undo puts them back to
+open. A suggestion the reader rewrites afterwards is a new one: open again.
+gallery notes remove deletes: the ids named, every resolved one (--done, as 删除已完成 does), or all of the document's (--all, as
+全部删除 does).
+Only when the reader asks you to; marking done is the default way to finish with one. A removal can be taken back: with the page
+open the reader sees 已删除 N 条批注 with 撤销 (a few seconds); with no page open it cannot be undone, so say what you removed.
+Each is written through the running server when there is one (an open page shows it at once), else here by the same code (a file
+in no folder of the sidebar opened by itself), on the file's notes as they are.
+${FILE_NAMED}
+Every id named must exist, else nothing changes. --json prints one object, then adds fields, never changes them: for the list {
+"document", "title", "file", "notes": [ { "id", "text", "quote", "blocks": [data-block-id...], "whole", "where": [<headings>],
+"place": "found" | "lost" | "ambiguous", "count" (ambiguous: how many places), "status" (and "again", "reviewAt", "resolvedAt"),
+"created", "updated" } ] } (a Markdown file's notes have no "blocks": "lines" and "stale" instead) (0.5.0's W7: "status" in place of 0.4's "done"); for done { "document", "done": [ids] } (or "undone");
+for remove { "document", "removed": [ { "id", "text", "quote", "status" } ] }.
+Exits 1 when the file or an id is not there, the file has no 批注 (no Gallery document, plain page or Markdown file) or the server refuses; 2 for a command
+line that is wrong (no ids, two ways to remove at once).`,
 
-  favorite: `Usage: gallery favorite <entry> [--off]
-Puts an entry of the sidebar (a document or a web link, named by its slug, link or whole address, or
-its whole title when only one has it) in its 收藏 section, or takes it out with --off, as the entry's
-menu does. The list is kept in the outline file (.gallery/outline.json, beside the tree), by the
-workspace's own favorite command (through the running server when there is one), and the workbench's
-browsers show it besides the favorites each keeps itself; gallery list --json says "favorite" for
-each entry. Says what changed, or that nothing needed to.
-Exits 1 when the entry is not there or is a custom page (which has no 收藏); 2 for a document in the
-trash.`,
-
-  column: `Usage: gallery column new "<column>"
-       gallery column rename "<column>" "<new name>"
-       gallery column remove "<column>"
-The sidebar's columns (栏), made, renamed and removed as the column's menu (新建栏, 重命名, 从侧边栏移除) does,
-written through the workspace's running server when there is one (an open workbench shows it at once),
-else here. A column is named by its name as the sidebar shows it (case alike) or its id (gallery list
---tree shows them). new makes one last in the sidebar (nothing when a column of that name is there
-already). rename changes a column's name. remove deletes a column the user made, the entries in it with
-those under them going last to the workspace's own column, no file deleted; a workspace's column is
-hidden instead (gallery workspaces --hide); the own column (默认文档 in the default workspace) and an
-extension's column are never removed. gallery new and gallery move take --column "<column>" to put a
-document in one. Prints what changed and the columns now.
-Exits 1 when a column is not there, is the own column or an extension's, or the outline cannot be
-written; 2 for an empty name.`,
-
-  notes: `Usage: gallery notes <document> [--json]
-       gallery notes done <document> <id>... [--undo] [--json]
-       gallery notes remove <document> <id>... | --done | --all [--json]
-The reader's 批注 (annotations) of a document: suggestions for you, each about words of the document or
-blocks of it, kept in <document>/annotations.json (never edit that file: these commands are the way).
-A document is named by its slug, its link or its address, as for every command of documents.
-gallery notes <document> lists them in page order: each one's id, the blocks it is about (their
-data-block-id; "whole" when it is the blocks themselves), where it is (the headings above it), the words
-it is about (quote), the suggestion (text), and whether it is done. Act on the suggestion in the file by the
-block ids, then mark it: that is how the reader sees what you have dealt with.
-gallery notes done <document> <id>... marks them as acted on: on the page their cards go grey, and the
-reader can delete all the done ones at once (the menu of the 批注 button: 删除已处理). 复制批注 leaves them
-out. --undo takes the mark off. A suggestion the reader rewrites afterwards is a new one: no longer done.
-gallery notes remove deletes: the ids named, every one marked done (--done), or all of the document's
-(--all, as 全部删除 does). Only when the reader asks you to; marking done is the default way to finish
-with one. A removal can be taken back: with the page open the reader sees 已删除 N 条批注 with 撤销 (a few
-seconds); with no page open it cannot be undone, so say what you removed.
-Each is written through the workspace's running server when there is one (an open page shows it at once:
-the edit service's route, in the queue the page's saves go through), else here, by the same code, on the
-file as it is (nothing is checked against the document, so nothing is deleted or reordered by it).
-Every id named must exist, else nothing changes. --json prints one object, then adds fields, never
-changes them: for the list { "document": <slug>, "title", "file": <the document's path>, "notes": [ { "id",
-"text", "quote", "blocks": [data-block-id...], "whole": <the blocks themselves>, "where": [<headings>],
-"done", "created", "updated" } ] }; for done { "document", "done": [ids] } (or "undone"); for remove
-{ "document", "removed": [ { "id", "text", "quote", "done" } ] }.
-Exits 1 when the document or an id is not there or the server refuses; 2 for a command line that is
-wrong (no ids, two ways to remove at once).`,
-
-  read: `Usage: gallery read <document> [--format full|markdown|text|html|json] [--json]
-       gallery read <document> --outline | --map [--json]
-       gallery read <document> --block <id> | --section <id|"heading words"> [--format …]
-A document as one reads it, to read instead of a script of your own: it writes nothing (no file, no
-block id, no export), needs no server, and reads doc.html as the file is now, also while the server runs
-and the reader edits. A document is named by its slug, its link or its address, as for every command of
-documents; also by another workspace's address (~ws-<id>/… in it, as gallery status names one) or by
-the path of its doc.html or folder. An address naming a block reads that block.
---format full, the default: every block of the page in reading order, nothing dropped. A head first
-(title, file, lines, last edit, description, the page's own style and script by their lines), then a
-row per line, its left column the line in doc.html where a block starts and its data-block-id. What
-Markdown says well is Markdown (headings, paragraphs and their marks, lists, to-dos, quotes, code,
-formulas, tables); what it cannot is written as what it is, between ┌─ <name> and └─ (sections,
-callouts, highlight panels, the opening summary, disclosures, tabs tab by tab, columns, flowcharts
-step by step, detail cards with the links that open them, cards: a chart's type and its data or the
-table it is drawn from, a drawing's words and its own HTML or SVG, pictures, files, bookmarks and
-embeds with their fields and files, whole blocks and custom block instances with their data, own HTML
-and slots), a list, a quote, a table and a code block opening with a ── <name> line; {…} after a block
-is its classes and attributes as the file has them (colors, alignment, sizes). It ends by saying all
-blocks are there, or with a 提示 line listing exactly what could not be shown, by line.
---format markdown: the Markdown the export writes (as the workbench's 复制页面内容): lossy, a comment at
-its end saying what it left out. text: the words alone. html: the file's own text of the page's <main>
-(or of the part read), exactly, to edit by exact spans (the whole lines while the file still holds HTML
-Gallery will rewrite as its own). json (or --json): one object, then adds fields, never changes them:
-{ "document": { "slug", "title", "icon", "description", "file", "workspace", "lines", "edited" },
-"format", "mode", "part": null | { "option", "words", "line", "endLine" }, "natural" (the file holds HTML
-the export or the reader's first edit rewrites as the kit's), "unsaved": null | { "save", "conflicts" },
-"code": [ { "tag", "line", "endLine", "charts" } ], "blocks": [ { "n" (reading order), "id"
-(data-block-id or null), "kind", "type" ("unit", "wrapper", "loose"), "name", "level" (a heading's),
-"parent" (its container's n), "index", "depth", "place" (a tab's or slot's name), "line", "endLine",
-"tag", "text", "markdown", "html", "attributes", "data" (a list's kind, a table's cells, a chart's
-type and data, a picture's file…), "children" (their n) } ], "missing": [ { "n", "line", "why" } ] }.
---outline: the headings in order (as the page's 目录 lists them), indented by level, with their line,
-id and how many blocks their section holds, then its databases (多维表格), each with its line, id, the
-heading it follows and its columns, records and views; --map: every block on a line, indented by depth.
---block <id> reads one block with what it holds; --section <id|"heading words"> a heading's section (the
-heading and what follows it up to the next heading of its level or higher, as the page folds it), or the
+  read: `Usage: gallery read <file.html> [--format full|markdown|text|html|json] [--json]
+       gallery read <file.html> --outline | --map [--json]
+       gallery read <file.html> --block <id> | --section <id|"heading words"> [--format …]
+       gallery read <file.md> [--outline | --map | --block <id> | --section <id|words>] [--format markdown|text|json]
+       gallery read <file.csv|file.jsonl|plain page.html> [--format text|json|html]
+       gallery read <file.txt|file.log|file.json|file.yaml|file.yml> [--format text|json]
+       gallery read <file.tex|file.bib|… | code file> [--format text|json]
+       gallery read <code file | LaTeX source | file.txt | file.json | file.yaml | file.csv | file.jsonl | plain page.html> --lines <N | N-M> [--json]
+       gallery read <file.xlsx | file.xlsm> [--sheet <name>] [--rows <N | N-M>] [--format text|markdown|json]
+A document as one reads it, to read instead of a script of your own: it writes nothing (no file, no block id, no export, no record),
+needs no server, and reads the file as it is now, also while the server runs and the reader edits. An address naming a block
+reads that block.
+${FILE_NAMED}
+A Gallery document (one .html; the hint line at the start of its <body> left out, as Gallery shows it):
+--format full, the default: every block of the page in reading order, nothing dropped. A head first (title, file, lines, last edit,
+description, the page's own style and script by their lines), then a row per line, its left column the line in the file where a
+block starts and its data-block-id. What Markdown says well is Markdown (headings, paragraphs and their marks, lists, to-dos,
+quotes, code, formulas, tables); what it cannot is written as what it is, between ┌─ <name> and └─ (sections, callouts, highlight
+panels, the opening summary, disclosures, tabs tab by tab, columns, flowcharts step by step, detail cards with the links that open
+them, cards: a chart's type and its data or the table it is drawn from, a drawing's words and its own HTML or SVG, pictures, files,
+bookmarks and embeds with their fields and files, whole blocks and custom block instances with their data, own HTML and slots), a
+list, a quote, a table and a code block opening with a ── <name> line; {…} after a block is its classes and attributes as the file
+has them (colors, alignment, sizes). It ends by saying all blocks are there, or with a 提示 line listing exactly what could not be
+shown, by line.
+--format markdown: the Markdown the export writes (as the workbench's 复制页面内容): lossy, a comment at its end saying what it left
+out. text: the words alone. html: the file's own text of the page's <main> (or of the part read), exactly, to edit by exact spans.
+json (or --json): one object, then adds fields, never changes them: { "document": { "slug" (its file id), "title", "icon",
+"description", "file", "workspace" (its folder), "lines", "edited" }, "format", "mode", "part": null | { "option", "words", "line", "endLine" }, "natural", "unsaved": null | {
+"save", "conflicts" }, "code": [ { "tag", "line", "endLine", "charts" } ], "blocks": [ { "n" (reading order), "id" (data-block-id or
+null), "kind", "type" ("unit", "wrapper", "loose"), "name", "level", "parent", "index", "depth", "place", "line", "endLine", "tag",
+"text", "markdown", "html", "attributes", "data", "children" } ], "missing": [ { "n", "line", "why" } ] }.
+--outline: the headings in order (as the page's 目录 lists them), indented by level, with their line, id and how many blocks their
+section holds, then its databases (多维表格), each with its line, id, the heading it follows and its columns, records and views;
+--map: every block on a line, indented by depth. --block <id> reads one block with what it holds; --section <id|"heading words"> a
+heading's section (the heading and what follows it up to the next heading of its level or higher, as the page folds it), or the
 section the block named stands in; either in any format.
-What it prints is for reading: to change the document, edit doc.html itself by exact spans; never write
-the file back from what gallery read printed. A 提示 line says when the reader's page has edits not saved
-yet or a conflict (the file is behind it), and when the file still holds natural HTML.
-${NAMED}
-Exits 1 when the document, the block or the heading is not there (or several headings have those words);
-2 for a mistake in the command line (a custom page, @<slug>, is no document).`,
+What it prints is for reading: to change the document, edit the file itself by exact spans; never write the file back from what
+gallery read printed. A 提示 line says when the reader's page has edits not saved yet or a conflict (the file is behind it).
+A page with subpages (a Gallery document or a Markdown file of a sidebar's folder, the folder of its name beside it: 方案/ of
+方案.html) ends its default view, --outline and --map with a line naming them, the folder first: 子页面（方案/，在 <path>）：调研.md、预算.csv,
+20 names at most (等 N 个 past them), none read; --format json adds "subpages": [{ "path", "file", "format", "subpages" (how many
+its own has) }, … { "path", "file", "folder": true, "count" } for a folder in it], [] for none.
+A Markdown file: its default view is the file itself, every line numbered (the lines to edit it by, with your file tools), after a
+head (its big title, file, lines, line ending, a BOM, last edit, its local folder); --outline its headings, each with the lines of
+its section and its block id; --map each block (as Gallery's page has them) with its lines and id; --block <id> and --section
+<id|"heading words"> those lines alone. --format markdown: the text as it is (no numbers); text: its words as the page shows them;
+json: { "document": { "file", "folder", "folderId", "path", "doc", "title", "icon", "listed", "lines", "eol", "bom", "problem",
+"edited" }, "format", "mode", "part", "unsaved", "headings": [{ "id", "depth", "text", "anchor", "title", "line", "endLine",
+"sectionEnd" }], "blocks": [{ "id", "name", "line", "endLine", "parent", "depth" }], "text" (the lines read, without numbers) };
+html: none, a .md has no HTML of its own (exit 2).
+A plain page, a CSV or a JSONL is read as its lines, numbered, under a head (its kind, its title or its rows and columns, its
+records): it has no blocks, so no --outline, --map, --block, --section or --format markdown (exit 2).
+A code file (.ts, .py, .sh, a Dockerfile…; by its path, as any file) and a LaTeX source (.tex, .bib, .sty, .cls, .dtx, .ins, .ltx, .bst) are read as their lines too, numbered under a head (its kind, file, lines, line ending,
+last edit, version): the numbers are the ones gallery open --line and gallery status say. A plain text file (.txt, .log, .json, .yaml, .yml) is read as its
+text alone, as it is (the default, --format text and --format markdown alike; a code file's and a LaTeX source's --format text is its text alone too);
+--format json: { "title" (its file's name), "format" (text, json, yaml, latex or code), "text", "lines" (their count), "version" (the first 16
+characters of the hash of its bytes) }.
+--lines 40 or --lines 40-45 (a text file, a code file, a plain page, a CSV, a JSONL; not a Markdown file or a Gallery document: those have
+--block and --section) reads those lines only, numbered, as in the whole file; --format text prints them alone, --json adds "range": {
+"line", "endLine" }. A line past the file's last is refused (exit 1). The head of every format that is read as lines says the file's version after its last
+edit (版本 <8 characters>), and --json has it as "version" (in "document" where the format has one).
+An Excel workbook (.xlsx, .xlsm) is read as the page shows it, in the process of the command (the reader of the page, within its limits; no server
+needed, nothing written, no version of it kept): the default view is its directory (each sheet's name, whether it shows or is hidden, its
+rows and columns: those read, or the <dimension> the file says) and the rows of the file's own sheet (or the --sheet <name> asked for: by its
+name, exactly, else in any case; a hidden sheet is refused, its cells never read), --rows 1-50 by default (the sheet's own row numbers from 1:
+the left column is Excel's, the hidden rows and columns of the sheet are left out), each cell as it shows (a date, a percent, a leading zero
+as the file formats them), a formula's result as the file keeps it: a formula the file keeps no result of (openpyxl writes none), or any in a
+workbook that asks to be calculated on opening, is 未计算 (never 0: Gallery calculates nothing). At most 2,000 rows or 200 KB of text are
+listed; where it stops, one sentence says the rows to ask for next. --format text: the cells between tabs and lines alone; markdown: a table
+under the column letters; json (or --json): { "document": { "file", "folder", "path", "format": "xlsx", "size", "edited", "version",
+"macro", "fullCalcOnLoad", "date1904", "sheets": [{ "name", "state", "kind", "active", "dimension", "rows", "cols" }] }, "format", "mode",
+"sheet": { "name", "index", "kind", "range": { "from", "to" }, "rows", "cols", "read" }, "rows": [{ "row", "cells": [{ "ref", "col", "text"
+(as shown), "type", "state" ("uncalculated" | "missing" | "unread" | null), "value" (as Excel's bar writes it), "formula", "sharedFrom",
+"stored" }] }], "hiddenRows", "uncalculated", "more": null | { "reason", "next" } }. --lines, --outline, --map, --block, --section and
+--format html are refused for a workbook (exit 2).
+No blocks and no HTML: --outline, --map, --block, --section and --format html say so (exit 1); past 2 MB its size alone is read,
+never the file, and said (exit 1): read it with your own file tools.
+Exits 1 when the file, the block or the heading is not there (or several headings have those words); 2 for a mistake in the
+command line.`,
 
-  status: `Usage: gallery status [--json]
-What the reader has open in the browser, from the running server: every document and custom page open in
-a tab of the workbench, the one used last first. Use it when the reader says "this document", "this
-paragraph", "here" without naming it: the first one is that, at the selection (else at the caret). It
-only asks: it starts no server and makes no workspace. With none running it says so (exit 0).
-For each: its slug and title, its file (the one to edit), whether the tab is shown and the window has the
-focus, how long ago the reader last did something there, where saving stands (已保存, 有修改还没保存, 有冲突,
-or 没连上服务), how many 批注 it has, the caret's block (its data-block-id, null for a block the file has
-no id for yet, and its words) or the words and blocks selected (200 characters at most), as the file
-names them. 问题： lines name an open document that is not saved (changes waiting, or a conflict): ask the
-reader to settle it on the page first, then change the file, or he gets a conflict card for your write.
-The tabs report to the server every 20 seconds and when something changes; a tab that closed is gone at
-once, one that stopped reporting after 90 seconds. Everything stays in the server's memory, on this
-computer (the selected words need the server's token to read).
---json prints one object, then adds fields, never changes them: { "running": false, "open": [] } when no
-server runs, else { "running": true, "port", "open": [ { "tab", "kind": "document" | "page", "slug",
-"title", "file", "workspace", "visible", "focused", "idle": <seconds>, "save": "saved" | "pending" |
-"conflict" | "offline", "conflicts": <number>, "notes": <number of 批注>, "caret": { "block", "text" } |
-null, "selection": { "kind": "text" | "blocks", "blocks": [data-block-id...], "text", "truncated",
-"length" } | null } ], "last": <the first of open, or null> }. A page of another workspace has
-"~ws-<id>/<slug>" for its slug (its "file" is where it is).
+  status: `Usage: gallery status [<file>] [--json]
+What the reader has open in the browser, from the running server: every document and custom page open in a tab of the workbench,
+the one used last first. Use it when the reader says "this document", "this paragraph", "here" without naming it: the first one is
+that, at the selection (else at the caret). It only asks: it starts no server and writes nothing. With none running it says so
+(exit 0). With <file> (a path, or a local folder's address): what the reader has open of that file alone, or that it is not open.
+For each: its address (~fp-<folder id>/<file id>) and title, its file (the one to edit), whether the tab is shown and the window
+has the focus, how long ago the reader last did something there, where saving stands (已保存, 有修改还没保存, 有冲突, or 没连上服务),
+how many 批注 it has, and what is selected or where the caret is, by the file's lines as the page's blocks stand in it (选中：「…」
+（wiki/a.md:12-15）, then the first lines there, numbered; 光标在 wiki/a.md:12; a block not in the file yet, an edit not saved,
+said so). A text page (code, a .txt, a .json, a .yaml, a CSV's or JSONL's raw lines, a Markdown file's source view) says its own
+lines and columns: 选中：「…」（src/a.ts:12:3 到 15:9：行:列，结尾的列在最后一个字后面）, 光标在 src/a.ts:40:7: no block of it is looked
+for in the file; a 版本： line tells which version of the file the lines are of (the first 8 characters of the hash of its bytes: gallery open and
+gallery read print the file's) and whether the file is that version still; when it is not, the lines may have moved. An Excel workbook's page
+(.xlsx, .xlsm; read only) says the cells selected: 选中：「华东 | 笔记本 …」（销售!A2:B4，共 6 格）, the sheet's name quoted as an address needs it
+(gallery open --cell takes it back; gallery read <file> --sheet 销售 --rows 2-4 reads those rows), the first words of up to eight cells and how
+many cells are selected; it has no version, no block, no 保存： line. 问题： lines name an open document that is not saved (changes waiting, or a conflict): ask the reader to settle it on the
+page first, then change the file, or he gets a conflict card for your write.
+The tabs report to the server every 20 seconds and when something changes; a tab that closed is gone at once, one that stopped
+reporting after 90 seconds. Everything stays in the server's memory, on this computer (the selected words need the server's token
+to read).
+--json prints one object, then adds fields, never changes them: { "running": false, "open": [] } when no server runs, else {
+"running": true, "port", "open": [ { "tab", "kind": "document" | "page", "slug" (~fp-<folder id>/<file id>, or a custom page's
+@ and its slug, as gallery page list says it), "title", "file", "visible", "focused", "idle": <seconds>, "save": "saved" |
+"pending" | "conflict" | "offline", "conflicts": <number>, "notes": <number of 批注>, "fileVersion" (the file now: the first 16
+characters of the hash of its bytes), "caret": { "block", "text" } | null (a text page's adds "line", "column", "version": the version of
+the file its text is of), "selection": { "kind": "text" | "blocks",
+"blocks": [data-block-id...], "text", "truncated", "length" } | null (a text page's has no blocks, adds "lines": { "line", "column", "endLine",
+"endColumn" } and "version"; a workbook's adds "cells": { "sheet", "range" } (Excel's: "B12", "B2:C5") and "length" (the cells selected)), "markdown": { "path" (in its folder), "selection": [{ "line",
+"endLine" }] | null, "caret": { "line", "endLine" } | null, "missing": [ids not in the file], "excerpt": [{ "line", "text" }] } } ],
+"last": <the first of open, or null> }.
 Exits 0; 1 when the server does not answer.`,
 
-  history: `Usage: gallery history <document> [--json]
-       gallery history <document> --changes <version> [--json]
-       gallery history <document> --restore <version> [--json]
-A document's recent versions, as the workbench's 历史版本 lists them (the document's ··· menu): Gallery
-keeps the file as it was before and after each of its own writes (the user's edits on the page, a
-revert, a restore, an export's block ids, a rename) and as each write of anyone else's left it (the
-Agent's Write or Edit, a write while no server ran, which the next server keeps as it starts), the last
-30 of them and the last of each hour before those, 80 at most, in <workspace>/.gallery/state/history/.
-Lists them, the newest first: its version (the first 8 characters, what --restore takes), when it was
-kept (local time), who made it (用户: the user's edit on the page, 撤回, 恢复 in the workbench; Agent: a
-write of the file, a command of an Agent's, a page opened with ?agent; 未知: the first one kept, and one
-kept before Gallery said who), what made it, and what it changed of the one before it: how many blocks
-it added, changed and deleted, and the first of those blocks with their kind, data-block-id and first
-words. The one the file holds now says （现在的样子）.
---changes prints what that version changed of the one kept before it, every block (what the workbench's
-历史版本 marks on the version's page): 加了 and 删了 with the block's words, 改了 with its words before and
-now (原来：, 现在：) for each of its text blocks that changed, or 没有字可比 for one whose attribute,
-picture, chart's or component's data changed; the first one kept has none before it.
---restore writes that version as the file (a version is named by those 8 characters, 6 at least, or its
-whole id or version), through the workspace's running server when there is one (its queue: an open page
-shows it at once; a page with edits not saved yet keeps them), else here: what the file was is kept as a
-version first, so a restore is taken back by restoring that one (said on the 提示 line); doc.json's
-title and icon follow the page's. The restore is the Agent's write: the page marks what it changed as
-the Agent's changes, for the user to keep or revert (gallery revert takes it back too). Prints the
-blocks it took back of the file (去掉了 what the version has not, 改回了, 放回了 what the file had not).
-${NAMED}
---json: one object. The list: { "document": { "slug", "title", "file" }, "current" (the file's version
-now), "versions": [ { "id", "version" (16 hex), "short", "time" (ISO), "by" ("user", "agent" or null),
-"kind" ("commit", "write", "revert", "undo", "restore", "hand-in", "rename", or null), "from" (a restore's:
-the id restored), "current" (true for the newest, when the file holds it), "counts" ({ "added",
-"changed", "removed" }, null for the first), "blocks" ([{ "change" ("added", "changed", "removed"),
-"kind", "name", "tag", "id" (data-block-id; null for none and for one deleted), "text", "title" }], 8 at
-most), "more" (how many blocks besides) } ] }, the newest first. With --restore: { "document",
-"restored" (the id restored), "same" (the file said it already: nothing written), "kept" (the id of the
-version that holds what the file was), "id" (the version it made), "counts", "blocks" } (40 blocks at most).
-With --changes: { "document", "version" (as in the list), "previous" (the id of the one before it, null for
-the first), "counts", "blocks": [{ "change", "kind", "name", "tag", "id", "text" (its words now; a deleted
-one's as it was), "title", "texts" ([{ "before", "now" }], of one changed), "whole" (one changed with no
-words to tell) }] }, every block.
-Exits 1 when the document is not there, no version has that name or several do (the 问题 line names
-them), or the file kept changing (an Agent writing it: nothing written); 2 for a mistake in the command line.`,
+  history: `Usage: gallery history <file> [--json]
+       gallery history <file> --show <version> [--json]
+       gallery history <file> --changes <version> [--json]
+       gallery history <file> --restore <version> [--json]
+A file's recent versions, as the workbench's 历史版本 lists them (the document's ··· menu): Gallery keeps each file it shows (a
+Gallery document that is one .html, a .md, a .csv, a .jsonl, a plain page, a .txt, .log, .json, .yaml or .yml up to 2 MB) as it
+was before and after each of its own writes (the
+user's edits on the page, a revert, a restore, a rename) and as each write of anyone else's left it (an Agent's, Obsidian's, git's,
+a write while no server ran, which the next server keeps as it starts): each version its whole text, in Gallery's data folder. A
+file in no folder of the sidebar is opened by itself first.
+Lists them, the newest first: its version (the first 8 characters, what --show, --changes and --restore take), when it was kept
+(local time), who made it (用户: the user's edits on the page, 撤回, 恢复 in the workbench; 外部: a write of another program's, an
+Agent's, Obsidian's, git's: Gallery cannot tell which), what made it.
+--show <version> prints that version's text, its lines numbered.
+--changes <version> prints what that version changed of the one kept before it, every block: 加了 and 删了 with the block's words,
+改了 with its words before and now (原来：, 现在：); the first one kept has none before it. A file of no blocks (a plain page, a
+data file, a plain text file) is refused (exit 1): its versions are its whole text, which --show prints.
+--restore <version> writes that version as the file (a version is named by those 8 characters, 6 at least, or its whole id or
+version), through the running server's folder when there is one (an open page shows it at once; a page with edits not saved yet
+keeps them), else here: what the file was is kept as a version first, so a restore is taken back by restoring that one (said on
+the 提示 line). The restore is a write from outside: the page shows it as 外部修改 for the user to keep or take back (gallery revert
+<file> takes it back too). Prints the blocks it took back of the file.
+${FILE_NAMED}
+--json: { "document": { "file", "folder", "path", "doc" }, "current", "versions": [{ "id", "version", "short", "time", "by" ("user",
+"outside" or null), "kind", "from", "current" }] }; with --show: { "document", "version", "text" }; with --changes and --restore,
+what they print as one object. Fields are only ever added.
+Exits 1 when the file is not there, no version has that name or several do (the 问题 line names them), or the file kept changing (an
+Agent writing it: nothing written); 2 for a mistake in the command line.`,
 
-  revert: `Usage: gallery revert <document>
-Takes back the Agent's changes since the user last kept (确认) or reverted them, as the page's
-「撤回」 does (the bar at the page's bottom): the document as the user had it before the Agent's first
-write since, with the user's own edits saved meanwhile kept in it; doc.json's title and icon follow the
-page's. Through the workspace's running server when there is one (its queue: an open page shows it at
-once; a page with edits not saved yet keeps them), else here by the same code, on the same state. What
-the file was is kept as a version first: gallery history <document> --restore <version> brings it back
-(the 提示 line says which); the page's own 撤销 stays the page's, for the tab that reverted there.
-${NAMED}
-Prints what it took back (how many writes, how many blocks), a line each block (去掉了加的 what the
-Agent added, 改回了 what it changed, 放回了删的 what it deleted, with its kind, data-block-id and first
-words).
-Exits 1 when there is nothing to take back (问题 and 下一步 lines say so: the user kept or reverted the
-Agent's changes, or no Agent wrote the document since, the write that replaced a new document's starter
-being no change; gallery history is the way to an older version
-then), when the document is not there, or the file kept changing (an Agent writing it: nothing written);
-2 for a mistake in the command line.`,
+  revert: `Usage: gallery revert <file>
+Takes back what was written outside (an Agent, Obsidian, an editor, git) since the user last kept (确认) or reverted it, as the page's
+「撤回」 does (the bar at the page's bottom): the file as the user had it before the first such write since, with the user's own edits
+saved meanwhile kept in it; a Gallery document (one .html) or a Markdown file. Through the running server's folder when there is
+one (an open page shows it at once; a page with edits not saved yet keeps them), else here by the same code, on the same state. What
+the file was is kept as a version first: gallery history <file> --restore <version> brings it back (the 提示 line says which); the
+page's own 撤销 stays the page's, for the tab that reverted there.
+${FILE_NAMED}
+Prints what it took back (how many writes, how many blocks), a line each block (去掉了加的 what was added, 改回了 what was changed,
+放回了删的 what was deleted, with its kind, data-block-id and first words).
+Exits 1 when there is nothing to take back (问题 and 下一步 lines say so: the user kept or reverted the changes, or nothing was written
+from outside since, the write that replaced a new document's starter being no change; gallery history is the way to an older
+version then), when the file is not there, or the file kept changing (an Agent writing it: nothing written); 2 for a mistake in the
+command line.`,
 
+  update: `Usage: gallery update [--check | --sync-skills] [--npm] [--json]
+Check for and apply a stable Gallery release. With a desktop app, open its update panel.
+With a global npm installation alone, update that package and its installed user skills.
+  --check        Ask the release source now without installing or opening anything.
+  --npm          Target this global npm installation explicitly, even beside the app.
+  --sync-skills  Only refresh installed user skills from this package, offline.
+  --json         Print one result including the target, versions and next action.
+Project skills and newer skills are never replaced. Restart the Agent session to read changed skills.`,
   doctor: `Usage: gallery doctor [--json]
 Is this machine ready for Gallery: one line each, and the one thing to do first. Run it when a command is
 not found or prints 需要处理：…, and do what its last line says.
 Looks at: Node (22.13 or newer); this Gallery, and whether npm has a newer one (read from the small cache
 gallery --version keeps, never waited for: a stale cache starts the background check, and the next run
 knows); the Gallery skills installed where gallery skill install writes them (Claude Code's and Codex's
-homes, and this folder's .claude/ and .codex/), older or newer than this gallery; whether the workspace
-can be written (when it is not made yet, the folder it would be made in; another program's gallery.json
-is a problem); a Chrome or Edge to look at pages with (GALLERY_BROWSER=<executable> picks one).
+homes, and this folder's .claude/ and .codex/), older or newer than this gallery; whether Gallery's data folder
+can be written; 我的文档 (the default folder: there, not made yet, removed from the sidebar by the user, not in it for another
+reason (never registered at this path, or refused at the first start), or a workspace of Gallery 0.4
+to migrate); the variable of Gallery 0.4 that named a workspace, when it is set (no command reads it since 0.5.0); a Chrome or
+Edge to look at pages with
+(GALLERY_BROWSER=<executable> picks one).
 Each line starts 好 (nothing to do), 问题 (something to do) or 提示 (worth knowing, nothing to do). The last
-line is 下一步：, the one thing to do first, by this order: Node, the workspace, the skill, a newer Gallery
+line is 下一步：, the one thing to do first, by this order: Node, the data folder, 我的文档, the skill, a newer Gallery
 (ask the user first: it changes their machine), the browser; when nothing is a 问题 it says 一切正常。
-It makes no workspace and changes nothing (it writes a file into the workspace's folder to know that it can,
-and takes it away).
---json: one object { "ok": whether nothing is a problem, "version", "workspace", "checks": [{ "id": "node",
-"gallery", "skill", "workspace" or "browser"; "status": "ok", "problem" or "note"; "text"; and its own
-fields: node and gallery "version" (gallery also "latest": the newest npm is known to have, or null), node
-"required"; skill "installed": [{ "folder", "project", "version", "older" }]; workspace "path", "exists",
-"writable"; browser "path" (null when none) }], "next": the one thing to do, or null }. Fields are only
-ever added.
+It changes nothing (it writes a file into the data folder to know that it can, and takes it away).
+--json: one object { "ok": whether nothing is a problem, "version", "data", "checks": [{ "id": "node", "gallery", "skill",
+"data", "documents", "workspace-variable" or "browser"; "status": "ok", "problem" or "note"; "text"; and its own fields }],
+"next": the one thing to do, or null }. Fields are only ever added.
 The other commands say 需要处理：… (运行 gallery doctor) as their last line when a skill installed is older
 than this gallery (stdout, or stderr when the command failed; never with --json, help, --version or doctor;
 nothing with GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER). A newer Gallery on npm is said by
 gallery --version (新版本：…) and here, not by them.
 Exits 0 when nothing is a problem, 1 else.`,
 
+  folder: `Usage: gallery folder add <path>
+       gallery folder list [--json]
+       gallery folder remove <path or id>
+       gallery folder pending [--json]
+       gallery folder accept <file id> <candidate's file id>
+       gallery folder fresh <file id>
+The local folders of the sidebar (添加本地文件夹…: a folder of the user's own files, each a column of its real folders
+and the files Gallery shows, edited in Gallery where they are). Only when the user asks.
+add registers the folder at <path> (relative to here, or whole) as the sidebar's 添加本地文件夹… does, after saying
+what its card's preview says: how many Markdown files in how many folders, how many a .gitignore passed over,
+whether it looks like an Obsidian vault. Refused as the card refuses: a disk's root, the user's home folder,
+Gallery's data folder, a workspace of Gallery 0.4 (gallery migrate it first), a folder inside an added one or
+holding one (one file would be two folders' to write), nothing there. Nothing is written in the folder: the registry
+and what Gallery keeps of it (ids, history, icons) are in Gallery's data folder (GALLERY_DATA_DIR, else
+%LOCALAPPDATA%\\gallery on Windows). A running Gallery shows its column at once (last in the sidebar).
+remove takes one off the sidebar, named by its path or its id (fp- and 26 letters and digits): only the registry changes,
+no file is touched, and what Gallery keeps of it stays for when it is added again.
+list prints each one's name, id, path and how many documents its column lists (or that it is not there now:
+moved, or its drive away). --json: { "enabled", "folders": [{ "id", "name", "path", "there", "documents" }] }.
+pending lists the files Gallery could not tell (待确认: a file it knew went, one came that may be it, the evidence not enough
+to say), each with its candidates and why (the same inode, the same Gallery document id, the same content, its name);
+--json: { "pending": [{ "fileId", "folder", "path", "candidates": [{ "fileId", "folder", "path", "why" }] }] }. Only
+when the user says which: accept <file id> <candidate> takes that candidate as the file (its history, notes and icon
+come back to it); fresh <file id> says none is (those candidates are not offered again). Through the running Gallery
+when there is one.
+A file of a local folder (any format Gallery shows) is named by its path (or its workbench address, ~fp-<id>/<link>) for
+every command (read, check, open, history, status, revert, set…; one with nothing of that kind for its format says so);
+gallery list --folder lists one folder's documents.
+add also refuses Gallery's asset folder
+(GALLERY_ASSETS_DIR, else ~/.gallery) and anything in it or holding it, and an old Gallery workspace says to migrate it first
+(gallery migrate); its preview, which reads no file's content, also says how many old
+Gallery workspaces below the folder it did not count.
+Exits 1 when the folder is refused or not added (remove), 2 for a mistake in the command line.`,
+
+  host: `Usage: gallery host add <name> [--key-file <path>] [--json]
+       gallery host list [--json]
+       gallery host remove <host> [--json]
+       gallery host grants [<host>] [--json]
+       gallery host revoke <host> --grant <id> | --workspace <word> | --all [--json]
+       gallery host supports <file> [--provider snapshot|buffer|file] [--json]
+The hosts of this computer: programs that keep versions of documents and show one in a window of their own (an editor's side panel,
+say), each registered by a name and known by a key of its own. What one asks of Gallery (the snapshots it hands in, its grants, its
+panels) is its alone, and what it revokes is its own: a host never reaches another's. Only when the user asks for a host to be set up.
+A <host> is its id (h-…, as list says it) or its name (any case); local is the built-in one, which asks by the management key
+(host.key in Gallery's data folder, GALLERY_DATA_DIR names another) and registers the others.
+add registers a host by <name> (1 to 80 characters, not "local", not one a host has already in any case; 64 hosts at most) and gives its
+key, 64 hex characters, once: Gallery keeps only its hash, so a lost key means remove, then add again. The host sends it as
+Authorization: Bearer <key> to the running Gallery (POST /__gallery/host/v2/…, from this computer, with no Origin). --key-file <path>
+writes the key into that file instead of the output (made new, never over a file there; its owner's alone, 0o600, on Windows the
+rights its folder gives) and prints no key, --json included.
+list prints each host's id, name, when it was registered and what it holds: snapshots handed in, grants and panels (those two only
+while Gallery runs). --json: { "ok", "server" (whether a Gallery server answered), "hosts": [{ "id", "name", "added", "snapshots",
+"grants", "panels" }] }; add: { "ok", "host": { "id", "name", "added" }, "key" or "keyFile", "server" }.
+remove takes a host off: its key opens nothing from the next request, its grants are withdrawn, its panels closed, what only it
+handed in is deleted. { "ok", "host", "grants" (ids), "closed" (panels), "snapshots" (how many), "server" }.
+grants prints the grants made (what a host's window may do with one document, for 12 hours unused or 7 days at most; in a running
+Gallery's memory alone): id, host, the host's word for the workspace, the document, the actions, when it ends, its panels. { "ok",
+"server", "grants": [{ "id", "host", "workspace", "doc": { "provider", "id" }, "actions", "origin", "made", "expires", "idle",
+"panels" }] }.
+revoke withdraws a host's grants, closing their panels: one by --grant <id>, those of one workspace by --workspace <word>, or every
+one with --all; it takes one of the three (naming none revokes none). { "ok", "host", "grants" (ids), "closed", "server" }.
+supports says what a panel can do with a file, by the one table a running Gallery answers a host's supports request from: for each
+source (snapshot, buffer, file; --provider names one) which of view, source, locate, quote, annotate, edit and export it does, or why
+not (a reason code and its words) and what to do instead, its views and how it locates and quotes. It reads the file's size, a
+picture's pixels and a text's encoding from its head; asks nobody. --json: { "ok", "file", "name", "size", "kind", "format", "label",
+"answers": { <source>: { "views", "actions", "limits", "by" } } }.
+With a Gallery server running, add, remove, grants, revoke and list go through it (by the management key); with none, add, list and
+remove change hosts.json in the data folder themselves, and grants and revoke find none (a grant lives in a server's memory).
+Words follow the system's language (GALLERY_LANGUAGE zh or en). A failure with --json is { "ok": false, "reason", "message" }.
+Exits 1 when a host or a grant is not there, a name is taken or refused, a key file is there already or cannot be made, the file of
+supports is not there, or a server does not answer; 2 for a mistake in the command line.`,
+
+  migrate: `Usage: gallery migrate [<path>...] [--backup <dir>] [--json]
+       gallery migrate --run <id>
+       gallery migrate --status [<id>] [--json]
+       gallery migrate --list [--json]
+       gallery migrate --clear <id> [--yes]
+Old Gallery content made the new layout (docs/folders.md "Migration"): an old workspace (a folder whose gallery.json is
+Gallery's) and old documents (<slug>/doc.html with doc.json, or report.html with report.json) become single Gallery
+.html files in place (<slug>/doc.html -> <title>.html in the same folder, its attachments -> assets/<title>-<name>), their
+history, annotations and the workspace's sidebar, favorites and global things (blocks, custom pages, extensions, writing
+preferences, emoji, keys, settings) taken where they are kept now. An Agent runs it, in two steps, the user's yes between:
+With paths (a workspace, a folder holding old documents at any depth, one document's folder or doc.html), or none (this
+computer's: the default folder, every registered workspace, every added local folder holding old documents), it plans:
+each document's new name (renamed where the title is no file name or is taken: never over a file), what stays where it is,
+what cannot be migrated and why, what becomes of the history, a pending review (archived, not carried) and the global things,
+where the backup goes (the same disk, outside the project: --backup <dir> names another folder) and how much it takes.
+A workspace holding a document that cannot be migrated is refused whole (said: which, why, what to do), as is a plan whose
+backup would be in a source or an added folder, or of sources another migration is committing. Files reached through a
+link (a junction, a symbolic link) stay where they are. Nothing is touched; the plan is <data>/migrations/<id>.json, which
+the workbench's migration card reads (--json prints it; its "next" says what to do next, its reasons carry a stable "code").
+--run <id> runs it: every file it takes away backed up and checked, the new files made aside and verified, then committed
+under the documents' locks (paused, said why, when the sources changed since the plan: plan again); the backup is kept.
+Stopped anywhere (the process ended, a disk full, a file held), --run <id> again goes on where it stopped, nothing made
+twice; a server starting finishes a commit begun first. With a Gallery server running, the server runs it (closing the
+window does not stop it); one whose own workspace is migrated is stopped first and started again after (npm run dev's is
+not: said). --status prints a migration (the newest without an id): its plan, its progress, why it paused, or once done the
+whole report, which the workbench's card does not show (it hands this to the Agent): the documents renamed and why, the
+attachments renamed, the files left where they are, what was not migrated and why, the history, where the global things
+went, what was not brought over (another workspace's: where it is in the backup and how to install it; ask the user),
+the files changed meanwhile, what only the backup keeps, the new places, each old file's new one (all of them, with their
+file id and Native ID, in --json's result.map), then what to tell the user. --list prints every migration. --clear <id>
+lists what a done migration's backup alone holds (what was not brought over, the old trash, versions that would not
+convert, archived reviews, and apart what needs no word to the user); with --yes, once the user said so, it deletes the
+backup.
+Exits 1 when a migration paused, failed or is refused, 2 for a mistake in the command line.`,
+
   emoji: `Usage: gallery emoji add <name> <image>
        gallery emoji list [--json]
-The workspace's custom emoji (自定义表情: the page icon picker's "+"; kept in <workspace>/.gallery/emoji-library/).
-add puts an image in the library under <name>, as the workbench's picker does: lower-case letters, Chinese characters
-(and other letters without case), digits, - and _ (under 50 characters; white space becomes -, :name: is read as
-name; upper-case letters are made lower-case), a name neither the library nor a standard
-emoji has. The image is a PNG, JPEG, GIF, WebP, AVIF, SVG or ICO file of 2 MB at most, a path on this computer
-or an http(s) address the image is downloaded from. Prints the library's file and, 下一步：, how to use it:
-gallery set <document> --icon <name> copies the image into the document's assets/ and makes it the page's icon.
-list prints the emoji (name and file); --json prints one object, { "workspace": <absolute path>, "emojis": [ { "name",
-"id", "file" (in the library folder), "path" (absolute), "created" (ISO time) } ] }; the fields are only ever added to.
-Exits 1 when the image is not there, is not an image or is over 2 MB, the address gives none, or the name is
-taken; 2 for a name it does not take.`,
+Your custom emoji (自定义表情: the page icon picker's "+"), kept in ~/.gallery/emoji-library/ (GALLERY_ASSETS_DIR names another
+folder for ~/.gallery), every document's.
+add puts an image in the library under <name>, as the workbench's picker does: lower-case letters, Chinese characters (and other
+letters without case), digits, - and _ (under 50 characters; white space becomes -, :name: is read as name; upper-case letters are
+made lower-case), a name neither the library nor a standard emoji has. The image is a PNG, JPEG, GIF, WebP, AVIF, SVG or ICO file
+of 2 MB at most, a path on this computer or an http(s) address the image is downloaded from. Prints the library's file and,
+下一步：, how to use it: the page's icon picker lists it (自定义表情), and copies its image beside the document as the page's icon
+(gallery set <file> --icon takes an emoji or an icon of the 图标 tab, not a custom emoji).
+list prints the emoji (name and file); --json prints one object, { "library": <its absolute path>, "emojis": [ { "name", "id",
+"file" (in the library folder), "path" (absolute), "created" (ISO time) } ] }; the fields are only ever added to.
+Exits 1 when the image is not there, is not an image or is over 2 MB, the address gives none, or the name is taken; 2 for a name it
+does not take.`,
 
   skill: `Usage: gallery skill install [--agent claude|codex] [--project] [--dir <path>]
 Writes the Gallery skill that matches this gallery command (what an Agent reads to write documents
@@ -762,15 +788,16 @@ writes it into this folder's .claude/skills/gallery (.codex/skills/gallery for C
 this project alone; --dir <path> writes it into <path> itself, the skill's own folder, for any other agent.
 A Gallery skill there is replaced (nothing done when it holds the same files). An older Gallery's
 skill (the whole tools: package.json and src/, or reports/, its SKILL.md named gallery or
-html-report-studio), there or anywhere in that skills folder, has its documents copied into the
-workspace first, as gallery init --from copies them, and its exports into <workspace>/exports/ where
-the name is free; then it is moved to <workspace>/.gallery/old-skill-<date>/ (never deleted), so that
-the Agent sees one Gallery skill. Says what it did and where; then open a new Agent session.
+html-report-studio), there or anywhere in that skills folder, is moved whole into
+Gallery's data folder, old-skills/old-skill-<date>/ (never deleted), its documents with it (an old layout:
+gallery migrate <its reports/> makes them Gallery documents, said), so that the Agent sees one Gallery skill. Says what it did and where; then open a new Agent session.
 Exits 1, changing nothing, when a target holds something else or an older skill's preview server
-still runs (stop it first); 1 too when an older skill cannot be moved (its documents are copied).`,
+still runs (stop it first); 1 too when an older skill cannot be moved (it stays where it is).`,
 };
 
 USAGE.component = USAGE.block;
+// A command gone (RETIRED): gallery help <it> says so, as running it does.
+for (const [command, line] of Object.entries(RETIRED)) USAGE[command] = `Usage: gallery ${command} (gone in 0.5.0)\n${line}${RETIRED_NEXT}`;
 
 // The commands whose usage is kept by subcommand (./usage-sections.mjs), by name.
 const SECTIONED = { block: BLOCK_SECTIONS, page: PAGE_SECTIONS };
@@ -804,43 +831,52 @@ export const PACK_SYNOPSIS = USAGE.block.split("\n").filter((line) => /^(?:Usage
 /** The lines of gallery page try in its usage, what a mistake in a command line of page try is said with. */
 export const PAGE_TRY_SYNOPSIS = USAGE.page.split("\n").filter((line) => /^(?:Usage:)?\s*gallery page try /.test(line)).map((line, index) => (index === 0 ? `Usage: ${line.trimStart()}` : line)).join("\n");
 
-/** gallery help: the commands, one line each, and the workspace. */
-export const OVERVIEW = `Usage: gallery <command> [options] [--workspace <dir>]
+// What gallery help says of the documents, the folders and what went with 0.5.0.
+const FILES = `A document is a file: a Gallery document is one .html (its <head> says gallery:format; its pictures in the assets/
+beside it), and Gallery shows Markdown (.md), CSV and JSONL, plain pages and plain text files (.txt, .log, .json, .yaml, a LaTeX source, a code file) too.
+Every command names a document by its path (a plain text file's too), or by a local folder's address as the sidebar has it
+(~fp-<id>/<link>, alone or in a whole address); a command with nothing for a file's format (no notes of a .txt, no export of
+a .md) says so in one line (exit 1).
+The sidebar's columns are folders: 我的文档 (the default folder: ~/Documents/Gallery, or the folder GALLERY_DEFAULT_WORKSPACE
+names), and each folder gallery folder add adds; a file in none is opened by itself (单独打开的文件). Your own blocks, pages,
+extensions, writing preferences and emoji are in ~/.gallery (GALLERY_ASSETS_DIR names another), what Gallery keeps of each
+document (its history, its notes) in its data folder.
+The workspaces of Gallery 0.4 (gallery.json, a folder a document: <slug>/doc.html) are made single .html files by
+gallery migrate <path>; gallery init, workspaces, move, link, copy, column and trash went with them, and so did --workspace
+and the variable that named a workspace (each says what to do instead, exit 1; the variable is read by nobody).`;
+
+/** gallery help: the commands, one line each, and where the documents are. */
+export const OVERVIEW = `Usage: gallery <command> [options]
 Gallery: documents written as HTML, edited in the browser, exported as one offline file.
 
-  gallery init [<dir>] [--from <old reports dir>]   make a workspace (copy an older Gallery's documents)
-  gallery new <slug> "<title>" [--under|--column]      a new document; starts the server, prints its address
-  gallery import <file> [<slug> ["<title>"]]         documents made of a file (Markdown, HTML, Word, PDF…)
-  gallery open [<slug>] [--no-browser] [--present]   start or reuse the server and open the browser
+  gallery new <file.html|file.md> ["<title>"]        a Gallery document (or a Markdown file) there; prints its address
+  gallery import <file> [--to <folder|file.html>]    a Gallery document made of a file (Markdown, HTML, Word, PDF…)
+  gallery open [<file>] [--no-browser]               start or reuse the server and open the browser (at the file)
   gallery serve [--port <n>]                         run the server in the foreground
   gallery stop                                       stop the shared Gallery server
-  gallery sandbox [start|list|env|stop]               test in an isolated Gallery instance
+  gallery sandbox [start|list|env|stop] [--from <dir>]  test in an isolated Gallery instance
   gallery preview <page.html> [--open] [--shots <dir>] build an interactive UI preview
   gallery preferences list|on|off                    discover or manage writing preferences
-  gallery check [<slug>...]                          check documents, pictures of new or changed cards (none named: all)
-  gallery export <slug>... [--format pdf|markdown]   write <workspace>/exports/<slug>.html (.pdf, .md)
-  gallery qa <slug>... [--blocks a,b] [--tiles]      the whole export in Chrome or Edge at every width, when asked
-  gallery list [<words>...] | --tree [<slug>] [--json]  the documents, those the words name, or the tree
-  gallery list <words>... --all                      search the documents of every workspace of this machine
-  gallery read <slug> [--outline|--block <id>|--section <id>]  a document, every block with its line and id (writes nothing)
-  gallery workspaces [--json|--show|--hide|--name|--forget]  this machine's workspaces; show or hide one in the sidebar
-  gallery move <slug> --under <slug> | --top | --column "<c>"  move a document (and those under it) in the tree
-  gallery set <slug> --title|--icon|--description|--font…  a document's title, icon, description or 字体与布局
-  gallery link add <url> "<name>" | set | remove     a web link in the sidebar, shown beside it
-  gallery trash <entry>... | list | restore | empty  the trash: move to it, list it, put back, delete for good
-  gallery duplicate <slug> [<new slug>] [--title]    a copy of a document, after it, titled （副本）/(copy)
-  gallery copy <slug> --to <workspace> [--under]     copy a document (with those under it) to another workspace
-  gallery favorite <entry> [--off]                   put an entry in the sidebar's 收藏, or take it out
-  gallery column new|rename|remove "<column>"        the sidebar's columns (栏)
-  gallery notes <slug> [done|remove <id>...|--done|--all]  a document's annotations (批注): list, mark done, remove
+  gallery check <file>...                            check files; pictures of a Gallery document's new or changed cards
+  gallery export <file.html>... [--format pdf|markdown|docx]  its offline file (.pdf, .md, .docx), in <data>/exports/ or --out
+  gallery list [<words>...] | <folder> [--json]      the sidebar's folders and their files, those the words name
+  gallery read <file> [--outline|--block <id>|--section <id>]  a document, every block with its line and id (writes nothing)
+  gallery set <file> --title|--icon|--description|--font…  a document's title, icon, description or 字体与布局
+  gallery duplicate <file>                           a copy beside it in its folder (<name> 副本.html)
+  gallery favorite <file> [--off]                    put a folder's document in the sidebar's 收藏, or take it out
+  gallery notes <file> [done|remove <id>...|--done|--all]  a document's annotations (批注): list, mark done, remove
   gallery status [--json]                            what the browser has open and selected, and what is unsaved
-  gallery history <slug> [--json] [--restore <version>]  a document's earlier versions; restore one
-  gallery revert <slug>                              take back the Agent's changes since the user last confirmed
-  gallery doctor [--json]                            check Node, Gallery, the skill, the workspace and the browser
-  gallery emoji add <name> <image> | list            the workspace's own emoji (自定义表情)
+  gallery history <file> [--json] [--restore <version>]  a document's earlier versions; restore one
+  gallery revert <file>                              take back the Agent's changes since the user last confirmed
+  gallery update [--check] [--npm] [--json]          check or update Gallery and installed user skills
+  gallery doctor [--json]                            check Node, Gallery, the skill, 我的文档 and the browser
+  gallery emoji add <name> <image> | list            your own emoji (自定义表情)
+  gallery folder add <path> | list | remove          a folder of yours in the sidebar (本地文件夹)
+  gallery host add <name> | list | remove | grants   the programs that show your documents in windows of theirs (宿主)
+  gallery host revoke <host> | supports <file>       withdraw a host's grants; what a panel can do with a file
+  gallery migrate [<path>...] | --run <id> | --status  old workspaces and documents made single .html files (plan, then run)
   gallery extension list | check <id> | settings <id>  the extensions: their sidebar columns, as shown, and their settings
   gallery block new|add|list|show|check [<id>]       make, add, list, read and check custom blocks
-  gallery block try <slug> --press <selector>        a reader's gestures on an instance, and what they wrote
   gallery block pack|menu|net on|off <name>          设置 › 组件列表's switches: a pack, a block in the menus, a block online
   gallery page new|list|open|set|move [<slug>]       make, list, open, rename and order custom pages (boards of cards)
   gallery page add <slug> <block> [--x --y --w --h] [--set k=v]  put a card of a block on a page, its id given
@@ -852,10 +888,9 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery startup status|enable|disable             background service at login (Windows/macOS)
   gallery --version                                  the version, then what is newer than it
 
-${NAMED}
-${WORKSPACE}
+${FILES}
 gallery --version prints the version first, then a line for each installed Gallery skill older than this
-gallery (技能：…, with the gallery skill install that updates it) and one when npm has a newer Gallery
-(新版本：…), which a cache knows: checked in the background once a day, never waited for;
+gallery (技能：…) and one when its release cache knows a newer Gallery (新版本：…).
+Use gallery update --check to ask now. Background checks never hold up this command.
 GALLERY_NO_UPDATE_CHECK=1 (or CI, NO_UPDATE_NOTIFIER) turns that check off. No other command says them.
-Edit in desktop Chrome, Edge or Safari on macOS. gallery check's pictures and gallery qa need Chrome or Edge. Node 22.13 or newer.`;
+Edit in desktop Chrome, Edge or Safari on macOS. gallery check's pictures need Chrome or Edge. Node 22.13 or newer.`;

@@ -8,6 +8,7 @@ import { formatSize } from "../../src/shared/media.mjs";
 import { applyEdits, findBlocks, findUnits } from "../../src/editor/source.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { embedFiles, fileFailures } from "../../src/render/files.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // File blocks (文件, components/file/, docs/components/file.md): their markup and its
 // checks, the file handed out by the preview and inside an export (render/files.mjs), the block as
@@ -17,8 +18,8 @@ import { embedFiles, fileFailures } from "../../src/render/files.mjs";
 const CSV = Buffer.from("a,b\n1,2\n");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-files-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "alpha", "report.json"), "{}");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.json"), "{}");
 await fs.writeFile(path.join(root, "alpha", "assets", "file-0123456789ab.csv"), CSV);
 
 const link = (href, more = ' download="结果.csv"') => `<a class="doc-file-link" href="${href}"${more}><span class="doc-file-name">结果.csv</span><span class="doc-file-size">8 B</span></a>`;
@@ -44,13 +45,13 @@ assert.match(fileFailures({ html: figure(`${link("assets/file-0123456789ab.csv",
 // single quotes or none, spaces around "="; the check and the embed read the same.
 const written = figure(`<A class='doc-file-link' HREF=assets/file-0123456789ab.csv download = '结果.csv'><span class="doc-file-name">结果.csv</span></A>\n    <figcaption></figcaption>`);
 assert.deepEqual(fileFailures({ html: written, directory }), []);
-assert.ok(embedFiles(written, { slug: "alpha", reportsDirectory: root }).includes(`<A class='doc-file-link' href="data:text/csv;base64,${CSV.toString("base64")}" download = '结果.csv'>`));
+assert.ok(embedFiles(written, { ...placed("alpha", root) }).includes(`<A class='doc-file-link' href="data:text/csv;base64,${CSV.toString("base64")}" download = '结果.csv'>`));
 
 // The preview hands it out from the report's folder and says the file; an export holds it.
-assert.ok(unstamped(embedFiles(good, { slug: "alpha", mode: "preview", reportsDirectory: root })).includes('href="/__gallery/edit/file/alpha/assets/file-0123456789ab.csv" data-ge-href="assets/file-0123456789ab.csv" download="结果.csv"'));
-assert.ok(embedFiles(good, { slug: "alpha", reportsDirectory: root }).includes(`href="data:text/csv;base64,${CSV.toString("base64")}" download="结果.csv"`));
-assert.equal(embedFiles(good.replace("0123456789ab", "missing"), { slug: "alpha", reportsDirectory: root }), good.replace("0123456789ab", "missing"), "a missing file stays as written");
-const besides = embedFiles(good.replace("</main>", '  <p><a href="assets/file-0123456789ab.csv" download>结果</a></p>\n</main>'), { slug: "alpha", reportsDirectory: root });
+assert.ok(unstamped(embedFiles(good, { ...placed("alpha", root), mode: "preview" })).includes('href="/__gallery/edit/file/alpha/assets/file-0123456789ab.csv" data-ge-href="assets/file-0123456789ab.csv" download="结果.csv"'));
+assert.ok(embedFiles(good, { ...placed("alpha", root) }).includes(`href="data:text/csv;base64,${CSV.toString("base64")}" download="结果.csv"`));
+assert.equal(embedFiles(good.replace("0123456789ab", "missing"), { ...placed("alpha", root) }), good.replace("0123456789ab", "missing"), "a missing file stays as written");
+const besides = embedFiles(good.replace("</main>", '  <p><a href="assets/file-0123456789ab.csv" download>结果</a></p>\n</main>'), { ...placed("alpha", root) });
 assert.ok(besides.includes('<p><a href="assets/file-0123456789ab.csv" download>结果</a></p>') && besides.includes("href=\"data:text/csv"), "only a file block's link (any other is asset-references.mjs's: tests/unit/references.mjs)");
 
 // The editor: one block (a card), its caption a media block's.
@@ -68,7 +69,7 @@ assert.deepEqual([0, 104, 1024, 12390, 5 * 1024 * 1024].map(formatSize), ["0 B",
 
 // Its files go into the report's folder: any file, 20 MB at most, named file-<hash>.<extension>,
 // with the name it came with and its size.
-const files = createMediaStore({ reportsDirectory: root });
+const files = createMediaStore({ places: documentsOf(root).places });
 const [status, kept] = await files.upload({ slug: "alpha", kind: "file", name: "评测 结果.CSV", data: CSV.toString("base64") });
 assert.equal(status, 200);
 assert.match(kept.path, /^assets\/file-[a-f0-9]{12}\.csv$/);

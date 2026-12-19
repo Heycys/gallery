@@ -1,0 +1,20 @@
+import "../unit/workspace-env.mjs";
+import fs from "node:fs";
+import { withNeededKitTags } from "../../src/render/assets.mjs";
+import { shownSource } from "../../src/editor/source/natural.mjs";
+import { mappedView } from "../../src/editor/source/in-place/map.mjs";
+import { tokenDiff } from "../../src/editor/source/in-place/diff.mjs";
+import { inPlacePut } from "../../src/editor/source/in-place/put.mjs";
+// where the time of one in-place put goes on a big document (a word typed in its middle, the view edited directly).
+const file = process.argv[2];
+const source = fs.readFileSync(file, "utf8");
+const t = (label, fn) => { const s = performance.now(); const v = fn(); console.log(label, Math.round(performance.now() - s), "ms"); return v; };
+const mapped = t("mappedView", () => mappedView(source, { finish: withNeededKitTags }));
+const view = mapped.text;
+const at = view.indexOf("</p>", Math.floor(view.length * 0.33));
+const result = view.slice(0, at) + "改" + view.slice(at);
+t("finish(result)", () => withNeededKitTags(result));
+t("tokenDiff", () => tokenDiff(view, result));
+t("shownSource(file)", () => shownSource(result, { finish: withNeededKitTags }));
+t("inPlacePut", () => inPlacePut(source, { text: view }, result, { finish: withNeededKitTags, mapped }));
+t("inPlacePut again", () => inPlacePut(source, { text: view }, result, { finish: withNeededKitTags, mapped }));

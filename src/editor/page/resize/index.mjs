@@ -1,7 +1,7 @@
 import { Z } from "../../../shared/layers.mjs";
 import { SPAN } from "../../../shared/media.mjs";
 import { CENTERED } from "../../components/figure/index.mjs";
-import { RESIZABLE, RESIZABLE_AT, SIZES } from "../../components/registry.mjs";
+import { RESIZABLE, RESIZABLE_AT, SIZES, UNIT_FEATURES } from "../../components/registry.mjs";
 import { scrollHeight } from "../../components/table/index.mjs";
 import { areaOf, inBody, wideTable } from "../../../shared/table-across.mjs";
 import { cancelOnEscape, endsGesture, gestureLock } from "../gesture.mjs";
@@ -9,6 +9,7 @@ import { kept } from "../kept.mjs";
 import { note, own } from "../overlays.mjs";
 import { addStyle, element, mount } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../profile.mjs";
 
 // Resizing chart cards and tables in the preview ("Sizes" in the kit's styles/sizes.css). With the pointer on the
 // right edge of a card or table, or on its bottom edge (a chart's plot height, a table's scroll
@@ -33,8 +34,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 // size near one can still be had (14px before 2026-11-07, which the user found too strong).
 
 const STYLE = `
-  ${gestureLock("data-ge-resize=\"x\"", { cursor: "ew-resize" })}
-  ${gestureLock("data-ge-resize=\"y\"", { cursor: "ns-resize" })}
+  ${gestureLock("data-ge-resize=\"x\"", { cursor: "ew-resize", whole: true })}
+  ${gestureLock("data-ge-resize=\"y\"", { cursor: "ns-resize", whole: true })}
   .ge-resize-line { position: fixed; left: 0; top: 0; z-index: ${Z.guide}; border-radius: 1px; background: var(--ge-guide-hot); pointer-events: none; }
   .ge-resize-line[data-snap] { background: var(--ge-guide-snap); }
 `;
@@ -92,6 +93,7 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
       const near = x >= Math.min(rect.left, rect.right - GRAB.inside) && x <= rect.right + GRAB.outside && y >= Math.min(rect.top, rect.bottom - GRAB.inside) && y <= rect.bottom + GRAB.outside;
       if (!near || !reachable(node)) continue;
       const kind = kindOf(node);
+      if (!allows(UNIT_FEATURES[kind]?.sizes ?? "sizes")) continue; // no size set by dragging where the page's profile has none (a Markdown document's: a table's alone, by its own feature)
       if (kind !== "code" && !(kind === "table" && owns(node)) && y >= rect.top && y <= rect.bottom && x >= rect.right - GRAB.inside && x <= rect.right + GRAB.outside) return { node, axis: "x" };
       if (!(x >= rect.left && x <= rect.right && y >= rect.bottom - GRAB.inside && y <= rect.bottom + GRAB.outside)) continue;
       const code = kind === "code" ? codeOf(node) : null;

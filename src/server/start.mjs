@@ -4,7 +4,8 @@ import { EXIT_CRASHED, EXIT_REPLACED, startWorker, supervise } from "./superviso
 
 // The release's server process (dist/server.mjs, the bundle of this file: src/cli/release-build.mjs):
 // `node dist/server.mjs --port <n>`, started by a gallery command (src/cli/server-process.mjs),
-// detached, its workspace in GALLERY_WORKSPACE, its output in the workspace's .gallery/logs/server.log.
+// detached, with the command's environment (its GALLERY_DATA_DIR, GALLERY_ASSETS_DIR…), its output in the data folder's logs/server.log
+// (shared/service-location.mjs).
 // Started so, it is the keeper (./supervisor.mjs): the server itself runs as its child, the same file
 // with --worker, and is started again when it ends unexpectedly. The worker runs until POST
 // /__gallery/workspace/stop, a signal, its package replaced (./production.mjs) or its keeper gone.
@@ -12,7 +13,7 @@ import { EXIT_CRASHED, EXIT_REPLACED, startWorker, supervise } from "./superviso
 const at = process.argv.indexOf("--port");
 const port = at === -1 ? Number.NaN : Number(process.argv[at + 1]);
 if (!Number.isInteger(port) || port <= 0 || port >= 65536) {
-  console.error("Usage: node dist/server.mjs --port <n> (GALLERY_WORKSPACE names the workspace). The gallery command starts it: gallery open.");
+  console.error("Usage: node dist/server.mjs --port <n>. The gallery command starts it: gallery open.");
   process.exit(2);
 }
 const stamp = () => new Date().toISOString();

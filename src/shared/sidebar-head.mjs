@@ -1,8 +1,7 @@
 // The sidebar's head rows (docs/workbench.md "The sidebar", **Head**; the user's word of 2026-11-09):
 // 新建, 搜索 and each custom page, one list the reader orders by dragging its rows (no row goes into
-// another, none into the tree, no document among them), kept for the workspace in the outline file
-// (.gallery/outline.json's `head`, which ./outline.mjs keeps as it writes the tree, so that every browser
-// shows the order the reader gave). A row's key: "new" (新建), "search" (搜索), or "@<slug>" for a custom
+// another, no document among them), kept in the outline file (workbench.json of the data folder: its `head`,
+// which ./outline.mjs keeps as it writes the columns, so that every browser shows the order the reader gave). A row's key: "new" (新建), "search" (搜索), or "@<slug>" for a custom
 // page (its address in the workbench, which no slug holds). Pure: the server's (shared/pages.mjs listPages,
 // the workbench service's head) and the workbench's (its sidebar) alike.
 

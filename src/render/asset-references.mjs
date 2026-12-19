@@ -1,11 +1,10 @@
 import fs from "node:fs";
-import path from "node:path";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { escapeAttribute } from "../shared/escape.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
 import { cssReferences } from "../shared/css-references.mjs";
-import { assetFile, assetProblem, imageFile, referencedFile } from "../shared/media.mjs";
-import { reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
-import { documentDirectory } from "../shared/workspace.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { PURPOSE, ROUTE_PURPOSES, fileReference, isFileReference, locateResource, resolveResource, resourceProblem, resourceRule, resourcesIn } from "../core/resources.mjs";
 import { iconImageStarts } from "./emoji.mjs";
 import { frameStarts } from "./embeds.mjs";
 import { fileBlocks } from "./files.mjs";
@@ -42,14 +41,16 @@ import { lineAt, parseReport } from "./report-tree.mjs";
 // What an export cannot hold fails with its line and what to write instead (assetReferenceFailures):
 // an <object> or <embed> (the export's policy loads no plugin content), a script's src, a stylesheet
 // linked or imported (@import: the addresses in it are read from its own place), anything else that
-// loads a file. So do a reference whose file is not there and one the preview cannot serve (a name of
-// letters, digits, dots, dashes and underscores right in assets/, as shared/media.mjs assetFile
-// says). The same file referenced again is embedded again (an attribute names no copy held elsewhere
-// in the file; CSS can, by a custom property), and the copies the references outside the media blocks
-// and the page's icon add may make an export REPEAT_BUDGET bytes bigger at most (the media blocks'
-// own repeats are theirs, as they were before any other reference was embedded).
-
-const ASSET_REFERENCE = /^\s*(?:\.\/)?assets\//i;
+// loads a file. So do a reference whose file is not there and one the preview cannot serve (what the
+// document's rule refuses, src/core/resources.mjs: the old layout's a name of letters, digits, dots,
+// dashes and underscores right in assets/; the relative rule's a path of the folder, in its root).
+// Which references are of the folder at all is the rule's too (isFileReference: the old layout's
+// assets/…, the relative rule's any path of the folder), and a file's real path is held to the root
+// before it is read. The same file referenced again is embedded again (an attribute names no copy held
+// elsewhere in the file; CSS can, by a custom property), and the copies the references outside the
+// media blocks and the page's icon add may make an export REPEAT_BUDGET bytes bigger at most (the media
+// blocks' own repeats are theirs, as they were before any other reference was embedded). `scope`
+// below: the document's place, or the folder a check is given (resourcesIn: the old layout's).
 // The most bytes the copies of files embedded more than once may add to an export (each copy beyond
 // a media block's, or beyond the first where no media block holds the file, as the data: URL it is):
 // about what a report's own source may hold (pipeline.mjs SIZE_LIMIT).
@@ -95,14 +96,14 @@ function largestOf(candidates) {
 // The elements whose background attribute browsers still draw (the HTML standard's rendering section).
 const BACKGROUNDS = new Set(["body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"]);
 
-// Every assets/ reference of the tree (or every one whose address `wanted(value, element)` takes):
+// Every reference of the tree whose address `wanted(value, element)` takes (a scope's references of its folder: ofFolder):
 // { node, how ("src", "href", "poster", "data", "background", "srcset", "style" for a style
 // attribute, "css" for a <style>), value, line, written (how a message shows a CSS one), key and
 // place (an attribute's name as the file writes it, xlink:href, and its place in the file); a CSS
 // one's `css` (cssReferences', and `offset`, where a <style>'s text starts in the file); a srcset
 // candidate's `candidates` (all of its attribute's), `index` (its own among them) and `largest`
 // (whether it is the one an export keeps: the largest of those naming a file of the folder) }.
-function referencesOf(html, tree, wanted = (value) => ASSET_REFERENCE.test(value)) {
+function referencesOf(html, tree, wanted) {
   const found = [];
   const add = (reference) => {
     if (wanted(reference.value, reference.node)) found.push({ ...reference, value: reference.value.trim(), written: reference.css?.written });
@@ -117,7 +118,7 @@ function referencesOf(html, tree, wanted = (value) => ASSET_REFERENCE.test(value
       if (name === "src" || name === "href" || name === "poster" || (name === "data" && node.tagName === "object") || (name === "background" && BACKGROUNDS.has(node.tagName))) add({ ...at, value });
       else if (name === "srcset") {
         const candidates = srcsetCandidates(value);
-        const largest = largestOf(candidates.filter((candidate) => ASSET_REFERENCE.test(candidate.url)));
+        const largest = largestOf(candidates.filter((candidate) => wanted(candidate.url, node)));
         candidates.forEach((candidate, index) => add({ ...at, value: candidate.url, candidates, index, largest: candidate === largest }));
       } else if (name === "style") for (const css of cssReferences(value)) add({ ...at, value: css.value, css });
     }
@@ -133,6 +134,9 @@ function referencesOf(html, tree, wanted = (value) => ASSET_REFERENCE.test(value
   });
   return found;
 }
+
+// What a scope's references of its folder are: those its rule looks at (src/core/resources.mjs isFileReference).
+const ofFolder = (scope) => (value) => isFileReference(scope, value);
 
 // Where the media blocks and the page's icon embed a reference: the start of each tag they show a
 // file of, the attribute they show, and whose check holds it ("block": the media block's own; "icon":
@@ -166,13 +170,13 @@ const PDF_BLOCK = `its frame with no sandbox (a sandboxed one shows no PDF): ${e
 const PICTURE_OR_FILE = 'show a picture with <img src="assets/<file>">, a file to save with a link, <a href="assets/<file>" download="<name>">';
 
 // What the page does with a reference: { use } ("shown", "link" or "frame", as the comment at the top
-// says), or { not }: why an export cannot hold the file there, and what to write instead.
-function useOf({ node, how, css, value }) {
+// says), or { not }: why an export cannot hold the file there, and what to write instead. `file`: the
+// file it names (src/core/resources.mjs fileReference), "" for none.
+function useOf({ node, how, css }, file = "") {
   const tag = node.tagName;
   if (how === "style" || how === "css") return css.kind === "import" ? { not: STYLESHEET } : { use: "shown" };
   if ((how === "srcset" && (tag === "img" || tag === "source")) || (how === "poster" && tag === "video") || (how === "src" && SHOWN_SOURCES.has(tag)) || how === "background") return { use: "shown" };
   if (how === "src" && tag === "iframe") {
-    const file = referencedFile(value) ?? "";
     if (HTML.test(file)) return { use: "frame" };
     if (/\.pdf$/i.test(file)) return { not: `a PDF shows in an embed block alone (the kit hands its file to the browser's PDF viewer, in the preview and in an export): make it one, ${PDF_BLOCK}` };
     return { not: `a frame shows a page of the folder (an HTML file), not this file, which the preview would hand out for saving: ${PICTURE_OR_FILE}` };
@@ -180,7 +184,6 @@ function useOf({ node, how, css, value }) {
   if (how === "href" && (tag === "a" || tag === "area")) return { use: "link" };
   if (how === "href" && (tag === "image" || (tag === "link" && rels(node).some((rel) => rel.endsWith("icon"))))) return { use: "shown" }; // an SVG's picture, the page's icon in a tab
   if (tag === "object" || tag === "embed") {
-    const file = referencedFile(value) ?? "";
     const instead = /\.pdf$/i.test(file) ? `show a PDF in an embed block, ${PDF_BLOCK}` : HTML.test(file) ? `show a page in an embed block, ${embedBlock("html")}` : PICTURE_OR_FILE;
     return { not: `an export's policy loads no plugin content (<object>, <embed>): ${instead}` };
   }
@@ -189,19 +192,25 @@ function useOf({ node, how, css, value }) {
   return { not: "an export holds a file of the folder as a picture, a font, a video or audio, a link or a frame, not there" };
 }
 
-// Whether the preview serves a file of the folder: one named as shared/media.mjs assetFile says, in assets/ itself.
-const served = (file) => file.startsWith("assets/") && assetFile(file);
+// Whether the preview serves a file of the folder: one the scope's rule takes for a reference of the page's other markup
+// (src/core/resources.mjs, purpose "any": the old layout's assets/<flat name>, its folder in lowercase).
+const served = (scope, file) => resolveResource(scope, file, PURPOSE.any).allowed;
 // Why the preview serves no file by the name a reference gives (served's rule), and what to do: the
-// media blocks' reasons (shared/media.mjs assetProblem), the file as referencedFile read it.
-const unservedWhy = (file) => assetProblem(file) ?? `the folder is assets/, in lowercase: write it so (assets/${file.slice("assets/".length)})`;
+// rule's reasons (src/core/resources.mjs resourceProblem: the old layout's those of the media blocks,
+// shared/media.mjs assetProblem), the file as fileReference read it.
+const unservedWhy = (scope, file) => resourceProblem(scope, file, PURPOSE.any);
 // A link to an HTML file is one an export can hold only as a file to save (download="…").
 const openedPage = (reference, use, file) => use === "link" && HTML.test(file) && attr(reference.node, "download") === undefined;
 // The route the preview serves a reference at (shared/media.mjs MEDIA_ROUTES): a picture where its
 // type is sent, a frame's page where it is shown (sandboxed), any other file as bytes for saving.
-const routeOf = (use, file) => (use === "frame" ? "embed" : use === "shown" && imageFile(file) ? "asset" : "file");
+const routeOf = (scope, use, file) => (use === "frame" ? "embed" : use === "shown" && resolveResource(scope, file, PURPOSE.picture).allowed ? "asset" : "file");
 
-// Whether a file of the folder is there (a file, not a folder).
-const isThere = (directory, file) => Boolean(fs.statSync(path.join(directory, file), { throwIfNoEntry: false })?.isFile());
+// Where a file of the folder is when it is there (a file, not a folder), its real path in the root (src/core/resources.mjs
+// locateResource: whether the rule takes its name or not, to say why it does not), or null.
+const thereAt = (scope, file) => {
+  const at = file === null ? null : locateResource(scope, file, diskFiles);
+  return at && fs.statSync(at, { throwIfNoEntry: false })?.isFile() ? at : null;
+};
 
 const described = ({ node, how, value, written }) => ({
   srcset: `<${node.tagName} srcset="… ${value} …">`,
@@ -223,7 +232,7 @@ const joined = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} 
 // beyond the first, or beyond the owned ones where a media block or the icon holds the file too)
 // come to more than REPEAT_BUDGET bytes: one failure naming them, or none. The owned references'
 // repeats are theirs (two image blocks of one picture are two copies, as they always were).
-function repeatFailures(embedded, directory) {
+function repeatFailures(embedded, scope) {
   const counted = new Map(); // file -> { lines (of the references outside the owned ones), owned }
   for (const { file, line, owned } of embedded) {
     const entry = counted.get(file) ?? counted.set(file, { lines: [], owned: false }).get(file);
@@ -235,7 +244,7 @@ function repeatFailures(embedded, directory) {
   for (const [file, { lines, owned }] of counted) {
     const copies = owned ? lines.length : lines.length - 1;
     if (copies < 1) continue;
-    const bytes = copies * Math.ceil(fs.statSync(path.join(directory, file)).size / 3) * 4;
+    const bytes = copies * Math.ceil(fs.statSync(thereAt(scope, file)).size / 3) * 4;
     added += bytes;
     const times = lines.length === 1 ? "once" : lines.length === 2 ? "twice" : `${lines.length} times`;
     repeated.push({ bytes, said: `${file} ${times}${owned ? " besides a media block's or the icon's" : ""} (line${new Set(lines).size > 1 ? "s" : ""} ${joined([...new Set(lines)])})` });
@@ -249,19 +258,19 @@ function repeatFailures(embedded, directory) {
 // assetReferenceFailures says but the repeats), embedded (each reference an export embeds, the media
 // blocks' and the icons' among them: { file, line, owned }), unserved (each reference to a file that
 // is there but by a name the preview serves none by, which fails: { file, line }) }.
-function readReferences({ html, directory, tree }) {
+function readReferences({ html, scope, tree }) {
   const places = embeddedPlaces(html, tree);
   const failures = [];
   const embedded = []; // { file, line, owned } of each reference an export embeds
   const unserved = []; // { file, line } of each one to a file there that the name keeps out
-  for (const reference of referencesOf(html, tree)) {
+  for (const reference of referencesOf(html, tree, ofFolder(scope))) {
     const { line } = reference;
     const place = placeOf(places, reference);
-    const file = referencedFile(reference.value);
-    const there = file !== null && isThere(directory, file);
-    if (there && !served(file)) unserved.push({ file, line });
+    const file = fileReference(scope, reference.value);
+    const there = file !== null && thereAt(scope, file) !== null;
+    if (there && !served(scope, file)) unserved.push({ file, line });
     if (place?.owner === "block") {
-      if (there && served(file)) embedded.push({ file, line, owned: true, icon: Boolean(place.icon) });
+      if (there && served(scope, file)) embedded.push({ file, line, owned: true, icon: Boolean(place.icon) });
       continue;
     }
     if (!there) failures.push(place ? `line ${line}: the icon's image ${reference.value} is not in the document's folder` : `line ${line}: ${described(reference)} names a file that is not in the document's folder`);
@@ -269,10 +278,10 @@ function readReferences({ html, directory, tree }) {
       if (there) embedded.push({ file, line, owned: true, icon: true });
       continue;
     }
-    const { use, not } = useOf(reference);
+    const { use, not } = useOf(reference, file ?? "");
     if (not) failures.push(`line ${line}: ${described(reference)}: ${not}`);
     if (!use || !there) continue;
-    if (!served(file)) failures.push(`line ${line}: ${described(reference)}: ${unservedWhy(file)}`);
+    if (!served(scope, file)) failures.push(`line ${line}: ${described(reference)}: ${unservedWhy(scope, file)}`);
     else if (openedPage(reference, use, file)) failures.push(`line ${line}: ${described(reference)} opens an HTML file, which an export cannot (a browser opens no page from a data: address): show it in an embed block, ${embedBlock("html")}, or give the link download="<name>" to hand it out as a file`);
     else if (reference.node.tagName === "img" && reference.how === "src" && inIcon(reference.node)) failures.push(`line ${line}: ${described(reference)} is in an icon (.doc-icon) written as an icon is not read (its picker, the browser tab's icon): write it <div class="doc-icon"><img src="assets/<file>" alt=""></div>, in double quotes and with no other class`);
     else if (reference.how !== "srcset" || reference.largest) embedded.push({ file, line });
@@ -288,9 +297,9 @@ function readReferences({ html, directory, tree }) {
  * REPEAT_BUDGET bytes. The media blocks' own references are their checks' (images.mjs, files.mjs,
  * embeds.mjs).
  */
-export function assetReferenceFailures({ html, directory, tree = parseReport(html) }) {
-  const { failures, embedded } = readReferences({ html, directory, tree });
-  return [...new Set([...failures, ...repeatFailures(embedded, directory)])];
+export function assetReferenceFailures({ html, directory, place = resourcesIn(directory), tree = parseReport(html) }) {
+  const { failures, embedded } = readReferences({ html, scope: place, tree });
+  return [...new Set([...failures, ...repeatFailures(embedded, place)])];
 }
 
 /**
@@ -298,8 +307,8 @@ export function assetReferenceFailures({ html, directory, tree = parseReport(htm
  * reference that embeds it, in the file's order: [{ file, line }] (a media block's, the icon's and
  * every other reference an export holds; none that fails).
  */
-export function embeddedFiles({ html, directory, tree = parseReport(html) }) {
-  return readReferences({ html, directory, tree }).embedded.map(({ file, line }) => ({ file, line }));
+export function embeddedFiles({ html, directory, place = resourcesIn(directory), tree = parseReport(html) }) {
+  return readReferences({ html, scope: place, tree }).embedded.map(({ file, line }) => ({ file, line }));
 }
 
 /**
@@ -309,20 +318,23 @@ export function embeddedFiles({ html, directory, tree = parseReport(html) }) {
  * characters it does not take: they fail, and stay as written), each at the line of each reference,
  * [{ file, line }]: what a picture's note weighs either way (picture-sizes.mjs).
  */
-export function referencedFiles({ html, directory, tree = parseReport(html) }) {
-  const { embedded, unserved } = readReferences({ html, directory, tree });
+export function referencedFiles({ html, directory, place = resourcesIn(directory), tree = parseReport(html) }) {
+  const { embedded, unserved } = readReferences({ html, scope: place, tree });
   return { embedded: embedded.map(({ file, line, icon = false }) => ({ file, line, icon })), unserved };
 }
 
 // What a reference shows in `mode`: the preview's address of its file, or an export's data: URL (a
 // fragment kept: an SVG's view); or null, when it stays as written (what the check fails).
-function addressOf(reference, { slug, mode, directory }) {
-  const { use } = useOf(reference);
-  const file = referencedFile(reference.value);
-  if (!use || !file || !served(file) || openedPage(reference, use, file)) return null;
+function addressOf(reference, { place, mode }) {
+  const file = fileReference(place, reference.value);
+  const { use } = useOf(reference, file ?? "");
+  if (!use || !file || !served(place, file) || openedPage(reference, use, file)) return null;
   const fragment = /#.*$/.exec(reference.value)?.[0] ?? "";
-  if (mode === "preview") return `${servedUrl(routeOf(use, file), slug, file, directory)}${fragment}`;
-  const url = dataUrlOf(directory, file);
+  if (mode === "preview") {
+    const url = servedUrl(routeOf(place, use, file), place, file);
+    return url && `${url}${fragment}`;
+  }
+  const url = dataUrlOf(place, file, ROUTE_PURPOSES[routeOf(place, use, file)]);
   return url && `${url}${fragment}`;
 }
 
@@ -332,7 +344,7 @@ function addressOf(reference, { slug, mode, directory }) {
 // where it gives none or an empty one). The preview says what the file had (data-ge-<attribute>, in
 // place of one the file writes itself, by that name or by the one it had before 2026-10-28,
 // data-rs-<attribute>: a browser would keep the first of two), but for a style.
-function attributeEdits(place, references, { mode, shown }) {
+function attributeEdits(place, references, { mode, shown, scope }) {
   const [first] = references;
   const { node, how, key } = first;
   const put = (value, mark = "") => ({ start: place.startOffset, end: place.endOffset, text: `${key}="${escapeAttribute(value)}"${mark}` });
@@ -359,7 +371,8 @@ function attributeEdits(place, references, { mode, shown }) {
   if (!address) return [];
   if (mode === "preview" || useOf(first).use !== "link") return [put(address, said), ...unwritten];
   // A data: address has no name of its own to save the file by.
-  const name = referencedFile(first.value).slice("assets/".length);
+  const reference = fileReference(scope, first.value);
+  const name = (resolveResource(scope, reference).target ?? reference).split("/").at(-1); // as a reader reads it (its escapes read once)
   const download = attr(node, "download");
   if (download === undefined) return [put(address, ` download="${escapeAttribute(name)}"`)];
   const named = node.sourceCodeLocation.attrs?.download;
@@ -428,18 +441,38 @@ export function addressEdits(references, addressOf) {
  * it in data-ge-<attribute>); "export", a data: URL, a link with the name to save its file by. What an
  * export cannot hold, and a file that is not there or that the preview cannot serve, stays as
  * written (the check fails it). The rest of the text stays as it is: it is put together once, in its order.
+ * `place`: the document's (src/core/documents/place.mjs: an error without one).
+ * `within(element)`: only the references of the elements it takes, a media block's too (its module shows none then), each
+ * shown as what a picture of the page needs (a link to a file none), `most` bytes of data: addresses in all, in their order: one
+ * that does not fit stays as written, its file never read (report-html.mjs showCardFiles: the page a whole page's charts are
+ * pictured on).
  */
-export function embedReferences(html, { slug, mode = "export", reportsDirectory = defaultReportsDirectory }) {
-  // A page whose text names the folder nowhere but in the preview's marks of the media blocks and of
-  // the page's icon (data-ge-src, data-ge-href, data-ge-icon) needs no tree.
-  if (!/assets\//i.test(html.replace(/\sdata-ge-(?:src|href|icon)="[^"]*"/g, ""))) return html;
+export function embedReferences(html, { place: document, mode = "export", within = null, most = Infinity }) {
+  needPlace(document, "embedReferences");
+  // A page of the old layout whose text names the folder nowhere but in the preview's marks of the media
+  // blocks and of the page's icon (data-ge-src, data-ge-href, data-ge-icon) needs no tree (the relative
+  // rule's references have no word to look for).
+  if (resourceRule(document) === "assets" && !/assets\//i.test(html.replace(/\sdata-ge-(?:src|href|icon)="[^"]*"/g, ""))) return html;
   const tree = parseReport(html);
-  const places = embeddedPlaces(html, tree);
-  const directory = documentDirectory(slug, reportsDirectory);
-  const shown = (reference) => addressOf(reference, { slug, mode, directory });
+  const places = within ? new Map() : embeddedPlaces(html, tree);
+  let left = most;
+  const shown = (reference) => {
+    if (!within) return addressOf(reference, { place: document, mode });
+    const file = fileReference(document, reference.value);
+    if (!file || useOf(reference, file).use === "link") return null;
+    // Weighed before it is read: a file past what is left never read at all.
+    const at = locateResource(document, file, diskFiles);
+    const size = at ? fs.statSync(at, { throwIfNoEntry: false })?.size : undefined;
+    if (typeof size !== "number" || Math.ceil(size / 3) * 4 > left) return null;
+    const address = addressOf(reference, { place: document, mode });
+    if (!address || address.length > left) return null; // (grown meanwhile)
+    left -= address.length;
+    return address;
+  };
+  const wanted = ofFolder(document);
   const edits = [];
   const attributes = new Map(); // an attribute's place -> its references
-  for (const reference of referencesOf(html, tree)) {
+  for (const reference of referencesOf(html, tree, within ? (value, node) => wanted(value) && within(node) : wanted)) {
     if (placeOf(places, reference)) continue;
     if (reference.how === "css") {
       const address = shown(reference);
@@ -447,6 +480,6 @@ export function embedReferences(html, { slug, mode = "export", reportsDirectory 
       if (address) edits.push({ start: at + reference.css.start, end: at + reference.css.end, text: address });
     } else if (reference.place) attributes.set(reference.place, [...(attributes.get(reference.place) ?? []), reference]);
   }
-  for (const [place, references] of attributes) edits.push(...attributeEdits(place, references, { mode, shown }));
+  for (const [place, references] of attributes) edits.push(...attributeEdits(place, references, { mode, shown, scope: document }));
   return withEdits(html, edits);
 }

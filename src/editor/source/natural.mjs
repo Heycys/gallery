@@ -30,6 +30,11 @@ import { BLOCK_LEVEL } from "./html.mjs";
 import { addBlockIds, blocksWithoutIds, placeGivenIds, repeatedBlockIds } from "./ids.mjs";
 import { lineIndent, removeLines, retitle, textOf } from "./text.mjs";
 import { isComponent } from "./units.mjs";
+import { stableBlockIds } from "../../shared/ids.mjs";
+import { nativeIdIn } from "../../core/documents/registry.mjs";
+import { oldCalloutSplices } from "../../shared/old-callouts.mjs";
+import { CALLOUT as MD_CALLOUT } from "../../shared/components/markdown.mjs";
+import { refs } from "../../shared/document-refs.mjs";
 
 // Natural HTML made the kit's (docs/editor.md, "Natural HTML"): what an Agent writes as any web page
 // would, where the kit has markup of its own, is rewritten in place in report.html, so the preview
@@ -175,10 +180,10 @@ const SKIPPED = new Set(["script", "style", "template", "textarea", "noscript", 
 // The kit's parts whose inside is theirs.
 const KIT_OWN = ["doc-figure", "doc-code", "doc-diff", "doc-database", "doc-math-inline", "doc-math-block", "doc-link-mention", "doc-sheet-tabs",
   "doc-state-fields", "doc-filter-row", "doc-image", "doc-file", "doc-bookmark", "doc-embed", "doc-icon", "doc-title", "doc-table-meta"];
-// A database's records' bodies (src/shared/database.mjs databasePages: a slot each, the first of a record's name),
-// the document's blocks as an instance's slots are; null for an element that is no database. The rest of it is
-// its drawing's, which every walk passes by (KIT_OWN).
-const databaseBodies = (node) => (node.tagName === "div" && classesOf(node).includes(DATABASE_CLASS) ? databasePages(node).slots.filter((slot) => slot.first && slot.record).map((slot) => slot.node) : null);
+// A database's records' bodies and its record template (src/shared/database.mjs databasePages: a slot each, the first
+// of a record's name, the first named template), the document's blocks as an instance's slots are; null for an element
+// that is no database. The rest of it is its drawing's, which every walk passes by (KIT_OWN).
+const databaseBodies = (node) => (node.tagName === "div" && classesOf(node).includes(DATABASE_CLASS) ? databasePages(node).slots.filter((slot) => slot.first && (slot.record || slot.template)).map((slot) => slot.node) : null);
 const TEXT_BLOCKS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "dt", "dd", "blockquote", "figcaption", "caption", "summary"]);
 const FLOW_PARENTS = new Set(["main", "section", "div", "article", "aside", "blockquote", "li", "details", "dialog"]);
 const KIT_COLORS = new Set(COLORS.map(({ name }) => name));
@@ -320,13 +325,22 @@ const styles = (selectors, { tags = [], classes = [] }) => {
   return Boolean(pattern) && selectors.some((selector) => pattern.test(selector));
 };
 
-// The text of the report's own scripts written in the page (what one loaded from a file does is not to be read).
+// A script element whose text runs: no type, or JavaScript's, or a module (HTML's rule); one of another type is a block
+// of data (a database's columns and views, <script type="application/json">: its "type": "checkbox" read nothing).
+const JAVASCRIPT = /^(?:module|(?:text|application)\/(?:x-)?(?:javascript|ecmascript|jscript|livescript)(?:1\.[0-5])?)$/;
+const runs = (script) => {
+  const type = (attr(script, "type") ?? "").trim().toLowerCase();
+  return type === "" || JAVASCRIPT.test(type);
+};
+// The text of the report's own scripts written in the page (what one loaded from a file does is not to be read; a block
+// of data is none).
 function ownScripts(document) {
   const found = [];
   const visit = (node) => {
     for (const child of node.childNodes ?? []) {
-      if (child.tagName === "script") found.push(child.childNodes.map((text) => text.value ?? "").join(""));
-      else if (child.tagName && child.tagName !== "template") visit(child);
+      if (child.tagName === "script") {
+        if (runs(child)) found.push(child.childNodes.map((text) => text.value ?? "").join(""));
+      } else if (child.tagName && child.tagName !== "template") visit(child);
     }
   };
   visit(document);
@@ -575,13 +589,28 @@ const DIALOG_ID = /^[A-Za-z][\w-]{0,63}$/;
  * The format's old names are made new first (shared/new-names.mjs newNames: report-* classes,
  * data-report-*, --report-*, Report* in its own style and script), silently: no change says it, and
  * `text` differs from `written` by them alone when nothing in it is natural. So does a detail card
- * of the kit's older form, with a header (headedCard).
+ * of the kit's older form, with a header (headedCard), and an Obsidian callout as Gallery wrote one
+ * before 2026-12-17, in a disclosure's shell (shared/old-callouts.mjs: a quote of its type now).
  */
 export function naturalize(written) {
-  const source = newNames(written);
+  const { text, changes } = naturalizeMapped(written);
+  return { text, changes };
+}
+
+/**
+ * naturalize's text and changes, and what maps its text back to
+ * `written`: `named`, the old names' edits of `written` (newNames), and `splices`, the rules' splices of the text
+ * those made, each resolved to { start, end, text, order, opens, closes, moved } (`moved`: { from, to, text, inside },
+ * where a text moved here was written and the splices made inside it), in no order (map.mjs puts them in spliced()'s). The in-place write of a Gallery HTML document (src/editor/source/in-place/; docs/editor.md "Natural HTML") maps each character of the view to the file by
+ * them: every rule changes the text by splice() alone, never by writing the string otherwise (tests/unit/html-put.mjs holds
+ * every rule and sample to it), else the map is wrong and the write refused ("stale").
+ */
+export function naturalizeMapped(written) {
+  const nameEdits = [];
+  const source = newNames(written, { edits: nameEdits });
   const document = parse(source, { sourceCodeLocationInfo: true });
   const main = findMain(document);
-  if (!main) return { text: source, changes: [] };
+  if (!main) return { text: source, changes: [], named: nameEdits, splices: [] };
   const splices = [];
   const changes = [];
   const lineAt = (offset) => source.slice(0, offset).split("\n").length;
@@ -1608,6 +1637,21 @@ export function naturalize(written) {
   walk(main, main);
   walk({ childNodes: strays });
   if (source.includes(HEADED.header)) headedCards(document);
+  // An Obsidian callout as Gallery wrote one before 2026-12-17 (a disclosure's shell, never released): the one written now, a
+  // quote of its type, silently, as an older detail card above (../../shared/old-callouts.mjs: its tags alone, what it holds
+  // as written). In main and the cards outside it, a package's instance's slots (its own region is its own).
+  const oldCallouts = (node) => {
+    for (const child of node.childNodes ?? []) {
+      if (!child.tagName || SKIPPED.has(child.tagName)) continue;
+      if (isInstance(child)) {
+        instanceSlots(child).forEach(oldCallouts);
+        continue;
+      }
+      for (const { start: from, end: to, text, opens = null, closes = null } of oldCalloutSplices(child, source) ?? []) splice(from, to, text, { opens, closes });
+      oldCallouts(child);
+    }
+  };
+  if (source.includes(MD_CALLOUT)) oldCallouts({ childNodes: [main, ...strays] });
   // Each stray card at main's end, the line of main's end tag kept for that tag when it has one of its
   // own; the lines it stood on go with it, so the file keeps its count.
   for (const card of strays) {
@@ -1620,7 +1664,7 @@ export function naturalize(written) {
     change(card, "card outside main");
   }
 
-  if (!splices.length) return { text: source, changes: [] };
+  if (!splices.length) return { text: source, changes: [], named: nameEdits, splices: [] };
   // Text moved: the splices inside what it takes made in it alone, the splice taking it given it, and
   // that one, made, one like them for a text moved around it.
   let pending = splices;
@@ -1628,10 +1672,12 @@ export function naturalize(written) {
     const { from, to } = entry.move;
     const inside = pending.filter((each) => !each.move && !each.leaves && each.start >= from && each.end <= to);
     pending = pending.filter((each) => !inside.includes(each));
-    entry.text = entry.text(spliced(source.slice(from, to), inside, from));
+    const moved = spliced(source.slice(from, to), inside, from);
+    entry.text = entry.text(moved);
+    entry.moved = { from, to, text: moved, inside: inside.map(({ start, end, text, order, opens, closes }) => ({ start, end, text, order, opens, closes })) }; // where the moved text came from (the map's)
     entry.move = null;
   }
-  return { text: spliced(source, pending), changes: changes.sort((a, b) => a.line - b.line) };
+  return { text: spliced(source, pending), changes: changes.sort((a, b) => a.line - b.line), named: nameEdits, splices: pending.map(({ start, end, text, order, opens, closes, moved = null }) => ({ start, end, text, order, opens, closes, moved })) };
 }
 
 // Text `text` (the source's from `base` on) with `splices` made in it ({ start, end, text, order,
@@ -1665,7 +1711,18 @@ export function shownSource(source, { finish = (text) => text } = {}) {
 }
 
 /**
- * What an export writes into a report's file (the hand-in, the moment the Agent hands the report in):
+ * What an export is made of (an export never writes the file it is
+ * made from, Gallery HTML or a workspace's doc.html alike): the file `source` handed in in memory (handedInSource), its new
+ * ids the same at every export of the same file (stableBlockIds of its Native ID, and of each block's own markup: never of its
+ * name, so that a document imported under another name exports the same; `name` is no part of them), so that a
+ * block's link into an export and a reader's state in it hold from one export to the next. handedInSource's answer.
+ */
+export function exportedSource(source, { finish, metadata = null, name = "" } = {}) {
+  return handedInSource(source, { finish, metadata, next: stableBlockIds(nativeIdIn(source) ?? "") });
+}
+
+/**
+ * The text a document's export is made of (before 2a, what an export wrote into its file: the hand-in):
  * its source as pages see it (shownSource) with an id for every block that has none (addBlockIds:
  * harmless to a page open on it, as no unit's hash counts ids), so that the Agent's next edit starts
  * from the file the reader edits and every later commit finds blocks by their ids; and its <title>
@@ -1781,7 +1838,9 @@ export function headerChanged(source, { title, icon } = {}) {
       text = text.slice(0, unit.start) + iconMarkup(icon, id) + text.slice(unit.end);
     } else {
       const indent = lineIndent(text, at.startTag.startOffset);
-      text = text.slice(0, at.startTag.startOffset) + iconMarkup(icon) + (indent === null ? "" : `\n${indent}`) + text.slice(at.startTag.startOffset);
+      // Its line ended as the line before the h1's ends (a CRLF file's "\r\n": the 3d review's low, a bare LF written into one).
+      const eol = text[at.startTag.startOffset - (indent ?? "").length - 2] === "\r" ? "\r\n" : "\n";
+      text = text.slice(0, at.startTag.startOffset) + iconMarkup(icon) + (indent === null ? "" : `${eol}${indent}`) + text.slice(at.startTag.startOffset);
     }
     at = heading(text);
   }
@@ -1879,7 +1938,7 @@ const why = (reason, node) => {
   if (reason.startsWith("tag:")) return `<${reason.slice(4)}> amid the words (the preview edits ${INLINE_TAGS})`;
   if (reason === "comment") return "an HTML comment amid the words";
   if (reason === "markup") return "an element not closed in the file (the parser closed it)";
-  if (reason === "mention") return 'a page block written another way: the preview edits only <a class="doc-link-mention" href="../<slug>/doc.html"><span class="doc-link-mention-icon"></span>title</a>, its title plain words, no other attribute';
+  if (reason === "mention") return refs().name === "relative" ? 'a page block written another way: the preview edits only <a class="doc-link-mention" href="<the path from this document\'s folder to the document>" data-doc-target="<its gallery:id, for a Gallery document>"><span class="doc-link-mention-icon"></span>title</a>, its title plain words, no other attribute, "/" between the path\'s parts (never a backslash)' :'a page block written another way: the preview edits only <a class="doc-link-mention" href="../<slug>/doc.html"><span class="doc-link-mention-icon"></span>title</a>, its title plain words, no other attribute';
   if (reason === "link") return "a javascript: or data: link";
   return reason;
 };

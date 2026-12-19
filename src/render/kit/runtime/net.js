@@ -21,6 +21,7 @@
 //     event stream's settings line) starts again each instance whose block's consents changed (allowed:
 //     it fetches now; taken back: it is refused, and asks again) and each one refused that may fetch now.
 
+import { ownDocument } from "./workspace.js";
 import { netHostsOf } from "../../../shared/net-policy.mjs";
 import { sayRuntime as say } from "../words.js";
 import { kitLanguage } from "../words.js";
@@ -41,6 +42,7 @@ export function createNet({ restart, instances, describe }) {
   let snapshot;
   const embedded = () => {
     if (snapshot !== undefined) return snapshot;
+    if (typeof globalThis.__galleryNonce === "string") return (snapshot = null); // a page Gallery serves holds none (workspace.js)
     try {
       snapshot = JSON.parse(document.querySelector("script[data-doc-snapshot]")?.textContent ?? "null");
     } catch {
@@ -59,7 +61,7 @@ export function createNet({ restart, instances, describe }) {
       return data;
     }
   };
-  const ownSlug = () => document.querySelector(".doc-page")?.dataset.docId || null;
+  const ownSlug = ownDocument; // the page's document as the server knows it (workspace.js ownDocument)
   // A bar on a card under 240px of content (three cells or fewer) stands its line over its button, as wide as the card.
   const NARROW = 240;
   // What a block says of its banner on its instance (its face's padding and head: styles/base.css), carried onto

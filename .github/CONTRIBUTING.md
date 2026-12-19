@@ -11,21 +11,21 @@ Please report security problems privately, as [SECURITY.md](SECURITY.md) describ
 
 ## Running from source
 
-You need Node.js 22.13 or newer. Edit in desktop Chrome, Edge or Safari on macOS. `gallery qa` and the Puppeteer tests drive an installed Chrome or Edge (`GALLERY_BROWSER=<its executable>` picks which).
+You need Node.js 22.13 or newer. Edit in desktop Chrome, Edge or Safari on macOS. The screenshots `gallery check` takes of new or changed blocks and the Puppeteer tests drive an installed Chrome or Edge (`GALLERY_BROWSER=<its executable>` picks which).
 
-The dev server works in the default workspace, `~/Documents/Gallery`, unless you tell it otherwise: on every start it prepares that workspace with this checkout's code (it creates it if missing, installs or updates Gallery's two built-in block packs and the home page, and records it in your user data folder), even when it then stops because the port is taken. So give it a workspace and a data folder of its own before the first start, and set the same two variables for `node src/cli/bin.mjs` in another terminal:
+Gallery keeps its things in three places, and the dev server uses your real ones unless you tell it otherwise: the default folder 我的文档 (`~/Documents/Gallery`, `GALLERY_DEFAULT_WORKSPACE`), where your documents are; the data folder (`GALLERY_DATA_DIR`: `%LOCALAPPDATA%\gallery` on Windows, `~/Library/Application Support/gallery` on macOS, `~/.local/state/gallery` on Linux), which holds the list of folders and what Gallery keeps for each document (history, comments); and the asset folder (`~/.gallery`, `GALLERY_ASSETS_DIR`), which holds your own blocks, pages and writing preferences. On every start the dev server runs `prepareHost` (`src/server/index.mjs`) with this checkout's code: it registers the default folder in the data folder (making it if it is missing), installs or updates Gallery's two built-in block packs in the asset folder, and makes the default home page, even when it then stops because the port is taken. So give it a place of its own for all three before the first start, and set the same three variables for `node src/cli/bin.mjs` in another terminal:
 
 ```bash
 npm ci
 # macOS, Linux, Git Bash
-GALLERY_DEFAULT_WORKSPACE=~/gallery-dev/workspace GALLERY_DATA_DIR=~/gallery-dev/data npm run dev
+GALLERY_DEFAULT_WORKSPACE=~/gallery-dev/documents GALLERY_DATA_DIR=~/gallery-dev/data GALLERY_ASSETS_DIR=~/gallery-dev/assets npm run dev
 # PowerShell
-$env:GALLERY_DEFAULT_WORKSPACE="$HOME\gallery-dev\workspace"; $env:GALLERY_DATA_DIR="$HOME\gallery-dev\data"; npm run dev
+$env:GALLERY_DEFAULT_WORKSPACE="$HOME\gallery-dev\documents"; $env:GALLERY_DATA_DIR="$HOME\gallery-dev\data"; $env:GALLERY_ASSETS_DIR="$HOME\gallery-dev\assets"; npm run dev
 ```
 
 `npm run dev` first builds the kit into `public/kit/` and `public/vendor/` (generated, not tracked), then serves the workbench at http://127.0.0.1:8080 and stops if that port is taken. If Gallery is also installed from npm and running (on Windows and macOS it starts at login), it holds port 8080: stop it with `gallery stop` first. `node src/cli/bin.mjs help` lists the commands, run from this checkout.
 
-Without those variables or `--workspace <folder>`, commands from the checkout also work in `~/Documents/Gallery`, and `export` rewrites each document it exports in Gallery's form and gives its blocks ids. To try a change, `node src/cli/bin.mjs sandbox --name try --demo` starts a throwaway Gallery on a free port, with two sample documents and folders of its own; Ctrl+C stops it and removes them.
+Without those variables, commands from the checkout also work in your real folders. Commands name a file, `node src/cli/bin.mjs check <file.html>` (there is no `--workspace` and no document slug), and `export` writes nothing into the document: its offline copy goes to `exports/` of the data folder, or where `--out` says. To try a change, `node src/cli/bin.mjs sandbox --name try --demo` starts a throwaway Gallery on a free port, with two sample documents and folders of its own; Ctrl+C stops it and removes them.
 
 ## Finding your way
 

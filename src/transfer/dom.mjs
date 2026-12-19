@@ -15,18 +15,51 @@ const GLOBALS = ["window", "document", "DOMParser", "XMLSerializer", "Node", "El
 
 let core = null;
 
+// The documents opened for reading in a process that goes on (src/transfer/read-view.mjs openForReading: gallery read, an
+// export's readings in a folder's runtime, 5a-G), each holding the globals while it is read: how many hold them, and the
+// global object's own properties of those names before the first did (a descriptor, or undefined for none), put back once
+// the last lets go. A worker's (./worker.mjs) and an import's (openDocument) are never let go of: the worker is theirs.
+let holders = 0;
+let before = null;
+
+// The globals of `window` the global ones (the editor's modules read document, Node, DOMParser… as the page's), and KaTeX.
+function install(window) {
+  for (const name of GLOBALS) if (window[name] !== undefined) globalThis[name] = window[name];
+  globalThis.katex = katex;
+}
+
+// `window`'s globals the global ones while it is read: a function that lets go of them (once), the global object's own put
+// back when no other reading holds them (one opened while another is read keeps them its window's until both let go).
+function held(window) {
+  if (holders === 0) before = Object.fromEntries([...GLOBALS, "katex"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  holders += 1;
+  install(window);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    holders -= 1;
+    if (holders > 0) return;
+    for (const [name, descriptor] of Object.entries(before)) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+    before = null;
+  };
+}
+
 /** A new document of `html` (a page, or a blank one), its window's globals the global ones. Returns the document. */
 export function openDocument(html = "<!doctype html><html><head></head><body><main></main></body></html>") {
   return openWindow(html).document;
 }
 
-// A jsdom of `html`, its window's globals the global ones (`places`: it keeps where the parser found each node).
-function openWindow(html, places = false) {
+// A jsdom of `html`, its window's globals the global ones (`places`: it keeps where the parser found each node; `hold`: they
+// are held, `release` given back: held() above).
+function openWindow(html, places = false, hold = false) {
   const dom = new JSDOM(html, { url: "https://studio.invalid/", includeNodeLocations: places });
   const { window } = dom;
-  for (const name of GLOBALS) if (window[name] !== undefined) globalThis[name] = window[name];
-  globalThis.katex = katex;
-  return { document: window.document, dom };
+  const release = hold ? held(window) : (install(window), () => {});
+  return { document: window.document, dom, release };
 }
 
 /** The page editor's core (src/editor/page/core.mjs), imported once a window is there. */
@@ -46,9 +79,17 @@ export async function openReport(source) {
 // Each text block prepared and every unit and box marked with its kind, as the page editor opens a report.
 async function prepared(document, map) {
   const { prepareBlock, captureLayout } = await editorCore();
+  // Every marked block found once (a search of the whole page for each block took a page of 2,000 blocks about 8 s), the
+  // first of an id as querySelector finds it; one a block before it took out of the page searched for again.
+  const marked = new Map();
+  for (const element of document.querySelectorAll("[data-ge-block]")) {
+    const id = element.getAttribute("data-ge-block");
+    if (!marked.has(id)) marked.set(id, element);
+  }
   for (const block of map.blocks) {
     if (block.kind === "code" || block.kind === "tex") continue; // their text as the file has it
-    const node = document.querySelector(`[data-ge-block="${block.id}"]`);
+    const found = marked.get(String(block.id));
+    const node = found?.isConnected ? found : document.querySelector(`[data-ge-block="${block.id}"]`);
     if (node) prepareBlock(node, block);
   }
   captureLayout(document, map);
@@ -56,14 +97,25 @@ async function prepared(document, map) {
 
 /**
  * Report `source` opened as openReport opens it, and where in `source` the parser found each node:
- * { document, map, placeOf(node) }, placeOf giving { start, end, tagEnd } (offsets in `source`: where
+ * { document, map, placeOf(node), release() }, placeOf giving { start, end, tagEnd } (offsets in `source`: where
  * the node starts, ends, and where its start tag ends; null for a node the page editor made, or for
  * the inside of a text block it prepared). The page's marks (instrument) are the only text the opened
  * page has that `source` has not, attributes inserted before a start tag's end, which are taken off.
+ * Its window's globals are the global ones until `release()` (held: the global object's own put back once no other
+ * document opened so holds them); a document that fails to open lets go of them itself.
  */
 export async function openReportPlaced(source) {
   const { html, map } = instrument(source);
-  const { document, dom } = openWindow(html, true);
+  const { document, dom, release } = openWindow(html, true, true);
+  try {
+    return await placed(source, html, map, document, dom, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function placed(source, html, map, document, dom, release) {
   // Each insertion's place in `html` and all the marks' length up to its end, for a search.
   let total = 0;
   const shifts = insertionsOf(source, html).map(([at, length]) => [at, (total += length)]);
@@ -86,7 +138,7 @@ export async function openReportPlaced(source) {
   };
   walk(document);
   await prepared(document, map);
-  return { document, map, placeOf: (node) => places.get(node) ?? null };
+  return { document, map, placeOf: (node) => places.get(node) ?? null, release };
 }
 
 // Where `html` (`source` with the page's marks put in: " data-ge-…" attributes, instrument.mjs) holds

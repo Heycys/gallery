@@ -1,0 +1,7 @@
+{"file":"samples/strict-ooxml.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"严格","sheets":[
+{"name":"严格","index":1,"state":-1,"used":"A1:C1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"strict","t":"string","v":"strict","nf":"General"},
+  {"a":"B1","text":"42","t":"number","v":42,"nf":"General"},
+  {"a":"C1","text":"50%","t":"number","v":0.5,"nf":"0%"}
+]}
+]}

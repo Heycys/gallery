@@ -36,14 +36,14 @@
 Gallery 的解決辦法是：
 
 - 在 Agent 寫的 HTML 檔案上加了一個像 Notion 的編輯器。
-- 讓 Agent 直接寫 `doc.html`，同時你也可以像用 Notion 一樣編輯它，兩者互不衝突。
+- 讓 Agent 直接寫文件的 `.html` 檔案，同時你也可以像用 Notion 一樣編輯它，兩者互不衝突。
 - Gallery 會自動合併兩邊的修改，標出 Agent 改了什麼，遇到衝突則等你確認。
 - 寫好後可以匯出獨立的 HTML 等檔案，傳給任何人都能看。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/flow-dark.png">
-    <img src="../../.github/readme/zh/flow-light.png" width="100%" alt="三個視窗擺在同一張圖裡。終端機裡，Agent 收到一句話，用 gallery new 建立文件，再用 gallery export 匯出。中間是在 Gallery 裡開啟的這份文件。前面是匯出的檔案，在一般的瀏覽器裡從 file:// 網址開啟。">
+    <img src="../../.github/readme/zh/flow-light.png" width="100%" alt="三個視窗擺在同一張圖裡。終端機裡，Agent 收到一句話，用 gallery new 建立文件檔，再用 gallery export 匯出。中間是在 Gallery 裡開啟的這份文件，側邊欄的「我的文件」裡列著它。前面是匯出的檔案，在一般的瀏覽器裡從 file:// 網址開啟。">
   </picture>
 </p>
 
@@ -60,7 +60,7 @@ gallery skill install
 
 **接下來會發生什麼：**
 
-1. Agent 先讀取你的長期寫作偏好（工作區的 `preferences/`），執行 `gallery new` 建立文件，並把本機預覽網址傳給你；
+1. Agent 先讀取你的長期寫作偏好（`~/.gallery/preferences/`），執行 `gallery new` 建立文件，並把本機預覽網址傳給你；
 2. 瀏覽器開啟頁面後，Agent 每儲存一次，新內容就直接出現在頁面上，你可以隨時書寫、調整版面，或選取文字寫批註；
 3. 寫好後，Agent 會執行 `gallery check` 檢查文件；如果新加或改動了圖表和版面，它還會看一遍截圖自行檢查，然後把文件交給你。你要單一檔案時，它再用 `gallery export` 匯出。
 
@@ -70,26 +70,24 @@ gallery skill install
 - **先自己開啟工作台看看**：執行 `gallery open`，或用 `gallery import ./notes.md` 匯入現有的文件（支援 Markdown、Word、PDF、HTML、CSV、EPUB 及 Notion 匯出的 ZIP）。
 - **接著交給 Agent 的話**：*「照我的批註改一下，更新圖表數據，保留我改過的結論」* · *「幫我做一個首頁，放待辦、最近的文件和上線倒數計時」*。
 
-**需求：** Node.js `22.13` 或更高版本。編輯器支援桌面版 **Chrome**、**Microsoft Edge** 和 **macOS 上的 Safari**。`gallery qa` 需要 Chrome 或 Edge。
+**需求：** Node.js `22.13` 或更高版本。編輯器支援桌面版 **Chrome**、**Microsoft Edge** 和 **macOS 上的 Safari**。`gallery check` 拍的圖和匯出 PDF 需要 Chrome 或 Edge。
 
 ## 運作原理
 
-工作區預設位於 `~/Documents/Gallery`（可用 `--workspace` 或 `GALLERY_WORKSPACE` 指定），每份文件就是一個普通的資料夾：
+一份文件就是一個 `.html` 檔案，可以放在你的任何資料夾裡。側邊欄的每一欄就是一個資料夾：「我的文件」（`~/Documents/Gallery`）一開始就有，用「新增資料夾…」（或 `gallery folder add`）可以把別的資料夾加在它旁邊，例如一個專案、一個筆記資料夾或一個 Obsidian 資料庫。
 
 ```text
-~/Documents/Gallery/
-├── preferences/                # 長期寫作偏好，Agent 每次動筆前先讀
-├── release-review/
-│   ├── doc.html                # 唯一的內文原始檔（Agent、瀏覽器編輯器、Git 共用）
-│   ├── doc.json                # 標題、摘要、圖示與版面設定
-│   ├── annotations.json        # 你寫的行內/區塊批註（不進內文與匯出檔案）
-│   └── assets/                 # 圖片與附件
-├── components/ & pages/        # 可重複使用的自訂區塊與畫布頁（如「首頁」）
-└── exports/
-    └── release-review.html     # 交付用的單一離線 HTML 檔案
+~/Documents/Gallery/                # 「我的文件」，預設資料夾（你的任何資料夾都一樣）
+├── release-review.html             # 一份文件：唯一的內文原始檔（Agent、瀏覽器編輯器、Git 共用）
+├── assets/                         # 它的圖片與附件，放在旁邊
+└── meeting-notes.md                # Markdown、CSV、JSONL 檔案也在原處顯示、編輯
 ```
 
-`doc.html` 是硬碟上標準的純文字 HTML，Agent、Git 和任何編輯器都能直接讀寫。你在頁面上改一句話，Gallery 只改寫檔案裡對應的那幾行，其餘位元組原封不動，`git diff` 可以逐行審閱。（例外：Agent 用普通 HTML 寫的表格、摺疊清單、程式碼和公式，第一次儲存或匯出時會改寫成 Gallery 的寫法。）
+Gallery 自己記的東西不放進你的資料夾：你替文件寫的批註（不進內文與匯出檔案）、歷史版本和預設的匯出檔案在 Gallery 的資料目錄裡，自訂區塊、畫布頁（「首頁」就是一個）、擴充功能和寫作偏好在 `~/.gallery/`。
+
+文件是硬碟上標準的純文字 HTML（`<head>` 裡寫著 `gallery:format` 和文件自己的編號），Agent、Git 和任何編輯器都能直接讀寫。你在頁面上改一句話，Gallery 只改寫檔案裡對應的那幾行，其餘位元組原封不動，`git diff` 可以逐行審閱。
+
+從 Gallery 0.4 升級？0.4 裡一份文件是裝著 `doc.html` 和 `doc.json` 的資料夾。舊的工作區會在側邊欄顯示成一張遷移卡片，按「開始遷移」就行（也可以執行 `gallery migrate <路徑>`），細節見[使用手冊](../manual.zh-CN.md)（簡體中文）。
 
 ## 功能詳情
 
@@ -108,7 +106,7 @@ Agent 新增的內容用綠色標出，刪除的內容帶著刪除線用紅色�
 
 ### 寫批註，交回給 Agent
 
-選取文字或一個區塊，寫下要改什麼。Agent 自己可以用 `gallery notes` 讀取。批註單獨存在文件旁邊的 `annotations.json` 裡，不會混進文件和匯出的檔案。
+選取文字或一個區塊，寫下要改什麼。Agent 自己可以用 `gallery notes` 讀取。批註存在 Gallery 的資料目錄裡，不會混進文件和匯出的檔案。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/notes-dark.png">
@@ -139,21 +137,22 @@ Agent 新增的內容用綠色標出，刪除的內容帶著刪除線用紅色�
 
 ## 常用指令
 
-工作台介面上的每一個操作（新增、移動、重新命名、加入收藏、回收區、歷史版本、批註、匯出等）都有完全對等的 `gallery` 指令，Agent 全程不必透過瀏覽器自動化去點按介面：
+Agent 需要從工作台做的事（新增、讀取、加入收藏、歷史版本、批註、匯出等）都有對等的 `gallery` 指令，Agent 全程不必透過瀏覽器自動化去點按介面。文件就是檔案，移動、重新命名、刪除由 Agent 自己的檔案工具來做：
 
 | 指令 | 用途 |
 | --- | --- |
-| `gallery open [<slug>]` | 啟動本機服務（只監聽 `127.0.0.1`），在預設瀏覽器開啟工作台或指定的文件 |
-| `gallery new <slug> "<標題>"` | 建立文件，啟動本機服務並輸出預覽網址 |
-| `gallery import <檔案>` | 把 Markdown、HTML、Word、PDF、CSV、EPUB 或 ZIP（含 Notion 匯出檔）轉成文件 |
-| `gallery list [--tree] [--all]` | 列出或搜尋工作區的文件與目錄階層（支援 `--json`） |
-| `gallery notes <slug>` | 查看、標記完成或清除文件的批註 |
-| `gallery history <slug>` / `revert` | 查看歷史版本、還原指定的快照，或一鍵撤回尚未確認的 Agent 修改 |
-| `gallery check [<slug>...]` | 唯讀檢查文件結構、資源相依性、預留位置內容與內嵌指令碼的語法 |
-| `gallery export <slug>...` | 正規化標記、執行檢查並匯出離線的單一檔案 `exports/<slug>.html`（支援 `--format pdf\|markdown`） |
-| `gallery qa <slug>...` | 依 `1024`、`736`、`360px` 三種寬度開啟匯出的檔案，回報排版問題並為改動的區塊截圖 |
+| `gallery open [<檔案>]` | 啟動本機服務（只監聽 `127.0.0.1`），在預設瀏覽器開啟工作台或指定的文件 |
+| `gallery new <檔案.html> "<標題>"` | 在這個路徑建立文件，啟動本機服務並輸出預覽網址 |
+| `gallery import <檔案> [--to <資料夾>]` | 把 Markdown、HTML、Word、PDF、CSV、EPUB 或 ZIP（含 Notion 匯出檔）轉成文件 |
+| `gallery list [<詞>...]` | 列出側邊欄裡的資料夾和其中的檔案，或只列出符合這些詞的（支援 `--json`） |
+| `gallery folder add <路徑>` | 把你的一個資料夾加進側邊欄（還有 `list`、`remove`） |
+| `gallery notes <檔案>` | 查看、標記完成或清除文件的批註 |
+| `gallery history <檔案>` / `revert` | 查看歷史版本、還原指定的快照，或一鍵撤回尚未確認的 Agent 修改 |
+| `gallery check <檔案>...` | 唯讀檢查文件結構、資源相依性與內嵌指令碼的語法，並為新增或改動的圖表、版面拍圖供你查看 |
+| `gallery export <檔案.html>...` | 執行檢查並匯出離線的單一檔案（預設放進 Gallery 資料目錄的 `exports/`，`--out` 可指定位置；支援 `--format pdf\|markdown\|docx`） |
+| `gallery migrate <路徑>` | 先出計畫，加上 `--run` 再把 0.4 的工作區和文件轉成單一的 `.html` 檔案 |
 | `gallery block` / `gallery page` | 建立、安裝、檢查和測試自訂區塊、區塊套件與自訂畫布頁 |
-| `gallery doctor` | 檢查 Node 版本、Skill 配套狀態、工作區讀寫權限與本機瀏覽器環境 |
+| `gallery doctor` | 檢查 Node 版本、Skill 配套狀態、Gallery 資料目錄的讀寫權限與本機瀏覽器環境 |
 
 完整的參數列表可以執行 `gallery help`，或查閱[使用手冊](../manual.zh-CN.md)（簡體中文）。
 
@@ -161,9 +160,9 @@ Agent 新增的內容用綠色標出，刪除的內容帶著刪除線用紅色�
 <summary><b>還有這些</b></summary>
 <br>
 
-- **寫作偏好。** 你給 Agent 的長期寫作要求（寫什麼、依什麼順序、標題怎麼取）存在工作區裡，Agent 每次動筆前先讀。
+- **寫作偏好。** 你給 Agent 的長期寫作要求（寫什麼、依什麼順序、標題怎麼取）存在 `~/.gallery/preferences/` 裡，Agent 每次動筆前先讀。
 - **有更新就亮個點。** Agent 改了你沒在看的頁面，側邊欄裡那一行會亮一個藍點。
-- **工作台。** 文件樹（拖曳調整層級）、收藏、全文搜尋、回收區、多個工作區、演示檢視。淺色和深色主題；介面有中文和英文，其中中文介面為簡體中文。
+- **工作台。** 硬碟上原樣的資料夾（任何你新增的資料夾，裡面的 Markdown、CSV、JSONL 也能看能改）、跨資料夾把文件放在一起的合集、收藏、全文搜尋、演示檢視。淺色和深色主題；介面有中文和英文，其中中文介面為簡體中文。
 - **擴充功能。** 給工作台加面板和設定開關，可以帶自己的後端。
 
 </details>
@@ -172,7 +171,7 @@ Agent 新增的內容用綠色標出，刪除的內容帶著刪除線用紅色�
 
 - **只在你的電腦上執行**：服務監聽 127.0.0.1，只有這台電腦能連線。沒有帳號，沒有雲端；呼叫大型語言模型的只有你自己的 Agent。網頁書籤、嵌入和天氣這類連網的卡片需要連上網路，卡片會先問你。`gallery` 每天會在背景向 npm 的套件來源（你的 npm 用的那個）詢問一次有沒有新版本，設定 `GALLERY_NO_UPDATE_CHECK=1` 就不會詢問。在 Windows、macOS 上用 `npm i -g` 安裝的 Gallery，登入系統後會在背景啟動服務，在「設定」裡關掉「開機自啟動」或執行 `gallery startup disable` 就不會啟動。
 - **「一起寫」指的是你和 Agent**：Gallery 沒有雲端同步，也沒有多人協作。同一時間只讓一個 Agent 寫一份文件。
-- **文件會執行自己的指令碼**：只開啟你自己或你的 Agent 寫的文件。
+- **文件自己帶的指令碼不在 Gallery 裡執行**：Agent 畫的圖表在隔離的沙盒裡畫，別的指令碼只顯示一行說明，「隔離預覽」可以在沙盒裡唯讀地執行整份文件。儘管如此，還是只開啟你自己或你的 Agent 寫的文件。
 - **目前測試過的：** Windows 11 上的 Chrome 和 Edge，macOS 上的 Chrome 和 Safari（基本編輯與儲存）。Linux、Firefox 和觸控裝置都沒測試過；中文輸入法只做過模擬測試。
 - **這一頁上的圖**裡，產品的畫面取自真實的頁面：每個停下來的畫面都是產品裡真實出現過的狀態，中間的動作逐格重播。視窗怎麼擺、疊在上面的放大部分、主圖開頭的輸入框、終端機視窗（裡面的指令和輸出是真的）、瀏覽器的網址列和滑鼠指標，是後來加上的。圖裡的文件和首頁用的是範例資料。
 

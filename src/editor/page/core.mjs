@@ -2,7 +2,8 @@ import { localPath } from "../../shared/workspace-address.mjs";
 import { escapeAttribute, escapeText, escapeTyped, unescapeText } from "../../shared/escape.mjs";
 import { formatRange, isInkClass, isUnderlineClass, markValue } from "./marks.mjs";
 import { ZWSP, inlineItems, spaceAround } from "../../shared/inline-spacing.mjs";
-import { ATTRIBUTES, BLOCK_TYPES, HOLDS_ONE, HOSTS, HOST_NAMES, PART_SELECTOR, REMOVED_EMPTY, SIZES, TEXT_BLOCKS, TOGGLES, attributeValue, blockTypeOf, capsFor, firstBlockOf, leadOf, removedFromAnywhere, sizeValue, textTypeOf } from "../components/registry.mjs";
+import { ATTRIBUTES, BLOCK_TYPES, HOLDS_ONE, HOSTS, HOST_NAMES, PART_SELECTOR, REMOVED_EMPTY, SIZES, TEXT_BLOCKS, TOGGLES, attributeValue, blockTypeOf, capsFor, emptyWaits, firstBlockOf, isLead, leadOf, removedFromAnywhere, sizeValue, textTypeOf, writtenEmpty } from "../components/registry.mjs";
+import { PARAGRAPH } from "../components/kit.mjs";
 import { isNoteTab } from "../components/paragraph/index.mjs";
 import { DIALOG_TRIGGER, cardNamed } from "../components/dialog/index.mjs";
 import { COPY_KEYS } from "../components/figure/index.mjs";
@@ -13,13 +14,16 @@ import { isFlowchart, isStep } from "../components/flowchart/index.mjs";
 import { markEmpty } from "../components/placeholder.mjs";
 import { carry } from "../components/align.mjs";
 import { unread } from "./tex.mjs";
-import { MENTION, MENTION_ICON, MENTION_PAGE } from "../../shared/components/mention.mjs";
+import { MENTION, MENTION_ICON, MENTION_PAGE, MENTION_TARGET as TARGET } from "../../shared/components/mention.mjs";
 import { FLOW_BLOCKS } from "../../shared/components/index.mjs";
 import { PROVISIONAL } from "../../shared/provisional.mjs";
 import { giveLine } from "../../shared/components/list.mjs";
 import { isFileLink } from "../../shared/page-address.mjs";
+import { refs } from "../../shared/document-refs.mjs";
+import { FOOTNOTE_REFERENCE } from "../../shared/footnote-numbers.mjs";
 import { ownInline } from "./own.mjs";
 import { pageOfUnit } from "./page-objects.mjs";
+import { allows } from "./profile.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
 // Browser core of in-place text editing (DOM only; tested with jsdom).
@@ -85,6 +89,13 @@ export function lockHost(host, reason) {
  * that must keep switching Sheets) gets its text in a span of its own, which becomes the block;
  * the editor makes that span contenteditable only while the tab is renamed.
  */
+/**
+ * The spaces prepareBlock put beside inline code and formulas (text nodes of the page's, none of the file's): what the
+ * conversion into Markdown takes out again before it writes the page (src/transfer/convert/documents.mjs galleryMarkdown), so
+ * that `Error`s is written as the file has it, not as `Error` s.
+ */
+export const shownSpaces = new WeakSet();
+
 export function prepareBlock(element, { inner, atoms, kind = "flow", caps = [] }) {
   element.setAttribute("data-ge-kind", kind);
   element.setAttribute("data-ge-caps", caps.join(" "));
@@ -94,9 +105,10 @@ export function prepareBlock(element, { inner, atoms, kind = "flow", caps = [] }
   HOSTS[kind]?.pictures?.show(template.content); // a cell's pictures shown where the server serves them
   const sourceAtoms = atomsIn(template.content, kind === "text" && caps.includes("plain"));
   const drawnAtoms = sourceAtoms.filter((atom) => atom.matches(ATOM_SELECTOR)); // a formula as the kit drew it
-  // The blocks a list item holds are blocks of their own: only its text before them is rebuilt.
+  // The blocks a list item holds are blocks of their own: only its text before them is rebuilt. What a vault's embed shows in its
+  // atom (data-ge-embed: the note's words, its formulas drawn there) is none of the block's (folder-embeds.mjs).
   const lists = nestedBlocks(element);
-  const rendered = [...element.querySelectorAll(ATOM_SELECTOR)].filter((atom) => !lists.some((list) => list.contains(atom)));
+  const rendered = [...element.querySelectorAll(ATOM_SELECTOR)].filter((atom) => !lists.some((list) => list.contains(atom)) && !atom.closest("[data-ge-embed]"));
   sourceAtoms.forEach((atom, index) => {
     const drawn = drawnAtoms.indexOf(atom);
     const chip = drawn >= 0 && rendered.length === drawnAtoms.length ? rendered[drawn] : atom; // mismatch: show the raw TeX
@@ -132,7 +144,11 @@ export function prepareBlock(element, { inner, atoms, kind = "flow", caps = [] }
   const wrapped = Boolean(HOSTS[kind]?.wrapped);
   if (!wrapped) {
     editable(element, "true"); // the edge of the line the rule looks along (as shownAs, on a detached element, finds it)
-    for (const inline of inlineItems(element)) if (inline !== element && !lists.some((list) => list.contains(inline))) spaceAround(inline);
+    for (const inline of inlineItems(element)) {
+      if (inline === element || lists.some((list) => list.contains(inline))) continue;
+      const { before, after } = spaceAround(inline);
+      for (const space of [before, after]) if (space) shownSpaces.add(space);
+    }
   }
   if (wrapped) {
     const name = element.ownerDocument.createElement("span");
@@ -159,6 +175,25 @@ export function shownAs(host, inner, atoms = []) {
   const caps = (host.getAttribute("data-ge-caps") ?? "").split(" ");
   if (atomsIn(template.content, kind === "text" && caps.includes("plain")).length !== atoms.length) return null;
   return prepareBlock(host.ownerDocument.createElement(host.localName), { inner, atoms, kind, caps });
+}
+
+/**
+ * Whether the text block `host` may be built again where it stands from `inner` (the file's words for it, its atoms at
+ * `atoms`), as a load builds it (prepareBlock), with no page served to draw it from: its own chips and the text's atoms all
+ * the document's own (no formula or mention: the kit draws those as a page loads), the text's as many as `atoms` names, and
+ * no host of a component that keeps it otherwise (a Sheet tab's name, a display formula's TeX). A commit's answer the file read
+ * otherwise (commit.mjs apply: a vault's #tag of a letter typed right after one, `#abcx`, or of words the reader typed).
+ */
+export function rebuildable(host, inner, atoms = []) {
+  const kind = host.getAttribute("data-ge-kind") ?? "flow";
+  if (HOSTS[kind]?.wrapped || HOSTS[kind]?.tex || HOSTS[kind]?.closed) return false;
+  const lists = nestedBlocks(host);
+  if ([...host.querySelectorAll("[data-ge-atom]")].some((chip) => !chip.hasAttribute("data-ge-own") && !lists.some((list) => list.contains(chip)))) return false;
+  const template = host.ownerDocument.createElement("template");
+  template.innerHTML = inner;
+  const caps = (host.getAttribute("data-ge-caps") ?? "").split(" ");
+  const found = atomsIn(template.content, kind === "text" && caps.includes("plain"));
+  return found.length === atoms.length && !found.some((atom) => atom.matches(ATOM_SELECTOR));
 }
 
 /**
@@ -259,12 +294,15 @@ export function sourceWords(chip) {
  * A new link shown as its page's icon and title (图标视图, links/views.mjs), or a page block: a chip
  * of the page (`assetUrl(path)`: where the preview serves the icon, a file of the report's folder),
  * written back as shared/components/mention.mjs says, its icon an empty span (the kit's globe or page)
- * when it has none. `drawn`: the image shown for a page block's icon, which no file holds.
+ * when it has none. `drawn`: the image shown for a page block's icon, which no file holds. `target`: a page block's
+ * target's Native ID (3e: a Gallery document of a local folder, src/core/documents/references.mjs), written beside its
+ * link as data-doc-target.
  */
-export function newMention(doc, { href, title, icon = null, drawn = null }, assetUrl = (path) => path) {
+export function newMention(doc, { href, title, icon = null, drawn = null, target = null }, assetUrl = (path) => path) {
   const chip = doc.createElement("a");
   chip.className = MENTION;
   chip.setAttribute("href", href);
+  if (target) chip.setAttribute(TARGET, target);
   if (icon || drawn) {
     const img = doc.createElement("img");
     img.className = MENTION_ICON;
@@ -283,7 +321,7 @@ export function newMention(doc, { href, title, icon = null, drawn = null }, asse
   chip.setAttribute("contenteditable", "false");
   chip.setAttribute("data-ge-atom", key);
   const picture = icon ? `<img class="${MENTION_ICON}" src="${escapeAttribute(icon)}" alt="">` : `<span class="${MENTION_ICON}"></span>`;
-  ATOM_SOURCE.set(key, `<a class="${MENTION}" href="${escapeAttribute(href)}">${picture}${spaced(title)}</a>`);
+  ATOM_SOURCE.set(key, `<a class="${MENTION}" href="${escapeAttribute(href)}"${target ? ` ${TARGET}="${escapeAttribute(target)}"` : ""}>${picture}${spaced(title)}</a>`);
   return chip;
 }
 
@@ -299,6 +337,7 @@ export function mentionOf(chip) {
   const served = /^\/__gallery\/edit\/asset\/([^/]+)\/(assets\/[^/?#]+)(?:\?v=[0-9a-f]*)?$/.exec(localPath(src)); // named by its stamp (render/media-ref.mjs servedUrl)
   return {
     href: chip.getAttribute("href") ?? "",
+    target: chip.getAttribute(TARGET) || null,
     title: chip.textContent.replace(/\s+/g, " ").trim(),
     icon: served ? served[2] : /^assets\/[^/]+$/.test(src) ? src : null,
     slug: served ? decodeURIComponent(served[1]) : null,
@@ -328,14 +367,16 @@ export function formulaParts(chip) {
  * Whether the page still shows the block's source text. Scripts fill some elements at runtime
  * (status lines, counters); rebuilding those from source would wipe what the script wrote, so the
  * editor leaves them alone. Formulas and decorative (aria-hidden) parts are not compared, nor
- * whitespace (the kit spaces inline code and formulas apart from the words beside them).
+ * whitespace (the kit spaces inline code and formulas apart from the words beside them), nor what a
+ * vault's embed shows in its atom (data-ge-embed: the note's words, the page's own nodes, folder-embeds.mjs,
+ * there before the block is prepared on a long page, or one prepared later).
  */
 export function matchesSource(element, inner) {
   // The blocks a list item holds are blocks of their own, not its text (a table cell's lists are its text).
   const text = (root, nested) => {
     const copy = root.cloneNode(true);
     if (nested) nestedBlocks(copy).forEach((node) => node.remove());
-    copy.querySelectorAll(`${ATOM_SELECTOR}, [aria-hidden="true"]`).forEach((node) => node.remove());
+    copy.querySelectorAll(`[data-ge-embed], ${ATOM_SELECTOR}, [aria-hidden="true"]`).forEach((node) => node.remove());
     return copy.textContent.replace(/\s+/g, "");
   };
   const template = element.ownerDocument.createElement("template");
@@ -344,10 +385,14 @@ export function matchesSource(element, inner) {
 }
 
 export function serializeInner(element) {
-  const inner = HOSTS[element.getAttribute?.("data-ge-kind")]?.inner;
-  if (inner) return inner(element);
-  // A kind of text block that holds pictures (a cell's: HOSTS `pictures`) writes them; any other none.
   const kind = element.getAttribute?.("data-ge-kind");
+  const inner = HOSTS[kind]?.inner;
+  if (inner) return inner(element);
+  // Most paragraphs visited on autosave are a single text node. No markup, nested blocks or
+  // trailing <br> to strip here. Keep the usual caret, spacing and escaping rules.
+  const first = element.firstChild;
+  if (first?.nodeType === 3 && !first.nextSibling) return serializeNode(first);
+  // A kind of text block that holds pictures (a cell's: HOSTS `pictures`) writes them; any other none.
   return serializeNodes(ownNodes(element), listsAreText(kind), HOSTS[kind]?.pictures ?? null).replace(/<br>\s*$/, "");
 }
 
@@ -443,7 +488,11 @@ const EDITABLE = '[contenteditable="true"]';
 function structureInHosts(root) {
   if (root.closest?.(EDITABLE)) return root.querySelectorAll(STRUCTURE);
   const found = [];
-  for (const host of root.querySelectorAll(EDITABLE)) if (!host.parentElement?.closest(EDITABLE)) found.push(...host.querySelectorAll(STRUCTURE));
+  for (const host of root.querySelectorAll(EDITABLE)) {
+    // Empty and text-only hosts have no element descendants. Check anew on every collection.
+    if (host.childElementCount === 0) continue;
+    if (!host.parentElement?.closest(EDITABLE)) found.push(...host.querySelectorAll(STRUCTURE));
+  }
   return found;
 }
 
@@ -483,14 +532,19 @@ export function splitsAt(host, range) {
 
 /**
  * A block's own content as HTML (innerHTML, without the blocks a list item holds, nor the words an
- * Agent took out that the page shows in it: GONE_WORDS), what undo and redo record of it.
+ * Agent took out that the page shows in it: GONE_WORDS, nor what a vault's embed shows opened in its atom:
+ * EMBED_SHOWN, folder-embeds.mjs, its box put in again as the page changes), what undo and redo record of it.
  */
+const EMBED_SHOWN = "[data-ge-embed], [data-ge-embed-open]";
 export function ownHTML(element) {
-  const shown = element.querySelector(GONE_WORDS);
+  const shown = element.querySelector(`${GONE_WORDS}, ${EMBED_SHOWN}`);
   if (nestedBlocks(element).length === 0 && !shown) return element.innerHTML;
   const copy = element.ownerDocument.createElement("div");
   copy.append(...ownNodes(element).map((node) => node.cloneNode(true)));
-  if (shown) copy.querySelectorAll(GONE_WORDS).forEach((node) => node.remove());
+  if (shown) {
+    copy.querySelectorAll(`${GONE_WORDS}, [data-ge-embed]`).forEach((node) => node.remove());
+    copy.querySelectorAll("[data-ge-embed-open]").forEach((node) => node.removeAttribute("data-ge-embed-open"));
+  }
   return copy.innerHTML;
 }
 
@@ -623,9 +677,11 @@ export function limitText(host, action) {
   return t("{0}不能与相邻段落合并。", name);
 }
 
+const emptyHTML = (html) => html.replace(/&nbsp;/g, " ").trim() === "";
+
 /** No text and no formula (a trailing <br> or spaces do not count). */
 export function isEmpty(element) {
-  return serializeInner(element).replace(/&nbsp;/g, " ").trim() === "";
+  return emptyHTML(serializeInner(element));
 }
 
 const siblingTag = (element) => element.tagName === "LI" ? "li" : "p";
@@ -672,9 +728,15 @@ export function newTail(container, type) {
   return tail;
 }
 
-// New blocks split off `from` are paragraphs, or list items in a list.
+// New blocks split off `from` are paragraphs, or list items in a list, each taking of `from` what its type says
+// (`follows`: an item split off a task a task too, unticked, as an item of a to-do list is a to-do).
 // A paragraph split off a paragraph or a heading keeps its alignment and indent (components/align.mjs carry).
-const newBlock = (doc, tag, from) => (tag === "li" ? newHost(doc, "item", from) : carry(from, newHost(doc, "paragraph", from)));
+const newBlock = (doc, tag, from) => {
+  const item = tag === "li";
+  const block = newHost(doc, item ? "item" : "paragraph", from);
+  BLOCK_TYPES[block.getAttribute("data-ge-type")]?.follows?.(block, from);
+  return item ? block : carry(from, block);
+};
 
 /** A new, empty paragraph, as a split makes one outside a list (the page's title's Enter: typing/ enterBody). */
 export const newParagraphHost = (doc) => newBlock(doc, "p", null);
@@ -800,15 +862,18 @@ function underlineOf(doc, from) {
   return mark;
 }
 
+const VAULT_HIGHLIGHT = /^doc-highlight-(red|orange|yellow|green|blue|purple)$/;
+// A mark the page's profile has not (profile.mjs: a Markdown document's underline, colors, superscript and subscript)
+// is none: its words stay, as src/shared/degrade.mjs degradeInline leaves them.
 function markOf(doc, node, links) {
   const tag = node.tagName;
   const style = node.getAttribute("style") ?? "";
   if (tag === "STRONG" || (tag === "B" && !/font-weight:\s*(normal|[1-5]00)\b/i.test(style))) return doc.createElement("strong");
   if (tag === "EM" || tag === "I") return doc.createElement("em");
-  if (tag === "U" || tag === "INS") return underlineOf(doc, node);
+  if (tag === "U" || tag === "INS") return allows("underline") ? underlineOf(doc, node) : null;
   if (tag === "S" || tag === "STRIKE" || tag === "DEL") return doc.createElement("s");
   if (tag === "CODE" || tag === "KBD" || tag === "SAMP") return doc.createElement("code");
-  if (tag === "SUP" || tag === "SUB") return doc.createElement(tag.toLowerCase());
+  if (tag === "SUP" || tag === "SUB") return allows("script") ? doc.createElement(tag.toLowerCase()) : null;
   if (tag === "A") {
     const href = node.getAttribute("href") ?? "";
     if (!links || !href || /^(javascript|vbscript|data):/i.test(href.replace(/[\u0000- ]/g, ""))) return null;
@@ -819,7 +884,8 @@ function markOf(doc, node, links) {
     return link;
   }
   if (tag !== "SPAN") return null;
-  const ink = [...node.classList].filter(isInkClass);
+  // (A page of highlights and no colors, an Obsidian vault's Markdown: a highlight of Obsidian's colours alone, profile.mjs.)
+  const ink = allows("color") ? [...node.classList].filter(isInkClass) : allows("highlight") ? [...node.classList].filter((name) => VAULT_HIGHLIGHT.test(name)).slice(0, 1) : [];
   if (ink.length > 0) {
     const span = doc.createElement("span");
     span.className = ink.join(" ");
@@ -828,7 +894,7 @@ function markOf(doc, node, links) {
   if (/font-weight:\s*(bold|[6-9]00)\b/i.test(style)) return doc.createElement("strong");
   if (/font-style:\s*italic/i.test(style)) return doc.createElement("em");
   if (/text-decoration[^;]*line-through/i.test(style)) return doc.createElement("s");
-  if (/text-decoration[^;]*underline/i.test(style)) return doc.createElement("u");
+  if (/text-decoration[^;]*underline/i.test(style) && allows("underline")) return doc.createElement("u");
   return null;
 }
 
@@ -839,7 +905,9 @@ const isFormula = (node) => node.matches(".doc-math-inline");
  * text with the format bar's marks (marks: false drops them, links: false drops links), a formula
  * of this page as its chip (another one, KaTeX's or the kit's \(…\), as the chip formula(tex) makes,
  * or else as its TeX source; `formulas` false, each as its source), a link shown with its icon as the
- * chip mention(mentionOf(it)) makes (else a link of its title), an element what picture(element)
+ * chip mention(mentionOf(it)) makes (else a link of its title), a footnote's reference (FOOTNOTE_REFERENCE, of any page:
+ * the clipboard's own words hold its markup) as the reference reference(label) makes of its label (components/footnote/
+ * page.mjs pasteNotes; none, or null of it: its words, its label), an element what picture(element)
  * makes of it (a cell's picture: page/table/pictures.mjs; null nothing, undefined no picture: none
  * given, no picture is one); blocks and line breaks start new lines, and everything else gives only
  * its text. Each line goes without the white space at its ends but where `edges` keeps it: `start`
@@ -849,7 +917,7 @@ const isFormula = (node) => node.matches(".doc-math-inline");
  * the mark going on in the next (else it is a space), and a line break with no words before it on its
  * line is an empty line, an empty array among the lines, at their ends too (else none is).
  */
-export function pastedLines(doc, html, { marks = true, links = true, formula = null, formulas = true, mention = null, picture = null, edges = null, lineBreaks = false } = {}) {
+export function pastedLines(doc, html, { marks = true, links = true, formula = null, formulas = true, mention = null, reference = null, picture = null, edges = null, lineBreaks = false } = {}) {
   const template = doc.createElement("template");
   template.innerHTML = html;
   if (lineBreaks) breaksOutOfMarks(template.content);
@@ -880,6 +948,15 @@ export function pastedLines(doc, html, { marks = true, links = true, formula = n
         push(target, chip);
         continue;
       }
+      // A footnote's reference, made anew where the paste takes it (a reference of this page's own, its footnote carried
+      // with it or this page's: components/footnote/page.mjs pasteNotes); else its label's words, as any element's.
+      if (marks && links && reference && child.matches(FOOTNOTE_REFERENCE)) {
+        const made = reference(child.getAttribute("data-md-fn"));
+        if (made) {
+          push(target, made);
+          continue;
+        }
+      }
       // A formula of another page (KaTeX's, or the kit's \(…\) not drawn yet): a formula of this page
       // where `formula` makes one, else its TeX between \( \).
       const foreign = child.matches(".katex") ? child.querySelector('annotation[encoding="application/x-tex"]')?.textContent
@@ -899,7 +976,12 @@ export function pastedLines(doc, html, { marks = true, links = true, formula = n
       }
       if (marks && links && mention && isMention(child)) {
         const parts = mentionOf(child);
-        const made = (/^https?:\/\//i.test(parts.href) || isFileLink(parts.href)) && parts.title ? mention(parts) : null;
+        // A local folder's document takes the page blocks its rule takes (a path to a document, its target beside it: 3e,
+        // shared/resource-rules.mjs mentionTakes); the old layout's as before, no target carried.
+        const folder = refs().name === "relative";
+        const web = /^https?:\/\//i.test(parts.href);
+        const fits = folder ? refs().mention(parts.href, web ? null : parts.target) : web || isFileLink(parts.href);
+        const made = fits && parts.title ? mention(folder && !web ? parts : { ...parts, target: null }) : null;
         if (made) {
           push(target, made);
           continue;
@@ -1118,6 +1200,15 @@ const UNIT_OR_LEAD = "[data-ge-unit], [data-ge-lead], [data-ge-new]";
 export const OUTER = "[data-ge-unit], [data-ge-new]:not([contenteditable])";
 
 /** The blocks directly in a container: the file's and those made on the page (not a section's title row). */
+/**
+ * The elements `node` holds, in order: what [...node.children] is, by its siblings (a page read outside the browser, in jsdom,
+ * spread a collection of 8,000 blocks in about 4.6 s, its length counted again at each step).
+ */
+export const childElements = (node) => {
+  const out = [];
+  for (let child = node.firstElementChild; child; child = child.nextElementSibling) out.push(child);
+  return out;
+};
 export const unitsOf = (container) => [...container.children].filter((child) => child.matches(UNIT));
 
 // A row or cell made on the page (components/table/page.mjs): part of its table, written by its operation.
@@ -1192,18 +1283,56 @@ export function drawFormulas(element) {
   }
 }
 
-export function markFrames(root, layout, hosts) {
+export function markFrames(root, layout, hosts, corners = null, waiting = null) {
   const frames = [];
   for (const [id, node] of layout.elements) {
-    if (!isHost(node) && !node.hasAttribute("data-ge-box") && layout.kinds.get(id) !== "sheets") frames.push(node);
+    // (A text block enter() prepares later, `waiting`, is framed then if it is none: framedLater.)
+    if (!isHost(node) && !waiting?.has(node) && !node.hasAttribute("data-ge-box") && layout.kinds.get(id) !== "sheets") frames.push(node);
   }
   frames.push(...root.querySelectorAll("[data-ge-lead]"));
-  for (const node of frames) {
+  // Every frame's corners read, then every mark written: a mark written between two reads (data-ge-round, a rule's
+  // while the page is edited) has the next read wait for the page's styles again. Those read before the page
+  // changed (`corners`, readCorners) are taken as read.
+  const rounds = frames.map((node) => (corners?.has(node) ? corners.get(node) : cornersOf(node)));
+  frames.forEach((node, at) => {
     node.setAttribute("data-ge-frame", "");
+    if (rounds[at]) node.setAttribute("data-ge-round", rounds[at]);
+  });
+  for (const host of hosts) if (frameOf(host)) host.setAttribute("data-ge-framed", "");
+}
+
+/**
+ * What markFrames would have done for text blocks it was told wait (enter() prepares them later: editor.mjs prepareLater),
+ * once they are prepared: `hosts`, those made editable, framed by the frame around them; `locked`, those that ended up
+ * none (their words changed by a script), each a frame of its own where it is a unit of the page (`units`: the layout's
+ * elements), with the hosts in it framed by it.
+ */
+export function framedLater(hosts, locked = [], units = null) {
+  for (const node of locked) {
+    if (!units?.has(node) || isHost(node) || node.hasAttribute("data-ge-box")) continue;
     const round = cornersOf(node);
+    node.setAttribute("data-ge-frame", "");
     if (round) node.setAttribute("data-ge-round", round);
+    for (const host of node.querySelectorAll('[contenteditable="true"]')) if (isHost(host) && frameOf(host)) host.setAttribute("data-ge-framed", "");
   }
   for (const host of hosts) if (frameOf(host)) host.setAttribute("data-ge-framed", "");
+}
+
+/**
+ * The corners (cornersOf) of every element of the page that may be framed and is no text block yet: a unit
+ * that is neither a box nor a text block of the file's, a table's scope line; read by enter() before it rebuilds
+ * the blocks, for markFrames. Read after, each would wait for the whole page to be laid out again (it is a size
+ * container, styles/page.css: a computed style in one waits for its layout; 1.2 s on a 1 MB Markdown), which the
+ * frame editing starts in lays out anyway. What enter() changes in between (the text blocks' words, their marks
+ * and contenteditable, a code block's pre, a formula's chip) is in text blocks, and no rule of the kit's or the
+ * editor's draws a block that is none (its corners, fill, border or overflow) by it unless the page is edited
+ * (data-ge-editing, set after markFrames). A text block of the file's that ends up none (one whose words a script
+ * changed: locked) is read when it is framed, as any element not read here.
+ */
+export function readCorners(root) {
+  const corners = new Map();
+  for (const node of root.querySelectorAll("[data-ge-unit]:not([data-ge-block], [data-ge-box]), [data-ge-lead]")) corners.set(node, cornersOf(node));
+  return corners;
 }
 
 // A frame follows its element's corners. One with square corners gets rounded ones while the page
@@ -1343,10 +1472,10 @@ export function captureLayout(root, map, snapshot = null, { unitOf = markedUnit,
   const elements = unitElements(root, snapshot, unitOf);
   const kinds = markKinds(root, map, elements);
   const boxKinds = new Map((map.boxes ?? []).map((box) => [box.id, box.kind]));
-  const boxes = (snapshot ? snapshot.boxes : [...root.querySelectorAll("[data-ge-box]")].map((box) => [box, [...box.children]])).filter(([box]) => boxOf(box) !== null);
+  const boxes = (snapshot ? snapshot.boxes : [...root.querySelectorAll("[data-ge-box]")].map((box) => [box, childElements(box)])).filter(([box]) => boxOf(box) !== null);
   for (const [box] of boxes) {
     const kind = boxKinds.get(boxOf(box));
-    if (kind) box.setAttribute("data-ge-box-kind", kind);
+    if (kind && box.getAttribute("data-ge-box-kind") !== kind) box.setAttribute("data-ge-box-kind", kind);
   }
   // Classes, sizes and attributes as they were when the snapshot was taken, else as they are now.
   const look = (node) => snapshot?.looks.get(node) ?? node;
@@ -1413,6 +1542,14 @@ const keepsWhenEmpty = (element) => BLOCK_TYPES[textTypeOf(element)]?.empty === 
 export const removable = (element) => can(element, "remove") && !element.hasAttribute("data-ge-keep") && nestedBlocks(element).length === 0;
 /** Whether a text block left empty goes with its save: it may go and does not stay empty. */
 const dropsWhenEmpty = (element) => removable(element) && !keepsWhenEmpty(element);
+/**
+ * Whether a unit's own text block (a paragraph, a task), emptied, goes on a page whose file holds no empty block of its
+ * kind (`emptyWaits`: collectEdits `holdEmpty`, a local folder's Markdown): it may go, it is no box's first line the file
+ * always writes (a footnote's: firstLineOf), and its kind is never written empty there (`writtenEmpty`).
+ */
+const emptiedWaits = (element, kind = element.getAttribute("data-ge-unit-kind")) => {
+  return !writtenEmpty(kind) && emptyWaits(kind, element, isEmpty) && removable(element) && !isFirstLine(element);
+};
 
 // A block converted on the page (data-ge-convert) and then emptied goes, like an emptied block
 // that cannot be empty.
@@ -1454,6 +1591,20 @@ export function firstByAttribute(root, ...names) {
   return found;
 }
 
+/**
+ * The element of a unit by its id as root.querySelector(`[data-ge-unit="id"]`) finds it, for many units of a page in turn
+ * (enter()'s code blocks: one search each walked the whole page): an index of the page made once (firstByAttribute),
+ * searched again for a unit whose element there has left the page or names another unit since.
+ */
+export function unitsOnPage(root) {
+  const index = firstByAttribute(root, "data-ge-unit");
+  return (id) => {
+    const key = String(id);
+    const node = index.get(key);
+    return node?.isConnected && node.getAttribute("data-ge-unit") === key ? node : root.querySelector(`[data-ge-unit="${key}"]`);
+  };
+}
+
 // An index of the page made the first time it is asked for (firstByAttribute), for one pass of a
 // function that does not change the page: most collects never need some of them.
 const lazyIndex = (root, ...names) => {
@@ -1490,22 +1641,34 @@ export function removedUnits(layout) {
 // The ids of the units directly in a box, in page order.
 const unitsIn = (box) => [...box.children].map((child) => child.getAttribute("data-ge-unit")).filter((id) => id !== null).map(Number);
 
-// Longest common subsequence of two lists of ids.
+// Longest common subsequence of unit ids (Hunt–Szymanski). In a box each id
+// occurs once, so the longest increasing subsequence in ys takes O(n log n)
+// time and linear space. Prefer earlier positions in ys on ties, as the former
+// table did by skipping an x. Visit repeated positions backwards so one x
+// cannot match twice even on a page with duplicate marks.
 function common(xs, ys) {
-  const table = Array.from({ length: xs.length + 1 }, () => new Array(ys.length + 1).fill(0));
-  for (let i = xs.length - 1; i >= 0; i--) {
-    for (let j = ys.length - 1; j >= 0; j--) table[i][j] = xs[i] === ys[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+  const positions = new Map();
+  for (let j = ys.length - 1; j >= 0; j--) {
+    const id = ys[j];
+    if (Number.isNaN(id)) continue; // A malformed mark cannot match another one.
+    if (!positions.has(id)) positions.set(id, []);
+    positions.get(id).push(j);
   }
-  const kept = new Set();
-  for (let i = 0, j = 0; i < xs.length && j < ys.length;) {
-    if (xs[i] === ys[j]) {
-      kept.add(xs[i]);
-      i++;
-      j++;
-    } else if (table[i + 1][j] >= table[i][j + 1]) i++;
-    else j++;
+  const tails = [];
+  for (const id of xs) {
+    for (const at of positions.get(id) ?? []) {
+      let lo = 0, hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (tails[mid].at < at) lo = mid + 1;
+        else hi = mid;
+      }
+      tails[lo] = { at, previous: tails[lo - 1] };
+    }
   }
-  return kept;
+  const kept = [];
+  for (let node = tails.at(-1); node; node = node.previous) kept.push(ys[node.at]);
+  return new Set(kept.reverse());
 }
 
 // A new paragraph or list item split off an original text block (Enter, a multi-line paste) is
@@ -1513,22 +1676,37 @@ function common(xs, ys) {
 // One with no text (Enter at a block's start or end) is a block of its own, placed next to it: the
 // block it came from is not edited by it (an empty part once made the reader's untouched paragraph
 // conflict with the Agent deleting it).
-const splitOff = (node) => node.hasAttribute("data-ge-new") && !node.hasAttribute("data-ge-unit")
+// `empty`: one with no text yet taken too (one that would be such a block once typed in).
+const splitOff = (node, empty = false) => node.hasAttribute("data-ge-new") && !node.hasAttribute("data-ge-unit")
   && (node.tagName === "P" || node.tagName === "LI") && !node.parentElement?.closest("[data-ge-new]") && nestedBlocks(node).length === 0
-  && !BLOCK_TYPES[textTypeOf(node)]?.className && !isEmpty(node);
+  && !BLOCK_TYPES[textTypeOf(node)]?.className && (empty || !isEmpty(node));
 
 // An original block accepts new sibling blocks of the type it splits into (li -> li, p/h3/h4 -> p).
 const takesNew = (original, node) => Boolean(original?.hasAttribute("data-ge-block"))
   && can(original, "split")
   && (original.tagName === "LI") === (node.tagName === "LI");
 
-/** The original text block a new block is written with ({ owner, where: "after" | "before" }), or null. */
-export function partOwner(node) {
-  if (!splitOff(node)) return null;
+/** Whether `element` is, or stands in, a unit of `lacked` (ids; placedUnits: the file is known to have none of it). */
+export const inLacked = (element, lacked) => {
+  if (!lacked?.size) return false;
+  for (let at = element?.closest("[data-ge-unit]"); at; at = at.parentElement?.closest("[data-ge-unit]")) if (lacked.has(Number(at.getAttribute("data-ge-unit")))) return true;
+  return false;
+};
+
+/**
+ * The original text block a new block is written with ({ owner, where: "after" | "before" }), or null. `empty`: that of
+ * one with no text yet too, the block it would be written with once typed in (what is locked beside given-up words).
+ * `lacked` (placedUnits): one the file is known to have none of, or in one (a block this load made that someone else's
+ * write took out, its card standing), takes none: the block made beside it is one of its own, placed by the blocks the
+ * file has (md-fuzz-108's review: Enter at the end of such an item and words typed at once, or in a paragraph or a to-do
+ * item, whose empty block waits for words, went as a part of it, refused as missing, a second card, nothing written).
+ */
+export function partOwner(node, { empty = false, lacked = null } = {}) {
+  if (!splitOff(node, empty)) return null;
   for (const [direction, where] of [["previousElementSibling", "after"], ["nextElementSibling", "before"]]) {
     let sibling = node[direction];
     while (sibling && splitOff(sibling)) sibling = sibling[direction];
-    if (takesNew(sibling, node)) return { owner: sibling, where };
+    if (takesNew(sibling, node)) return inLacked(sibling, lacked) ? null : { owner: sibling, where };
   }
   return null;
 }
@@ -1596,9 +1774,10 @@ function describeNode(element, emptied) {
 }
 
 // The blocks directly in a box: original ones (a converted one too) and new ones written as
-// blocks of their own; not one that goes (emptied, or a conversion emptied), which is placed nowhere.
-const placedIn = (box, emptied) => [...box.children].filter((child) => !leaves(child, emptied)
-  && (child.hasAttribute("data-ge-unit") || (child.hasAttribute("data-ge-new") && !partOwner(child))));
+// blocks of their own (partOwner, as collectEdits asks it: `lacked`); not one that goes (emptied, or a conversion
+// emptied), which is placed nowhere.
+const placedIn = (box, emptied, lacked) => [...box.children].filter((child) => !leaves(child, emptied)
+  && (child.hasAttribute("data-ge-unit") || (child.hasAttribute("data-ge-new") && !partOwner(child, { lacked }))));
 
 /** What a part, a node or an insert of collectEdits was made from: its element on the page (commits). */
 export const madeFrom = new WeakMap();
@@ -1609,9 +1788,13 @@ export const madeFrom = new WeakMap();
  * within the box or from another one) and every new block goes { after } the unit that stayed
  * before it or { before } the one after it. In a box where no original unit stayed, blocks go
  * { into } the box, in order. In page order, so blocks placed next to the same one keep their order.
- * `emptied`: the units collectEdits takes out (leaves).
+ * `emptied`: the units collectEdits takes out (leaves). `lacked`: the units the page shows that the file is known
+ * to have none of (a block this load made that someone else's write took out, its card standing: page/commit.mjs
+ * `offFile`), never a block's place: the file has no place there, and the block would be refused for it and go to
+ * the end of its box, where the page does not show it (the Markdown fuzz's seed 109: Enter at the end of an item an
+ * old copy took out, the new item written after the list's last); nor a box (inLacked) anything is placed in.
  */
-export function placedUnits(layout, emptied) {
+export function placedUnits(layout, emptied, lacked = null) {
   if (!layout) return [];
   const ops = [];
   let fresh = 0;
@@ -1619,20 +1802,30 @@ export function placedUnits(layout, emptied) {
   for (const [boxId, before] of layout.orders) {
     const box = boxes.get(String(boxId));
     // A box the file is not to have until something is written in it (PROVISIONAL: a record's body undone back to
-    // its first word) places nothing: what stood in it is off the page, the empty paragraph there now no block.
-    if (!box || box.hasAttribute(PROVISIONAL)) continue;
-    const children = placedIn(box, emptied);
+    // its first word) places nothing: what stood in it is off the page, the empty paragraph there now no block. Nor does
+    // one in a unit of `lacked` (a list the reader made that someone else's write took out, its card standing): the file
+    // has no such box, and what the reader puts in it (an item made by Enter in it) waits with that unit, made again
+    // with it (恢复我的) or taken off the page with it (接受外部的; words its card did not show listed, autosave.mjs
+    // decideAll), as the texts in a unit held for having none in the file wait (commit.mjs unitHeld).
+    if (!box || box.hasAttribute(PROVISIONAL) || inLacked(box, lacked)) continue;
+    const children = placedIn(box, emptied, lacked);
     const idOf = (child) => child.hasAttribute("data-ge-unit") ? Number(child.getAttribute("data-ge-unit")) : null;
     const now = children.map(idOf).filter((id) => id !== null);
-    const kept = before.filter((id) => now.includes(id));
-    if (children.length === now.length && kept.join() === now.join()) continue;
-    const stay = common(kept, now);
-    children.forEach((child, index) => {
+    const same = before.length === now.length && before.every((id, at) => id === now[at]);
+    if (same && children.length === now.length) continue;
+    const stay = same ? new Set(now) : common(before, now);
+    const anchor = (other) => other !== null && stay.has(other) && !lacked?.has(other);
+    // Before the first anchor all placements use it. After it they use the most
+    // recent anchor, even when several new blocks go in at once.
+    const first = now.find(anchor);
+    let previous;
+    children.forEach((child) => {
       const id = idOf(child);
-      if (id !== null && stay.has(id)) return;
-      const previous = children.slice(0, index).reverse().map(idOf).find((other) => other !== null && stay.has(other));
-      const next = children.slice(index + 1).map(idOf).find((other) => other !== null && stay.has(other));
-      const place = previous !== undefined ? { after: previous } : next !== undefined ? { before: next } : { into: boxId };
+      if (id !== null && stay.has(id)) {
+        if (anchor(id)) previous = id;
+        return;
+      }
+      const place = previous !== undefined ? { after: previous } : first !== undefined ? { before: first } : { into: boxId };
       if (id !== null) {
         ops.push({ id, move: place });
         return;
@@ -1651,13 +1844,18 @@ export function placedUnits(layout, emptied) {
  * Units converted on the page into another type: [{ id, replace: { type, html } }] for a text
  * block, [{ id, retag }] for a list turned into the other kind of list.
  */
-export function convertedUnits(layout) {
+export function convertedUnits(layout, emptied, holdEmpty = false) {
   if (!layout) return [];
   const ops = [];
   for (const node of layout.root.querySelectorAll("[data-ge-convert]")) {
     const id = Number(node.getAttribute("data-ge-convert"));
     const type = node.getAttribute("data-ge-type");
-    if (BLOCK_TYPES[type]?.box) {
+    // A converted leaf still has the old unit kind until its save. Test the target type,
+    // just as for an ordinary paragraph emptied on a Markdown page.
+    if (holdEmpty && BLOCK_TYPES[type]?.text && emptiedWaits(node, BLOCK_TYPES[type].kind)) {
+      emptied.add(node);
+      if (layout.elements.has(id)) ops.push({ id, remove: true });
+    } else if (BLOCK_TYPES[type]?.box) {
       if (node.localName !== layout.elements.get(id)?.localName) ops.push({ id, retag: node.localName });
       // Its class switches too (a bulleted list turned into a to-do list keeps its tag).
       const had = layout.toggles.get(id) ?? new Set();
@@ -1752,9 +1950,9 @@ export function dataChanges(layout) {
 
 // Every change of units: conversions before placements, which may name a converted unit. `tables`:
 // the tables' operations (tableChanges), asked for once by whoever collects the edits; `emptied`: the
-// units that go (leaves).
-const unitChanges = (layout, removal, tables, emptied) => [
-  ...removedUnits(layout).map(removal), ...toggledUnits(layout), ...sizedUnits(layout), ...attributedUnits(layout), ...convertedUnits(layout), ...tables, ...dataChanges(layout), ...placedUnits(layout, emptied),
+// units that go (leaves); `lacked`: those the file is known to have none of (placedUnits).
+const unitChanges = (layout, removal, tables, emptied, lacked, holdEmpty) => [
+  ...removedUnits(layout).map(removal), ...toggledUnits(layout), ...sizedUnits(layout), ...attributedUnits(layout), ...convertedUnits(layout, emptied, holdEmpty), ...tables, ...dataChanges(layout), ...placedUnits(layout, emptied, lacked),
 ];
 
 // A text block that went away with the unit around it (deleted, or converted: the conversion
@@ -1781,12 +1979,39 @@ const covered = (layout, id, converted) => {
  * them) and `blank` lists blocks emptied that must keep some text (a new disclosure's title
  * among them); the caller must not save while either is non-empty. `strays` lists the text blocks
  * holding structure their words cannot (strayIn), which `blank` holds back too, with the block of the
- * file a block split off one is written with.
+ * file a block split off one is written with. `holdEmpty` (a page whose file cannot hold an empty paragraph: a local
+ * folder's Markdown, its map's profile): a block made on the page of a kind that says `emptyWaits` (a paragraph) that
+ * holds nothing (Enter at a paragraph's end, an empty last item turned into a paragraph, the "+" below), on its own (not
+ * in a container made with it; and a container made on the page holding nothing but such blocks, stage P2e: a quote, a
+ * GitHub alert, an Obsidian callout the "/" menu made), is no change yet: no part of the block it was split off, no block to put in (`quiet`
+ * lists them, which the commits leave out and nothing says), standing on the page until it has words, written then. A
+ * block of a kind that says `writtenEmpty` (a footnote, which the reference made with it needs) never waits. And one
+ * of the file the reader emptied (its words all taken away) goes as a block that cannot stay empty does (`emptied`):
+ * deleted from the file, the page keeping it, made on the page from then on (commit.mjs drop, sync-state.mjs asMade),
+ * where it waits for words as one made there does and is written where it stands once it has them; not the first line
+ * of a box the file always writes (a footnote's, its label alone: firstLineOf), nor one holding blocks or kept
+ * (removable). `lacked`: the units the page shows that the file is known to have none of, no block's place (placedUnits).
  */
-export function collectEdits(root, baselines, layout = null) {
+export function collectEdits(root, baselines, layout = null, { holdEmpty = false, lacked = null } = {}) {
   const edits = [];
   const unplaced = [];
   const blank = [];
+  // A block left empty that goes with this commit: one that cannot stay empty (dropsWhenEmpty), or, on such a page, a
+  // block of the file of a kind that waits empty (the paragraph "字" emptied by Backspace: Markdown holds no empty one).
+  const drops = (element) => dropsWhenEmpty(element) || (holdEmpty && element.hasAttribute("data-ge-unit") && emptiedWaits(element));
+  // (And a container made on the page that holds nothing but such empty blocks, its title, if any, empty too: a quote, a
+  // GitHub alert or an Obsidian callout the "/" menu just made, stage P2e. It waits with them.)
+  // (A highlight block's icon none of what it holds: a new one, its 💡 over an empty paragraph, waits for words as an empty
+  // paragraph does, md-highlight; its icon's words, an emoji as text until it is drawn, none of its words.)
+  const lead = (block) => isLead(boxKind(block.parentElement) ?? BLOCK_TYPES[blockTypeOf(block.parentElement)]?.box, block.getAttribute("data-ge-unit-kind")); // the map's box, else one made here: its type's
+  const wordsOf = (node) => [...node.childNodes].map((child) => (child.nodeType === 3 ? child.data : child.nodeType === 1 && !lead(child) ? wordsOf(child) : "")).join("");
+  const waitsAll = (node) => {
+    const held = [...node.querySelectorAll("[data-ge-unit-kind]")].filter((block) => !lead(block));
+    return held.length > 0 && !wordsOf(node).trim() && held.every((block) => emptyWaits(block.getAttribute("data-ge-unit-kind"), block, isEmpty));
+  };
+  const waits = (node) => !writtenEmpty(node.getAttribute("data-ge-unit-kind")) && (emptyWaits(node.getAttribute("data-ge-unit-kind"), node, isEmpty) || ((node.hasAttribute("data-ge-box") || Boolean(node.querySelector("[data-ge-box]"))) && waitsAll(node)));
+  const quiet = holdEmpty ? [...root.querySelectorAll("[data-ge-new][data-ge-unit-kind]")].filter((node) => waits(node) && !node.parentElement?.closest("[data-ge-new]")) : [];
+  const quieted = new Set(quiet);
   // The cells of a table whose rows or columns changed go with its operation (their text in it).
   const tables = tableChanges(layout, baselines);
   const restructured = new Set(tables.map((op) => op.id));
@@ -1811,7 +2036,8 @@ export function collectEdits(root, baselines, layout = null) {
   const group = (element) => groups.get(element) ?? groups.set(element, { before: [], after: [] }).get(element);
   for (const node of root.querySelectorAll("[data-ge-new]:not([data-ge-unit])")) {
     if (inTable(node)) continue; // a new row or cell: its table's operation writes it
-    const owner = partOwner(node);
+    if (quieted.has(node)) continue; // an empty paragraph the file cannot hold: none of a block's parts yet
+    const owner = partOwner(node, { lacked });
     const parent = node.parentElement;
     // A block of a box is a block of its own (placedUnits), or part of a container made on the
     // page (nodeOf), as a new disclosure's title is; a block held by an item made on the page is
@@ -1821,10 +2047,24 @@ export function collectEdits(root, baselines, layout = null) {
     if (owner) group(owner.owner)[owner.where].push(node);
     else if (!owner && !placed && !partOf(node) && !isEmpty(node)) unplaced.push(node);
   }
-  const emptied = new WeakSet([...root.querySelectorAll("[data-ge-unit][data-ge-block]")].filter((element) => {
+  // Read each block once for both the emptied units and the text edits. Nothing survives this
+  // collection: undo, outside changes and a last edit just before leaving all read the DOM anew.
+  const emptied = new WeakSet();
+  const changed = [];
+  for (const element of root.querySelectorAll("[data-ge-block]")) {
     const id = Number(element.getAttribute("data-ge-block"));
-    return baselines.has(id) && !groups.has(element) && isEmpty(element) && dropsWhenEmpty(element) && serializeInner(element) !== baselines.get(id) && !stray(element);
-  }));
+    if (!baselines.has(id)) continue;
+    const baseline = baselines.get(id);
+    const html = serializeInner(element);
+    const group = groups.get(element);
+    if (!group && html === baseline) continue;
+    const empty = emptyHTML(html);
+    if (!group && empty) {
+      if (element.hasAttribute("data-ge-unit") && drops(element) && !stray(element)) emptied.add(element);
+      if (baseline === "") continue; // Spaces alone are written as nothing.
+    }
+    changed.push({ element, id, html, empty, group });
+  }
   // Parts a new block's component says the reader must fill before it is written (`blanks`: a row
   // of columns, one of which holds something).
   for (const block of root.querySelectorAll("[data-ge-new][data-ge-type]")) {
@@ -1837,14 +2077,8 @@ export function collectEdits(root, baselines, layout = null) {
     madeFrom.set(entry, node);
     return entry;
   };
-  for (const element of root.querySelectorAll("[data-ge-block]")) {
-    const id = Number(element.getAttribute("data-ge-block"));
-    if (!baselines.has(id)) continue;
-    const { before = [], after = [] } = groups.get(element) ?? {};
-    const html = serializeInner(element);
-    const empty = isEmpty(element);
-    // Spaces alone are written as nothing (`keep`), so they are no change of a block the file has empty.
-    if ((html === baselines.get(id) || (empty && baselines.get(id) === "")) && before.length + after.length === 0) continue;
+  for (const { element, id, html, empty, group } of changed) {
+    const { before = [], after = [] } = group ?? {};
     // Its words, or those of a block split off it, holding structure no source holds: the file keeps
     // what it has, all of it waiting until the page holds words alone again (undo).
     if (stray(element) || [...before, ...after].some(stray)) {
@@ -1852,10 +2086,40 @@ export function collectEdits(root, baselines, layout = null) {
       continue;
     }
     if (empty && !removable(element) && !clearable(element)) blank.push(element);
-    const keep = empty && dropsWhenEmpty(element) ? [] : [{ keep: true, html: empty ? "" : html }];
+    const keep = empty && drops(element) ? [] : [{ keep: true, html: empty ? "" : html }];
     edit(id, [...before.map(part), ...keep, ...after.map(part)]);
   }
-  return { edits, units: unitChanges(layout, (id) => ({ id, remove: true }), tables, emptied), unplaced, blank, strays };
+  return { edits, units: unitChanges(layout, (id) => ({ id, remove: true }), tables, emptied, lacked, holdEmpty), unplaced, blank, strays, quiet };
+}
+
+// The number of editable blocks, rather than file bytes, drives the cost of a
+// whole-page walk and of a hit test near the top of a long Markdown document.
+export const largeMarkdown = (map) => map.profile === "markdown" && map.blocks?.length >= 1000;
+
+// The editor's own controls beside a block. Identify them by the nodes the editor made,
+// never by a class a document can use too. Showing a handle does not edit the page.
+export const editorHandles = new WeakSet();
+
+// Only character data in a single existing paragraph changed since the last full collection
+// (or one of these). A nonempty top-level paragraph cannot change the order or the contents
+// of a container, or a table operation. Emptying it, any held or new blocks, and all other
+// changes still go through collectEdits, including its Markdown rules for empty paragraphs.
+export function collectParagraph(root, baselines, layout, was, host) {
+  if (host?.localName !== PARAGRAPH.tag || host.parentElement?.localName !== "main" || !host.isConnected) return null;
+  if (host.childNodes.length !== 1 || host.firstChild.nodeType !== 3) return null;
+  if (was.units.length || was.edits.length > 1 || was.unplaced.length || was.blank.length || was.strays.length || was.quiet.length) return null;
+  if (!host.hasAttribute("data-ge-block") || !host.hasAttribute("data-ge-unit")) return null;
+  const id = Number(host.getAttribute("data-ge-block"));
+  const unit = Number(host.getAttribute("data-ge-unit"));
+  if (layout?.elements.get(unit) !== host || layout.blockUnit.get(id) !== unit || !baselines.has(id)) return null;
+  const previous = was.edits[0];
+  if (previous && (previous.id !== id || previous.parts.length !== 1 || !previous.parts[0].keep || emptyHTML(previous.parts[0].html))) return null;
+  if (root.querySelector("[data-ge-new]") || root.querySelectorAll(`[data-ge-block="${id}"]`).length !== 1) return null;
+  const baseline = baselines.get(id);
+  const html = serializeInner(host);
+  if (typeof baseline !== "string" || emptyHTML(baseline) || emptyHTML(html)) return null;
+  const edits = html === baseline ? [] : [{ id, parts: [{ keep: true, html }] }];
+  return { edits, units: [], unplaced: [], blank: [], strays: [], quiet: [] };
 }
 
 // ---------- moving nodes ----------

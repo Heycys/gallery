@@ -52,7 +52,7 @@ button, input, select, textarea { font: inherit; }
    row the keys are on by its fill, as every menu of the product does, and take none. */
 :where(a[href], select, .doc-button, .doc-display-button, .doc-sheet-tab, .doc-details > summary, .doc-dialog-trigger,
   .doc-state-field, .doc-filter-button, .doc-net-consent-allow, .doc-code-fold, .doc-code-copy, .doc-code-wrap,
-  .doc-code-line-fold, .doc-code-line-more, .doc-table-wrap, img[data-doc-zoom], .doc-zoom-close,
+  .doc-code-line-fold, .doc-code-line-more, .doc-md-callout-fold, .doc-table-wrap, img[data-doc-zoom], .doc-zoom-close,
   :root:not([data-ge-editing]) :is(.doc-code > pre, .doc-diff-body)):focus-visible {
   outline: 2px solid var(--doc-accent);
   outline-offset: 2px;
@@ -68,8 +68,8 @@ button, input, select, textarea { font: inherit; }
    a detail card's, one shown with its icon: their classes) never takes the line from it. */
 a { color: var(--doc-link); text-decoration: none; text-underline-offset: .2em; }
 a:where(:hover) { text-decoration: underline 1px var(--doc-link-line); }
-/* Underlined text: the line clear of Chinese characters, in inline code's red. */
-u { text-decoration: underline 2px var(--doc-code-inline); text-underline-offset: .3em; text-decoration-skip-ink: none; }
+/* Underlined text: the line clear of Chinese characters, in its red (--doc-underline, inline code's until 2026-12-14). */
+u { text-decoration: underline 2px var(--doc-underline); text-underline-offset: .3em; text-decoration-skip-ink: none; }
 /* An underline's line in another color than the red, or thinner or heavier than its 2px (the page
    editor's format bar sets them; "plain" is the text's own color). */
 .doc-underline-orange { text-decoration-color: light-dark(#d27b2d, #e0955a); }
@@ -95,6 +95,10 @@ code:where(:not(:is(.doc-code > pre, .doc-diff-body) code)) {
   font-size: 85%;
   line-height: normal;
 }
+/* Inline code among words given a background (the format bar's 背景颜色, a span of the words' fill) takes that fill for
+   its gray, as Notion draws a background on code (the color merged after the code's look):
+   the words' fill runs on through it. A block's background (颜色 on a paragraph) leaves the code its own gray. */
+span:is(@highlight-colors) code { background: none; }
 
 /* A number range (3–13, 1–3B, 22.8%–23.7%) is one word: the line never breaks at its dash
    (runtime/spacing.js holds it in this span as the page renders). */
@@ -151,7 +155,7 @@ span:is(@highlight-colors) { background: var(--doc-mark); }
    background reaches 2px past the block, round by 4px, which is just where the editor's light blue
    of a selected text block lies, and takes no room: nothing moves when a block is given
    one (padding and margins once made a heading shift and a paragraph's fill outgrow its selection). */
-:is(p, h1, h2, h3, h4):is(@highlight-colors) { border-radius: 2px; box-shadow: 0 0 0 2px var(--doc-fill); }
+:is(p, h1, h2, h3, h4, h5, h6):is(@highlight-colors) { border-radius: 2px; box-shadow: 0 0 0 2px var(--doc-fill); }
 
 /* A component that failed to start or draw, told next to it to who writes the page (the kit's runtime;
    never in an export or a presentation, nor on paper). */
@@ -196,10 +200,9 @@ span:is(@highlight-colors) { background: var(--doc-mark); }
   font-weight: 500;
   cursor: pointer;
   overflow-wrap: anywhere;
-  transition: background-color 100ms ease-out;
 }
-.doc-net-consent-allow:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--doc-accent) 22%, transparent); transition: none; }
-.doc-net-consent-allow:active { background: color-mix(in srgb, var(--doc-accent) 30%, transparent); transition: none; }
+.doc-net-consent-allow:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--doc-accent) 22%, transparent); }
+.doc-net-consent-allow:active { background: color-mix(in srgb, var(--doc-accent) 30%, transparent); }
 /* The why's words, and the button's: in a document the why and 允许访问 <host>; on a card the from line and the short words too. */
 .doc-net-consent-words { display: contents; }
 .doc-net-consent-from, .doc-net-consent-short { display: none; }

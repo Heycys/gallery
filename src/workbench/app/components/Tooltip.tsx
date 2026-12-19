@@ -57,8 +57,8 @@ export function TooltipHost() {
       const words = t.isConnected && !busy() && under(t) ? wordsOf(t) : '';
       if (!words) { armed = false; return; }
       let x: number, y: number;
-      const card = t.closest<HTMLElement>('.menu, .crumb-pop');
-      const row = card ? t.closest<HTMLElement>('.menu-item, .crumb-pop-item, .project-row, .trash-item') ?? t : null;
+      const card = t.closest<HTMLElement>('.menu');
+      const row = card ? t.closest<HTMLElement>('.menu-item, .trash-item') ?? t : null;
       if (row && (row.getAttribute('aria-expanded') === 'true' || row.classList.contains('open'))) { armed = false; return; } // 它的子菜单开着
       tip.replaceChildren();
       const main = document.createElement('div');
@@ -79,15 +79,9 @@ export function TooltipHost() {
         y = row.getBoundingClientRect().top;
       } else {
         const r = t.getBoundingClientRect();
-        if (t.closest('.crumb') && document.querySelector('.crumb-pop')) {
-          // 面包屑下面是它的页面浮层：站在它右边
-          x = r.right + 6;
-          y = r.top + (r.height - th) / 2;
-        } else {
-          x = r.left + r.width / 2 - tw / 2;
-          y = r.bottom + 6;
-          if (y + th > innerHeight - 8) y = r.top - th - 6;
-        }
+        x = r.left + r.width / 2 - tw / 2;
+        y = r.bottom + 6;
+        if (y + th > innerHeight - 8) y = r.top - th - 6;
       }
       tip.style.transform = `translate(${clamp(x, 8, innerWidth - tw - 8)}px, ${clamp(y, 8, innerHeight - th - 8)}px)`;
       tip.classList.toggle('instant', instant);

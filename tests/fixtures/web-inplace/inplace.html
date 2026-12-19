@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>社区图书馆季度简报</title>
+<style>
+  /* Case 19: the root scrolls smoothly (a jump, a script's scrollTo: all animated). */
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 16px/1.7 "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: #1f2328; background: #ffffff; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 32px 160px; }
+  h1 { font-size: 28px; line-height: 1.3; margin: 8px 0 4px; }
+  .lede { color: #57606a; margin: 0 0 28px; }
+  .case { margin: 0 0 30px; }
+  .case > h3 { font-size: 13px; line-height: 1.4; font-weight: 600; color: #6e7781; margin: 0 0 6px; letter-spacing: 0.02em; }
+  p { margin: 0 0 10px; }
+  a { color: #0969da; }
+  code { padding: 1px 5px; border-radius: 4px; background: #eff1f3; font: 0.9em/1.4 Consolas, "Courier New", monospace; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #d0d7de; padding: 6px 10px; text-align: left; }
+  th { font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  blockquote { margin: 0; padding: 4px 16px; border-left: 4px solid #d0d7de; color: #57606a; }
+  /* Case 3 */
+  .center { text-align: center; }
+  .right { text-align: right; }
+  .justify { text-align: justify; }
+  /* Case 5: a narrow box, a long address with nowhere to break (it runs out of the box as written). */
+  .narrow { width: 220px; padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 6px; }
+  /* Case 6 */
+  .indented { width: 520px; }
+  /* Case 7 */
+  .pre-wrap { white-space: pre-wrap; }
+  pre { margin: 0 0 10px; padding: 8px 12px; background: #f6f8fa; border-radius: 6px; font: 14px/1.5 Consolas, "Courier New", monospace; }
+  /* Case 11: the page's own :focus moving the words, once at once and once over 0.2 s. */
+  [data-case="11"] .focus-pad:focus { padding-left: 4px; }
+  [data-case="11"] .slow { transition: padding 0.2s; }
+  [data-case="11"] .slow:focus { padding-left: 12px; }
+  /* Case 12: a ring drawn out of the box, taking no room. */
+  [data-case="12"] :focus-visible { outline: 3px solid #3b82f6; outline-offset: 4px; }
+  /* Case 13: the section changes when anything in it has the focus. */
+  section[data-case="13"]:focus-within { padding-left: 10px; background: #f3f7ff; }
+  /* Case 14: whatever is editable drawn as a field. */
+  [data-case="14"] [contenteditable] { padding: 2px 6px; border-radius: 4px; background: #eef4ff; }
+  /* Case 15: every span pushed right (a span wrapped round words for editing would be too). */
+  [data-case="15"] span { margin-left: 6px; }
+  /* Case 16 */
+  .ellipsis { width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Case 17 */
+  .flex { display: flex; gap: 12px; }
+  .flex > div { flex: 1; padding: 8px; background: #f6f8fa; border-radius: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .grid > div { padding: 6px 8px; border: 1px solid #d0d7de; border-radius: 6px; }
+  .columns { columns: 2; column-gap: 24px; margin-top: 10px; }
+  /* Case 18: a heading that sticks to the top while its box scrolls by. */
+  .sticky-box { border: 1px solid #d0d7de; border-radius: 6px; padding: 0 12px 8px; }
+  .sticky { position: sticky; top: 0; margin: 0 -12px 6px; padding: 6px 12px; background: #ffffff; border-bottom: 1px solid #d0d7de; font-size: 15px; }
+  /* Case 20 */
+  [data-case="20"] .noselect { user-select: none; -webkit-user-select: none; }
+  /* Case 23 */
+  .things { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+  button { font: inherit; font-size: 14px; padding: 3px 10px; }
+  canvas { border: 1px solid #d0d7de; }
+  /* Case 27: a Tailwind-style focus ring (box-shadow, which an outline rule does not cover). */
+  [data-case="27"] p:focus-visible { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5); }
+  /* Case 28: a fill on focus. */
+  [data-case="28"] p:focus { background: #fff3c4; }
+  /* Case 29: tabs made of plain divs. */
+  .tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+  .tab { padding: 2px 10px; border-radius: 4px; cursor: pointer; }
+  .tab[aria-selected="true"] { background: #eff1f3; font-weight: 600; }
+  /* Case 31: its transform written by the page all the time (an identity either way: nothing moves). */
+  .ticking { transform: translateY(0px); }
+  @media (prefers-color-scheme: dark) {
+    body { color: #e6e6e6; background: #191919; }
+    .lede, blockquote, .case > h3 { color: #a0a6ad; }
+    a { color: #6ea8ff; }
+    code, pre, .flex > div, .tab[aria-selected="true"] { background: #2a2c2f; }
+    th, td, .narrow, .grid > div, .sticky-box, .sticky, canvas { border-color: #3d4046; }
+    .sticky { background: #191919; }
+    section[data-case="13"]:focus-within { background: #1f2a3a; }
+    [data-case="14"] [contenteditable] { background: #1f2a3a; }
+    [data-case="28"] p:focus { background: #3a3320; }
+  }
+</style>
+</head>
+<body>
+<main>
+<!-- The sample of plain-page editing in place (tests/fixtures/web-inplace/index.mjs CASES; docs/testing.md "The shift meter"):
+     each case one section of its number, its words written for this file. -->
+<h1 id="top">社区图书馆季度简报</h1>
+<p class="lede">2026 年第四季度 · 东区、西区和河畔三个分馆的借阅、开放时间和读者意见。</p>
+
+<section class="case" data-case="1">
+<h3>1 · 普通段落</h3>
+<p>本季度社区图书馆共接待读者一万两千余人次，比上季度多了百分之九。借阅的高峰仍在周六下午，工作日晚上的人数也在慢慢上升。</p>
+</section>
+
+<section class="case" data-case="2">
+<h3>2 · 段落里夹着加粗、斜体、链接、行内代码</h3>
+<p>新到的<b>三百二十册</b>图书里，<i>儿童绘本</i>占了一半；详细的书目见<a href="#case-9">借阅表</a>，原始的导出文件是 <code>lending-2026q4.csv</code>，按日期排好了。</p>
+</section>
+
+<section class="case" data-case="3">
+<h3>3 · 居中、右对齐、两端对齐的折行段落</h3>
+<p class="center">Opening hours were extended on Thursday evenings in October, and the two extra hours brought in readers who could not come during the day.</p>
+<p class="right">Most of them were students and shift workers from the hospital next door, who stayed until closing time on almost every visit.</p>
+<p class="justify">Justified lines spread their words across the whole width, so that the gap between two words depends on every other word of the line, and a single character typed anywhere in it moves all the words after it on the same line.</p>
+</section>
+
+<section class="case" data-case="4">
+<h3>4 · 中文、中文两端对齐</h3>
+<p>读者意见里提得最多的是自习座位不够：周末上午九点开门，不到十点座位就满了，后来的人只能在走廊的长椅上看书。</p>
+<p class="justify">河畔分馆今年夏天重新装修以后，把原来的报刊阅览室改成了安静的自习区，加了四十个带台灯的座位和二十个插座，靠窗的一排还能看到河。这一季它的到馆人数涨得最快，比去年同期多了三成，周末的座位几乎一直坐满。</p>
+</section>
+
+<section class="case" data-case="5">
+<h3>5 · 窄框里的长网址</h3>
+<div class="narrow"><p>完整报表：https://library.example.org/reports/2026/q4/lending-summary-by-branch-and-week.html?branch=riverside&amp;format=table</p><p>窄框里的别的字。</p></div>
+</section>
+
+<section class="case" data-case="6">
+<h3>6 · 源文件里带换行和缩进的段落</h3>
+<p class="indented">
+        这一段在源文件里分成了好几行，
+        每一行前面都有八个空格的缩进，
+        浏览器显示时把换行和缩进当成一个空格，
+        所以读者看到的是连在一起的一段话；
+        编辑的时候要是把这些空白保留下来，
+        它就会散成好几行，
+        下面的内容也会跟着往下掉。
+      </p>
+</section>
+
+<section class="case" data-case="7">
+<h3>7 · pre 和 white-space: pre-wrap，带尾空格</h3>
+<pre>分馆      借阅     归还
+东区      1,204    1,150
+西区        987      990  </pre>
+<p class="pre-wrap">这一行的末尾有两个空格
+下一行从这里开始，前面也有两个空格的缩进：
+  缩进的这一行。</p>
+</section>
+
+<section class="case" data-case="8">
+<h3>8 · 带子列表的列表项</h3>
+<ul>
+<li>主列表的第一项，下面带一个子列表：
+<ul>
+<li>子项甲：东区的周末延时</li>
+<li>子项乙：西区的夜间还书箱</li>
+</ul>
+</li>
+<li>主列表的第二项，没有子列表。</li>
+</ul>
+</section>
+
+<section class="case" data-case="9" id="case-9">
+<h3>9 · 表格格子</h3>
+<table>
+<thead><tr><th>分馆</th><th>借阅</th><th>归还</th><th>逾期</th></tr></thead>
+<tbody>
+<tr><td>东区</td><td class="num">1,204</td><td class="num">1,150</td><td class="num">31</td></tr>
+<tr><td>西区</td><td class="num">987</td><td class="num">990</td><td class="num">12</td></tr>
+<tr><td>河畔（新装修）</td><td class="num">1,436</td><td class="num">1,302</td><td class="num">48</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="case" data-case="10">
+<h3>10 · 引用</h3>
+<blockquote>
+<p>“希望周末上午能早一点开门，九点太晚了，我们八点就想来。”</p>
+<p>—— 读者意见箱，十二月</p>
+</blockquote>
+</section>
+
+<section class="case" data-case="11">
+<h3>11 · 页面写了 p:focus { padding-left: 4px }，另一段带 transition</h3>
+<p class="focus-pad">聚焦的时候，页面自己的样式给这一段加四像素的左内边距。</p>
+<p class="focus-pad slow">这一段也一样，只是内边距带零点二秒的过渡，字会在几帧里慢慢挪过去。</p>
+</section>
+
+<section class="case" data-case="12">
+<h3>12 · 页面写了 :focus-visible { outline: 3px solid; outline-offset: 4px }</h3>
+<p>聚焦时页面在这一段外面四像素处画一圈三像素的蓝框，不占地方，但看得见。</p>
+</section>
+
+<section class="case" data-case="13">
+<h3>13 · 页面写了 section:focus-within { … }</h3>
+<p>里面有东西聚焦时，整个小节加左内边距和淡蓝的底色。</p>
+</section>
+
+<section class="case" data-case="14">
+<h3>14 · 页面写了 [contenteditable] { … }</h3>
+<p>页面给所有可编辑的元素加了内边距、圆角和底色，像一个输入框。</p>
+</section>
+
+<section class="case" data-case="15">
+<h3>15 · 页面写了 span { margin-left: 6px }</h3>
+<p>三个分馆在旧报表里有三种写法：<span>东区</span>、<span>西区</span>和<span>河畔</span>，现在统一了。</p>
+</section>
+
+<section class="case" data-case="16">
+<h3>16 · nowrap 加 text-overflow: ellipsis</h3>
+<p class="ellipsis">这一行很长，放不下的部分在右边用省略号收起来，读者只看得到前面的一截，后面还有很多很多字。</p>
+</section>
+
+<section class="case" data-case="17">
+<h3>17 · flex、grid 和多栏里的字</h3>
+<div class="flex"><div>东区：周末延时到晚上八点。</div><div>西区：新增夜间还书箱。</div><div>河畔：自习区四十个座位。</div></div>
+<div class="grid"><div>一月</div><div>二月</div><div>三月</div><div>四月 · 闭馆两天</div><div>五月</div><div>六月</div></div>
+<p class="columns">分成两栏的一段字：图书馆的数字借阅这一季也涨了，电子书和有声书加起来借出两千三百多次，其中有声书占了四成，多半是通勤路上听的。纸本书的借阅还是比数字的多，但差距在慢慢变小。</p>
+</section>
+
+<section class="case" data-case="18">
+<h3>18 · 粘在顶上的标题（sticky）</h3>
+<div class="sticky-box">
+<h4 class="sticky">粘在顶上的标题</h4>
+<p>这个框往上滚出去的时候，上面的标题会粘在视口的顶上，直到整个框都滚过去。</p>
+<p>第二段，只是为了让框长一点。东区和西区的借阅差不多，河畔多出来的那一截主要是自习的人顺手借的书。</p>
+<p>第三段，同样是为了让框长一点。下一季打算在河畔加开一个儿童阅读角。</p>
+</div>
+</section>
+
+<section class="case" data-case="19">
+<h3>19 · html { scroll-behavior: smooth }</h3>
+<p>这一页的根元素写了平滑滚动：页面里的跳转和脚本的滚动都会动画过去。<a href="#top">回到顶上</a></p>
+</section>
+
+<section class="case" data-case="20">
+<h3>20 · 上级写了 user-select: none</h3>
+<div class="noselect"><p>上级写了 user-select: none，这一段在浏览器里拖不出选区。</p></div>
+</section>
+
+<section class="case" data-case="21">
+<h3>21 · 带 &amp;nbsp; 和 &amp;copy; 的段落</h3>
+<p>开放时间：周一至周五&nbsp;9:00–21:00，周末&nbsp;10:00–18:00。&copy; 2026 社区图书馆。</p>
+</section>
+
+<section class="case" data-case="22">
+<h3>22 · 页面脚本写的字，同样的字出现两处</h3>
+<p id="dynamic-count">读取中</p>
+<ul id="sorted-twins">
+<li data-order="3"><a href="#case-22">查看明细</a></li>
+<li data-order="1"><a href="#case-22">查看明细</a></li>
+<li data-order="2"><a href="#case-22">查看明细</a></li>
+</ul>
+</section>
+
+<section class="case" data-case="23">
+<h3>23 · 链接、按钮、summary、label、SVG 里的字、canvas</h3>
+<div class="things">
+<a href="#case-1">一个链接</a>
+<button type="button">一个按钮</button>
+<details><summary>折叠起来的说明</summary><p>展开以后才看得到的一段字。</p></details>
+<label><input type="checkbox"> 一个标签</label>
+<svg width="160" height="40" role="img" aria-label="示意图"><rect x="0.5" y="0.5" width="159" height="39" rx="6" fill="none" stroke="currentColor" stroke-opacity="0.3"></rect><text x="12" y="25" font-size="14" fill="currentColor">图里的字</text></svg>
+<canvas id="painted" width="160" height="40"></canvas>
+</div>
+</section>
+
+<section class="case" data-case="24">
+<h3>24 · 页面在 window 和 document 上都挂了 keydown</h3>
+<p>页面自己数收到了几次按键（window.pageKeys），编辑的时候它一次都不该收到。</p>
+</section>
+
+<section class="case" data-case="25">
+<h3>25 · 一个按钮，按下 300 毫秒以后改下面一段</h3>
+<button type="button" id="rewrite-later">过一会儿改写下面一段</button>
+<p id="rewritten">按下上面的按钮，这一段会在三百毫秒以后被页面自己改写。</p>
+</section>
+
+<section class="case" data-case="26">
+<h3>26 · 页面自己的 MutationObserver</h3>
+<p id="observed">页面自己看着这一页的变化（window.pageMutations），只数，不改。</p>
+</section>
+
+<section class="case" data-case="27">
+<h3>27 · Tailwind 式的焦点环：:focus-visible { box-shadow: 0 0 0 3px … }</h3>
+<p>聚焦时这一段外面有一圈半透明的蓝色光环，是 box-shadow 画的。</p>
+</section>
+
+<section class="case" data-case="28">
+<h3>28 · 页面写了 p:focus { background: … }</h3>
+<p>聚焦时这一段整块变成淡黄的底色。</p>
+</section>
+
+<section class="case" data-case="29">
+<h3>29 · 普通 div 上的点击，切换下面的内容（标签页）</h3>
+<div class="tabs" role="presentation"><div class="tab" data-tab="summary" aria-selected="true">概览</div><div class="tab" data-tab="detail" aria-selected="false">明细</div></div>
+<div class="panel" id="tab-panel"><p>概览：三个分馆的借阅都比上季度多。</p></div>
+</section>
+
+<section class="case" data-case="30">
+<h3>30 · 页面在自己的 MutationObserver 回调里改同一段</h3>
+<p id="echoed">这一段的字一变，页面就在后面补一句。</p>
+</section>
+
+<section class="case" data-case="31">
+<div class="ticking" id="ticking"><h3>31 · 页面每 100 毫秒改一次上级的 style.transform</h3>
+<p>这一段的上级一直被页面写 transform（两种写法都是原样，不会挪）。</p></div>
+</section>
+
+<section class="case" data-case="32">
+<h3>32 · 字一样，但页面改了里面一个 &lt;b&gt; 的属性</h3>
+<p id="marked">本季度逾期最多的是<b>河畔分馆</b>，一共四十八册，大多是自习的人借了忘还。</p>
+</section>
+
+<section class="case" data-case="33">
+<h3>33 · 有批注的段落、有已完成批注的段落</h3>
+<p id="noted">这一段给批注用：场景在这里加一条没处理的批注，标记画在字上。</p>
+<p id="noted-done">这一段给已完成的批注用：完成以后字变淡，双击时卡片和编辑不能同时开着。</p>
+</section>
+</main>
+<script>
+  // Case 22: words the page writes (not in the file), and like items it sorts (their place no longer the file's).
+  document.getElementById("dynamic-count").textContent = "共 " + (1204 + 987 + 1436).toLocaleString("en-US") + " 次借阅（页面脚本算出来的）";
+  const twins = document.getElementById("sorted-twins");
+  [...twins.children].sort((a, b) => a.dataset.order - b.dataset.order).forEach((item) => twins.appendChild(item));
+  // Case 23: words painted on a canvas.
+  const painted = document.getElementById("painted").getContext("2d");
+  painted.font = "14px sans-serif";
+  painted.fillStyle = matchMedia("(prefers-color-scheme: dark)").matches ? "#e6e6e6" : "#1f2328";
+  painted.fillText("画上去的字", 12, 25);
+  // Case 24: the page's own keys, counted on its window and its document.
+  window.pageKeys = { window: 0, document: 0 };
+  addEventListener("keydown", () => { window.pageKeys.window += 1; });
+  document.addEventListener("keydown", () => { window.pageKeys.document += 1; });
+  // Case 25: the paragraph rewritten 300 ms after the button.
+  document.getElementById("rewrite-later").addEventListener("click", () => {
+    setTimeout(() => { document.getElementById("rewritten").textContent = "页面在三百毫秒以后改写了这一段。"; }, 300);
+  });
+  // Case 29: a plain div's click shows other words below it.
+  const panel = document.getElementById("tab-panel");
+  const panels = { summary: "<p>概览：三个分馆的借阅都比上季度多。</p>", detail: "<p>明细：东区 1,204 册，西区 987 册，河畔 1,436 册。</p>" };
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.addEventListener("click", () => {
+      for (const each of document.querySelectorAll(".tab")) each.setAttribute("aria-selected", String(each === tab));
+      panel.innerHTML = panels[tab.dataset.tab];
+    });
+  }
+  // Case 31: the transform written every 100 ms, two spellings of none.
+  const ticking = document.getElementById("ticking");
+  window.pageTicks = 0;
+  setInterval(() => { window.pageTicks += 1; ticking.style.transform = window.pageTicks % 2 ? "translateX(0px)" : "translateY(0px)"; }, 100);
+  // Case 32: an attribute of the bold the page changes (the same words; its marks no longer the file's).
+  document.querySelector("#marked b").setAttribute("data-flag", "late");
+  document.body.dataset.ready = "1";
+  // Case 26: the page watches the whole page, counting (after the page is ready: its own writes above not counted).
+  window.pageMutations = 0;
+  new MutationObserver((records) => { window.pageMutations += records.length; }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  // Case 30: when the paragraph's words change, the page adds a few of its own in the same observer's callback (once).
+  const echoed = document.getElementById("echoed");
+  new MutationObserver(() => {
+    if (echoed.dataset.echoed) return;
+    echoed.dataset.echoed = "1";
+    echoed.append("（页面补的一句）");
+  }).observe(echoed, { subtree: true, childList: true, characterData: true });
+</script>
+</body>
+</html>

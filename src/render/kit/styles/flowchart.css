@@ -130,7 +130,7 @@ ol.doc-flow > li > .doc-icon[data-icon]:empty { width: 20px; height: 20px; }
    clear of each card (34px between them); its outline (a shaft 1.5px thick and an open chevron at
    45°, its arms --doc-flow-arm long) is a polygon the ::after's fill is clipped to. Across and
    turning: the kit's rules (runtime/flowchart.js), with the outlines below. */
-ol.doc-flow > li:has(~ li)::after {
+ol.doc-flow > li:not(:last-of-type)::after {
   /* The chevron's arms' length; the outlines of an arrow across (a polygon the box is clipped to: a
      shaft 1.5px thick and an open chevron at 45°, its tip at the right) and of a turning one, which
      the kit's rules give the arrows that go so (runtime/flowchart.js): down from the top right, a 6px
@@ -168,7 +168,7 @@ ol.doc-flow > li:has(~ li)::after {
    bottom, 1.5px thick: the outer edge down and round, the inner edge back. The kit's rules give it to
    the arrows that turn (runtime/flowchart.js), the mask above staying where shape() is not taken. */
 @supports (clip-path: shape(from 0 0, line to 1px 1px)) {
-  ol.doc-flow > li:has(~ li)::after {
+  ol.doc-flow > li:not(:last-of-type)::after {
     --doc-flow-turn-mask: none;
     --doc-flow-turn-shape: shape(from calc(100% - 4.25px) 0, line to calc(100% - 4.25px) 7px, arc to calc(100% - 11px) 13.75px of 6.75px cw, line to 11px 13.75px, arc to 5.75px 19px of 5.25px ccw, line to 5.75px calc(100% - 2.87px), line to calc(5px + var(--doc-flow-arm) - .53px) calc(100% - 1.59px - var(--doc-flow-arm)), line to calc(5px + var(--doc-flow-arm) + .53px) calc(100% - .53px - var(--doc-flow-arm)), line to 5px 100%, line to calc(5px - var(--doc-flow-arm) - .53px) calc(100% - .53px - var(--doc-flow-arm)), line to calc(5px - var(--doc-flow-arm) + .53px) calc(100% - 1.59px - var(--doc-flow-arm)), line to 4.25px calc(100% - 2.87px), line to 4.25px 19px, arc to 11px 12.25px of 6.75px cw, line to calc(100% - 11px) 12.25px, arc to calc(100% - 5.75px) 7px of 5.25px ccw, line to calc(100% - 5.75px) 0, close);
   }

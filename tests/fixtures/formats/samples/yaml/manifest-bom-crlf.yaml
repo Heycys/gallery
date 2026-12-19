@@ -1,0 +1,29 @@
+﻿apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: 配置
+  labels:
+    app: "web 🚀"
+data:
+  config.yaml: |
+    port: 8080
+    debug: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+      - name: web
+        image: "nginx:1.27"
+        ports:
+        - containerPort: 80
+        env:
+        - name: TZ
+          value: 'Asia/Shanghai'
+        - name: VERSION
+          value: "1.0"

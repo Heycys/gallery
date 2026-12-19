@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,10 +11,12 @@ import { JSDOM } from "jsdom";
 import { loadKitFile } from "../../src/render/kit-build.mjs";
 import { parseReport } from "../../src/render/report-tree.mjs";
 import { offlineReports } from "../../src/render/pipeline.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 import { GRAMMARS, carriedGrammars, grammarOf, grammarsFor, keptGrammars, pageGrammars } from "../../src/shared/code-grammars.mjs";
 import { lighter, pictureCeiling, pictureFacts, pictureTask } from "../../src/shared/export-pictures.mjs";
 import { pictureJobs, smallerPictures } from "../../src/render/export-pictures.mjs";
 import { closeSharedBrowser, encodePictures, findBrowser, sandboxArguments, startBrowser } from "../../src/transfer/browser.mjs";
+import { galleryStarter } from "../../src/server/gallery-starter.mjs";
 
 // What an export weighs (feedback of 2026-11-17).
 //   code grammars   code.js carries Shiki's grammars a line each (src/shared/code-grammars.mjs); an export keeps
@@ -30,7 +32,7 @@ import { closeSharedBrowser, encodePictures, findBrowser, sandboxArguments, star
 //       Edge, exported (where one is installed), pictures longer than a WebP holds made whole, and one the browser
 //       cannot read an error of its own.
 
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-export-weight-"));
+const root = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-export-weight-")));
 const code = (language, title, text) => `<div class="doc-code"${language ? ` data-language="${language}"` : ""}><div class="doc-code-title">${title}</div><pre><code>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</code></pre></div>`;
 
 // ---------- the grammars an export carries ----------
@@ -141,7 +143,7 @@ const code = (language, title, text) => `<div class="doc-code"${language ? ` dat
     await fs.writeFile(path.join(directory, slug, "doc.html"), page(slug, body));
     await fs.writeFile(path.join(directory, slug, "doc.json"), JSON.stringify({ title: slug }));
   }
-  const render = await offlineReports({ directory });
+  const render = await offlineReports(documentsOf(directory));
   for (const [slug, [, expected]] of Object.entries(documents)) {
     const html = await render(slug);
     const script = /<script data-doc-kit="code-inline">([\s\S]*?)<\/script>/.exec(html)?.[1];
@@ -328,7 +330,7 @@ else {
       }
     };
     const started = Date.now();
-    const render = await offlineReports({ directory, pictures: encodePictures });
+    const render = await offlineReports({ ...documentsOf(directory), pictures: encodePictures });
     const html = await render("pictures");
     const took = Date.now() - started;
     assert.deepEqual(await shown(html), ["image/webp 1424x997", "image/webp 1424x712 see-through", "image/webp 1424x949", "image/jpeg 1000x700", "image/png 120x90"], "drawn at most 1424px wide, its transparency kept; a lossy one within it and a small one as they were");
@@ -340,7 +342,7 @@ else {
     assert.deepEqual(await shown(await render("wide-page")), ["image/webp 2000x1400", "image/webp 2000x1000 see-through", "image/jpeg 3000x2000", "image/jpeg 1000x700", "image/png 120x90"]);
     // { pictures: false } (a PDF's, a Markdown export's charts), or no encoder: every picture as it is.
     assert.deepEqual(await shown(await render("pictures", { pictures: false })), ["image/png 2000x1400", "image/png 2000x1000 see-through", "image/jpeg 3000x2000", "image/jpeg 1000x700", "image/png 120x90"]);
-    assert.equal(await (await offlineReports({ directory }))("pictures"), await render("pictures", { pictures: false }));
+    assert.equal(await (await offlineReports(documentsOf(directory)))("pictures"), await render("pictures", { pictures: false }));
 
     // Past a WebP's 16383px a side, Chrome's encoder crops the canvas and says nothing: the copy is drawn smaller
     // still, both sides within it, its shape kept and its far end there (the red band); at 全宽 (no ceiling) too.
@@ -380,27 +382,56 @@ else {
 // ---------- gallery check and gallery export: a heavy picture where the export makes no copy of it ----------
 // Weighed as the export embeds it: no note where Chrome or Edge makes its copy; where none is there to (here a
 // GALLERY_BROWSER that is not there), or with --original-images, a note saying why.
+const run = promisify(execFile);
+// A Gallery document that is one .html, named by its path: gallery check weighs it as
+// the export embeds it, by its label (its path from where the command runs); gallery export says under its "Exported" line
+// that the picture is embedded as it is and why, and with --original-images embeds it byte for byte.
 {
-  const run = promisify(execFile);
-  const workspace = path.join(root, "notes-workspace");
-  const gallery = (args, env = {}) => run(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "--workspace", workspace, ...args], {
-    timeout: 120000,
-    env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_DATA_DIR: path.join(root, "data"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_TREE: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", ...env },
-  }).then(({ stdout, stderr }) => stdout + stderr, (error) => `${error.stdout}${error.stderr}`);
-  await gallery(["init", workspace]);
-  await gallery(["new", "heavy", "重"]);
-  await fs.mkdir(path.join(workspace, "heavy", "assets"), { recursive: true });
-  await fs.writeFile(path.join(workspace, "heavy", "assets", "shot.png"), pngOf(2000, 1400, 1200 * 1024));
-  await fs.writeFile(path.join(workspace, "heavy", "doc.html"), `<!doctype html>\n<html lang="zh-CN">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">\n  <title>重</title>\n</head>\n<body>\n  <main class="doc-page" data-doc-id="heavy">\n    <header class="doc-header"><h1 class="doc-title">重</h1></header>\n    <figure class="doc-image"><img src="assets/shot.png" alt="截图"><figcaption></figcaption></figure>\n  </main>\n</body>\n</html>\n`);
-  const noted = (output) => output.split(/\r?\n/).filter((line) => line.startsWith("fix heavy: assets/shot.png"));
-  if (findBrowser()) assert.deepEqual(noted(await gallery(["check", "heavy"])), [], "Chrome or Edge here: the export's copy is light, no note");
-  const nowhere = noted(await gallery(["check", "heavy"], { GALLERY_BROWSER: path.join(root, "no-browser", "chrome.exe") }));
-  assert.equal(nowhere.length, 1, "no browser: a note");
-  assert.match(nowhere[0], /: 1\.2 MB, 2000×1400px; the export embeds it as it is, 1\.6 MB as a data: URL.*; no Chrome or Edge on this machine makes the export's copy lighter: copy it in at the size the page needs$/);
-  const exported = await gallery(["export", "heavy", "--original-images"]);
-  const original = noted(exported);
-  assert.equal(original.length, 1, `--original-images: a note: ${exported}`);
-  assert.match(original[0], /; --original-images embeds it as it is$/);
+  const folder = path.join(root, "notes-files");
+  await fs.mkdir(path.join(folder, "assets"), { recursive: true });
+  const shot = pngOf(2000, 1400, 1200 * 1024);
+  await fs.writeFile(path.join(folder, "assets", "shot.png"), shot);
+  const file = path.join(folder, "heavy.html");
+  await fs.writeFile(file, (await galleryStarter({ title: "重", language: "zh" })).replace("    <p></p>\n", '    <figure class="doc-image"><img src="assets/shot.png" alt="截图"><figcaption></figcaption></figure>\n'));
+  const out = path.join(root, "notes-exports");
+  const gallery = (args, env = {}) => run(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], {
+    timeout: 120000, cwd: folder,
+    env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", ...env },
+  }).then(({ stdout, stderr }) => ({ status: 0, output: stdout + stderr }), (error) => ({ status: error.code, output: `${error.stdout}${error.stderr}` }));
+  const noted = ({ output }) => output.split(/\r?\n/).filter((line) => line.startsWith("fix heavy.html: assets/shot.png"));
+  const missing = { GALLERY_BROWSER: path.join(root, "no-browser", "chrome.exe") };
+  if (findBrowser()) {
+    const checked = await gallery(["check", "heavy.html", "--no-look"]);
+    assert.equal(checked.status, 0, checked.output);
+    assert.deepEqual(noted(checked), [], "Chrome or Edge here: the export's copy is light, no note");
+  }
+  const nowhere = await gallery(["check", "heavy.html", "--no-look"], missing);
+  assert.equal(nowhere.status, 0, nowhere.output);
+  assert.equal(noted(nowhere).length, 1, `no browser: a note: ${nowhere.output}`);
+  assert.match(noted(nowhere)[0], /: 1\.2 MB, 2000×1400px; the export embeds it as it is, 1\.6 MB as a data: URL.*; no Chrome or Edge on this machine makes the export's copy lighter: copy it in at the size the page needs$/);
+  const embedded = `data:image/png;base64,${shot.toString("base64")}`;
+  // The export says the check's note, its words the same (5a-Z: a file's export said none, and of a GALLERY_BROWSER that is not
+  // there its start failing where the check said no Chrome or Edge: src/transfer/browser.mjs encodePictures as pictureCopies).
+  const plain = await gallery(["export", "heavy.html", "--out", path.join(out, "plain.html")], missing);
+  assert.equal(plain.status, 0, plain.output);
+  assert.match(plain.output, /^ {2}pictures: 1 embedded as they are \(1\.2 MB\): no Chrome or Edge on this machine to make them lighter$/m, plain.output);
+  assert.deepEqual(noted(plain), noted(nowhere), `the export's note the check's: ${plain.output}`);
+  assert.ok((await fs.readFile(path.join(out, "plain.html"), "utf8")).includes(embedded), "embedded as it is");
+  const original = await gallery(["export", "heavy.html", "--original-images", "--out", path.join(out, "original.html")]);
+  assert.equal(original.status, 0, original.output);
+  assert.ok((await fs.readFile(path.join(out, "original.html"), "utf8")).includes(embedded), "--original-images: embedded as it is");
+  assert.equal(noted(original).length, 1, `--original-images: a note: ${original.output}`);
+  assert.match(noted(original)[0], /: 1\.2 MB, 2000×1400px; the export embeds it as it is, 1\.6 MB as a data: URL.*; --original-images embeds it as it is$/);
+  // Its place among the export's lines: after "Exported", before the line of what goes to the user.
+  const lines = original.output.split(/\r?\n/);
+  const at = (prefix) => lines.findIndex((line) => line.startsWith(prefix));
+  assert.ok(at("Exported ") >= 0 && at("Exported ") < at("fix heavy.html:") && at("fix heavy.html:") < at("交给用户（"), original.output);
+  if (findBrowser()) {
+    const light = await gallery(["export", "heavy.html", "--out", path.join(out, "light.html")]);
+    assert.equal(light.status, 0, light.output);
+    assert.deepEqual(noted(light), [], `Chrome or Edge here: the export's copy is light, no note: ${light.output}`);
+  }
+  assert.equal(await fs.readFile(path.join(folder, "assets", "shot.png")).then((bytes) => bytes.equals(shot)), true, "its picture as it was");
 }
 
 await fs.rm(root, { recursive: true, force: true });

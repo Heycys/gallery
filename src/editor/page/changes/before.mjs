@@ -1,5 +1,6 @@
 import { t } from "../../../shared/i18n/index.mjs";
 import { Z } from "../../../shared/layers.mjs";
+import { said as whose } from "../outside.mjs";
 import { addStyle, element } from "../ui.mjs";
 import { editsBy } from "./gone-words.mjs";
 
@@ -82,7 +83,7 @@ const shows = (node) => node.isConnected && node.getClientRects().length > 0;
 /**
  * resolve(): a function that finds the page's block a `data-ge-pair` names (made anew for each use: the page's blocks as they
  * are then); say(text, kind): a notice; failed(address): the frame of `address` could not be shown. Returns { show(address,
- * { red, cover }), marks(red), hide(), leave(), shown, state }.
+ * { red, cover }), marks(red), reveal(id), hide(), leave(), shown, state }.
  */
 export function createBefore({ resolve, say, failed }) {
   let shown = null; // { frame, address } the one showing
@@ -194,7 +195,7 @@ export function createBefore({ resolve, say, failed }) {
   const note = () => {
     if (Date.now() - said <= SAID_EVERY) return;
     said = Date.now();
-    say(t("这是 Agent 修改前的样子，不能编辑。点绿色的数字回到修改后的样子"), "note");
+    say(whose(t("这是 Agent 修改前的样子，不能编辑。点绿色的数字回到修改后的样子"), t("这是外部修改前的样子，不能编辑。点绿色的数字回到修改后的样子")), "note");
   };
   // On the page under it: what would edit its blocks does nothing (the bar and the panels are not in them).
   const underneath = (event) => {
@@ -218,7 +219,7 @@ export function createBefore({ resolve, say, failed }) {
 
   // ---------- coming and going ----------
   function load(address) {
-    const frame = element("iframe", { class: "ge-changes-before", "data-doc-dev": "", "data-pending": "", title: t("Agent 修改前的样子"), src: `${address}${red ? "" : "&marks=off"}` });
+    const frame = element("iframe", { class: "ge-changes-before", "data-doc-dev": "", "data-pending": "", title: whose(t("Agent 修改前的样子"), t("外部修改前的样子")), src: `${address}${red ? "" : "&marks=off"}` });
     addStyle(STYLE);
     document.body.append(frame);
     const entry = { frame, address, stop: () => {} };
@@ -308,6 +309,15 @@ export function createBefore({ resolve, say, failed }) {
         writeRules();
       }
       pending = load(address);
+    },
+    /**
+     * The block of the frame shown whose id is `id` brought into sight, the page under it following (查看 of the deleted
+     * blocks the reader had just written: index.mjs viewMine); nothing where none shows.
+     */
+    reveal(id, { behavior = "auto" } = {}) {
+      let node = null;
+      try { node = typeof id === "string" ? shown?.frame.contentDocument?.querySelector(`[data-block-id="${CSS.escape(id)}"]`) : null; } catch {}
+      node?.scrollIntoView({ block: "center", behavior });
     },
     /** What the Agent took out marked or not, in what shows and what loads. */
     marks(marked) {

@@ -1,0 +1,1780 @@
+import { keepScan, scan, scanOnce } from "../../editor/source/blocks.mjs";
+import { lineStart, skipPrefix } from "./align.mjs";
+import { generate, isIcon, isPanel, isTask, keyOf, listKind, panelOf, sameFamily, tableLines, tableStyleOf, underHead } from "./blocks.mjs";
+import { HIGHLIGHT_COLORS, TASK_STATUS, highlightLine, isTaskStatus } from "../../shared/components/markdown.mjs";
+import { degradeView } from "./degrade.mjs";
+import { compareTrees, isArea } from "./diff.mjs";
+import { delimiterCan, destination, escapeWords } from "./escape.mjs";
+import { contentEdges, fileOf, hashText, parseMarkdown, syntaxOf } from "./parse.mjs";
+import { htmlWordsSplice } from "./html-words.mjs";
+import { areaKeys } from "./notes.mjs";
+import { renderView } from "./render.mjs";
+import { blankLine, chainPrefix, goesOnHtml, itemMarker, lineAfter, lineBefore, lineEnd, linesOf, opensHtml, ownLines, placeLines, prefixesOf, unitLines } from "./source.mjs";
+import { check, structureOf } from "./verify.mjs";
+import { looksAlone, NOTE_HEAD, noteRest, readNote, readPictureSides, sameNote, samePictures, writeNote } from "./table-looks.mjs";
+import { writeTitle } from "./properties.mjs";
+import { LB, atomSources, borrow, compare, markersNear, newTokens, oldTokens, regionsOf, writeWords } from "./words.mjs";
+
+// Writing the reader's changes back into the Markdown. The editor's
+// engine commits on the view (commitEdits: the view before, its result after); put compares the two trees of units by
+// block id (diff.mjs) and turns each change into splices of the .md as it was, applied from the back:
+//   - a text block's words: written where they changed (words.mjs: one text node, else the element around them, else
+//     the whole block's words, copying the source of what did not change; escapes and formats as escape.mjs writes);
+//   - a unit gone from a box that stays (deleted, or moved away): its lines go, and one blank line beside them (the one
+//     after it, or before it when nothing follows), never a link or footnote definition or a comment between blocks;
+//   - a unit come into a box that stays (new, moved here, restored): its lines (blocks.mjs) go after the unit before it
+//     that stayed, else at the start of the box, under the box's prefixes (a quote's >, an item's indentation), with
+//     the blank lines its box takes between blocks (none between the items of a tight list);
+//   - a unit that stayed whose own markup changed: a paragraph turned heading (or back) written again in its place, a
+//     to-do ticked its box's one character, a list turned another kind its items' markers, a code block's language
+//     the first word of its info string, a table changed in its rows or columns written again as it was written;
+//   - a quote given a type or its type taken away (the block menu's 类型: a quote, alert or callout gone and one of another
+//     of those kinds come in its place holding the very blocks it held), and a quote turned into a highlight block or back
+//     (转换为, md-highlight): its `[!type]` line put in or taken out, every other line as it was (rewraps); written as a unit
+//     gone and one come where that cannot be;
+//   - a highlight block's emoji (its icon, a unit that is no line: on its `[!highlight]` line) given, changed or taken away,
+//     and its color: the characters of it on that line alone (iconSplices, colorSplice);
+//   - an ordered list's numbers: all the same stay so, counting on from its start renumber, irregular keep theirs
+//     (a new item the one before it plus one); a list moved beside one of its own kind takes the other marker.
+// No change reaches past the source of the units it touches (but for its list's numbers and markers and the blank
+// lines beside it): a splice that would is refused ("scope"). The new file's view, rendered with the ids carried over,
+// is checked against the engine's result (verify.mjs); where a block fails, its change is written again a step wider
+// or with more escapes (each text change: layer 2 with escapes of tier 0, 1, 2, then layer 3 with 1, 2 and formats as
+// HTML tags), until it checks out or none is left: then it is refused, by reason (REFUSALS), and nothing is written. In a
+// vault a #tag typed is kept a tag at tier 2 too (escape.mjs), and written as words (`\#`) only by a tier 2 of its own after it
+// (`tagsAsWords`): what a big title's words need, which hold no atom (`# 标题 \#t`).
+// `options.removed`, a Map the caller keeps across commits (id -> { viewHash, md }): put records there the lines of
+// each unit it deletes, and a unit the engine puts back (an undone delete) whose view is the one recorded is written
+// back as those bytes, only its prefixes the new place's.
+// Before any of it, what the engine's result holds that a Markdown page has not is made what it has (degrade.mjs, by
+// the function the page's paste degrades with: src/shared/degrade.mjs): a to-do list turned another kind loses its
+// ticks, a callout is a quote, a color goes… The view written (the receipt's) says what the page is to show.
+// The footnotes' area (render.mjs: section.doc-md-footnotes at the page's end, its footnotes in their numbers' order)
+// is no box of the file's: each footnote is where the file writes it, so the area's order is never a move (diff.mjs
+// compares its footnotes by id alone), a footnote gone takes its own lines and a blank line beside them, a new one
+// (the page's "/" 脚注) goes at the file's end, and the blocks in a footnote are a box under its 4-space indent whose
+// first block shares its first line with the label (nothing goes before it). The check puts the engine's area into the
+// order the new file numbers its footnotes in (arrangeNotes) before it lines the two up.
+
+/** Why a change could not be written (the caller shows a card for each). */
+export const REFUSALS = {
+  stale: "the file changed since the view was made of it",
+  map: "the view's map of the block does not line up with the file",
+  verify: "no way of writing it reads back as the change",
+  scope: "writing it would change the file outside the blocks it touches",
+  unsupported: "Markdown has no way to write it (a block or format the Markdown pages do not offer)",
+  readonly: "a read-only block changed, or one not from this file came in",
+  shared: "the block shares its first line with a container's marker",
+
+  empty: "an empty paragraph, which Markdown cannot hold",
+  overlap: "two changes would write the same place",
+};
+
+const TEXT_ATTEMPTS = [
+  { layer: 2, tier: 0 }, { layer: 2, tier: 1 }, { layer: 2, tier: 2 }, { layer: 2, tier: 2, tagsAsWords: true },
+  { layer: 3, tier: 1 }, { layer: 3, tier: 2 }, { layer: 3, tier: 0, angle: true }, { layer: 3, tier: 2, angle: true }, { layer: 3, tier: 2, angle: true, html: true }, { layer: 3, tier: 2, html: true, angle: true, fresh: true },
+];
+const MADE_ATTEMPTS = [{ tier: 0 }, { tier: 1 }, { tier: 2 }, { tier: 2, tagsAsWords: true }, { tier: 0, angle: true }, { tier: 2, angle: true }, { tier: 2, angle: true, html: true }, { tier: 2, html: true, angle: true, fresh: true }];
+// A compact source can rely on a marker alone to separate adjacent blocks. Preserve that
+// spelling first. Only on a read-back mismatch, retry with explicit Markdown boundaries.
+const withSeparation = (steps) => [steps[0], ...steps.map((step) => ({ ...step, separate: true }))];
+const BLOCK_ATTEMPTS = withSeparation(MADE_ATTEMPTS);
+const ITEM_ATTEMPTS = withSeparation(TEXT_ATTEMPTS);
+const touchesBefore = (md, at, chain) => at > 0 && !blankLine(md, lineBefore(md, at), at, chain);
+const touchesAfter = (md, at, chain) => at < md.length && !blankLine(md, at, lineEnd(md, at), chain);
+const LINE_START = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?$/;
+
+/**
+ * The file `current` (a .md's text, BOM and all) with the reader's changes the engine made of its view `before`
+ * (renderView's, of this text) into `result` (commitEdits' text). Returns { file, view, changes, normalized, tier }
+ * (`view`: the new file's, with the ids carried over: its `ids` the shadow id table to keep; `normalized`: the indices
+ * of the result's text blocks, scan's, whose words in it differ from the engine's as allowed) or { refused: [{ block,
+ * unit, reason }] }: nothing written.
+ */
+export function put(current, before, result, options = {}) {
+  if (result === before.text) return { file: current, view: null, changes: [], normalized: [], tier: 0 };
+  // (Stage P2b of the plan: never HTML kept in the .md for what Markdown has not; a table's looks beyond GFM the file's note,
+  // table-looks.mjs: `tables`, each table's in the page's order.)
+  const degraded = degradeView(result, { obsidian: Boolean(before.options?.dialect?.obsidian), before: before.text });
+  result = degraded.text;
+  if (result === before.text) return { file: current, view: before, changes: [], normalized: [], tier: 0 }; // all of it what Markdown has not: the file as it is
+  // The text the view was made of, its parse kept with it (render.mjs `parsed`): that tree read again, never the same text
+  // parsed again (2026-12-12: a second of each save at 1.4 MB). Any other text parsed, and stale unless its hash is the view's.
+  // Each read in the syntax of the folder's dialect (a vault's ==highlights==, parse.mjs).
+  const syntax = syntaxOf(before.options?.dialect);
+  const parsed = sameText(current, before.parsed) && Boolean(before.parsed.obsidian) === syntax.obsidian ? before.parsed : parseMarkdown(current, syntax);
+  if (parsed.hash !== before.file.hash) return { refused: [{ block: null, unit: null, reason: "stale" }] };
+  const view = before.units.every((unit) => unit.node) && before.blocks.every((block) => block.atomAt) ? before : renderView(parsed, { ...before.options, ids: before.ids });
+  const was = scan(before.text);
+  const now = scan(result);
+  const trees = compareTrees(view, was, now, before.text, result);
+  const ctx = context(parsed, view, was, now, before.text, result, trees, options);
+  // (The embeds' sides a vault's alone: elsewhere a note's lines of them are someone's words, kept as they are, S8's check.)
+  const vault = Boolean(before.options?.dialect?.obsidian);
+  ctx.noteGoing = goingNote(parsed, degraded.tables, degraded.pictures, vault);
+  const changes = plan(ctx);
+  const early = changes.filter((change) => change.reason);
+  if (early.length) return { refused: early.flatMap(refusalOf) };
+  for (let round = 0; round < 40; round++) {
+    const splices = [];
+    const refused = [];
+    for (const change of changes) {
+      ctx.attempt = change.attempts[change.at];
+      const made = change.make(ctx.attempt);
+      if (made.reason) {
+        change.reason = made.reason;
+        refused.push(change);
+      } else splices.push(...made.splices.map((splice) => ({ ...splice, change })));
+    }
+    if (refused.length) return { refused: refused.flatMap(refusalOf) };
+    const applied = apply(ctx, splices);
+    if (applied.overlap) return { refused: [...new Set(applied.overlap)].flatMap((change) => refusalOf({ ...change, reason: "overlap" })) };
+    if (applied.scope.length) return { refused: [...new Set(applied.scope)].flatMap((change) => refusalOf({ ...change, reason: "scope" })) };
+    let file = fileOf(applied.md, parsed);
+    let parsedFile = parseMarkdown(file, syntax);
+    // The engine's footnotes' area in the order the new file numbers them, its ids lined up so with the new view's units.
+    const arranged = arrangeNotes(result, now, areaKeys(parsedFile.tree));
+    const theirs = structureOf(arranged.text, arranged.scanned);
+    const ids = theirs.units.map((unit) => unit.id);
+    let written = renderView(parsedFile, { ...view.options, ids });
+    // The tables' looks beyond GFM: the note the new file's tables, named by their places and header rows as it writes
+    // them, take the engine's tables' looks from (written again only where what it says changes; table-looks.mjs).
+    const note = noteSplice(parsedFile, written, degraded.tables, degraded.pictures, vault);
+    let noteMade = null;
+    const noted = (made) => {
+      noteMade = made;
+      file = fileOf(made.md, parsed);
+      parsedFile = parseMarkdown(file, syntax);
+      written = renderView(parsedFile, { ...view.options, ids });
+    };
+    if (note) noted(note);
+    // Its scan never kept in the step's scope (blocks.mjs scanOnce: each round another text) but the round's that is written,
+    // whose view the format scans next (formats.mjs shownOf).
+    let writtenScan = scanOnce(written.text);
+    let verdict = check(structureOf(written.text, writtenScan), theirs, ctx.touched, { bare: ctx.bare });
+    // A note of no table's looks taken away, what was on either side of it read as one (two lists of one family): it stays
+    // in its place, none of its lines left (noteSplice's `emptied`).
+    if (!verdict.ok && note?.emptied) {
+      noted(note.emptied);
+      writtenScan = scanOnce(written.text);
+      verdict = check(structureOf(written.text, writtenScan), theirs, ctx.touched, { bare: ctx.bare });
+    }
+    if (noteMade) applied.splices.push(noteMade.splice);
+    if (verdict.ok) {
+      keepScan(written.text, writtenScan);
+      for (const [id, entry] of ctx.deleted) options.removed?.set(id, entry);
+      return { file, view: written, changes: applied.splices.map(({ start, end, text, kind }) => ({ start, end, text, kind })), normalized: arranged.back(verdict.normalized), tier: Math.max(0, ...changes.map((change) => change.at)) };
+    }
+    // Each block that failed: its change a step further, or refused.
+    const blamed = new Set();
+    for (const mismatch of verdict.mismatches) for (const change of blame(ctx, changes, mismatch, ids)) blamed.add(change);
+    if (blamed.size === 0) for (const change of changes) blamed.add(change);
+    // Those that have a step left take it; when none has, they are refused.
+    const movable = [...blamed].filter((change) => change.at + 1 < change.attempts.length);
+    for (const change of movable) change.at++;
+    const stuck = movable.length ? [] : [...blamed];
+    if (stuck.length) return { refused: stuck.flatMap((change) => refusalOf({ ...change, reason: "verify" })) };
+  }
+  return { refused: changes.flatMap((change) => refusalOf({ ...change, reason: "verify" })) };
+}
+
+// The file's note of its tables' looks (table-looks.mjs) as the engine's tables have them (`looks`: degradeView's, in the page's
+// order), each named by its place and its header row as the new file writes it (`written`: the new file's view, its tables'
+// heads), and of its embeds' sides (`sides`: degradeView's `pictures`, S8; each embed put at a side named by its place among
+// the page's embeds and its target), against the note `parsed` (the new file's parse) holds: { md, splice, emptied } (the new Markdown, the note's
+// splice of it; for one taken away, the same with it left in its place, none of its lines kept: put's where taking it away
+// lets its two sides read as one) where it changes, null where it says the same (its bytes as they are). A new one goes at
+// the file's end after a blank line; one of no table's looks goes with the blank line before it. Not in a vault (`vault` false)
+// its lines of the embeds' sides are none of its own (a file moved out of a vault: kept as written, as any line of no look).
+function noteSplice(parsed, written, looks, sides = [], vault = true) {
+  if (!Array.isArray(looks)) return null; // (no page's text read: the note as it is)
+  const { md, eol } = parsed;
+  const tables = looks.map((each, index) => (each && written.tables?.[index] ? { table: index + 1, head: written.tables[index].head, looks: each } : null)).filter(Boolean);
+  const want = tables.length ? new Map(tables.map(({ table, head, looks: own }) => [table, { head, looks: own }])) : null;
+  const pictures = vault ? (sides ?? []).map((each, index) => (each?.side && each.src ? { picture: index + 1, src: each.src, side: each.side } : null)).filter(Boolean) : [];
+  const wantPictures = pictures.length ? new Map(pictures.map(({ picture, src, side }) => [picture, { src, side }])) : null;
+  const node = noteNode(parsed, vault);
+  const have = node ? readNote(node.value) : null;
+  if (sameNote(have, want) && (!vault || samePictures(node ? readPictureSides(node.value) : null, wantPictures))) return null;
+  // Its lines of no look (someone's words in it, a later Gallery's looks) kept, before the tables' (noteRest); the embeds'
+  // sides after the tables'.
+  const text = writeNote(tables, eol, node ? noteRest(node.value, vault) : [], pictures);
+  let start;
+  let end;
+  let put;
+  let emptied = null;
+  if (node && text !== null) {
+    // Written again where it is.
+    [start, end, put] = [node.position.start.offset, node.position.end.offset, text];
+  } else if (node) {
+    // Gone, with the blank lines before it and the line ending of the line before them (what follows it, its line's ending
+    // and on, as it was: the spaces at the end of that line too); first in the file, with its line's ending and the blank
+    // lines after it (the indentation of the line after them as it was). The line after it not blank (words written right
+    // after `-->`): its lines with their ending, the blank lines before it kept, none: one in its place (what was before
+    // it and what follows it never one paragraph). Where they would read as one all the same (two lists of one family on
+    // either side), `emptied`: it stays in its place, its lines gone (`<!-- gallery` and `-->`, no note: readNote's null).
+    const blank = (at) => /^[ \t]*(?:\r\n|\n|\r)$/.test(md.slice(at, lineEnd(md, at)));
+    const from = lineStart(md, node.position.start.offset);
+    const after = lineEnd(md, node.position.end.offset);
+    end = node.position.end.offset;
+    start = from;
+    if (from > 0 && after < md.length && !blank(after)) {
+      if (blank(lineBefore(md, from))) end = after;
+    } else {
+      for (;;) {
+        if (start === 0) break;
+        const before = lineBefore(md, start);
+        const line = md.slice(before, start);
+        if (/^[ \t]*(?:\r\n|\n|\r)$/.test(line)) {
+          start = before;
+          continue;
+        }
+        start -= /(?:\r\n|\n|\r)$/.exec(line)[0].length;
+        break;
+      }
+      if (start === 0) {
+        end = lineEnd(md, end);
+        while (end < md.length && blank(end)) end = lineEnd(md, end);
+      }
+    }
+    put = "";
+    const [at, to, kept] = [node.position.start.offset, node.position.end.offset, `${NOTE_HEAD}${eol}-->`];
+    emptied = { md: md.slice(0, at) + kept + md.slice(to), splice: { start: at, end: to, text: kept, kind: "looks" } };
+  } else {
+    if (text === null) return null;
+    // New: at the file's end, after a blank line.
+    [start, end] = [md.length, md.length];
+    const ended = /[\r\n]$/.test(md);
+    put = `${md.length ? (ended ? "" : eol) + eol : ""}${text}${ended || !md.length ? eol : ""}`;
+  }
+  return { md: md.slice(0, start) + put + md.slice(end), splice: { start, end, text: put, kind: "looks" }, emptied }; // (its offsets the text's after the other splices)
+}
+
+// The file's note of its tables' looks (`parsed`, parseMarkdown's): the last comment of its own that is one (readNote's; in a vault,
+// `vault`, one of its embeds' sides alone too: readPictureSides'), or null.
+function noteNode(parsed, vault = true) {
+  let node = null;
+  for (const child of parsed.tree.children) if (child.type === "html" && child.value.startsWith("<!--") && (readNote(child.value) || (vault && readPictureSides(child.value)))) node = child;
+  return node;
+}
+
+// The note noteSplice takes away in this write (`looks`, `sides`: degradeView's; none of the result's tables has any, none of
+// its embeds a side, no line of no look in it), or null: no block that keeps two lists apart (apartInFile).
+function goingNote(parsed, looks, sides = [], vault = true) {
+  if (!Array.isArray(looks) || looks.some(Boolean) || (vault && (sides ?? []).some((each) => each?.side))) return null;
+  const node = noteNode(parsed, vault);
+  return node && !noteRest(node.value, vault).length ? node : null;
+}
+
+// Whether file `current` is the very text `parsed` (parseMarkdown's) was read of: its BOM and its Markdown, character for character.
+const sameText = (current, parsed) => Boolean(parsed) && typeof current === "string" && typeof parsed.md === "string" && current.length === parsed.md.length + (parsed.bom ? 1 : 0) && current === fileOf(parsed.md, parsed);
+
+// The engine's result (`text`, scanned `scanned`) with its footnotes' area's footnotes in the order `keys` says (the
+// new file's, notes.mjs areaKeys: their identifiers, a repeated one again), each footnote's markup moved whole, the
+// whitespace between them where it was: { text, scanned, back(indices) } (back: the indices of its text blocks, scan's,
+// as those of `text`'s). The page keeps its area in the order it had (its script shows the numbers' order), never
+// the file's to follow.
+function arrangeNotes(text, scanned, keys) {
+  const same = { text, scanned, back: (indices) => indices };
+  const area = scanned.units.find((unit) => isArea(unit.node));
+  if (!area) return same;
+  const kids = scanned.units.filter((unit) => unit.parent === area.id).sort((a, b) => a.elStart - b.elStart);
+  if (kids.length < 2) return same;
+  const pool = new Map();
+  for (const unit of kids) {
+    const key = unit.attrs.find((entry) => entry.name === "data-md-footnote")?.value ?? null;
+    pool.set(key, [...(pool.get(key) ?? []), unit]);
+  }
+  const order = [];
+  for (const key of keys) {
+    const next = pool.get(key)?.shift();
+    if (next) order.push(next);
+  }
+  for (const unit of kids) if (!order.includes(unit)) order.push(unit);
+  if (order.every((unit, index) => unit === kids[index])) return same;
+  let out = text.slice(0, kids[0].elStart);
+  const moves = [];
+  order.forEach((unit, index) => {
+    if (index > 0) out += text.slice(kids[index - 1].end, kids[index].elStart);
+    moves.push({ from: unit.elStart, length: unit.end - unit.elStart, at: out.length });
+    out += text.slice(unit.elStart, unit.end);
+  });
+  out += text.slice(kids.at(-1).end);
+  const arranged = scanOnce(out); // a round's (blocks.mjs scanOnce): never kept in the step's scope
+  const back = (offset) => {
+    const move = moves.find((each) => offset >= each.at && offset < each.at + each.length);
+    return move ? move.from + offset - move.at : offset;
+  };
+  const byStart = new Map(scanned.blocks.map((block) => [block.innerStart, block.id]));
+  return { text: out, scanned: arranged, back: (indices) => indices.map((index) => byStart.get(back(arranged.blocks[index]?.innerStart ?? -1)) ?? index) };
+}
+
+const refusalOf = (change) => {
+  const units = [...(change.units ?? [])];
+  if (units.length === 0) return [{ block: change.block ?? null, unit: null, reason: change.reason }];
+  return units.map((unit) => ({ block: change.block ?? null, unit: unit === "title" ? null : unit, reason: change.reason }));
+};
+
+// The changes a mismatch is laid to: those that touched its unit, else the nearest unit any change touched.
+function blame(ctx, changes, mismatch, ids) {
+  if (mismatch.unit === null || mismatch.unit === undefined) {
+    if (mismatch.block !== null && mismatch.block !== undefined) return changes.filter((change) => change.units.has("title"));
+    return changes;
+  }
+  const direct = changes.filter((change) => change.units.has(mismatch.unit));
+  if (direct.length) return direct;
+  const at = ids.indexOf(mismatch.unit);
+  for (let distance = 1; distance < ids.length; distance++) {
+    for (const index of [at - distance, at + distance]) {
+      if (index < 0 || index >= ids.length) continue;
+      const near = changes.filter((change) => change.units.has(ids[index]));
+      if (near.length) return near;
+    }
+  }
+  return changes;
+}
+
+// ---------- the context: what every change reads ----------
+
+function context(parsed, view, was, now, beforeText, result, trees, options) {
+  const md = parsed.md;
+  const eol = parsed.eol;
+  const mapped = new Map(view.blocks.map((block) => [block.at, block]));
+  const ctx = {
+    md, eol, parsed, view, was, now, before: beforeText, result, ...trees,
+    dialect: view.options?.dialect ?? {},
+    atoms: atomSources(view),
+    removedStore: options.removed ?? null,
+    deleted: new Map(),
+    touched: new Set(),
+    attempt: { tier: 0 },
+    numbers: new Map(),
+    bullets: new Map(),
+    delimiters: new Map(),
+  };
+  // The addresses of the file's bare addresses (GFM's autolink literals and <…>): the only links whose address the check lets
+  // follow their words (verify.mjs sameLinks), an address the engine kept for words the reader changed; never one the engine
+  // changed itself, which the new file must read back exactly.
+  ctx.bare = new Set(view.blocks.flatMap((block) => (block.elements ?? []).filter((element) => element.type === "a" && (element.form === "literal" || element.form === "angle")).map((element) => element.url)));
+  ctx.unitOf = (id) => (ctx.old.has(id) ? view.units[ctx.old.get(id).ordinal] : null);
+  ctx.mappedOf = (block) => (block ? mapped.get(block.innerStart) ?? null : null);
+  ctx.innerOf = (text, block) => text.slice(block.innerStart, block.innerEnd);
+  // A unit is as it was when its markup and words are, and (an item) its list is of the same kind.
+  ctx.intact = (id) => {
+    const [a, b] = [ctx.old.get(id), ctx.tree.get(id)];
+    if (!a || !b || keyOf(a.scan.node) !== keyOf(b.scan.node)) return false;
+    if (b.tag === "li") {
+      const [pa, pb] = [ctx.old.get(a.parent), ctx.tree.get(b.parent)];
+      if (!pa || !pb || listKind(pa) !== listKind(pb)) return false;
+    }
+    return true;
+  };
+  ctx.restoredLines = (id) => {
+    const entry = ctx.removedStore?.get(id);
+    const unit = ctx.tree.get(id);
+    if (!entry || !unit || entry.viewHash !== hashText(keyOf(unit.scan.node, { ids: true }))) return null;
+    return entry.md.split("\n");
+  };
+  // The engine's words of a unit's own text block as lines (or one line, `mode` "single"), copying the source of the
+  // view's block of the same unit where it lines up.
+  ctx.wordsOf = (id, { mode }) => {
+    const entry = ctx.tree.get(id);
+    const block = entry.text === null ? null : now.blocks[entry.text];
+    if (!block) return { lines: [""] };
+    const previous = ctx.old.get(id);
+    const oldBlock = previous && previous.text !== null ? was.blocks[previous.text] : null;
+    // Words that came from the block before it (the part a split took off): written as they were written there.
+    const before = ctx.tree.get(id).parent === null ? ctx.roots : ctx.tree.get(ctx.tree.get(id).parent)?.children ?? [];
+    const neighbour = before[before.indexOf(id) - 1];
+    const donor = neighbour && ctx.old.get(neighbour)?.text !== null && ctx.old.get(neighbour)?.text !== undefined ? was.blocks[ctx.old.get(neighbour).text] : null;
+    return ctx.write(block, oldBlock, { mode, donors: [donor] });
+  };
+  ctx.tokensOfOld = (oldBlock) => {
+    const map = ctx.mappedOf(oldBlock);
+    return oldBlock && map ? oldTokens(ctx.innerOf(beforeText, oldBlock), map) : null;
+  };
+  ctx.write = (block, oldBlock, { mode, cell = false, donors = [] }) => {
+    const now_ = newTokens(ctx.innerOf(result, block));
+    let old = null;
+    let compared = null;
+    const map = ctx.mappedOf(oldBlock);
+    if (oldBlock && map) {
+      old = oldTokens(ctx.innerOf(beforeText, oldBlock), map);
+      if (old) compared = compare(old, now_);
+    }
+    compared ??= { matchOld: [], matchNew: new Array(now_.length).fill(-1), hunks: [], links: [] };
+    for (const donor of donors) if (donor && donor !== oldBlock) borrow(now_, compared, ctx.tokensOfOld(donor));
+    const text = writeWords(now_, { ns: 0, ne: now_.length, style: "" }, old, compared, {
+      md, tier: ctx.attempt.tier ?? 0, html: Boolean(ctx.attempt.html), angle: Boolean(ctx.attempt.angle), fresh: Boolean(ctx.attempt.fresh), mode, cell, breaks: Boolean(ctx.dialect.breaks), obsidian: Boolean(ctx.dialect.obsidian), tagsAsWords: Boolean(ctx.attempt.tagsAsWords), eol,
+      markers: markersNear(view, map?.start ?? 0), atoms: ctx.atoms, lineStart: true,
+    });
+    if (typeof text !== "string") return text;
+    return { lines: mode === "lines" ? text.split(LB) : [text] };
+  };
+  ctx.codeOf = (id) => {
+    const entry = ctx.tree.get(id);
+    const block = (entry.parts ?? []).map((at) => now.blocks[at]).find((each) => each.kind === "code");
+    if (!block) return null;
+    const tokens = newTokens(ctx.innerOf(result, block), { exact: true });
+    return tokens.every((token) => token.t === "c") ? tokens.map((token) => token.ch).join("") : null;
+  };
+  ctx.texOf = (id) => {
+    const entry = ctx.tree.get(id);
+    const block = entry.text === null ? null : now.blocks[entry.text];
+    if (!block) return null;
+    const tokens = newTokens(ctx.innerOf(result, block), { code: true });
+    if (!tokens.every((token) => token.t === "c")) return null;
+    const text = tokens.map((token) => token.ch).join("");
+    const found = /^\\\[([\s\S]*)\\\]$/.exec(text);
+    return found ? found[1] : null;
+  };
+  // A cell's words (the engine's block `at`, the view's `oldAt` lined up with it): as written when they did not change.
+  ctx.cellText = (at, oldAt) => {
+    const block = now.blocks[at];
+    if (!block) return "";
+    const oldBlock = oldAt === undefined ? null : was.blocks[oldAt];
+    if (oldBlock && ctx.innerOf(beforeText, oldBlock) === ctx.innerOf(result, block)) {
+      const map = ctx.mappedOf(oldBlock);
+      if (map && map.start >= 0) {
+        const edges = contentEdges(md, { type: "tableCell", position: { start: { offset: map.start }, end: { offset: map.stop } } });
+        if (edges) return md.slice(edges[0], edges[1]).trim();
+      }
+    }
+    const written = ctx.write(block, oldBlock, { mode: "single", cell: true });
+    if (written.reason) return written;
+    return written.lines.join(" ");
+  };
+  ctx.tableStyle = (id) => tableStyleOf(md, ctx.unitOf(id));
+  ctx.rawSource = (hash) => {
+    for (const unit of view.units) {
+      if (unit.node && hashText(md.slice(unit.start, unit.end)).slice(0, 8) === hash && view.text.includes(`data-md="${hash}" data-block-id="${unit.id}"`)) return ownLines(md, unit);
+    }
+    return null;
+  };
+  // The document's ways, nearest first where it has them.
+  const nearest = (type) => view.units.find((unit) => unit.type === type);
+  ctx.quoteMark = () => {
+    const quote = view.units.find((unit) => unit.type === "blockquote" && unit.inside);
+    return quote?.inside.at(-1).mark ?? "> ";
+  };
+  // A GitHub alert's type as the document writes its alerts: in capitals (GitHub's own examples) unless its first alert
+  // is in small letters.
+  ctx.alertWord = (type) => {
+    const written = view.units.find((unit) => unit.type === "blockquote" && unit.marker && unit.written)?.written;
+    return written && written === written.toLowerCase() ? type.toLowerCase() : type.toUpperCase();
+  };
+  // An Obsidian callout's title, the engine's words of its label on one line: { text } or { reason }. Its label is a text
+  // part of the callout's (source/blocks.mjs: the title row no unit), never its own text block: read from its parts, the
+  // view's label of the same callout lined up with it where it has one (a callout made anew with a title, a paste into a
+  // vault of a highlight block whose emoji is its title: written, md-highlight's review; before, every new one's title
+  // read empty and the write was refused).
+  ctx.calloutTitle = (id) => {
+    const labelOf = (entry, scanned) => (entry?.parts ?? []).map((at) => scanned.blocks[at]).find((block) => block?.kind === "calloutTitle") ?? null;
+    const block = labelOf(ctx.tree.get(id), now);
+    if (!block) {
+      const words = ctx.wordsOf(id, { mode: "single" });
+      return words.reason ? words : { text: words.lines.join(" ").trim() };
+    }
+    const words = ctx.write(block, labelOf(ctx.old.get(id), was), { mode: "single" });
+    return words.reason ? words : { text: words.lines.join(" ").trim() };
+  };
+  ctx.ruleLine = () => {
+    const rule = nearest("thematicBreak");
+    return rule ? md.slice(rule.start, rule.end).trim() : "---";
+  };
+  ctx.fenceStyle = () => {
+    for (const unit of view.units) {
+      if (unit.type !== "code") continue;
+      const found = /^(`{3,}|~{3,})/.exec(md.slice(unit.start, unit.start + 20).trimStart());
+      if (found) return [found[1][0], found[1].length];
+    }
+    return ["`", 3];
+  };
+  // The character of the box of the done task `id` of the result, its box in the file `box` (itemMarker's; null for none): an `X`
+  // or an `x` as it is; else the status of Obsidian's the item carries in a vault (li[data-md-task-char], `/`, `?`…: render.mjs),
+  // which a click on its box takes off with its tick and the click's undo puts back with it (list/page.mjs check), so that a
+  // `[/]` the page never clicked stays `/`, one clicked off and on again in one write is `x` as two of Obsidian's clicks write it,
+  // and one written ` ` then undone is `/` again; else `x`.
+  ctx.tickOf = (id, box) => {
+    if (box && (box.char === "x" || box.char === "X")) return box.char;
+    const value = ctx.dialect.obsidian ? ctx.tree.get(id)?.scan.node.attrs?.find((entry) => entry.name === TASK_STATUS)?.value : undefined;
+    return isTaskStatus(value) ? value : "x";
+  };
+  // The character a done task's box is written anew with (an item moved, or its lines made again): tickOf's.
+  ctx.checkedMark = (id) => {
+    const unit = ctx.unitOf(id);
+    return ctx.tickOf(id, unit && unit.type === "listItem" ? itemMarker(md, unit).box : null);
+  };
+  ctx.looseList = (id) => {
+    const entry = ctx.old.get(id);
+    if (!entry) return false;
+    const items = entry.children.map((child) => ctx.unitOf(child));
+    for (let index = 1; index < items.length; index++) {
+      const gap = linesOf(md, lineAfter(md, items[index - 1].end), lineStart(md, items[index].start));
+      if (gap.some((line) => blankLine(md, line.start, line.end, view.units[entry.ordinal].containers))) return true;
+    }
+    return false;
+  };
+  // Whether a list's items must take another marker than the one they have (beside a list of its family).
+  ctx.markerChanged = (id) => {
+    const entry = ctx.tree.get(id);
+    if (!entry || (entry.tag !== "ul" && entry.tag !== "ol")) return false;
+    const first = ctx.old.get(id)?.children.map((child) => ctx.unitOf(child)).find((unit) => unit?.type === "listItem");
+    if (!first) return false;
+    const marker = itemMarker(md, first);
+    return entry.tag === "ol" ? marker.delimiter !== ctx.delimiters.get(id) : marker.bullet !== ctx.bullets.get(id);
+  };
+  // An item's marker in its list (the result's): { marker, spaces, todo }.
+  ctx.markerOf = (itemId, listId) => {
+    const list = ctx.tree.get(listId);
+    const kind = listKind(list);
+    const previous = ctx.unitOf(itemId);
+    const own = previous && previous.type === "listItem" ? itemMarker(md, previous) : null;
+    const sibling = list.children.map((child) => ctx.unitOf(child)).find((unit) => unit && unit.type === "listItem" && ctx.inPlace.has(unit.id));
+    const near = sibling ? itemMarker(md, sibling) : null;
+    const spaces = Math.max(1, own?.spaces || near?.spaces || 1);
+    // A number as wide as the list writes its numbers with leading zeros (`001.`), else as it is.
+    const like = near ?? own;
+    const width = like?.number !== null && like?.digits > 1 && like.marker.startsWith("0") ? like.digits : 0;
+    if (kind === "ordered") return { marker: `${String(ctx.numbers.get(itemId) ?? 1).padStart(width, "0")}${ctx.delimiters.get(listId) ?? "."}`, spaces, todo: false };
+    return { marker: ctx.bullets.get(listId) ?? "-", spaces, todo: kind === "todo" };
+  };
+  return ctx;
+}
+
+// ---------- the plan: the changes, each a function of its attempt giving splices ----------
+
+function plan(ctx) {
+  const { md, old, tree, inPlace } = ctx;
+  const changes = [];
+  const add = (kind, units, attempts, make, extra = {}) => {
+    const change = { kind, units: new Set(units), attempts, at: 0, make, ...extra };
+    changes.push(change);
+    return change;
+  };
+  const descendants = (id, map) => [id, ...(map.get(id)?.children ?? []).flatMap((child) => descendants(child, map))];
+
+  // Lists: numbers, bullets and delimiters of every list of the result.
+  numberLists(ctx);
+
+  // The boxes that stay: the page, and every unit that stayed and holds others (the footnotes' area its own: below).
+  const boxes = [{ owner: null, oldKids: ctx.oldRoots, newKids: ctx.roots }];
+  for (const id of inPlace) {
+    if (id === ctx.notes.old) continue;
+    const [a, b] = [old.get(id), tree.get(id)];
+    if (a.children.length || b.children.length) boxes.push({ owner: id, oldKids: a.children, newKids: b.children });
+  }
+  const touchedLists = new Set();
+  const depthOf = (id) => (id === null ? 0 : 1 + depthOf(old.get(id)?.parent ?? null));
+  // A highlight block that stays (md-highlight): its icon no unit of its box (it has no line: it is on the block's first),
+  // written as a change of its own, its emoji on that line given, changed or taken away (iconSplices).
+  for (const box of boxes) {
+    if (box.owner === null || !isPanel(old.get(box.owner))) continue;
+    const [was, now] = [box.oldKids.find((id) => isIcon(old.get(id))) ?? null, box.newKids.find((id) => isIcon(tree.get(id))) ?? null];
+    box.oldKids = box.oldKids.filter((id) => !isIcon(old.get(id)));
+    box.newKids = box.newKids.filter((id) => !isIcon(tree.get(id)));
+    if (was === now && (was === null || !ctx.own.includes(was))) continue;
+    add("icon", [box.owner, ...[was, now].filter(Boolean)], [{}], () => iconSplices(ctx, box.owner, now));
+  }
+  for (const box of boxes) {
+    const info = boxInfo(ctx, box);
+    info.depth = depthOf(box.owner);
+    const changedHere = box.newKids.some((id) => !inPlace.has(id)) || box.oldKids.some((id) => !inPlace.has(id));
+    // A quote retyped (rewrapsIn): its own change, its `[!type]` line alone, else what it is (a unit gone, one come). In a
+    // box that takes no unit gone or come (an item whose first line the quote shares: `- > quote`), its line alone.
+    const rewraps = changedHere ? rewrapsIn(ctx, box) : [];
+    const rewrapped = new Set(rewraps.flatMap((pair) => [pair.gone, pair.come]));
+    const rewrap = (pair, fallback) => {
+      const all = descendants(pair.come, tree);
+      for (const id of all) ctx.touched.add(id);
+      ctx.deleted.set(pair.gone, { viewHash: hashText(keyOf(old.get(pair.gone).scan.node, { ids: true })), md: (ownLines(md, ctx.unitOf(pair.gone)) ?? []).join("\n") });
+      add("rewrap", [pair.gone, ...all], [{ marker: true }, ...(fallback ? MADE_ATTEMPTS : [])], (attempt) => (attempt.marker ? rewrapSplices(ctx, pair.gone, pair.come) : fallback(pair)));
+    };
+    if (info.reason) {
+      if (box.newKids.some((id) => !inPlace.has(id) && !rewrapped.has(id)) || box.oldKids.some((id) => !inPlace.has(id) && !rewrapped.has(id))) add("box", [box.owner ?? "title"], [{}], () => ({ reason: info.reason }));
+      else for (const pair of rewraps) rewrap(pair, null);
+      continue;
+    }
+    if (changedHere && info.kind === "list") touchedLists.add(box.owner);
+    // Units put first in the box, before any that stayed.
+    const firstStaying = box.newKids.findIndex((id) => inPlace.has(id));
+    const startPlaced = firstStaying !== 0 && box.newKids.length > 0 && !(info.kind === "nest" && info.empty) && !(info.kind === "main" && info.empty);
+    // Gone: runs of units next to each other with nothing but blank lines between.
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const ids = run;
+      run = [];
+      const gone = ids.filter((id) => !tree.has(id));
+      add("remove", ids, [{}, { separate: true }], ({ separate }) => removal(ctx, box, info, ids, { separate, keepBefore: startPlaced && ids[0] === box.oldKids[0] }), { block: null });
+      for (const id of gone) ctx.deleted.set(id, { viewHash: hashText(keyOf(old.get(id).scan.node, { ids: true })), md: (keptLines(ctx, id) ?? []).join("\n") });
+    };
+    box.oldKids.forEach((id, index) => {
+      if (!ctx.topRemoved.includes(id) || rewrapped.has(id)) return flush();
+      if (run.length) {
+        const previous = ctx.unitOf(box.oldKids[index - 1]);
+        const gap = linesOf(md, lineAfter(md, previous.end), lineStart(md, ctx.unitOf(id).start));
+        if (gap.some((line) => !blankLine(md, line.start, line.end, info.chain))) flush();
+      }
+      run.push(id);
+    });
+    flush();
+    // Come: runs between units that stayed.
+    let anchor = null;
+    let pending = [];
+    const place = (next) => {
+      if (!pending.length) return;
+      const ids = pending;
+      const after = anchor;
+      pending = [];
+      const all = ids.flatMap((id) => descendants(id, tree));
+      for (const id of all) ctx.touched.add(id);
+      add("place", all, BLOCK_ATTEMPTS, (attempt) => placement(ctx, box, info, ids, after, next, attempt));
+    };
+    for (const id of box.newKids) {
+      if (inPlace.has(id)) {
+        place(id);
+        anchor = id;
+      } else if (rewrapped.has(id)) place(id);
+      else pending.push(id);
+    }
+    place(null);
+    for (const pair of rewraps) {
+      rewrap(pair, () => {
+        const gone = removal(ctx, box, info, [pair.gone], { keepBefore: startPlaced && pair.gone === box.oldKids[0] });
+        if (gone.reason) return gone;
+        const come = placement(ctx, box, info, [pair.come], pair.after, pair.next);
+        return come.reason ? come : { splices: [...gone.splices, ...come.splices] };
+      });
+    }
+    // Lists of one family side by side that were not (Markdown would read them as one): one takes the other marker,
+    // the one the write touches anyway (made, moved or turned another kind), else the second.
+    for (let index = 1; index < box.newKids.length; index++) {
+      const [a, b] = [tree.get(box.newKids[index - 1]), tree.get(box.newKids[index])];
+      if (!["ul", "ol"].includes(a.tag) || !["ul", "ol"].includes(b.tag) || !sameFamily(a, b)) continue;
+      const before = box.oldKids.indexOf(a.id);
+      const [wasA, wasB] = [old.get(a.id), old.get(b.id)];
+      if (before >= 0 && box.oldKids[before + 1] === b.id && inPlace.has(a.id) && inPlace.has(b.id) && sameFamily(wasA, wasB)) continue;
+      // Still apart in the file: a comment or a definition between them stays there (no unit of the page's).
+      if (inPlace.has(a.id) && inPlace.has(b.id) && apartInFile(ctx, box, a.id, b.id)) continue;
+      const marks = b.tag === "ol" ? ctx.delimiters : ctx.bullets;
+      if (marks.get(a.id) !== marks.get(b.id)) continue;
+      const busy = (id) => !inPlace.has(id) || ctx.own.includes(id);
+      const changed = busy(a.id) && !busy(b.id) ? a.id : b.id;
+      // Not the marker of the list on its other side either.
+      const at = box.newKids.indexOf(changed);
+      const sides = [box.newKids[at - 1], box.newKids[at + 1]].map((id) => tree.get(id)).filter((entry) => entry && ["ul", "ol"].includes(entry.tag) && sameFamily(entry, b));
+      const taken = new Set(sides.map((entry) => marks.get(entry.id)));
+      const other = (b.tag === "ol" ? [".", ")"] : ["-", "*", "+"]).find((mark) => !taken.has(mark));
+      if (!other) continue;
+      marks.set(changed, other);
+      if (inPlace.has(changed)) touchedLists.add(changed);
+    }
+  }
+
+  // The footnotes' area: its footnotes gone, each where the file has it, and those come, at the file's end.
+  notesChanges(ctx, add, descendants);
+
+  // Own markup that changed.
+  const regenerated = new Set();
+  for (const id of ctx.own) {
+    const [a, b] = [old.get(id), tree.get(id)];
+    const unit = ctx.unitOf(id);
+    // The footnotes' area and a footnote: the view's, their markup none of the reader's to change.
+    if (unit.type === "footnotes" || unit.type === "footnoteDefinition") {
+      add("own", [id], [{}], () => ({ reason: "unsupported" }));
+      continue;
+    }
+    if (b.tag === "li" && a.tag === "li") {
+      // A tick, and a task's mark (its box written or taken off: markerSplices), are its list's markers' to write; so is a
+      // vault's status of Obsidian's (data-md-task-char, its value a JSON string in a shell: diff.mjs), which goes and comes with the tick.
+      const rest = (entry) => entry.shell.replace(/\s*data-(?:checked|md-task)=""/g, "").replace(/\s*data-md-task-char="(?:[^"\\]|\\.)*"/g, "").replace(/\s+>/g, ">");
+      if (rest(a) !== rest(b)) add("own", [id], [{}], () => ({ reason: "unsupported" }));
+      touchedLists.add(b.parent);
+      continue;
+    }
+    if (["ul", "ol"].includes(a.tag) && ["ul", "ol"].includes(b.tag)) {
+      touchedLists.add(id);
+      continue;
+    }
+    if (a.tag === "div" && /doc-code/.test(a.shell) && b.tag === "div" && /doc-code/.test(b.shell)) {
+      const lang = (shell) => /data-language="([^"]*)"/.exec(shell)?.[1] ?? "";
+      const same = (shell) => shell.replace(/ ?data-language="[^"]*"/, "");
+      if (same(a.shell) === same(b.shell)) {
+        add("language", [id], [{}], () => languageSplice(ctx, unit, lang(b.shell)));
+        continue;
+      }
+    }
+    if (a.tag === "div" && /doc-md-raw/.test(a.shell)) {
+      add("own", [id], [{}], () => ({ reason: "readonly" }));
+      continue;
+    }
+    // A highlight block's icon: its block's change (iconSplices, above). Its color: what its brackets hold after the `|`.
+    if (isIcon(a) && isIcon(b) && isPanel(old.get(a.parent))) continue;
+    if (isPanel(a) || isPanel(b)) {
+      const rest = (shell) => shell.replace(/^<div class=("[^"]*")/, "<div");
+      const panel = isPanel(a) && isPanel(b) && rest(a.shell) === rest(b.shell) ? panelOf(ctx, b) : { reason: "unsupported" };
+      add("color", [id], [{}], () => (panel.reason ? panel : colorSplice(ctx, unit, panel.color)));
+      continue;
+    }
+    // A GitHub alert's or an Obsidian callout's type (the block menu's 类型): the word in its `[!TYPE]` alone.
+    if (unit.marker && a.tag === b.tag && a.tag === "blockquote") {
+      const name = / data-md-callout="/.test(a.shell) ? "data-md-callout" : "data-md-alert";
+      const type = (shell) => new RegExp(` ${name}="([^"]*)"`).exec(shell)?.[1];
+      const rest = (shell) => shell.replace(new RegExp(` ${name}="[^"]*"`), "");
+      if (rest(a.shell) === rest(b.shell) && type(b.shell)) {
+        add("type", [id], [{}], () => typeSplice(ctx, unit, type(b.shell)));
+        continue;
+      }
+    }
+    if (unit.type === "listItem" || a.tag === "blockquote" || b.tag === "blockquote" || ["ul", "ol", "li"].includes(b.tag)) {
+      add("own", [id], [{}], () => ({ reason: "unsupported" }));
+      continue;
+    }
+    // A table whose looks alone changed (its column widths, cells' colors, frame…: what the file's note says, noteSplice):
+    // none of its lines written, its words each in place as any cell's (the change a unit to lay a mismatch to).
+    if (unit.type === "table" && looksAlone(a.scan.node, b.scan.node)) {
+      add("looks", [id], [{}], () => ({ splices: [] }));
+      continue;
+    }
+    // An embed of Obsidian's whose side alone changed (S8: what the file's note says, noteSplice): none of its line written.
+    if (a.tag === "figure" && b.tag === "figure" && sideAlone(a.scan.node, b.scan.node)) {
+      add("looks", [id], [{}], () => ({ splices: [] }));
+      continue;
+    }
+    // A leaf block written again where it stands: a paragraph turned heading, a heading's level, a picture, a table.
+    regenerated.add(id);
+    ctx.touched.add(id);
+    add("rewrite", [id], b.tag === "p" ? BLOCK_ATTEMPTS : MADE_ATTEMPTS, (attempt) => rewrite(ctx, id, attempt));
+  }
+
+  // A tick on an item that is no task (of a list that is no to-do list, not marked a task: a to-do list turned another
+  // kind keeps its items' ticks on the page): Markdown has no way to hold it there. degrade.mjs takes it off before this
+  // (stage P2b), so none is left here but what it could not read.
+  for (const [id, entry] of tree) {
+    if (entry.tag !== "li" || !/data-checked/.test(entry.shell)) continue;
+    const list = tree.get(entry.parent);
+    if (list && !isTask(entry, list)) add("own", [id], [{}], () => ({ reason: "unsupported" }));
+  }
+
+  // Words.
+  for (const entry of ctx.words) {
+    if (entry.id === "title") {
+      ctx.touched.add("title");
+      const attempts = ctx.view.title.source === "heading" ? TEXT_ATTEMPTS : MADE_ATTEMPTS;
+      add("title", ["title"], attempts, (attempt) => titleSplices(ctx, entry, attempt));
+      continue;
+    }
+    if (regenerated.has(entry.id)) continue;
+    const unit = ctx.unitOf(entry.id);
+    const owner = tree.get(entry.id);
+    if (entry.parts) {
+      if (!regenerated.has(entry.id)) add("words", [entry.id], [{}], () => ({ reason: "unsupported" }));
+      continue;
+    }
+    const kind = entry.old.kind;
+    if (kind === "codeTitle" || kind === "mediaCaption" || kind === "field") {
+      if (ctx.innerOf(ctx.result, entry.now).trim()) add("words", [entry.id], [{}], () => ({ reason: "unsupported" }));
+      continue;
+    }
+    void owner;
+    ctx.touched.add(entry.id);
+    const block = ctx.was.blocks.indexOf(entry.old);
+    // An HTML block's words (stage P2e): the characters that changed, where they are in its source (html-words.mjs).
+    if (kind === "mdWords") {
+      add("words", [entry.id], [{}], () => {
+        const plain = (text, at) => newTokens(ctx.innerOf(text, at), { code: true }).map((token) => (token.t === "c" ? token.ch : null));
+        const [was, now] = [plain(ctx.before, entry.old), plain(ctx.result, entry.now)];
+        if (was.includes(null) || now.includes(null)) return { reason: "unsupported" };
+        const made = htmlWordsSplice(ctx.md, unit?.node, entry.part, was.join(""), now.join(""));
+        if (made.reason) return made;
+        const { from, to } = unitLines(ctx.md, unit);
+        return { splices: [{ ...made, rank: 1, allowed: [from, to], kind: "words" }] };
+      }, { block });
+      continue;
+    }
+    if (kind === "code" || kind === "tex") add("code", [entry.id], [{}], () => codeSplices(ctx, entry, unit), { block });
+    else add("words", [entry.id], unit.type === "listItem" ? ITEM_ATTEMPTS : TEXT_ATTEMPTS, (attempt) => wordSplices(ctx, entry, unit, attempt), { block });
+  }
+
+  // The markers of the items that stayed in lists the write touched.
+  for (const id of touchedLists) {
+    if (!id || !inPlace.has(id) || !["ul", "ol"].includes(tree.get(id)?.tag)) continue;
+    add("markers", tree.get(id).children.filter((child) => inPlace.has(child)), [{}], () => markerSplices(ctx, id));
+  }
+  return changes;
+}
+
+// Whether two units of a box that stay in their places (`a` before `b` in the file) have something between them in the file
+// that stays there: a block no unit of the page's (a comment, a link's definition: render.mjs hidden; not the tables' note
+// the write takes away, `ctx.noteGoing`) or a unit that stays in its own place (a footnote's definition, the area's). Two
+// lists of one family it stands between never read as one.
+function apartInFile(ctx, box, a, b) {
+  const [first, second] = [ctx.unitOf(a)?.node, ctx.unitOf(b)?.node];
+  const parent = box.owner === null ? ctx.parsed.tree : ctx.unitOf(box.owner)?.node;
+  if (!first?.position || !second?.position || !Array.isArray(parent?.children)) return false;
+  const [from, to] = [first.position.end.offset, second.position.start.offset];
+  const key = (node) => `${node.position.start.offset}:${node.position.end.offset}`;
+  const gone = new Set(ctx.view.units.filter((unit) => unit.node?.position && !ctx.inPlace.has(unit.id)).map((unit) => key(unit.node)));
+  if (ctx.noteGoing?.position) gone.add(key(ctx.noteGoing));
+  return parent.children.some((node) => node.position && node.position.start.offset >= from && node.position.end.offset <= to && !gone.has(key(node)));
+}
+
+// The numbers, bullets and delimiters of every list of the result: an ordered list's numbers by the way it counted
+// (all the same, counting on from its start, or irregular), its first item its start; a list's marker the one its
+// items have, a new list's the nearest list's of its kind, else - and . (a list side by side with one of its family
+// takes the other: plan()).
+function numberLists(ctx) {
+  const { md, tree, old } = ctx;
+  for (const [id, entry] of tree) {
+    if (entry.tag !== "ol" && entry.tag !== "ul") continue;
+    const before = old.get(id);
+    const items = before && (before.tag === "ol") === (entry.tag === "ol") ? before.children.map((child) => ctx.unitOf(child)).filter((unit) => unit?.type === "listItem") : [];
+    const markers = items.map((unit) => itemMarker(md, unit));
+    // A list put back (an undone delete: `removed`): the marker its bytes have (blocks.mjs generate writes those bytes while
+    // it keeps it).
+    const restored = before ? null : /^\s*(?:([-+*])|\d{1,9}([.)]))/.exec(ctx.restoredLines(id)?.[0] ?? "");
+    if (entry.tag === "ul") {
+      ctx.bullets.set(id, markers[0]?.bullet ?? restored?.[1] ?? nearestMarker(ctx, false) ?? "-");
+      continue;
+    }
+    ctx.delimiters.set(id, markers[0]?.delimiter ?? restored?.[2] ?? nearestMarker(ctx, true) ?? ".");
+    const start = Number(/(?:^| )start="(\d+)"/.exec(entry.shell)?.[1] ?? 1);
+    const numbers = markers.map((each) => each.number);
+    const same = numbers.length > 1 && numbers.every((number) => number === numbers[0]);
+    const counting = numbers.every((number, index) => number === numbers[0] + index);
+    const oldNumber = new Map(items.map((unit, index) => [unit.id, numbers[index]]));
+    let previous = start - 1;
+    entry.children.forEach((child, index) => {
+      let number;
+      if (index === 0) number = start;
+      else if (same) number = numbers[0];
+      else if (counting || numbers.length === 0) number = start + index;
+      else number = ctx.inPlace.has(child) && oldNumber.has(child) ? oldNumber.get(child) : previous + 1;
+      ctx.numbers.set(child, number);
+      previous = number;
+    });
+  }
+}
+const nearestMarker = (ctx, ordered) => {
+  for (const unit of ctx.view.units) {
+    if (unit.type !== "listItem") continue;
+    const marker = itemMarker(ctx.md, unit);
+    if (ordered && marker.delimiter) return marker.delimiter;
+    if (!ordered && marker.bullet) return marker.bullet;
+  }
+  return null;
+};
+
+// ---------- the footnotes' area ----------
+
+// The area's footnotes that went (deleted on the page: each run of them the file has side by side, but for blank lines,
+// one removal, its lines and one blank line beside them) and those that came (new: their lines at the file's end, in the
+// area's order; put back by an undo, the very bytes taken out where they were, after the unit they followed, while it
+// stays: `restore` in `removed`). A footnote that stayed is where the file has it, whatever its place in the area (diff.mjs).
+function notesChanges(ctx, add, descendants) {
+  const { md, old, tree, inPlace, notes } = ctx;
+  const oldKids = notes.old === null ? [] : old.get(notes.old).children;
+  const newKids = notes.now === null ? [] : tree.get(notes.now).children;
+  const gone = oldKids.filter((id) => !inPlace.has(id)).map((id) => ctx.unitOf(id)).sort((a, b) => a.start - b.start);
+  const runs = [];
+  for (const unit of gone) {
+    const last = runs.at(-1)?.at(-1);
+    const gap = last ? linesOf(md, lineAfter(md, last.end), lineStart(md, unit.start)) : null;
+    if (gap && gap.every((line) => blankLine(md, line.start, line.end, []))) runs.at(-1).push(unit);
+    else runs.push([unit]);
+  }
+  const area = ctx.view.units.findIndex((unit) => unit.type === "footnotes");
+  for (const run of runs) {
+    const ids = run.map((unit) => unit.id);
+    const range = noteRange(ctx, run);
+    add("remove", ids, [{}], () => (range.reason ? range : { splices: [{ start: range.from, end: range.to, text: "", rank: 2, allowed: [range.from, range.to], kind: "remove" }] }), { block: null });
+    // Where it was: after the unit of the page or the area whose lines end last before it (none: put back at the end).
+    const anchor = range.reason ? null : ctx.view.units.filter((unit) => (unit.parent === null || unit.parent === area) && unit.type !== "footnotes" && !ids.includes(unit.id) && lineAfter(md, unit.end) <= range.from)
+      .reduce((best, unit) => (!best || unit.end > best.end ? unit : best), null);
+    const restore = anchor ? { anchor: anchor.id, offset: range.from - lineAfter(md, anchor.end), text: md.slice(range.from, range.to), ids } : null;
+    for (const unit of run) ctx.deleted.set(unit.id, { viewHash: hashText(keyOf(old.get(unit.id).scan.node, { ids: true })), md: (ownLines(md, unit) ?? []).join("\n"), restore });
+  }
+  const come = newKids.filter((id) => !inPlace.has(id));
+  if (come.length === 0) return;
+  const all = come.flatMap((id) => descendants(id, tree));
+  for (const id of all) ctx.touched.add(id);
+  add("place", all, MADE_ATTEMPTS, () => notePlacement(ctx, come));
+}
+
+// What a run of footnotes gone takes: their lines, and the blank line after them (else the one before): { from, to }.
+function noteRange(ctx, run) {
+  const { md } = ctx;
+  if (run.some((unit) => unitLines(md, unit).shared || (unit.containers ?? []).length)) return { reason: "shared" };
+  let from = unitLines(md, run[0]).from;
+  let to = unitLines(md, run.at(-1)).to;
+  const afterEnd = lineEnd(md, to);
+  const beforeStart = from > 0 ? lineBefore(md, from) : -1;
+  if (to < md.length && blankLine(md, to, afterEnd, [])) to = afterEnd;
+  else if (beforeStart >= 0 && blankLine(md, beforeStart, from, [])) from = beforeStart;
+  return { from, to };
+}
+
+// New footnotes at the file's end, after a blank line (none when the file ends with footnotes written one right under
+// another: then so are these), a blank line between two (or none, so).
+function notePlacement(ctx, ids) {
+  const { md, eol, tree, inPlace } = ctx;
+  const splices = [];
+  // Put back whole where they were: every footnote a removal took together, after the unit they followed (still in its
+  // place, nothing but blank lines between them as then).
+  const back = new Set();
+  for (const id of ids) {
+    const restore = ctx.removedStore?.get(id)?.restore;
+    if (!restore || back.has(id) || !restore.ids.every((each) => ids.includes(each) && ctx.restoredLines(each))) continue;
+    const anchor = inPlace.has(restore.anchor) && !ctx.topRemoved.includes(restore.anchor) ? ctx.unitOf(restore.anchor) : null;
+    const at = anchor ? lineAfter(md, anchor.end) : -1;
+    if (at < 0 || !/^[ \t\r\n]*$/.test(md.slice(at, at + restore.offset)) || at + restore.offset > md.length) continue;
+    const text = restore.text;
+    splices.push({ start: at + restore.offset, end: at + restore.offset, text, rank: 1, allowed: [at + restore.offset, at + restore.offset], kind: "place" });
+    for (const each of restore.ids) back.add(each);
+  }
+  ids = ids.filter((id) => !back.has(id));
+  if (ids.length === 0) return { splices };
+  void tree;
+  const made = [];
+  for (const id of ids) {
+    const lines = generate(ctx, id);
+    if (lines.reason) return lines;
+    made.push(lines.lines);
+  }
+  // The file's last footnotes written one right under another, nothing after them: the new ones so too.
+  const defs = ctx.view.units.filter((unit) => unit.type === "footnoteDefinition" && (unit.containers ?? []).length === 0).sort((a, b) => a.start - b.start);
+  const tail = defs.at(-1);
+  const tight = Boolean(tail && defs.length > 1 && linesOf(md, lineAfter(md, defs.at(-2).end), lineStart(md, tail.start)).length === 0 && /^\s*$/.test(md.slice(tail.end)));
+  const body = made.map((lines) => lines.join(eol)).join(tight ? eol : eol + eol);
+  // Put in at the file's very end (a footnote taken out there at once ends where this goes in).
+  const at = md.length;
+  let lead = "";
+  if (at > 0 && !/[\r\n]$/.test(md)) lead += eol;
+  if (at > 0 && !tight && !/(?:^|[\r\n])[ \t]*(?:\r\n|\n|\r)$/.test(md)) lead += eol;
+  return { splices: [...splices, { start: at, end: at, text: lead + body + eol, rank: 1, allowed: [at, at], kind: "place" }] };
+}
+
+// ---------- boxes ----------
+
+// The unit of a highlight block (`owner`, the view's) whose words start on its marker line (`> [!highlight] 💡 一行写完`: its
+// first paragraph, render.mjs quoteHead `onMark`), or null.
+function onMarkOf(ctx, owner) {
+  const unit = ctx.unitOf(owner);
+  const at = unit?.highlight?.wordsAt ?? null;
+  if (at === null) return null;
+  const first = ctx.old.get(owner).children.find((id) => !isIcon(ctx.old.get(id)));
+  return first !== undefined && ctx.unitOf(first)?.start === at ? first : null;
+}
+// Where a highlight block's marker line holds no more of its mark: past its emoji, else past its `]`.
+const markEndOf = (unit) => unit.highlight?.iconAt?.[1] ?? unit.marker[1];
+// The end of the line that ends at `to` (a line's start, or the text's end), its ending left out.
+const textEnd = (md, to) => {
+  let end = to;
+  while (end > 0 && (md[end - 1] === "\n" || md[end - 1] === "\r")) end--;
+  return end;
+};
+// A unit's lines without its containers' prefixes (ownLines), the block on a highlight block's marker line its words from where
+// they start (what a reader's undo puts back of it: `ctx.removed`); null where they cannot be read so.
+function keptLines(ctx, id) {
+  const { md } = ctx;
+  const unit = ctx.unitOf(id);
+  const own = ownLines(md, unit);
+  const owner = ctx.old.get(id)?.parent ?? null;
+  if (own || owner === null || onMarkOf(ctx, owner) !== id) return own;
+  const { from, to } = unitLines(md, unit);
+  return linesOf(md, from, to).map((line, index) => md.slice(index === 0 ? unit.start : skipPrefix(md, line.start, unit.containers ?? []), line.start + line.text.length));
+}
+
+// A box that stays: its kind, its containers (a blank line in it has nothing past their prefixes), the prefixes of a
+// line put in it, whether it is a tight list, where a unit put first in it goes.
+function boxInfo(ctx, box) {
+  const { md, view, old } = ctx;
+  if (box.owner === null) {
+    let start;
+    if (box.oldKids.length) start = unitLines(md, ctx.unitOf(box.oldKids[0])).from;
+    else if (view.title.source === "heading") start = lineAfter(md, view.title.end);
+    else if (view.frontMatter) start = lineAfter(md, view.frontMatter.end);
+    else start = 0;
+    return { kind: "main", chain: [], prefixes: { first: "", rest: "", blank: "" }, start, empty: box.oldKids.length === 0 };
+  }
+  const entry = old.get(box.owner);
+  const unit = view.units[entry.ordinal];
+  const firstOld = box.oldKids.length ? ctx.unitOf(box.oldKids[0]) : null;
+  // A footnote: its blocks under its 4-space indent, its first block's first line its label's (nothing goes before it).
+  if (unit.type === "footnoteDefinition") return { kind: "note", chain: unit.inside, prefixes: prefixesOf(unit.inside), start: firstOld ? unitLines(md, firstOld).from : null, empty: !firstOld };
+  // A highlight block whose first block begins on its marker line (`> [!highlight] 💡 一行写完`, render.mjs `onMark`): a quote's
+  // box, that block's words where they are, a block put before it on a line of its own after that line (placement), that block
+  // gone from the mark's end (removal), turned another kind on a line of its own (rewrite).
+  const mark = isPanel(entry) ? onMarkOf(ctx, box.owner) : null;
+  if (mark !== null && box.oldKids[0] === mark) return { kind: "quote", chain: unit.inside, prefixes: prefixesOf(unit.inside), start: markEndOf(unit), headed: false, empty: false, onMark: mark, markEnd: markEndOf(unit) };
+  if (firstOld && unitLines(md, firstOld).shared) return { reason: "shared" };
+  if (entry.tag === "ul" || entry.tag === "ol") {
+    return { kind: "list", chain: unit.containers, prefixes: prefixesOf(unit.containers), start: firstOld ? unitLines(md, firstOld).from : null, tight: !ctx.looseList(box.owner) };
+  }
+  // A quote, a GitHub alert, an Obsidian callout (a quote of its type in the view), a highlight block (a quote of
+  // `[!highlight]` in the file, its icon none of its box's units: plan()): its blocks under its mark; one put first in
+  // a callout, an alert or a highlight block holding none goes on the line after its `[!TYPE]` line (`headed`: written right under it or
+  // after a blank line of the mark, blocks.mjs underHead).
+  if (entry.tag === "blockquote" || isPanel(entry)) {
+    const start = firstOld ? unitLines(md, firstOld).from : unit.marker ? lineAfter(md, unit.marker[1]) : null;
+    return { kind: "quote", chain: unit.inside, prefixes: prefixesOf(unit.inside), start, headed: Boolean(unit.marker) && !firstOld, empty: !firstOld };
+  }
+  if (entry.tag === "li") {
+    const textEnd = lineAfter(md, unit.node.children[0]?.type === "paragraph" ? unit.node.children[0].position.end.offset : lineEnd(md, unit.start) - 1);
+    return { kind: "nest", chain: unit.inside, prefixes: prefixesOf(unit.inside), start: firstOld ? unitLines(md, firstOld).from : textEnd, empty: !firstOld };
+  }
+  return { reason: "unsupported" };
+}
+
+// The lines of units gone from a box: their lines, and one blank line beside them.
+function removal(ctx, box, info, ids, { keepBefore = false, separate = false } = {}) {
+  const { md } = ctx;
+  const units = ids.map((id) => ctx.unitOf(id));
+  // The first block of a highlight block on its marker line (and those after it in the run): from the mark's end (its emoji's)
+  // to the last one's end, the line ending after it kept (`> [!highlight] 💡` left, the box's next block where it was).
+  if (info.onMark && ids[0] === info.onMark) {
+    if (units.slice(1).some((unit) => unitLines(md, unit).shared)) return { reason: "shared" };
+    const end = textEnd(md, unitLines(md, units.at(-1)).to);
+    return { splices: [{ start: info.markEnd, end, text: "", rank: 2, allowed: [info.markEnd, end], kind: "remove" }] };
+  }
+  if (units.some((unit) => unitLines(md, unit).shared)) return { reason: "shared" };
+  let from = unitLines(md, units[0]).from;
+  let to = unitLines(md, units.at(-1)).to;
+  // Units put first in the box go where the first of these starts: the blank line before stays, between them and
+  // what comes before the box.
+  if (keepBefore) {
+    if (box.oldKids.indexOf(ids.at(-1)) < box.oldKids.length - 1 && !(info.kind === "list" && info.tight)) {
+      const afterEnd = lineEnd(md, to);
+      if (to < md.length && blankLine(md, to, afterEnd, info.chain)) to = afterEnd;
+    }
+  } else if (!(info.kind === "list" && info.tight)) {
+    const afterEnd = lineEnd(md, to);
+    const blankAfter = to < md.length && blankLine(md, to, afterEnd, info.chain);
+    const beforeStart = from > 0 ? lineBefore(md, from) : -1;
+    const blankBefore = beforeStart >= 0 && blankLine(md, beforeStart, from, info.chain);
+    const last = box.oldKids.indexOf(ids.at(-1)) === box.oldKids.length - 1;
+    // The last of a box inside another: the blank line after it is the outer box's, between its blocks.
+    if (blankAfter && !last) to = afterEnd;
+    else if (blankBefore) from = beforeStart;
+    else if (blankAfter && info.kind === "main") to = afterEnd;
+  }
+  // A block itself can be the only boundary between two paragraphs. If the exact cut
+  // failed the read-back check, keep a blank line at the cut without altering either neighbour.
+  const between = separate && info.kind !== "list" && touchesBefore(md, from, info.chain) && touchesAfter(md, to, info.chain);
+  const text = between ? info.prefixes.blank + ctx.eol : "";
+  return { splices: [{ start: from, end: to, text, rank: 2, allowed: [from, to], kind: "remove" }] };
+}
+
+// Units come into a box: their lines after `after` (the unit before them that stayed), else at the box's start,
+// separated as the box separates blocks.
+function placement(ctx, box, info, ids, after, next, { separate = false } = {}) {
+  const { md, eol, tree } = ctx;
+  const made = [];
+  for (const id of ids) {
+    const entry = tree.get(id);
+    const item = info.kind === "list" ? ctx.markerOf(id, box.owner) : null;
+    if (info.kind === "list" && entry.tag !== "li") return { reason: "unsupported" };
+    if (info.kind !== "list" && entry.tag === "li") return { reason: "unsupported" };
+    if (info.kind === "quote" && info.start === null) return { reason: "unsupported" };
+    if (info.kind === "note" && after === null) return { reason: "unsupported" }; // nothing before a footnote's first line
+    const lines = generate(ctx, id, item);
+    if (lines.reason) return lines;
+    made.push({ id, entry, lines: lines.lines });
+  }
+  const blank = info.prefixes.blank + eol;
+  const isList = (entry) => entry.tag === "ul" || entry.tag === "ol";
+  // An item of no words cannot break into a paragraph (its marker alone would read as a heading's underline, or as
+  // words): a list that starts with one takes a blank line before it (4 of the plan; Opus 5.3 lists, 10).
+  const startsEmpty = (lines) => /^(?:[-+*]|\d{1,9}[.)])(?: \[[ xX]\])?$/.test(lines[0] ?? "");
+  const separator = (previous, entry, lines) => {
+    if (info.kind === "list") return info.tight ? "" : blank;
+    if (info.kind === "nest" && isList(entry) && !startsEmpty(lines) && (entry.tag === "ul" || (ctx.numbers.get(entry.children[0]) ?? 1) === 1)) return previous === null || previous?.tag === "p" ? "" : blank;
+    return blank;
+  };
+  const placed = (lines) => placeLines(lines, info.prefixes, eol);
+  let text = "";
+  let at;
+  if (after !== null) {
+    at = unitLines(md, ctx.unitOf(after)).to;
+    let previous = tree.get(after);
+    for (const { entry, lines } of made) {
+      text += separator(previous, entry, lines) + placed(lines);
+      previous = entry;
+    }
+    if (opensHtml(made.at(-1).lines) && goesOnHtml(md, at, info.chain)) text += blank; // (an HTML block ends at a blank line alone)
+    if (at === md.length && md.length && !/[\r\n]$/.test(md)) text = eol + text;
+  } else if (info.kind === "nest" && info.empty) {
+    at = info.start;
+    let previous = null;
+    for (const { entry, lines } of made) {
+      text += separator(previous, entry, lines) + placed(lines);
+      previous = entry;
+    }
+    if (opensHtml(made.at(-1).lines) && goesOnHtml(md, at, info.chain)) text += blank;
+    if (at === md.length && md.length && !/[\r\n]$/.test(md)) text = eol + text;
+  } else if (info.kind === "main" && info.empty) {
+    at = info.start;
+    const lead = at > 0 ? (/[\r\n]$/.test(md.slice(0, at)) ? "" : eol) + eol : "";
+    text = lead + made.map(({ lines }) => placed(lines)).join(blank);
+    if (at < md.length) text += blank;
+  } else if (info.onMark) {
+    // First in a highlight block whose first block is on its marker line: after that line (its emoji's end), a line of their own,
+    // that block's words (where it stays, next) then on a line of their own too; where it went, its line's ending the last line's.
+    at = info.markEnd;
+    text = eol + (underHead(made[0].entry, made[0].lines) ? "" : blank);
+    made.forEach(({ entry, lines }, index) => {
+      text += placed(lines);
+      if (index + 1 < made.length) text += separator(entry, made[index + 1].entry, made[index + 1].lines);
+    });
+    if (next === info.onMark) {
+      const words = ctx.unitOf(next).start;
+      text += separator(made.at(-1).entry, tree.get(next), []) + info.prefixes.first;
+      return { splices: [{ start: at, end: words, text, rank: 3, depth: info.depth ?? 0, allowed: [at, words], kind: "place" }] };
+    }
+    text = text.slice(0, text.length - eol.length);
+  } else {
+    at = info.start;
+    made.forEach(({ entry, lines }, index) => {
+      text += placed(lines);
+      const following = index + 1 < made.length ? made[index + 1] : next === null ? null : { entry: tree.get(next), lines: [] };
+      if (following) text += separator(entry, following.entry, following.lines);
+    });
+    // A list's new first item of no words right under a paragraph's line (an item's words): a blank line first.
+    if (((info.kind === "list" && startsEmpty(made[0].lines)) || (separate && info.kind === "nest")) && touchesBefore(md, at, info.chain)) text = blank + text;
+    // Right under an alert's or a callout's `[!TYPE]` line: a block that cannot stand there (a table, a rule…) after a
+    // blank line of the mark (blocks.mjs underHead).
+    const owner = box.owner === null ? null : ctx.unitOf(box.owner);
+    if (info.kind === "quote" && owner?.marker && at === lineAfter(md, owner.marker[1]) && !underHead(made[0].entry, made[0].lines)) text = blank + text;
+    if (at === md.length && md.length && !/[\r\n]$/.test(md)) text = eol + text;
+  }
+  if (separate && after !== null && info.kind !== "list" && touchesAfter(md, at, info.chain) && !text.endsWith(eol + blank)) text += blank;
+  const after_ = after !== null || (info.kind === "nest" && info.empty);
+  return { splices: [{ start: at, end: at, text, rank: after_ ? 1 : 3, depth: info.depth ?? 0, allowed: [at, at], kind: "place" }] };
+}
+
+// Whether two picture blocks (parse5's: the view's and the engine's) of an embed of Obsidian's (data-md-wiki) differ in their
+// side alone (doc-image--left, doc-image--right: the note's, S8).
+function sideAlone(a, b) {
+  const embed = (node) => (node.childNodes ?? []).some((child) => child.tagName === "img" && child.attrs?.some((entry) => entry.name === "data-md-wiki"));
+  if (!embed(a) || !embed(b)) return false;
+  const bare = (node) => keyOf({ ...node, attrs: (node.attrs ?? []).map((entry) => (entry.name === "class" ? { ...entry, value: entry.value.split(/\s+/).filter((name) => name && name !== "doc-image--left" && name !== "doc-image--right").sort().join(" ") } : entry)) });
+  return bare(a) === bare(b);
+}
+
+// ---------- changes of units that stayed ----------
+
+// A leaf block written again where it stands (its first line's prefix kept, the rest the box's). One written as HTML (a
+// picture given a side or a width: blocks.mjs) takes a blank line after it where the line under it would go on it (a
+// heading, a list right under `![logo](logo.png)`: an HTML block ends at a blank line alone).
+function rewrite(ctx, id, { separate = false } = {}) {
+  const { md, eol } = ctx;
+  const unit = ctx.unitOf(id);
+  const lines = generate(ctx, id);
+  if (lines.reason) return lines;
+  const { from, to } = unitLines(md, unit);
+  const prefixes = prefixesOf(unit.containers);
+  // The first block of a highlight block on its marker line, turned another kind (a heading): on a line of its own after that
+  // line (its emoji's end), as one written under it (blocks.mjs underHead: a table after a blank line of the mark).
+  const owner = ctx.old.get(id)?.parent ?? null;
+  if (owner !== null && onMarkOf(ctx, owner) === id) {
+    const start = markEndOf(ctx.unitOf(owner));
+    const ended = /[\r\n]$/.test(md.slice(unit.start, to));
+    let text = eol + (underHead(ctx.tree.get(id), lines.lines) ? "" : prefixes.blank + eol) + placeLines(lines.lines, prefixes, eol);
+    if (!ended) text = text.slice(0, text.length - eol.length);
+    return { splices: [{ start, end: to, text, rank: 1, allowed: [lineStart(md, start), to], kind: "rewrite" }] };
+  }
+  let text = placeLines(lines.lines, { first: "", rest: prefixes.rest, blank: prefixes.blank }, eol);
+  // A heading can touch its neighbours. A paragraph in the same place may join them.
+  if (separate) {
+    if (touchesBefore(md, from, unit.containers)) text = eol + prefixes.rest + text;
+    if (touchesAfter(md, to, unit.containers)) text += prefixes.blank + eol;
+  }
+  if (opensHtml(lines.lines) && /[\r\n]$/.test(md.slice(unit.start, to)) && goesOnHtml(md, to, unit.containers)) text += prefixes.blank + eol;
+  const ended = /[\r\n]$/.test(md.slice(unit.start, to));
+  return { splices: [{ start: unit.start, end: to, text: ended ? text : text.slice(0, text.length - eol.length), rank: 1, allowed: [from, to], kind: "rewrite" }] };
+}
+
+// A GitHub alert's or an Obsidian callout's type: the word between `[!` and `]`, in the case the file writes it in
+// (capitals, small letters, or as given).
+// A quote retyped in a box that stays (the block menu's 类型, 无类型 among them: editor/components/quote/page.mjs retypeQuote): a
+// plain quote, a GitHub alert or an Obsidian callout gone from between two units that stayed (or an end of the box) and,
+// between them, a unit come that is another of those kinds, exactly one of the two a plain quote, holding the very
+// blocks the one gone held, none of them changed (their markup and words, ids and all); a callout come with no title and
+// no fold sign. [{ gone, come, after, next }]: the pair, and the units that stayed before and after it (null: the box's end).
+const quoteKind = (entry) => (entry?.tag === "blockquote" ? (/ data-md-alert="/.test(entry.shell) ? "alert" : / data-md-callout="/.test(entry.shell) ? "callout" : "quote") : isPanel(entry) ? "highlight" : null);
+function rewrapsIn(ctx, box) {
+  const { old, tree, inPlace } = ctx;
+  const unchanged = (id) => old.has(id) && tree.has(id) && keyOf(old.get(id).scan.node, { ids: true }) === keyOf(tree.get(id).scan.node, { ids: true });
+  const pairs = [];
+  box.oldKids.forEach((gone, index) => {
+    if (!ctx.topRemoved.includes(gone) || tree.has(gone)) return;
+    const [after, next] = [box.oldKids[index - 1] ?? null, box.oldKids[index + 1] ?? null];
+    if ((after !== null && !inPlace.has(after)) || (next !== null && !inPlace.has(next))) return;
+    const at = after === null ? 0 : box.newKids.indexOf(after) + 1;
+    const come = box.newKids[at];
+    if (at === 0 && after !== null) return;
+    if (!come || old.has(come) || !ctx.topPlaced.includes(come) || (box.newKids[at + 1] ?? null) !== next) return;
+    const [a, b] = [old.get(gone), tree.get(come)];
+    const [from, to] = [quoteKind(a), quoteKind(b)];
+    if (!from || !to || (from === "quote") === (to === "quote")) return;
+    // (A highlight block's icon none of the blocks it holds: its `[!highlight]` line's.)
+    const [held, holds] = [a.children.filter((id) => !isIcon(old.get(id))), b.children.filter((id) => !isIcon(tree.get(id)))];
+    if (held.length !== holds.length || held.some((id, k) => id !== holds[k] || !unchanged(id))) return;
+    if (to === "callout") {
+      if (/ data-md-fold="/.test(b.shell)) return;
+      const title = ctx.calloutTitle(come);
+      if (title.reason || title.text) return;
+    }
+    pairs.push({ gone, come, after, next });
+  });
+  return pairs;
+}
+
+// A retyped quote's `[!type]` line (rewrapsIn's pair): put in above its first line, as that line is written up to the quote's
+// own `>` (the marks of the quotes around it, the indentation of the item it is in, all as written), the word as the
+// document writes its alerts (alertWord) or, a callout's, as the type is named; or taken out, the whole line, when it
+// holds nothing but the mark and its fold sign. A quote opening on another's line (an item's marker: `- > quote`): the
+// mark put in after its `>` on that line, what followed it on a line of its own under the quote's prefixes, and taken out
+// so, up to where the words of the next line start. Every other line as it was. { reason } where it cannot be so (a mark
+// with words after it).
+function rewrapSplices(ctx, gone, come) {
+  const { md, eol } = ctx;
+  const unit = ctx.unitOf(gone);
+  const { from, to, shared } = unitLines(md, unit);
+  if (md[unit.start] !== ">") return { reason: "unsupported" };
+  const allowed = [from, to];
+  const entry = ctx.tree.get(come);
+  // A quote turned into a highlight block (md-highlight): its `[!highlight]` line, its color and emoji on it, put in so.
+  if (isPanel(entry)) {
+    const panel = panelOf(ctx, entry);
+    if (panel.reason || unit.marker) return panel.reason ? panel : { reason: "unsupported" };
+    const after = md[unit.start + 1];
+    const mark = after === " " || after === undefined || after === "\n" || after === "\r" ? " " : "";
+    const ending = linesOf(md, from, lineEnd(md, from))[0]?.ending || eol;
+    const line = highlightLine(panel.color, panel.icon);
+    if (!shared) return { splices: [{ start: from, end: from, text: `${md.slice(from, unit.start + 1)}${mark}${line}${ending}`, rank: 0, allowed, kind: "type" }] };
+    const at = unit.start + 1 + (after === " " ? 1 : 0);
+    return { splices: [{ start: at, end: at, text: `${line}${ending}${chainPrefix(unit.inside)}`, rank: 0, allowed, kind: "type" }] };
+  }
+  const type = / data-md-(?:alert|callout)="([^"]*)"/.exec(entry.shell)?.[1] ?? null;
+  if (type !== null) {
+    if (unit.marker || !/^[^\]\s|]+$/.test(type)) return { reason: "unsupported" };
+    const word = / data-md-alert="/.test(entry.shell) ? ctx.alertWord(type) : type;
+    const after = md[unit.start + 1];
+    const mark = after === " " || after === undefined || after === "\n" || after === "\r" ? " " : "";
+    const ending = linesOf(md, from, lineEnd(md, from))[0]?.ending || eol;
+    if (!shared) return { splices: [{ start: from, end: from, text: `${md.slice(from, unit.start + 1)}${mark}[!${word}]${ending}`, rank: 0, allowed, kind: "type" }] };
+    const at = unit.start + 1 + (after === " " ? 1 : 0);
+    return { splices: [{ start: at, end: at, text: `[!${word}]${ending}${chainPrefix(unit.inside)}`, rank: 0, allowed, kind: "type" }] };
+  }
+  if (!unit.marker || lineStart(md, unit.marker[0]) !== from) return { reason: "unsupported" };
+  // A highlight block whose first block begins on its line (`> [!highlight] 💡 一行写完`): the mark and its emoji taken off it,
+  // the words where they are (`> 一行写完`).
+  if (unit.highlight?.wordsAt != null) return shared ? { reason: "unsupported" } : { splices: [{ start: unit.marker[0], end: unit.highlight.wordsAt, text: "", rank: 0, allowed, kind: "type" }] };
+  const end = lineEnd(md, unit.marker[0]);
+  const rest = md.slice(unit.marker[1], end);
+  // (A highlight block's line holds its emoji too.)
+  if (rest.trim() !== (unit.highlight?.icon ?? "") || end >= to) return { reason: "unsupported" };
+  if (shared) return { splices: [{ start: unit.marker[0], end: skipPrefix(md, end, unit.inside), text: "", rank: 0, allowed, kind: "type" }] };
+  return { splices: [{ start: from, end, text: "", rank: 0, allowed, kind: "type" }] };
+}
+
+// The word alone (render.mjs typeAt): the spaces around it in the brackets, a callout's metadata after its `|`
+// (`[!note|wide]`, Obsidian's) and its fold sign stay as written; brackets of spaces alone (the empty type) take it in
+// their place.
+function typeSplice(ctx, unit, type) {
+  const { md } = ctx;
+  const [start] = unit.marker;
+  const word = unit.written ?? "";
+  const [from, to] = unit.typeAt ?? [start + 2, start + 2 + word.length];
+  if (md.slice(start, start + 2) !== "[!" || from < start + 2 || to > unit.marker[1] || md.slice(from, to).trim() !== word) return { reason: "map" };
+  if (!/^[^\]\s|]+$/.test(type)) return { reason: "unsupported" };
+  const text = word === word.toUpperCase() && word !== word.toLowerCase() ? type.toUpperCase() : word === word.toLowerCase() ? type.toLowerCase() : type;
+  const lines = unitLines(md, unit);
+  return { splices: [{ start: from, end: to, text, rank: 0, allowed: [lines.from, lines.to], kind: "type" }] };
+}
+
+// A highlight block's emoji (`now`: its icon unit in the engine's result, null for none) on its `[!highlight]` line: the
+// characters of the emoji it had changed (render.mjs `iconAt`), one given put in after the brackets (a space before it), one
+// taken away gone with the spaces before it. Every other byte as it was.
+function iconSplices(ctx, id, now) {
+  const { md } = ctx;
+  const unit = ctx.unitOf(id);
+  const { icon, iconAt } = unit.highlight ?? {};
+  const value = now === null ? null : panelOf(ctx, ctx.tree.get(id)).icon ?? null;
+  if (now !== null && value === null) return { reason: "unsupported" };
+  if (!unit.highlight || !unit.marker || md.slice(unit.marker[1] - 1, unit.marker[1]) !== "]") return { reason: "map" };
+  if (value === icon) return { splices: [] };
+  const lines = unitLines(md, unit);
+  const allowed = [lines.from, lines.to];
+  if (icon !== null && md.slice(iconAt[0], iconAt[1]) !== icon) return { reason: "map" };
+  if (icon !== null && value !== null) return { splices: [{ start: iconAt[0], end: iconAt[1], text: value, rank: 0, allowed, kind: "icon" }] };
+  if (icon === null) return { splices: [{ start: unit.marker[1], end: unit.marker[1], text: ` ${value}`, rank: 0, allowed, kind: "icon" }] };
+  return { splices: [{ start: unit.marker[1], end: iconAt[1], text: "", rank: 0, allowed, kind: "icon" }] };
+}
+
+// A highlight block's color (`color`: a name of HIGHLIGHT_COLORS, null for none) in its brackets: what follows the `|` changed
+// to it, `|color` put in before the `]` where it had nothing after a `|`, and taken away with the `|` where it goes. What
+// its brackets held that is no color (`[!highlight|wide]`) stays while it is given none.
+function colorSplice(ctx, unit, color) {
+  const { md } = ctx;
+  if (!unit.highlight || !unit.marker || md.slice(unit.marker[1] - 1, unit.marker[1]) !== "]") return { reason: "map" };
+  const was = unit.highlight.color;
+  if (was === color) return { splices: [] };
+  const lines = unitLines(md, unit);
+  const allowed = [lines.from, lines.to];
+  if (color !== null && !HIGHLIGHT_COLORS.includes(color)) return { reason: "unsupported" };
+  if (unit.metaAt === null) return color === null ? { splices: [] } : { splices: [{ start: unit.marker[1] - 1, end: unit.marker[1] - 1, text: `|${color}`, rank: 0, allowed, kind: "color" }] };
+  if (color !== null) return { splices: [{ start: unit.metaAt[0], end: unit.metaAt[1], text: color, rank: 0, allowed, kind: "color" }] };
+  return { splices: [{ start: unit.metaAt[0] - 1, end: unit.metaAt[1], text: "", rank: 0, allowed, kind: "color" }] };
+}
+
+// A code block's language: the first word of its info string.
+function languageSplice(ctx, unit, language) {
+  const { md } = ctx;
+  let fence = unit.start;
+  while (md[fence] === " ") fence++;
+  const run = /^(`{3,}|~{3,})/.exec(md.slice(fence, fence + 40));
+  if (!run) return { reason: "unsupported" };
+  const infoStart = fence + run[1].length;
+  const lineStop = lineEnd(md, infoStart);
+  const info = md.slice(infoStart, lineStop).replace(/[\r\n]+$/, "");
+  const lead = /^[ \t]*/.exec(info)[0].length;
+  const word = /^[^ \t]*/.exec(info.slice(lead))[0];
+  if (language && run[1][0] === "`" && language.includes("`")) return { reason: "unsupported" };
+  const allowed = [unitLines(md, unit).from, unitLines(md, unit).to];
+  if (!word) return { splices: [{ start: infoStart, end: infoStart, text: language, rank: 0, allowed, kind: "language" }] };
+  if (language) return { splices: [{ start: infoStart + lead, end: infoStart + lead + word.length, text: language, rank: 0, allowed, kind: "language" }] };
+  // No language: the info string goes whole (what follows its first word would read as the language).
+  return { splices: [{ start: infoStart, end: infoStart + info.length, text: "", rank: 0, allowed, kind: "language" }] };
+}
+
+// The markers of a list's items that stayed: its numbers, its kind's marker, a to-do's box (its tick one
+// character), each item's other lines moved as far as its marker's width changed.
+function markerSplices(ctx, id) {
+  const { md, tree, inPlace } = ctx;
+  const list = tree.get(id);
+  const kind = listKind(list);
+  const splices = [];
+  for (const child of list.children) {
+    if (!inPlace.has(child)) continue;
+    const unit = ctx.unitOf(child);
+    if (!unit || unit.type !== "listItem") return { reason: "unsupported" };
+    if (unitLines(md, unit).shared) return { reason: "shared" };
+    const now = itemMarker(md, unit);
+    const target = ctx.markerOf(child, id);
+    const lines = unitLines(md, unit);
+    const allowed = [lines.from, lines.to];
+    const ownMarker = kind === "ordered" ? numberMarker(now, ctx.numbers.get(child) ?? 1, ctx.delimiters.get(id) ?? ".", target.marker) : now.bullet ? (ctx.bullets.get(id) ?? now.bullet) : target.marker;
+    if (ownMarker !== now.marker) splices.push({ start: now.start, end: now.start + now.marker.length, text: ownMarker, rank: 0, allowed, kind: "marker" });
+    const delta = ownMarker.length - now.marker.length;
+    const checked = /data-checked/.test(tree.get(child).shell);
+    // A task (of a to-do list, or marked one in another list: li[data-md-task]): its box, its tick one character; an
+    // item a task no more (its list turned another kind, its mark taken off) loses the box it had as one. A done one keeps
+    // its character (`X`; a vault's `/` or `?`… while the page has not clicked it: tickOf), ticked off it is ` `, ticked again `x`,
+    // as Obsidian's click writes them (the alignment's F6: its statuses a two-state toggle, a status not kept); ticked again by
+    // the undo of the click, its status with it, that character.
+    const was = ctx.old.get(child);
+    if (isTask(tree.get(child), list)) {
+      const wanted = checked ? ctx.tickOf(child, now.box) : " ";
+      if (!now.box) splices.push({ start: now.content, end: now.content, text: now.spaces === 0 ? ` [${wanted}]` : `[${wanted}] `, rank: 0, allowed, kind: "marker" });
+      else if (now.box.char !== wanted) splices.push({ start: now.box.start + 1, end: now.box.start + 2, text: wanted, rank: 0, allowed, kind: "marker" });
+    } else if (now.box && was && isTask(was, ctx.old.get(was.parent))) {
+      let end = now.box.start + 3;
+      while (md[end] === " " || md[end] === "\t") end++;
+      splices.push({ start: now.box.start, end, text: "", rank: 0, allowed, kind: "marker" });
+    }
+    if (delta !== 0) {
+      const indent = now.lead + now.marker.length + Math.max(1, now.spaces);
+      for (const line of linesOf(md, lineEnd(md, unit.start), lines.to)) {
+        const content = skipPrefix(md, line.start, unit.containers);
+        let spaces = 0;
+        while (md[content + spaces] === " ") spaces++;
+        if (spaces < indent || line.text.trim() === "") continue;
+        if (delta > 0) splices.push({ start: content, end: content, text: " ".repeat(delta), rank: 0, allowed, kind: "marker" });
+        else splices.push({ start: content, end: content - delta, text: "", rank: 0, allowed, kind: "marker" });
+      }
+    }
+  }
+  return { splices };
+}
+
+// An ordered item's marker for its number and delimiter (`was`: its marker as written, itemMarker's): as written while its
+// number and delimiter are what they were (`001.` stays, never made `1.`), a number written with leading zeros as wide as
+// it was; else `fallback` (markerOf's).
+function numberMarker(was, number, delimiter, fallback) {
+  if (was.number === null || was.delimiter === null) return fallback;
+  if (was.number === number && was.delimiter === delimiter) return was.marker;
+  if (was.digits > 1 && was.marker.startsWith("0")) return `${String(number).padStart(was.digits, "0")}${delimiter}`;
+  return fallback;
+}
+
+// The words of a text block that stayed: written where they changed (words.mjs), a link's new address in its
+// destination (or its definition, when no other link uses it).
+function wordSplices(ctx, entry, unit, attempt) {
+  const { md, eol } = ctx;
+  const map = ctx.mappedOf(entry.old);
+  if (!map) return { reason: "map" };
+  const old = oldTokens(ctx.innerOf(ctx.before, entry.old), map);
+  if (!old) return { reason: "map" };
+  const now = newTokens(ctx.innerOf(ctx.result, entry.now));
+  // A Setext underline alone would become a rule or a paragraph. Only ATX can keep an empty heading.
+  if (unit.type === "heading" && !now.length && /[\r\n]/.test(md.slice(unit.start, unit.end))) return rewrite(ctx, entry.id);
+  const compared = compare(old, now);
+  // Words of a block deleted beside it (one joined to this one): written as they were written there.
+  if (entry.id !== "title" && compared.hunks.some((hunk) => hunk.nb > hunk.na)) {
+    const own = ctx.old.get(entry.id);
+    const siblings = own ? (own.parent === null ? ctx.oldRoots : ctx.old.get(own.parent).children) : [];
+    const at = siblings.indexOf(entry.id);
+    for (const near of [siblings[at + 1], siblings[at - 1]]) {
+      const gone = near && !ctx.tree.has(near) ? ctx.old.get(near) : null;
+      if (gone && gone.text !== null) borrow(now, compared, ctx.tokensOfOld(ctx.was.blocks[gone.text]));
+    }
+  }
+  const cell = Boolean(map.cell);
+  const edges = wordsEdges(ctx, map, unit);
+  if (!edges) return { reason: "map" };
+  const lines = unitLines(md, unit);
+  const allowed = [lines.from, lines.to];
+  // A line break's prefix: an item's or a footnote's definition's indent after its containers' marks.
+  const prefix = chainPrefix(unit.type === "listItem" || unit.type === "footnoteDefinition" ? unit.inside : unit.containers);
+  // An Obsidian callout's title and a heading: on one line.
+  const single = unit.type === "heading" || Boolean(map.callout);
+  // A callout's title emptied: the spaces before it go with it (`[!faq]-`, as one writes a callout of no title).
+  if (map.callout && now.length === 0 && unit.marker) return { splices: [{ start: unit.marker[1], end: edges[1], text: "", rank: 1, allowed, kind: "words" }] };
+  const splices = [];
+  const extra = [];
+  // A link whose address alone changed.
+  for (const { element, url } of compared.links) {
+    const link = old.elements[element];
+    const done = linkSplice(ctx, link, url, allowed);
+    if (done) extra.push(...done);
+    else {
+      // Written again in its place: unmatch its tokens so that a region takes it.
+      const [t0, t1] = old.spans[element];
+      for (let index = t0; index < t1; index++) {
+        if (compared.matchOld[index] >= 0) compared.matchNew[compared.matchOld[index]] = -1;
+        compared.matchOld[index] = -1;
+      }
+    }
+  }
+  if (compared.links.length) compared.hunks = rehunk(old, now, compared);
+  const regions = regionsOf(old, now, compared, { layer: attempt.layer, edges });
+  for (const region of regions) {
+    let text = writeWords(now, region, old, compared, {
+      md, tier: attempt.tier, html: Boolean(attempt.html), angle: Boolean(attempt.angle), fresh: Boolean(attempt.fresh), mode: single ? "single" : "splice", cell,
+      breaks: Boolean(ctx.dialect.breaks), obsidian: Boolean(ctx.dialect.obsidian), tagsAsWords: Boolean(attempt.tagsAsWords), eol, prefix, markers: markersNear(ctx.view, region.from), atoms: ctx.atoms,
+      before: md.slice(Math.max(0, region.from - 2), region.from), after: md.slice(region.to, region.to + 2),
+      following: md.slice(region.to, Math.max(region.to, edges[1])), // (the rest of the block's words: a typed price's `$` asks what follows, escape.mjs)
+      lineStart: LINE_START.test(md.slice(lineStart(md, region.from), region.from)),
+    });
+    if (typeof text !== "string") return text;
+    if (single && /[\r\n]/.test(text)) return { reason: "unsupported" };
+    // The first words in an empty ATX heading need separation from either run of hashes.
+    if (unit.type === "heading" && edges[0] === edges[1] && region.from === edges[0] && text) {
+      if (md[region.from - 1] === "#") text = ` ${text}`;
+      if (md[region.from] === "#") text += " ";
+    }
+    // A callout of no title given one: a space after its `[!type]`.
+    if (map.callout && edges[0] === edges[1] && region.from === edges[0] && text && !/[ \t]$/.test(md.slice(region.from - 1, region.from))) text = ` ${text}`;
+    // An item of no words given some: a space after its marker.
+    if (map.start < 0 && unit.type === "listItem" && region.from === edges[0] && text && !/[ \t]$/.test(md.slice(region.from - 1, region.from))) text = ` ${text}`;
+    // A footnote of no words given some (`[^1]:`): a space after its label.
+    if (edges[0] === edges[1] && region.from === edges[0] && text && /\]:$/.test(md.slice(lineStart(md, region.from), region.from))) text = ` ${text}`;
+    splices.push({ start: region.from, end: region.to, text, rank: 1, allowed, kind: "words" });
+  }
+  // A marker alone cannot interrupt a paragraph (including the parent item’s own words).
+  if (attempt.separate && unit.type === "listItem" && !now.length && !lines.shared && touchesBefore(md, lines.from, unit.containers)) {
+    extra.push({ start: lines.from, end: lines.from, text: prefixesOf(unit.containers).blank + eol, rank: 0, allowed, kind: "words" });
+  }
+  // A mark of the file's left where it stood whose neighbours changed so that GitHub no longer reads it (`**注意**` with ：
+  // typed at its end): the block's words written whole, where its format is its HTML tags (words.mjs assemble).
+  if (attempt.layer === 2 && marksBroken(md, [...splices, ...extra], map.elements ?? [], edges)) return wordSplices(ctx, entry, unit, { ...attempt, layer: 3 });
+  return { splices: [...splices, ...extra] };
+}
+
+// Whether `splices` (of one block, none overlapping) leave a mark of strong, emphasis or strikethrough that held by
+// CommonMark's rule (GitHub's; the parse reads a run of one by it, and a run of more by the CJK-friendly amendment too) where
+// it no longer holds by it (the review of md-syntax, 2026-12-13: Gallery would read the bold, GitHub its marks as words). The
+// block's words with a character either side, before and after: a run of marks reaches no further.
+function marksBroken(md, splices, elements, edges) {
+  if (!splices.length) return false;
+  const ordered = [...splices].sort((a, b) => a.start - b.start || a.end - b.end);
+  const lo = Math.max(0, Math.min(edges[0], ordered[0].start) - 1);
+  const hi = Math.min(md.length, Math.max(edges[1], ...ordered.map((splice) => splice.end)) + 1);
+  let now = "";
+  let at = lo;
+  for (const splice of ordered) {
+    now += md.slice(at, splice.start) + splice.text;
+    at = splice.end;
+  }
+  now += md.slice(at, hi);
+  const was = md.slice(lo, hi);
+  const holds = (text, from, to, opening) => {
+    const ch = text[from];
+    while (from > 0 && text[from - 1] === ch) from--;
+    while (to < text.length && text[to] === ch) to++;
+    const can = delimiterCan(ch, text[from - 1], text[to]);
+    return opening ? can.open : can.close;
+  };
+  for (const element of elements) {
+    if (element.html || !["strong", "em", "s"].includes(element.type) || !(element.open[1] > element.open[0])) continue;
+    for (const [from, to, opening] of [[...element.open, true], [...element.close, false]]) {
+      if (from < lo || to > hi || ordered.some((splice) => splice.start < to && splice.end > from)) continue;
+      if (!holds(was, from - lo, to - lo, opening)) continue;
+      let shift = 0;
+      for (const splice of ordered) if (splice.end <= from) shift += splice.text.length - (splice.end - splice.start);
+      if (!holds(now, from - lo + shift, to - lo + shift, opening)) return true;
+    }
+  }
+  return false;
+}
+
+// The hunks again, after some matches were undone.
+function rehunk(old, now, compared) {
+  const hunks = [];
+  let i = 0;
+  let j = 0;
+  const { matchOld, matchNew } = compared;
+  while (i < old.tokens.length || j < now.length) {
+    if (i < old.tokens.length && j < now.length && matchOld[i] === j) {
+      i++;
+      j++;
+      continue;
+    }
+    const hunk = { oa: i, ob: i, na: j, nb: j };
+    while (i < old.tokens.length && matchOld[i] < 0) i++;
+    while (j < now.length && matchNew[j] < 0) j++;
+    hunk.ob = i;
+    hunk.nb = j;
+    if (hunk.nb === hunk.na && old.tokens.slice(hunk.oa, hunk.ob).every((token) => token.pad)) continue;
+    if (hunk.ob > hunk.oa || hunk.nb > hunk.na) hunks.push(hunk);
+  }
+  return hunks;
+}
+
+// Where a text block's words are in the source: [start, end) (for a block of none, where they would go).
+function wordsEdges(ctx, map, unit) {
+  const { md } = ctx;
+  if (map.kind === "title") {
+    const title = ctx.view.title;
+    if (title.source !== "heading") return null;
+    return contentEdges(md, { type: "heading", position: { start: { offset: title.start }, end: { offset: title.end } } });
+  }
+  if (map.start < 0) {
+    if (unit?.type !== "listItem") return null;
+    const marker = itemMarker(md, unit);
+    let at = marker.content;
+    if (marker.box) {
+      at = marker.box.start + 3;
+      while (md[at] === " ") at++;
+    }
+    let stop = at;
+    while (stop < md.length && md[stop] !== "\n" && md[stop] !== "\r") stop++;
+    return [at, at];
+  }
+  const type = map.cell ? "tableCell" : unit?.type === "heading" ? "heading" : "paragraph";
+  return contentEdges(md, { type, position: { start: { offset: map.start }, end: { offset: map.stop } } });
+}
+
+// A link's new address written where it is: an inline link's destination; a reference's definition when no other
+// link uses it. Null when neither (the link is written again: wordSplices).
+function linkSplice(ctx, link, url, allowed) {
+  const { md } = ctx;
+  if (link.form === "inline") {
+    const close = md.slice(link.close[0], link.close[1]);
+    const found = /^\]\([ \t]*(?:\r\n|\n|\r)?[ \t]*(<(?:[^<>\\\r\n]|\\.)*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)/.exec(close);
+    if (!found) return null;
+    const start = link.close[0] + found[0].length - found[1].length;
+    return [{ start, end: start + found[1].length, text: destination(url), rank: 1, allowed, kind: "link" }];
+  }
+  if (["full", "collapsed", "shortcut"].includes(link.form) && link.identifier) {
+    let uses = 0;
+    let definition = null;
+    const walk = (node) => {
+      if ((node.type === "linkReference" || node.type === "imageReference") && node.identifier === link.identifier) uses++;
+      if (node.type === "definition" && node.identifier === link.identifier && !definition) definition = node;
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(ctx.parsed.tree);
+    if (uses !== 1 || !definition) return null;
+    const text = md.slice(definition.position.start.offset, definition.position.end.offset);
+    const found = /^[^\]]*\]:[ \t]*(?:\r\n|\n|\r)?[ \t]*(<(?:[^<>\\\r\n]|\\.)*>|\S+)/.exec(text);
+    if (!found) return null;
+    const start = definition.position.start.offset + found[0].length - found[1].length;
+    const lines = [lineStart(md, definition.position.start.offset), lineAfter(md, definition.position.end.offset)];
+    return [{ start, end: start + found[1].length, text: destination(url), rank: 1, allowed: lines, kind: "link" }];
+  }
+  return null;
+}
+
+// A code block's (or a formula block's) text that stayed: each run that changed replaced, its new lines under the
+// block's prefix, the fences made longer when the text holds one as long. A code block's compared character for
+// character (the page sends it as it shows it); a formula block's with the page's spaces (it sends its TeX as a text
+// block's words, a non-breaking space a space): the file's own non-breaking spaces stay where the reader changed nothing.
+function codeSplices(ctx, entry, unit) {
+  const { md, eol } = ctx;
+  const map = ctx.mappedOf(entry.old);
+  if (!map) return { reason: "map" };
+  const lines = unitLines(md, unit);
+  const allowed = [lines.from, lines.to];
+  const oldChars = [];
+  for (let index = 0; index < map.from.length; index++) if (map.from[index] >= 0) oldChars.push(index);
+  const exact = entry.old.kind === "code";
+  const oldText = newTokens(ctx.innerOf(ctx.before, entry.old), { code: true, exact }).map((token) => token.ch).join("");
+  let nowText = newTokens(ctx.innerOf(ctx.result, entry.now), { code: true, exact }).map((token) => (token.t === "c" ? token.ch : null));
+  if (nowText.includes(null)) return { reason: "unsupported" };
+  nowText = nowText.join("");
+  let was = oldText;
+  if (map.kind === "tex") {
+    const found = /^\\\[([\s\S]*)\\\]$/.exec(nowText);
+    const before = /^\\\[([\s\S]*)\\\]$/.exec(oldText);
+    if (!found || !before) return { reason: "unsupported" };
+    nowText = found[1];
+    was = before[1];
+  }
+  if (was.length !== oldChars.length) return { reason: "map" };
+  let head = 0;
+  while (head < was.length && head < nowText.length && was[head] === nowText[head]) head++;
+  let tail = 0;
+  while (tail < was.length - head && tail < nowText.length - head && was[was.length - 1 - tail] === nowText[nowText.length - 1 - tail]) tail++;
+  const prefix = codePrefix(md, map, unit);
+  if (prefix === null) return { reason: "unsupported" };
+  const added = nowText.slice(head, nowText.length - tail).replaceAll("\n", eol + prefix);
+  const splices = [];
+  if (was.length === 0) {
+    // An empty block given text: on the line before its closing fence.
+    const close = linesOf(md, lines.from, lines.to).at(-1);
+    if (!close || close.start === lines.from || !/^[ \t>]*(`{3,}|~{3,}|\$\$)[ \t]*$/.test(close.text)) return { reason: "unsupported" };
+    splices.push({ start: close.start, end: close.start, text: prefix + added + eol, rank: 1, allowed, kind: "code" });
+  } else if (head === was.length - tail && head < was.length) {
+    // Text put in where nothing was taken out: after the character before, else before the one after.
+    const at = head > 0 ? map.to[oldChars[head - 1]] : map.from[oldChars[head]];
+    splices.push({ start: at, end: at, text: added, rank: 1, allowed, kind: "code" });
+  } else if (head === was.length - tail) {
+    const at = map.to[oldChars[was.length - 1]];
+    splices.push({ start: at, end: at, text: added, rank: 1, allowed, kind: "code" });
+  } else {
+    splices.push({ start: map.from[oldChars[head]], end: map.to[oldChars[was.length - tail - 1]], text: added, rank: 1, allowed, kind: "code" });
+  }
+  // Fences as long as a run of their character starting a line of the text: made longer.
+  if (map.kind === "code") {
+    let fence = unit.start;
+    while (md[fence] === " ") fence++;
+    const run = /^(`{3,}|~{3,})/.exec(md.slice(fence, fence + 40));
+    if (run) {
+      let longest = 0;
+      for (const line of nowText.split("\n")) {
+        const found = /^ {0,3}(`+|~+)/.exec(line);
+        if (found && found[1][0] === run[1][0]) longest = Math.max(longest, found[1].length);
+      }
+      if (longest >= run[1].length) {
+        const longer = run[1][0].repeat(longest + 1);
+        splices.push({ start: fence, end: fence + run[1].length, text: longer, rank: 0, allowed, kind: "fence" });
+        const close = linesOf(md, lines.from, lines.to).at(-1);
+        const closing = close && close.start > lines.from ? /^([ \t>]*)(`{3,}|~{3,})/.exec(close.text) : null;
+        if (closing && closing[2][0] === run[1][0]) splices.push({ start: close.start + closing[1].length, end: close.start + closing[1].length + closing[2].length, text: longer, rank: 0, allowed, kind: "fence" });
+      }
+    }
+  }
+  return { splices };
+}
+
+// What a new line of a code block starts with: its container prefix and indentation, as a line break of the block
+// already in the view maps it (the part after the line ending), or the prefix of the block's lines.
+function codePrefix(md, map, unit) {
+  for (let index = 0; index < map.from.length; index++) {
+    if (map.from[index] < 0 || (md[map.from[index]] !== "\r" && md[map.from[index]] !== "\n")) continue;
+    const ending = md.slice(map.from[index], map.to[index]).match(/^(?:\r\n|\n|\r)/)?.[0];
+    if (ending) return md.slice(map.from[index] + ending.length, map.to[index]);
+  }
+  const first = md.slice(lineStart(md, unit.start), unit.start);
+  if (/^[ \t>]*$/.test(first)) return first;
+  return chainPrefix(unit.containers) || "";
+}
+
+// The title's words: the heading's it comes from; the front matter's value; else a heading 1 put first. A title whose
+// words are all taken away (stage P2c, docs/folders.md "The big title") falls back to the file's name: the heading's
+// lines go (and one blank line after them), the front matter's `title` line goes (its fences stay: the bar is the
+// page's); the next source then is the title, and where that is a heading 1 of the text below, the check refuses it.
+function titleSplices(ctx, entry, attempt) {
+  const { md, eol, view } = ctx;
+  const title = view.title;
+  const tokens = newTokens(ctx.innerOf(ctx.result, entry.now));
+  const emptied = tokens.every((token) => token.t === "c" && /\s/.test(token.ch));
+  if (title.source === "heading" && !emptied) return wordSplices(ctx, entry, { type: "heading", containers: [], start: title.start, end: title.end }, attempt);
+  if (title.source === "heading") {
+    const start = lineStart(md, title.start);
+    let end = lineAfter(md, title.end);
+    const blank = /^[ \t]*(?:\r\n|\n|\r)/.exec(md.slice(end));
+    if (blank) end += blank[0].length;
+    return { splices: [{ start, end, text: "", rank: 1, allowed: [start, end], kind: "title" }] };
+  }
+  if (!tokens.every((token) => token.t === "c")) return { reason: "unsupported" };
+  const text = tokens.map((token) => token.ch).join("");
+  // The front matter's title: its `title` key written as the property table writes a value (properties.mjs writeTitle: a
+  // comment after it and its quotes kept, an anchor's refused, the front matter's data checked), the front matter's source
+  // replaced by what that gives (the same but for the title's lines; the check of the whole file below holds the rest).
+  if (title.source === "front-matter") {
+    const front = view.frontMatter;
+    const written = writeTitle(front.type, md.slice(front.start, front.end), emptied ? null : text);
+    if (written.refused) return { reason: ["readonly", "referenced"].includes(written.refused) ? "readonly" : written.refused === "missing" ? "unsupported" : "verify" };
+    return { splices: [{ start: front.start, end: front.end, text: written.source, rank: 1, allowed: [front.start, front.end], kind: "title" }] };
+  }
+  if (emptied) return { splices: [] };
+  const at = view.frontMatter ? lineAfter(md, view.frontMatter.end) : 0;
+  const lead = at > 0 && !/[\r\n]$/.test(md.slice(0, at)) ? eol : "";
+  const heading = `# ${escapeWords(text, { tier: attempt.tier ?? 0, lineStart: false, obsidian: Boolean(ctx.dialect.obsidian), tagsAsWords: Boolean(attempt.tagsAsWords) })}`;
+  const rest = md.slice(at);
+  return { splices: [{ start: at, end: at, text: lead + heading + (rest.length ? eol + (/^[ \t]*(?:\r\n|\n|\r)/.test(rest) ? "" : eol) : eol), rank: 0, allowed: [at, at], kind: "title" }] };
+}
+
+// ---------- applying ----------
+
+// The splices applied from the back (sorted by place, then rank: markers, words, units put in after, removals, units
+// put in first), each one's change checked to stay inside the range it may write; the file's ending kept.
+function apply(ctx, splices) {
+  const { md, parsed, eol } = ctx;
+  // At one place: what puts text in before what replaces text; markers, then words and units put in after the unit
+  // before them (an inner box's before an outer one's), then units put first in a box (an outer box's first).
+  const empty = (splice) => (splice.end === splice.start ? 0 : 1);
+  const depthOrder = (a, b) => (a.rank === 1 && b.rank === 1 ? (b.depth ?? 0) - (a.depth ?? 0) : a.rank === 3 && b.rank === 3 ? (a.depth ?? 0) - (b.depth ?? 0) : 0);
+  const ordered = splices.map((splice, index) => ({ ...splice, index })).sort((a, b) => a.start - b.start || empty(a) - empty(b) || a.rank - b.rank || depthOrder(a, b) || a.index - b.index);
+  const overlap = [];
+  for (let index = 1; index < ordered.length; index++) {
+    const [a, b] = [ordered[index - 1], ordered[index]];
+    if (b.start < a.end) overlap.push(a.change, b.change);
+  }
+  if (overlap.length) return { overlap };
+  const scope = [];
+  for (const splice of ordered) {
+    // A new line break must stay separate from a neighbouring one. In a mixed file a bare CR
+    // can otherwise swallow the LF of a separator (or a new CR the LF of the next blank line).
+    // Extend only the generated break to CRLF, leaving both sides of the edit untouched.
+    if (md[splice.start - 1] === "\r" && md[splice.start] !== "\n" && splice.text.startsWith("\n")) splice.text = "\r" + splice.text;
+    if (md[splice.end] === "\n" && md[splice.end - 1] !== "\r" && splice.text.endsWith("\r")) splice.text += "\n";
+    // The part that changes: the splice's text against what it replaces, less what they share at either end.
+    const was = md.slice(splice.start, splice.end);
+    let head = 0;
+    while (head < was.length && head < splice.text.length && was[head] === splice.text[head]) head++;
+    let tail = 0;
+    while (tail < was.length - head && tail < splice.text.length - head && was[was.length - 1 - tail] === splice.text[splice.text.length - 1 - tail]) tail++;
+    const [start, end] = [splice.start + head, splice.end - tail];
+    if (start === end && splice.text.length - head - tail === 0) continue;
+    if (start < splice.allowed[0] || end > splice.allowed[1]) scope.push(splice.change);
+  }
+  let out = "";
+  let at = 0;
+  for (const splice of ordered) {
+    out += md.slice(at, splice.start) + splice.text;
+    at = splice.end;
+  }
+  out += md.slice(at);
+  // A file of no final newline ends with none: the line ending the write left at its end taken off whole, whichever it is
+  // (a file of mixed endings: the line before a last block taken away may end CRLF in a file of LF, or the other way round).
+  const ending = /(?:\r\n|\n|\r)$/.exec(out)?.[0];
+  if (!parsed.finalNewline && ending) out = out.slice(0, -ending.length);
+  else if (parsed.finalNewline && out && !ending) out += eol;
+  return { md: out, scope, splices: ordered };
+}

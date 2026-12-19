@@ -18,10 +18,10 @@ import { FLOW_LABEL } from "../../shared/components/list.mjs";
 // root that kit-build.mjs writes from the table for the words STYLE_WORDS lists (wordsCss): Chinese
 // by default, English under the same rule as kitLanguage's.
 
-// runtime/: an instance of no component package (kernel.js) and what a script of data in one holds (shown-data.js), a picture opened large (zoom.js: the viewer's name, and what a picture that opens says it does), a flowchart the author named nothing (flowchart.js; the
+// runtime/: an instance of no component package (kernel.js) and what a script of data in one holds (shown-data.js), an Obsidian callout's fold button (callout.js), a picture opened large (zoom.js: the viewer's name, and what a picture that opens says it does), a flowchart the author named nothing (flowchart.js; the
 // page editor knows either name as the kit's: isFlowLabel), a block online waiting for the reader's consent (net.js).
 const RUNTIME = {
-  "component-missing": { zh: "自定义块 {0} 不在这个工作区里，这里只显示它的内容。", en: "The custom block {0} is not in this workspace: only what it holds is shown." },
+  "component-missing": { zh: "自定义块 {0} 已经不在 Gallery 里，这里只显示它的内容。", en: "The custom block {0} is no longer in Gallery: only what it holds is shown." },
   "component-broken": { zh: "自定义块 {0} 没有加载，这里只显示它的内容。原因：{1}", en: "The custom block {0} did not load: only what it holds is shown. Why: {1}" },
   "component-silent": { zh: "自定义块 {0} 的脚本没有启动它，这里只显示它的内容：看控制台里的错误。", en: "The script of the custom block {0} did not start it: only what it holds is shown. See the console for the error." },
   "value-true": { zh: "是", en: "Yes" },
@@ -37,6 +37,9 @@ const RUNTIME = {
   "open-image-named": { zh: "放大查看：{0}", en: "View larger: {0}" },
   "close": { zh: "关闭", en: "Close" },
   "flowchart": FLOW_LABEL,
+  // callout.js: an Obsidian callout's fold button, what it does now (its aria-label).
+  "callout-fold": { zh: "折叠", en: "Collapse" },
+  "callout-unfold": { zh: "展开", en: "Expand" },
   // net.js: a block whose fetch waits for the reader's consent, its bar's line and its button.
   "net-why": { zh: "这个块要联网才能显示内容", en: "This block needs the internet to show its content" },
   // On a card a reader reads: what letting it online brings, never the maintainers' 块 (a block's manifest may say its own: card.consent).
@@ -119,14 +122,26 @@ const MATH = {
   "math-invalid": { zh: "无效的公式", en: "Invalid equation" },
 };
 
+// styles/markdown.css: a Markdown file's HTML block nested too deep or too costly to read (src/formats/markdown/sanitize.mjs's
+// bounds), the grey line the page shows in its place (render.mjs: div.doc-md-limit, empty), its source left in the file as it
+// was; and a block of the file's top level whose Markdown nests past the bound of its syntax tree (deep.mjs: quotes, lists,
+// formats in one another), the same line in its words; and an HTML block of a snapshot's page (src/server/snapshot-page.mjs:
+// data-md-hidden), which draws no HTML of the document's, the same line saying so. The stylesheet says them: the page edited in the UI's language, an
+// export in its own.
+const MARKDOWN = {
+  "md-html-limit": { zh: "这段 HTML 嵌套太深或太复杂，Gallery 不显示它，原文留在文件里没动。", en: "This HTML is nested too deeply or too complex for Gallery to show. The file keeps it as written." },
+  "md-deep-limit": { zh: "这一段嵌套太深，Gallery 不显示它，原文留在文件里没动。", en: "This part is nested too deeply for Gallery to show. The file keeps it as written." },
+  "md-html-hidden": { zh: "这段 HTML 在这里不显示，原文可以在源码里看到。", en: "This HTML is not shown here. You can read it in the source." },
+};
+
 /** Every word of the kit's, by part and key (the tests, the stylesheet's words). */
-export const kitWords = () => ({ runtime: RUNTIME, code: CODE, display: DISPLAY, tables: TABLES, charts: CHARTS, lists: LISTS, math: MATH });
+export const kitWords = () => ({ runtime: RUNTIME, code: CODE, display: DISPLAY, tables: TABLES, charts: CHARTS, lists: LISTS, math: MATH, markdown: MARKDOWN });
 /** The languages the kit speaks; the first is the one a page reads unless it is told English. */
 export const KIT_LANGUAGES = ["zh", "en"];
 /** The root's attribute through which Gallery tells the kit the UI's language (never in a file). */
 export const UI_LANGUAGE = "data-ge-language";
-/** The words a stylesheet shows, of the code, lists and math parts: each by its key, the root's property it reads (var(--doc-word-…)). */
-export const STYLE_WORDS = { "code-title": "--doc-word-code-title", "todo-open": "--doc-word-todo-open", "todo-done": "--doc-word-todo-done", "math-invalid": "--doc-word-math-invalid" };
+/** The words a stylesheet shows, of the code, lists, math and markdown parts: each by its key, the root's property it reads (var(--doc-word-…)). */
+export const STYLE_WORDS = { "code-title": "--doc-word-code-title", "todo-open": "--doc-word-todo-open", "todo-done": "--doc-word-todo-done", "math-invalid": "--doc-word-math-invalid", "md-html-limit": "--doc-word-md-html-limit", "md-deep-limit": "--doc-word-md-deep-limit", "md-html-hidden": "--doc-word-md-html-hidden" };
 
 /**
  * The language the kit speaks on a page whose root is `root`: the UI's when Gallery said it
@@ -160,6 +175,6 @@ const ENGLISH_ROOT = `:root[${UI_LANGUAGE}="en"], :root:not([${UI_LANGUAGE}])[la
 
 /** The stylesheet's words (STYLE_WORDS) as properties of the root: Chinese, then English where kitLanguage says so. */
 export function wordsCss() {
-  const properties = (language) => Object.entries(STYLE_WORDS).map(([key, property]) => `${property}: ${JSON.stringify(wordIn({ ...CODE, ...LISTS, ...MATH }, language, key))};`).join(" ");
+  const properties = (language) => Object.entries(STYLE_WORDS).map(([key, property]) => `${property}: ${JSON.stringify(wordIn({ ...CODE, ...LISTS, ...MATH, ...MARKDOWN }, language, key))};`).join(" ");
   return `:root { ${properties("zh")} }\n${ENGLISH_ROOT} { ${properties("en")} }`;
 }

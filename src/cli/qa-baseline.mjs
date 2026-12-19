@@ -1,42 +1,17 @@
-// gallery qa's baseline (qa/<slug>/blocks.json): the report's blocks as they were last looked at,
-// which a run of gallery qa compares the report with to picture the blocks changed or moved since
-// (src/cli/qa.mjs blocksToPicture). gallery qa writes it after each run that failed nothing
-// (nextBaseline). When there is none, the tools an Agent runs anyway write one of the report as it
-// was before the round of changes it makes, so that the first look after a revision pictures what
-// the revision changed, with no step of its own:
-//   gallery export (exportBaselines; the workspace's export, the page's 导出报告, by the same
-//     function: src/server/export.mjs; and the workbench's 导出 of an HTML or PDF file, which
-//     writes no exports/<slug>.html but downloads the file: src/transfer/service.mjs) keeps the
-//     report.html each export of it is made from
-//     (qa/<slug>/exported.html), and, when there is no baseline, writes one of the text the export
-//     BEFORE it was made from (that kept file, or a version the preview's edit service kept of it,
-//     found by the sha256 that export carried), never of the text it exports now, which holds the
-//     edits it is exported for;
-//   gallery open (previewBaseline), when there is none, writes one of that same text when it is
-//     known, else of report.html as it is: SKILL.md opens the preview before a revision starts.
-// A report still holding the starter's section (gallery new's, which starts the preview) gets none:
-// a new report has nothing to compare with, and its first look pictures its cards. A text older than
-// the round (an export before the user's own edits too) only pictures more, never less. Neither
-// command ever fails for this: a baseline not written is a first look that pictures the cards.
-// No look has seen the text such a baseline is of (a run of gallery qa that failed nothing writes its
-// own, and an export writes one only where there is none), so every card of it is kept as unseen: the
-// first look after the round pictures what changed, then those cards, as a first look would have. A
-// block of it with no id yet (a report the preview showed before its first export, which gives every
-// block one) is kept by its markup alone (`idless`), so that the block the export gives an id is not
-// taken as new when it is what it was (adoptIdless).
-import fs from "node:fs/promises";
-import path from "node:path";
-import { addBlockIds, shownSource } from "../editor/source.mjs";
+// What a look reads of a document's blocks (gallery check's look, ./check-look.mjs; the look's engine, ./qa.mjs): each block by
+// its id with what it is and its markup (blocksOf, rankOf: what is pictured first), the page's own script and style (pageOf), the
+// stamps of the custom blocks it holds instances of (packageStamps), and a record of the blocks as a look last saw them
+// (readBaseline, baselineOf: blocks.json in the look's folder; adoptIdless: a block given an id since, known as it was). Gallery
+// 0.4's baselines of a workspace's document (qa/<slug>/blocks.json and exported.html, written by gallery export and gallery open
+// of a slug for gallery qa) went with the workspaces in 0.5.0.
+import { exportedSource } from "../editor/source.mjs";
 import { scan } from "../editor/source/blocks.mjs";
 import { packagesOf } from "../render/package-files.mjs";
 import { parseReport } from "../render/report-tree.mjs";
 import { isInstance } from "../shared/components/index.mjs";
 import { ATTRIBUTE } from "../shared/components/installed.mjs";
-import { exportSourceOf } from "../shared/export-wrap.mjs";
 import { sha256 } from "../shared/files.mjs";
 import { attr, hasClass } from "../shared/html-tree.mjs";
-import { editStateDirectory, exportsDirectory, qaDirectory, reportsDirectory } from "../shared/paths.mjs";
-import { documentDirectory, documentFiles, layoutOf } from "../shared/workspace.mjs";
 
 /**
  * Which of a report's blocks are pictured first, by what it is (`node`, the block's element; `kind`,
@@ -223,8 +198,9 @@ const STAND_IN = "ge-idless-";
  * compares the report with.
  */
 export function baselineOf(html, { from, time }) {
-  let count = 0;
-  const { text } = addBlockIds(shownSource(html).text, () => `${STAND_IN}${count++}`);
+  // Since 2a an export gives its ids in memory, the same at every export of the same file (editor/source/natural.mjs
+  // exportedSource): the baseline takes them, so that the next look finds each block by the id its export has.
+  const { text } = exportedSource(html);
   const packages = packageStamps(text);
   const next = { blocks: {}, places: {}, moved: [], unseen: [], from, time, page: pageOf(text), ...(Object.keys(packages).length ? { packages } : {}) };
   const idless = [];
@@ -262,117 +238,4 @@ export function adoptIdless(blocks, before) {
   if (idless.length) adopted.idless = idless;
   else delete adopted.idless;
   return adopted;
-}
-
-// A report still holding the starter's section (gallery new's): nothing yet to compare with.
-const STARTER = /<[^>]*\sdata-doc-placeholder\b/;
-
-// Where a report's baseline and the text its last export was made from are kept.
-const folderOf = (slug, root) => path.join(layoutOf(root).qa, slug);
-const recordOf = (slug, root) => path.join(folderOf(slug, root), "blocks.json");
-const keptOf = (slug, root) => path.join(folderOf(slug, root), "exported.html");
-
-/** Whether `slug` has a baseline gallery qa can read (readBaseline). */
-export async function hasBaseline(slug, root = reportsDirectory) {
-  return readBaseline(await fs.readFile(recordOf(slug, root), "utf8").catch(() => null)) !== null;
-}
-
-/**
- * The text <workspace>/<slug>/doc.html was when its export was made from it (`said`: the sha256 the
- * export carries, exportSourceOf; null when there is no export or it says none), with when it was
- * exported (`time`, ms): the text gallery export kept of it (qa/<slug>/exported.html), or a version
- * the preview's edit service kept (a report's history before a commit, or a snapshot served to a
- * page; src/editor/service.mjs), each only when its bytes are of that sha256. Failing those, the text
- * kept of an earlier export (made before the export said, or before the edit service kept it): older
- * still, so it pictures more, never less. The text kept, though, when it was kept after the export
- * said was written and is not of it: an export made since that wrote no exports/<slug>.html (the
- * workbench's 导出) made it, the latest. { text, time } or null.
- */
-export async function exportedText(slug, said, time, root = reportsDirectory) {
-  const editStateDirectory = layoutOf(root).state;
-  const of = async (file) => fs.readFile(file).then((bytes) => ({ bytes, file }), () => null);
-  const kept = await of(keptOf(slug, root));
-  const candidates = [kept];
-  if (said) {
-    const version = said.slice(0, 16);
-    const history = path.join(editStateDirectory, "history", slug);
-    const names = await fs.readdir(history).catch(() => []);
-    candidates.push(...await Promise.all(names.filter((name) => name.endsWith(`-${version}.html`)).map((name) => of(path.join(history, name)))));
-    candidates.push(await of(path.join(editStateDirectory, "snapshots", `${version}.html`)));
-  }
-  const keptAt = kept ? (await fs.stat(kept.file).catch(() => null))?.mtimeMs ?? null : null;
-  const later = kept && said && time !== null && keptAt !== null && keptAt > time && sha256(kept.bytes) !== said;
-  const exact = !later && said && candidates.find((found) => found && sha256(found.bytes) === said);
-  const found = exact || kept;
-  if (!found) return null;
-  const when = exact && time !== null ? time : found === kept ? keptAt ?? time : (await fs.stat(found.file).catch(() => null))?.mtimeMs ?? time;
-  return { text: found.bytes.toString("utf8"), time: when ?? null };
-}
-
-// The export of `slug` as it is on disk: { said: the sha256 of the report.html it was made from (or
-// null), time: when it was written } or null when there is none.
-async function exportNow(slug, root) {
-  const exportsDirectory = layoutOf(root).exports;
-  const file = path.join(exportsDirectory, `${slug}.html`);
-  const [text, stat] = await Promise.all([fs.readFile(file, "utf8").catch(() => null), fs.stat(file).catch(() => null)]);
-  return text === null || !stat ? null : { said: exportSourceOf(text), time: stat.mtimeMs };
-}
-
-// Writes `slug`'s baseline of `text` (from, time) unless it holds the starter's section or no block
-// at all (nothing a look could compare with: its first look stays a first one).
-async function writeBaseline(slug, text, provenance, root) {
-  if (STARTER.test(text)) return false;
-  const baseline = baselineOf(text, provenance);
-  if (!Object.keys(baseline.blocks).length && !baseline.idless) return false;
-  await fs.mkdir(folderOf(slug, root), { recursive: true });
-  await fs.writeFile(recordOf(slug, root), `${JSON.stringify(baseline)}\n`);
-  return true;
-}
-
-/**
- * gallery export's part, around the export of `slugs`: read before anything is written (the export
- * before, which this one replaces), then `keep(slugs exported)` after it. For each report exported:
- * with no baseline, one of the text the export before was made from (exportedText), from "export";
- * then the text this export was made from kept for the next (qa/<slug>/exported.html: report.html as
- * it is, when its sha256 is the one the new export carries; the user typing in the preview meanwhile
- * keeps nothing). `made`: slug -> the sha256 of the report.html each file was made from, for an
- * export that writes no exports/<slug>.html (the workbench's 导出, whose file is downloaded); else the
- * one exports/<slug>.html carries. Says nothing and never fails the export: what it cannot do, it leaves.
- */
-export async function exportBaselines(slugs, root = reportsDirectory) {
-  const before = new Map(await Promise.all(slugs.map(async (slug) => [slug, await exportNow(slug, root).catch(() => null)])));
-  const keep = async (exported, made = null) => {
-    for (const slug of exported) {
-      try {
-        if (!(await hasBaseline(slug, root))) {
-          const earlier = before.get(slug);
-          const text = await exportedText(slug, earlier?.said ?? null, earlier?.time ?? null, root);
-          if (text) await writeBaseline(slug, text.text, { from: "export", time: text.time }, root);
-        }
-        const [bytes, now] = await Promise.all([fs.readFile(documentFiles(documentDirectory(slug, root)).html), made ? { said: made.get(slug) ?? null } : exportNow(slug, root)]);
-        if (now?.said && sha256(bytes) === now.said) {
-          await fs.mkdir(folderOf(slug, root), { recursive: true });
-          await fs.writeFile(keptOf(slug, root), bytes);
-        }
-      } catch {} // a baseline or a kept text not written: the next look is a first one
-    }
-  };
-  return { keep };
-}
-
-/**
- * gallery open's part (`source`: report.html as the command read it): with no baseline, one of the
- * text the report's last export was made from (exportedText), from "export"; else, never exported,
- * of `source` as it is now, from "preview" (SKILL.md runs the preview before a revision starts).
- * Nothing for a report still holding the starter's section. Whether it wrote one; never fails.
- */
-export async function previewBaseline(slug, source, root = reportsDirectory) {
-  try {
-    if (await hasBaseline(slug, root)) return false;
-    const last = await exportNow(slug, root);
-    const text = await exportedText(slug, last?.said ?? null, last?.time ?? null, root);
-    return await writeBaseline(slug, text?.text ?? source, text ? { from: "export", time: text.time } : { from: "preview", time: Date.now() }, root);
-  } catch {
-    return false;
-  }
 }

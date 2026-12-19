@@ -1,7 +1,9 @@
 // What a custom block may reach of the web, and how its address is read (docs/render.md, "A block online"):
 // pure, no Node, read by the catalog (a manifest's needs), the
 // server's net route (src/server/net-route.mjs: which address a block asks for is its to ask, which
-// machine a name stands for may be reached) and the export's snapshot (shared/net-cache.mjs).
+// machine a name stands for may be reached), the server's fetch of a web address (src/editor/net-fetch.mjs
+// fetchWeb: where a public start's hops may go, and whether a start is the reader's own machine or local
+// network: reachOf) and the export's snapshot (shared/net-cache.mjs).
 //
 // A block names each host it reaches in its needs, "net:<host>": a lowercase host name, no port and no
 // path, "*." before it for any name under it (never the name itself: write both where both are meant).
@@ -18,8 +20,9 @@
 // kind): it is one only where the address is handed to that proxy (FAKE_IP, proxyHere). A name this
 // computer's resolver answers with addresses of this computer or unique-local ones alone (a proxy that
 // maps names to 127.x or fd00::/8 addresses of its own: mapsHere) is reached by its name through such a
-// proxy, for https alone, its TLS the guard (src/server/net-route.mjs); never a name kept for this
-// computer (keptHere), nor one answered with a private IPv4 network's address.
+// proxy, for https alone, its TLS the guard (src/editor/net-fetch.mjs machineOf); never a name kept for this
+// computer (keptHere), nor one answered with a private IPv4 network's address. A web address's hop (fetchWeb)
+// is never one of a name only a local network answers either (localName: nas.local, router.lan, a name of one word).
 
 /** The word a manifest's needs say a host after. */
 export const NET = "net:";
@@ -158,8 +161,66 @@ export function mapsHere(address) {
   return groups.every((group, index) => group === (index === 7 ? 1 : 0)) || (groups[0] & 0xfe00) === 0xfc00;
 }
 
+// An IP address as one key whichever way it is written: an IPv4 one's four numbers, an IPv6 one's eight groups (its zone left
+// out), an IPv4 one held in IPv6 (::ffff:a.b.c.d, ::a.b.c.d) as that IPv4 one (the system dials it so); null for none.
+function addressKey(address) {
+  const four = ipv4(String(address));
+  if (four) return four.join(".");
+  const groups = ipv6(String(address));
+  if (!groups) return null;
+  const zeros = groups.slice(0, 5).every((group) => group === 0);
+  if (zeros && (groups[5] === 0xffff || (groups[5] === 0 && !(groups[6] === 0 && groups[7] <= 1)))) return embedded(groups, 6).join(".");
+  return groups.map((group) => group.toString(16)).join(":");
+}
+
+/**
+ * Whether `address` (an IP address, as a resolver gives it or a URL writes it) is one of this computer's own network interfaces'
+ * (`interfaces`: os.networkInterfaces()'s list, { <name>: [{ address }] }): a global IPv6 address of its Wi-Fi, a public IPv4
+ * address a server holds, a TUN's (Clash's 198.18.0.1). addressKind calls such an address public (or fake-ip), and a server of
+ * this computer listening on every address ([::], 0.0.0.0) answers at it (5a-Q2's review).
+ */
+export function ownAddress(address, interfaces) {
+  const key = addressKey(address);
+  if (key === null) return false;
+  return Object.values(interfaces ?? {}).some((list) => Array.isArray(list) && list.some((each) => addressKey(each?.address) === key));
+}
+
 /** Whether `host` (an address's) is a name a resolver keeps for this computer: localhost and the names under it (RFC 6761). */
 export const keptHere = (host) => /(?:^|\.)localhost\.?$/i.test(String(host));
+
+/**
+ * Whether `host` (an address's name, no IP address) is one only a local network answers: a name of one word, or one under
+ * .local, .lan, .internal, .intranet, .home.arpa, .localdomain (a NAS, a router, a company's own names). No public CA
+ * certifies such a name.
+ */
+export function localName(host) {
+  const name = String(host).replace(/\.$/, "").toLowerCase();
+  return !name.includes(".") || /\.(?:local|lan|internal|intranet|home\.arpa|localdomain)$/.test(name);
+}
+
+/**
+ * The address a plain page of a local folder may send the reader to in a tab of their own (its link pressed: docs/folders.md
+ * "Plain HTML"), or null: an http or https address of the internet, never this computer's (an IP address of none but the
+ * public internet: addressKind; never localhost or a name under it, a name of one word, a name under .local, .lan,
+ * .internal, .intranet, .home.arpa, which only a local network answers), never one of `origins` (Gallery's own, the folder's
+ * content source), with no user or password in it. A tab opened there runs with no sandbox: a page of this computer's
+ * would be the page's way out of it (its content source's page, a dev server's GET that does something).
+ */
+export function pageAway(href, origins = []) {
+  let url;
+  try {
+    url = new URL(String(href));
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return null;
+  if (origins.includes(url.origin)) return null;
+  const host = url.hostname.replace(/\.$/, "").toLowerCase();
+  const kind = addressKind(host);
+  if (kind !== "none") return kind === "public" ? url.href : null;
+  if (keptHere(host) || localName(host)) return null;
+  return url.href;
+}
 
 /**
  * Whether a proxy's address (`proxy`, a URL or null) is a program on this computer: what a fake-ip

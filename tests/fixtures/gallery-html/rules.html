@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="gallery:format" content="1">
+<title>每条自然规则一处</title>
+</head>
+<body>
+<main class="doc-page" data-doc-id="rules">
+  <header class="doc-header"><h1 class="doc-title">每条自然规则一处</h1></header>
+  散在 main 里的字（loose words），见<a href="#card">详情卡片</a>（dialog link）。
+  <section>
+    <h2>行内</h2>
+    <p><mark>标记</mark>、<del>删去</del>、<strike>划掉</strike>、<ins>加下划线</ins>、<kbd>Ctrl</kbd>、<samp>输出</samp>、<tt>等宽</tt>、<var>x</var>。</p>
+    <p><small>小字</small>、<q>引语</q>、<abbr title="全称">缩写</abbr>、<cite>书名</cite>、<dfn>定义</dfn>、<time datetime="2026-12-07">今天</time>、<bdi>双向</bdi>、<data value="7">七</data>。</p>
+    <p><span style="color: red">红字</span>、<span style="font-weight: bold">粗体</span>、<font color="blue">蓝字</font>、公式 \(a^2 + b^2 = c^2\)。</p>
+    <p style="text-align: center">居中的一段（alignment）。</p>
+    <p>\[ E = mc^2 \]</p>
+  </section>
+  <section>
+    <h2>表格</h2>
+    <table>
+      <caption>带标题的表格</caption>
+      <tr><th>名</th><th>值</th></tr>
+      <tr><td>甲</td><td>1</td></tr>
+      <tr><td>乙</td><td>2</td></tr>
+    </table>
+    <table data-doc-chart="slope">
+      <caption>斜率图</caption>
+      <tr><th>项</th><th>前</th><th>后</th></tr>
+      <tr><td>甲</td><td>3</td><td>5</td></tr>
+      <tr><td>乙</td><td>4</td><td>2</td></tr>
+    </table>
+  </section>
+  <section>
+    <h2>块</h2>
+    <pre data-title="脚本"><code class="language-python">print("hi")
+</code></pre>
+    <figure>
+      <table><tr><td>图里的表</td></tr></table>
+      <figcaption>一个普通的图</figcaption>
+    </figure>
+    <img src="assets/chart.png" alt="趋势图">
+    <details>
+      <summary>展开看</summary>
+      <p>折叠里的字。</p>
+    </details>
+    <aside>注意这一点。</aside>
+    <p><a class="doc-bookmark" href="https://example.com/">示例网站</a></p>
+    <ul>
+      <li><input type="checkbox" checked> 做完的事</li>
+      <li><input type="checkbox"> 没做的事</li>
+    </ul>
+    <ol data-flow>
+      <li>收集数据<p>从三个系统导出。</p></li>
+      <li></li>
+      <li>分析</li>
+    </ol>
+  </section>
+  <section data-doc-sheets="steps">
+    <section>
+      <h3>第一页</h3>
+      <p>第一页的字。</p>
+    </section>
+    <section>
+      <h3>第二页</h3>
+      <p>第二页的字。</p>
+    </section>
+  </section>
+  <dialog id="card"><h3>详情卡片</h3><p>卡片里的字。</p></dialog>
+</main>
+<dialog id="outside"><h2>main 外的卡片</h2><p>写在 main 外面。</p></dialog>
+</body>
+</html>

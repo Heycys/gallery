@@ -7,7 +7,7 @@ import { createMenu } from "../../page/menu.mjs";
 import { keptByComponent } from "../../page/page-objects.mjs";
 import { hideTooltip, tooltipAt } from "../../page/tooltip.mjs";
 import { addStyle, element, textButton } from "../../page/ui.mjs";
-import { CHECKED, CONTINUE, FLOW, START, TODO, heldListType, holdsSays, listType, mergeSays } from "./index.mjs";
+import { CHECKED, CONTINUE, FLOW, START, TASK, TASK_STATUS, TODO, heldListType, holdsSays, isTodoItem, listType, mergeSays } from "./index.mjs";
 import { BLOCK_TYPES, accepts } from "../registry.mjs";
 import { FLOW_KEY, isFlowLabel } from "../../../shared/components/list.mjs";
 import { tidyLists } from "./join.mjs";
@@ -44,7 +44,9 @@ const itemsOf = (list) => [...list.children].filter(isItem);
  * with the same attributes (a numbered one's own only on an ol, the to-do class only on a to-do
  * list) and items. What the kit set on a flowchart (the key of its layout, the name it gave it) is
  * the kit's, never carried. A list and a flowchart are made of each other node by item
- * (components/flowchart/page.mjs), not retagged.
+ * (components/flowchart/page.mjs), not retagged. Its tasks (a Markdown page's li[data-md-task]) are to-dos of
+ * a to-do list no more once it is another kind: their marks go with its class, a vault's status of Obsidian's (TASK_STATUS) with
+ * them (their ticks stay, as a to-do list's do).
  */
 export function retagList(list, type) {
   const { tag, className } = BLOCK_TYPES[type];
@@ -57,6 +59,7 @@ export function retagList(list, type) {
   if (list.hasAttribute("data-ge-unit")) next.setAttribute("data-ge-convert", list.getAttribute("data-ge-unit"));
   list.replaceWith(next);
   placeBefore(next, [...list.childNodes], null);
+  if (type !== "todo") for (const item of itemsOf(next)) for (const name of [TASK, TASK_STATUS]) item.removeAttribute(name);
   return next;
 }
 
@@ -181,13 +184,13 @@ export function holdBlock(block, delta) {
 const STYLE = `
   [data-ge-editing] main ol > li[data-ge-number]::before { background: var(--ge-hover); cursor: pointer; }
   [data-ge-editing] main ol > li[data-ge-number="pressed"]::before { background: var(--ge-press); }
-  [data-ge-editing] main ul.doc-todo > li::before { cursor: pointer; transition: background-color .2s ease-out, border-color 100ms ease-out; }
+  [data-ge-editing] main :is(ul.doc-todo > li, li[data-md-task])::before { cursor: pointer; transition: background-color .2s ease-out, border-color 100ms ease-out; }
   /* A to-do's box under the pointer, and pressed (data-ge-todo-box, the page's only: no file holds a data-ge-*): an
      unchecked box's gray line darker at once (the kit's --doc-check-line-hover, todo.css: the product's one checkbox
      of 2026-11-17), pressed with a faint fill under it too; a check's blue comes in over .2s, not in one frame. */
-  [data-ge-editing] main ul.doc-todo > li:not([data-checked]):is([data-ge-todo-box="over"], [data-ge-todo-box="down"])::before { border-color: var(--doc-check-line-hover); transition: background-color .2s ease-out; }
-  [data-ge-editing] main ul.doc-todo > li:not([data-checked])[data-ge-todo-box="down"]::before { background-color: light-dark(rgb(66 35 3 / 6%), rgb(252 252 252 / 6%)); }
-  @media (prefers-reduced-motion: reduce) { [data-ge-editing] main ul.doc-todo > li::before { transition: none; } }
+  [data-ge-editing] main :is(ul.doc-todo > li, li[data-md-task]):not([data-checked]):is([data-ge-todo-box="over"], [data-ge-todo-box="down"])::before { border-color: var(--doc-check-line-hover); transition: background-color .2s ease-out; }
+  [data-ge-editing] main :is(ul.doc-todo > li, li[data-md-task]):not([data-checked])[data-ge-todo-box="down"]::before { background-color: light-dark(rgb(66 35 3 / 6%), rgb(252 252 252 / 6%)); }
+  @media (prefers-reduced-motion: reduce) { [data-ge-editing] main :is(ul.doc-todo > li, li[data-md-task])::before { transition: none; } }
   .ge-list-value { display: flex; align-items: center; gap: 8px; padding: 5px 7px 7px; } /* 12px from the card's sides, its padding (--ge-card-pad) and 7 */
   .ge-list-value-title { padding: 5px 7px 0; color: var(--ge-tx2); font-size: 12px; font-weight: 500; line-height: 14px; }
   .ge-list-value input { box-sizing: border-box; flex: 1; min-width: 0; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); outline: none; background: var(--ge-field); color: var(--ge-tx); font: inherit; box-shadow: inset 0 0 0 1px var(--ge-edge); } /* a field at rest as the menu card's search (menu.mjs) */
@@ -210,14 +213,17 @@ export function create({ struct, say, convertHost, targetsOf, look, isEditing, b
   // A click on a to-do item's box (the kit's, drawn before it: todo.css) checks it or takes the
   // check away; the selected to-do items with it when it is one of them (all to the same state),
   // one undo step. Ctrl+Enter in an item does it for that item. The box is the item's
-  // ::before: a press on it, on its item's first line, is on it (geometry.mjs markerAt).
-  const isTodo = (item) => isItem(item) && item.parentElement?.classList.contains(TODO);
+  // ::before: a press on it, on its item's first line, is on it (geometry.mjs markerAt). A to-do is an item
+  // of a to-do list, or a task among other items (a Markdown page's li[data-md-task]: index.mjs isTodoItem).
+  const isTodo = (item) => isItem(item) && isTodoItem(item);
   const onBox = (item, x, y) => markerAt(item, x, y) !== null;
   function check(items) {
     const todo = items.filter(isTodo);
     if (todo.length === 0) return false;
     const checked = !todo[0].hasAttribute(CHECKED);
-    look(todo, { attributes: { [CHECKED]: checked ? "" : null } });
+    // (A vault's status of Obsidian's, `[/]`, goes with the tick taken off, the undo putting both back: index.mjs TASK_STATUS; one
+    // ticked already among those a click ticks keeps it.)
+    look(todo, { attributes: { [CHECKED]: checked ? "" : null, ...(!checked && todo.some((item) => item.hasAttribute(TASK_STATUS)) ? { [TASK_STATUS]: null } : {}) } });
     return true;
   }
   // The box under the pointer, marked on its item (BOX: "over", "down" from a press to its release) for the
@@ -250,7 +256,7 @@ export function create({ struct, say, convertHost, targetsOf, look, isEditing, b
   document.addEventListener("mousedown", (event) => {
     if (!isEditing() || event.button !== 0 || keptByComponent(event.target)) return;
     const item = [...document.elementsFromPoint(event.clientX, event.clientY)].map((node) => node.closest?.("main li")).find((node) => node && isTodo(node) && onBox(node, event.clientX, event.clientY))
-      ?? [...document.querySelectorAll("main ul.doc-todo > li")].find((node) => onBox(node, event.clientX, event.clientY));
+      ?? [...document.querySelectorAll("main :is(ul.doc-todo > li, li[data-md-task])")].find((node) => onBox(node, event.clientX, event.clientY));
     if (!item) return;
     event.preventDefault();
     event.stopPropagation();
@@ -457,6 +463,7 @@ export function create({ struct, say, convertHost, targetsOf, look, isEditing, b
     const item = target?.closest?.("main li");
     const list = item?.parentElement;
     if (!isEditing() || list?.localName !== "ol" || listType(list) !== "numbers" || !list.hasAttribute("data-ge-box") || list.hasAttribute("data-ge-keep")) return null;
+    if (isTodoItem(item)) return null; // a task of the list shows its box where its number would be: the box's click
     const rect = markerAt(item, x, y);
     return rect ? { item, rect } : null;
   }

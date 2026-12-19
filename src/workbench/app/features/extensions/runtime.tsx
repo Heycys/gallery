@@ -48,15 +48,16 @@ const slot = (name: Slot) => {
   if (!element) { element = document.createElement('div'); element.className = `gallery-extension-slot ${name}`; slots.set(name, element); }
   return element;
 };
-export function ExtensionSlot({ name }: { name: Slot }) {
-  return <div className="gallery-extension-anchor" ref={element => { if (element) element.append(slot(name)); }} />;
+// active：分屏时每栏一条顶栏（第 88 条），扩展的顶栏位置只有一个，放在焦点栏那一条上（另一条的 active 为假，不去抢）
+export function ExtensionSlot({ name, active = true }: { name: Slot; active?: boolean }) {
+  return <div className="gallery-extension-anchor" ref={element => { if (element && active) element.append(slot(name)); }} key={String(active)} />;
 }
 const route = (): ExtensionRoute => {
   const current = navStore.get().current, ws = workspaceStore.get();
   const owner = current ? projectItem(current.slug) : null;
   const title = !current ? '' : current.kind === 'page' ? ws.pages.find(page => page.slug === current.slug)?.title
     : current.kind === 'extension' ? extensionEntry(current.slug)?.entry.title : ws.reports[current.slug]?.title;
-  return { kind: current?.kind ?? 'home', ws: owner?.ws ?? ws.self, slug: owner?.slug ?? current?.slug ?? null, link: location.href, title: title ?? '' };
+  return { kind: current?.kind ?? 'home', ws: owner?.ws ?? null, slug: owner?.slug ?? current?.slug ?? null, link: location.href, title: title ?? '' };
 };
 function onRoute(callback: (value: ExtensionRoute) => void) {
   let previous = '';
@@ -82,8 +83,16 @@ function backendURL(backend: string, path: string) {
 const shared: Pick<ExtensionAPI, 'token' | 'toast' | 'confirm' | 'menu'> = { token: () => editToken(),
   toast(message, options) { toast(message, { tone: options?.tone, action: options?.action?.label, onAction: options?.action?.run }); },
   confirm(options) { return choose({ ...options, cancelId: options.cancelId ?? 'cancel' }); },
-  menu(anchor, entries) { openMenu(anchor, entries); },
+  // 扩展的按钮打开的菜单：同一个按钮再按一下关上（用户 2026-12-16：再点一下应该关闭）
+  menu(anchor, entries) { openMenu(anchor, entries, { ownerKey: extensionMenuKey(anchor) }); },
 };
+const menuKeys = new WeakMap<HTMLElement, string>();
+let menuKeyCount = 0;
+function extensionMenuKey(anchor: HTMLElement) {
+  let key = menuKeys.get(anchor);
+  if (!key) menuKeys.set(anchor, (key = `extension-menu:${++menuKeyCount}`));
+  return key;
+}
 export async function extensionCapabilities(): Promise<ExtensionCapability[]> {
   const response = await fetch('/__gallery/extensions', { cache: 'no-store' });
   if (!response.ok) throw new Error(t('扩展列表读取失败'));

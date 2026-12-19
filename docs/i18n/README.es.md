@@ -36,14 +36,14 @@ Cuando le pides a un agente que escriba un documento, suele aparecer el mismo pr
 Lo que hace Gallery al respecto:
 
 - Pone un editor al estilo de Notion encima del archivo HTML que escribe el agente.
-- El agente escribe `doc.html` directamente, y tú editas el mismo documento como lo harías en Notion. Ninguno estorba al otro.
+- El agente escribe directamente el archivo `.html` del documento, y tú editas el mismo documento como lo harías en Notion. Ninguno estorba al otro.
 - Gallery combina los dos lados por su cuenta, marca qué cambió el agente y, donde los dos chocan, espera a que decidas tú.
 - Cuando el documento está terminado, lo exportas como un archivo HTML independiente (u otro formato) que cualquiera puede abrir.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/flow-dark.png">
-    <img src="../../.github/readme/flow-light.png" width="100%" alt="Tres ventanas en una sola imagen. En una terminal, el agente recibe una petición de una línea, crea el documento con gallery new y lo exporta con gallery export. En el centro, el mismo documento abierto en Gallery. Delante, el archivo exportado, abierto en un navegador corriente desde una dirección file://.">
+    <img src="../../.github/readme/flow-light.png" width="100%" alt="Tres ventanas en una sola imagen. En una terminal, el agente recibe una petición de una línea, crea el archivo del documento con gallery new y lo exporta con gallery export. En el centro, el mismo documento abierto en Gallery, en «My documents» (Mis documentos) de la barra lateral. Delante, el archivo exportado, abierto en un navegador corriente desde una dirección file://.">
   </picture>
 </p>
 
@@ -60,7 +60,7 @@ El segundo comando instala la skill complementaria en Claude Code (`~/.claude/sk
 
 **Qué pasa después:**
 
-1. El agente lee tus preferencias de escritura permanentes (la carpeta `preferences/` del espacio de trabajo), ejecuta `gallery new` para crear el documento y te envía su dirección local.
+1. El agente lee tus preferencias de escritura permanentes (`~/.gallery/preferences/`), ejecuta `gallery new` para crear el documento y te envía su dirección local.
 2. Con la página abierta en el navegador, todo lo que el agente guarda aparece en ella al instante. Tú puedes escribir, reorganizar o seleccionar un texto y dejar una nota en cualquier momento.
 3. Cuando el documento está terminado, el agente lo revisa con `gallery check`, mira las capturas que toma de los gráficos y maquetaciones nuevos o modificados y te entrega el documento. Escribe el archivo único con `gallery export` cuando se lo pides.
 
@@ -70,26 +70,24 @@ El segundo comando instala la skill complementaria en Claude Code (`~/.claude/sk
 - **Echa primero un vistazo al entorno de trabajo.** Ejecuta `gallery open`, o trae un documento que ya tengas con `gallery import ./notes.md` (Markdown, Word, PDF, HTML, CSV, EPUB y archivos ZIP exportados de Notion).
 - **Lo siguiente que puedes pedirle:** *«Revísalo según mis notas, actualiza los datos del gráfico y conserva las conclusiones que edité.»* · *«Hazme una página de inicio con mis tareas, los documentos recientes y una cuenta regresiva para el lanzamiento.»*
 
-**Requisitos:** Node.js `22.13` o posterior. Se puede editar en **Chrome** o **Microsoft Edge** de escritorio y en **Safari para macOS**. `gallery qa` requiere Chrome o Edge.
+**Requisitos:** Node.js `22.13` o posterior. Se puede editar en **Chrome** o **Microsoft Edge** de escritorio y en **Safari para macOS**. Las imágenes que toma `gallery check` y la exportación a PDF requieren Chrome o Edge.
 
 ## Cómo funciona
 
-El espacio de trabajo es `~/Documents/Gallery` por defecto (puedes indicar otro con `--workspace` o `GALLERY_WORKSPACE`). Cada documento es una carpeta normal:
+Un documento es un único archivo `.html` y puede estar en cualquiera de tus carpetas. Las columnas de la barra lateral son carpetas: **My documents** (mis documentos, `~/Documents/Gallery`) está desde el principio, y **Add folder…** (añadir carpeta), o `gallery folder add`, pone a su lado otra tuya, como un proyecto, una carpeta de notas o una bóveda de Obsidian.
 
 ```text
-~/Documents/Gallery/
-├── preferences/                # tus preferencias de escritura permanentes; el agente las lee antes de escribir
-├── release-review/
-│   ├── doc.html                # la única fuente del documento (la comparten el agente, el editor y Git)
-│   ├── doc.json                # título, descripción, icono y ajustes de página
-│   ├── annotations.json        # tus notas sobre textos y bloques (nunca van al documento ni a la exportación)
-│   └── assets/                 # imágenes y archivos adjuntos
-├── components/ & pages/        # bloques personalizados reutilizables y páginas de lienzo (la página de inicio es una)
-└── exports/
-    └── release-review.html     # el único archivo HTML sin conexión que entregas
+~/Documents/Gallery/                # My documents, la carpeta por defecto (cualquiera de tus carpetas funciona igual)
+├── release-review.html             # un documento: la única fuente (la comparten el agente, el editor y Git)
+├── assets/                         # sus imágenes y archivos adjuntos, a su lado
+└── meeting-notes.md                # los archivos Markdown, CSV y JSONL se ven y se editan donde están
 ```
 
-`doc.html` es HTML estándar, en texto plano, guardado en tu disco, así que tu agente, Git y cualquier editor pueden leerlo y escribirlo. Si cambias una frase en la página, Gallery reescribe solo las líneas que la contienen y deja todos los demás bytes como estaban, de modo que `git diff` se puede revisar línea por línea. (Una excepción: las tablas, los desplegables, el código y las fórmulas matemáticas que el agente escribió como HTML simple se reescriben en el formato de Gallery la primera vez que se guarda o se exporta el documento.)
+Lo que Gallery registra por su cuenta queda fuera de tus carpetas: tus notas sobre un documento (nunca van al documento ni a la exportación), su historial de versiones y, por defecto, los archivos que exportas están en la carpeta de datos de Gallery; tus bloques personalizados, páginas de lienzo (la página de inicio es una), extensiones y preferencias de escritura están en `~/.gallery/`.
+
+Un documento es HTML estándar, en texto plano, guardado en tu disco (su `<head>` dice `gallery:format` y lleva el identificador propio del documento), así que tu agente, Git y cualquier editor pueden leerlo y escribirlo. Si cambias una frase en la página, Gallery reescribe solo las líneas que la contienen y deja todos los demás bytes como estaban, de modo que `git diff` se puede revisar línea por línea.
+
+¿Vienes de Gallery 0.4, donde un documento era una carpeta con `doc.html` y `doc.json`? Un espacio de trabajo antiguo aparece en la barra lateral como una tarjeta con **Start migration** (iniciar migración), o ejecuta `gallery migrate <ruta>`; el [manual de usuario](../manual.zh-CN.md) (por ahora, en chino) da los detalles.
 
 ## Funciones
 
@@ -108,7 +106,7 @@ Si tú y el agente cambian el mismo punto, una tarjeta te deja elegir. **No se p
 
 ### Dejar notas y devolvérselas al agente
 
-Selecciona un texto o un bloque y escribe qué quieres cambiar. El agente lee las notas por su cuenta con `gallery notes`. Las notas se guardan junto al documento, en `annotations.json`, así que nunca acaban dentro del documento ni del archivo exportado.
+Selecciona un texto o un bloque y escribe qué quieres cambiar. El agente lee las notas por su cuenta con `gallery notes`. Las notas se guardan en la carpeta de datos de Gallery, así que nunca acaban dentro del documento ni del archivo exportado.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/notes-dark.png">
@@ -139,21 +137,22 @@ La página de inicio es un lienzo de tarjetas que puedes arrastrar y cambiar de 
 
 ## Comandos habituales
 
-Todo lo que puedes hacer en el entorno de trabajo (crear, mover, renombrar, marcar como favorito, enviar a la papelera, historial de versiones, notas, exportar, etc.) tiene su comando `gallery` equivalente, así que un agente nunca tiene que recorrer la interfaz a clics mediante automatización del navegador:
+Todo lo que un agente necesita del entorno de trabajo (crear, leer, marcar como favorito, historial de versiones, notas, exportar, etc.) tiene su comando `gallery` equivalente, así que nunca tiene que recorrer la interfaz a clics mediante automatización del navegador. Un documento es un archivo, así que moverlo, renombrarlo o borrarlo es trabajo de las propias herramientas de archivos del agente:
 
 | Comando | Qué hace |
 | --- | --- |
-| `gallery open [<slug>]` | Inicia el servidor local (solo escucha en `127.0.0.1`) y abre el entorno de trabajo, o un documento, en tu navegador predeterminado |
-| `gallery new <slug> "<title>"` | Crea un documento, inicia el servidor local y muestra la dirección del documento |
-| `gallery import <file>` | Convierte Markdown, HTML, Word, PDF, CSV, EPUB o un ZIP (incluidas las exportaciones de Notion) en documentos |
-| `gallery list [--tree] [--all]` | Lista o busca los documentos del espacio de trabajo y su árbol (también con `--json`) |
-| `gallery notes <slug>` | Muestra las notas de un documento, las marca como hechas o las elimina |
-| `gallery history <slug>` / `revert` | Muestra versiones anteriores y restaura una, o deshace los cambios del agente que aún no has aceptado |
-| `gallery check [<slug>...]` | Comprobación de solo lectura de la estructura de un documento, sus recursos, el contenido provisional y los scripts en línea |
-| `gallery export <slug>...` | Normaliza el marcado, ejecuta la comprobación y escribe el archivo único sin conexión `exports/<slug>.html` (también `--format pdf\|markdown`) |
-| `gallery qa <slug>...` | Abre el archivo exportado con `1024`, `736` y `360px` de ancho, informa de los problemas de maquetación y hace capturas de los bloques modificados |
+| `gallery open [<file>]` | Inicia el servidor local (solo escucha en `127.0.0.1`) y abre el entorno de trabajo, o un documento, en tu navegador predeterminado |
+| `gallery new <file.html> "<title>"` | Crea un documento en esa ruta, inicia el servidor local y muestra la dirección del documento |
+| `gallery import <file> [--to <folder>]` | Convierte Markdown, HTML, Word, PDF, CSV, EPUB o un ZIP (incluidas las exportaciones de Notion) en documentos |
+| `gallery list [<words>...]` | Lista las carpetas de la barra lateral y sus archivos, o solo los que coinciden con las palabras (también con `--json`) |
+| `gallery folder add <path>` | Pone una carpeta tuya en la barra lateral (también `list` y `remove`) |
+| `gallery notes <file>` | Muestra las notas de un documento, las marca como hechas o las elimina |
+| `gallery history <file>` / `revert` | Muestra versiones anteriores y restaura una, o deshace los cambios del agente que aún no has aceptado |
+| `gallery check <file>...` | Comprobación de solo lectura de la estructura de un documento, sus recursos y los scripts en línea, con imágenes de sus gráficos y maquetaciones nuevos o modificados para que las mires |
+| `gallery export <file.html>...` | Ejecuta la comprobación y escribe el archivo único sin conexión (por defecto en `exports/` de la carpeta de datos de Gallery, o donde indique `--out`; también `--format pdf\|markdown\|docx`) |
+| `gallery migrate <path>` | Presenta un plan y, con `--run`, convierte un espacio de trabajo de la 0.4 y sus documentos en archivos `.html` únicos |
 | `gallery block` / `gallery page` | Crea, instala, comprueba y prueba bloques personalizados, paquetes de bloques y páginas de lienzo personalizadas |
-| `gallery doctor` | Comprueba la versión de Node, la skill instalada, los permisos del espacio de trabajo y el navegador local |
+| `gallery doctor` | Comprueba la versión de Node, la skill instalada, si se puede escribir en la carpeta de datos de Gallery y el navegador local |
 
 Para ver todas las opciones, ejecuta `gallery help` o consulta el [manual de usuario](../manual.zh-CN.md) (por ahora, en chino).
 
@@ -161,9 +160,9 @@ Para ver todas las opciones, ejecuta `gallery help` o consulta el [manual de usu
 <summary><b>Y además</b></summary>
 <br>
 
-- **Writing preferences** (preferencias de escritura). Tus reglas permanentes para el agente (qué escribir, en qué orden, cómo poner los títulos) se guardan en el espacio de trabajo. El agente las lee antes de escribir.
+- **Writing preferences** (preferencias de escritura). Tus reglas permanentes para el agente (qué escribir, en qué orden, cómo poner los títulos) se guardan en `~/.gallery/preferences/`. El agente las lee antes de escribir.
 - **Un punto cuando algo cambia.** Cuando tu agente actualiza una página que no estás mirando, aparece un punto azul junto a ella en la barra lateral.
-- **Entorno de trabajo.** Árbol de documentos con anidado por arrastre, favoritos, búsqueda de texto completo, papelera, varios espacios de trabajo, vista de presentación. Temas claro y oscuro; la interfaz está en inglés y chino.
+- **Entorno de trabajo.** Las carpetas de tu disco tal como están (cualquiera que añadas, y sus archivos Markdown, CSV y JSONL también se ven y se editan), colecciones que reúnen documentos de carpetas distintas, favoritos, búsqueda de texto completo, vista de presentación. Temas claro y oscuro; la interfaz está en inglés y chino.
 - **Extensiones.** Añade paneles y ajustes al entorno de trabajo, con un backend propio.
 
 </details>
@@ -172,7 +171,7 @@ Para ver todas las opciones, ejecuta `gallery help` o consulta el [manual de usu
 
 - **Se ejecuta solo en tu equipo.** El servidor escucha en 127.0.0.1, así que solo este equipo puede acceder a él. No hay cuenta ni nube; lo único que llama a un modelo de lenguaje es tu propio agente. Los marcadores web, los contenidos incrustados y las tarjetas en línea, como la del clima, se conectan a internet, y las tarjetas preguntan antes. Además, una vez al día y en segundo plano, `gallery` pregunta al registro de npm (el que usa tu npm) si hay una versión nueva; `GALLERY_NO_UPDATE_CHECK=1` lo desactiva. Si lo instalas con `npm i -g` en Windows o macOS, Gallery arranca su servidor cuando inicias sesión; puedes desactivarlo con **Start at login** (arrancar al iniciar sesión) en **Settings** (ajustes), o con `gallery startup disable`.
 - **«Juntos» significa tú y tu agente.** Gallery no tiene sincronización en la nube ni edición multiusuario. Deja que un solo agente escriba un documento a la vez.
-- **Los documentos ejecutan sus propios scripts.** Abre documentos escritos por ti o por tu propio agente.
+- **Los scripts propios de un documento no se ejecutan dentro de Gallery.** Los gráficos que dibuja un agente se dibujan en un entorno aislado (sandbox), cualquier otro script muestra una nota, y **Isolated preview** (vista previa aislada) ejecuta un documento entero en ese entorno, solo de lectura. Aun así, abre solo documentos escritos por ti o por tu propio agente.
 - **Probado hasta ahora:** Windows 11 con Chrome y Edge, y macOS con Chrome y Safari (edición básica y guardado). Linux, Firefox y los dispositivos táctiles no se han probado, y la escritura con un método de entrada (IME) se ha probado solo mediante simulación.
 - **Las imágenes de esta página** muestran páginas reales del producto: cada imagen en reposo es un estado en el que el producto estuvo de verdad, y el movimiento entre esos estados se reproduce fotograma a fotograma. La composición se hizo después: dónde se colocan las ventanas, las partes ampliadas superpuestas, el cuadro de la petición al comienzo de la primera imagen, las ventanas de terminal (sus comandos y su salida son reales), la barra de direcciones del navegador y el puntero. Los documentos y la página de inicio que aparecen en ellas contienen datos de ejemplo.
 

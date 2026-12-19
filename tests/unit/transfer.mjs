@@ -1,5 +1,6 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,16 +10,14 @@ import { oldNames } from "./fixtures/old-names.mjs";
 import { openReport } from "../../src/transfer/dom.mjs";
 import { reportMarkdown } from "../../src/transfer/markdown.mjs";
 import { exportPage, validOptions } from "../../src/transfer/export.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
 import { readOnlyTexts, shownSource } from "../../src/editor/source.mjs";
-import { createTransferService } from "../../src/transfer/service.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 import { PICTURE_MARK, markedBlock } from "../../src/transfer/picture.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
 import { unitHash } from "../../src/editor/source/units.mjs";
 import { hashOf } from "../../src/editor/source/html.mjs";
 import { createZip, openZip, readZip } from "../../src/transfer/zip.mjs";
 import { extOf, kindOf } from "../../src/shared/import-types.mjs";
-import { defaultPreferencesFile, unshownLines } from "../../src/shared/writing-preferences.mjs";
 
 // 导入 and 导出 (src/transfer/, docs/workbench.md "Import and export"): the zips both make and read,
 // how an export names its files, a report as Markdown, the export's options, and files of
@@ -82,7 +81,42 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const bombOut = path.join(root, "bomb.bin");
   await assert.rejects(bombed.extract(bombed.entries[0], bombOut), tooBig, "a bomb streamed to a file: refused");
   assert.ok((await fs.stat(bombOut)).size < 1024 * 1024, "and stopped soon after its declared size, the disk not filled");
+  // Streamed, never held whole (a workbook's sheet: src/server/sheet-worker.mjs): the same bytes, the same refusal.
+  const streamed = async (opened, entry, stop = Infinity) => {
+    const chunks = [];
+    let count = 0;
+    for await (const chunk of opened.stream(entry)) {
+      chunks.push(chunk);
+      count += chunk.length;
+      if (count >= stop) break;
+    }
+    return Buffer.concat(chunks);
+  };
+  let most = 0;
+  await assert.rejects(async () => {
+    for await (const chunk of bombed.stream(bombed.entries[0])) most += chunk.length;
+  }, tooBig, "a bomb streamed: refused");
+  assert.ok(most <= 1024, `and nothing past its declared size handed over (${most} bytes)`);
   bombed.close();
+  const opened2 = openZip(file);
+  assert.ok((await streamed(opened2, opened2.entries[1])).equals(Buffer.alloc(50000, 7)), "an entry streamed: its bytes");
+  assert.equal((await streamed(opened2, opened2.entries[2])).length, 0, "an empty entry streamed: nothing");
+  assert.equal((await streamed(opened2, opened2.entries[1], 1)).length > 0, true, "a stream stopped early ends");
+  opened2.close();
+  // a stored entry (no deflate), and one that says it is longer than it is
+  const noise = crypto.randomBytes(3000); // no deflate makes it smaller: stored
+  const stored = Buffer.from(createZip([{ name: "s.bin", data: noise }]));
+  assert.equal(stored.readUInt16LE(8), 0, "stored");
+  const short = Buffer.from(stored);
+  short.writeUInt32LE(4000, short.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+  for (const [bytes, ok] of [[stored, true], [short, false]]) {
+    const each = path.join(root, `s-${ok}.zip`);
+    await fs.writeFile(each, bytes);
+    const from = openZip(each);
+    if (ok) assert.ok((await streamed(from, from.entries[0])).equals(noise), "a stored entry streamed whole");
+    else await assert.rejects(streamed(from, from.entries[0]), (error) => error.code === "size", "an entry shorter than it says: refused");
+    from.close();
+  }
 }
 
 // ---------- detail cards ----------
@@ -126,13 +160,23 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   }
   const fence = await reportMarkdown((await openReport(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="f">${opener("c")}${card("c", "含围栏", '<div class="doc-code" data-language="markdown"><div class="doc-code-title"></div><pre><code>```\ninner\n```</code></pre></div><p>围栏后</p>')}</main></body></html>`)).document, { title: "T" });
   assert.equal(fence, "# T\n\n- 含围栏\n\n    ````markdown\n    ```\n    inner\n    ```\n    ````\n\n    围栏后", "code holding a fence, in a card");
+  // Inline code holding a mark (a bold over half of it, 2026-12-14: one <code>, the mark inside): a code span a run, its marks
+  // around it (the reference editor's export), the bold before it and its bold run one bold (no ****), the words all there and nothing
+  // GitHub cannot read; a backtick inside a longer fence.
+  const marked = await reportMarkdown((await openReport('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="k"><p>这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块</p><p><code>a<em>`b</em><s>c</s></code> <code>plain</code></p></main></body></html>')).document, { title: "T" });
+  assert.equal(marked, "# T\n\n这份**文档是 `{ rootId, blo`**`cks, key }`，块\n\n`a`*`` `b ``*~~`c`~~ `plain`", "inline code holding marks: each run a code span, its marks around it");
+  // A link over words and half a code (the link in the code, links/index.mjs keep): a run of it too, the link around it and
+  // joined to the link before it, never [..](..) inside a code span; a link with a bold in a code, both; a link within the
+  // page to a place no heading is (written as it is: tests/unit/gallery-to-markdown.mjs) as any link.
+  const linked = await reportMarkdown((await openReport('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="m"><p>这份<a href="https://x.example/">文档是 </a><code><a href="https://x.example/">{ rootId, blo</a>cks, key }</code>，块</p><p><code>a<a href="https://y.example/"><strong>b</strong>c</a>d</code></p><p><code>e<a href="#here">f</a>g</code></p></main></body></html>')).document, { title: "T" });
+  assert.equal(linked, "# T\n\n这份[文档是 `{ rootId, blo`](https://x.example/)`cks, key }`，块\n\n`a`[**`b`**`c`](https://y.example/)`d`\n\n`e`[`f`](#here)`g`", "a link in inline code: a run, the link around it");
   // A paragraph that reads as a tag is written so that it reads back as those words, in its card.
   const tagged = await reportMarkdown((await openReport(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="l">${opener("a")}${opener("b")}${card("a", "字面", "<p>&lt;details&gt;</p><p>后面的话</p>")}${card("b", "下一张", "<p>下一张的话</p>")}</main></body></html>`)).document, { title: "T" });
   assert.equal(tagged, "# T\n\n- 字面\n\n    \\<details>\n\n    后面的话\n\n- 下一张\n\n    下一张的话", "a paragraph that reads <details>");
-  // A card, a disclosure, an item or a node of no words on its line over what it holds: a non-breaking
+  // A card, an item or a node of no words on its line over what it holds: a non-breaking
   // space there, so that a viewer gives it its line above what it holds, as the page shows it, and
   // what it holds after it as after words (with nothing there, an item's first block would stand on
-  // its line). One holding nothing has none. Read back, it is no words.
+  // its line). One holding nothing has none. Read back, it is no words. A disclosure of no title, its empty <summary>.
   const wordless = await reportMarkdown((await openReport(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="w">
   <details class="doc-details"><summary><span class="doc-details-summary-label"></span></summary><div class="doc-details-content"><p>入口</p></div></details>
   <ul><li><p>只有段</p></li><li>下一项</li><li></li></ul>
@@ -141,7 +185,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   ${opener("v")}${card("v", "", "<ul><li>只有项</li></ul>")}
 </main></body></html>`)).document, { title: "T" });
   assert.equal(wordless, [
-    "# T", "", "- &nbsp;", "", "    入口", "", "- &nbsp;", "", "    只有段", "- 下一项", "- ", "1. &nbsp;", "", "    节点的话", "",
+    "# T", "", "<details><summary></summary>", "", "入口", "", "</details>", "", "- &nbsp;", "", "    只有段", "- 下一项", "- ", "1. &nbsp;", "", "    节点的话", "",
     "- &nbsp;", "", "    没有标题的话", "", "    - 项", "", "- &nbsp;", "    - 只有项",
   ].join("\n"), "a non-breaking space on a line of no words over what it holds");
   // Held by a list item or a report's own widget, it is none of their words, and written once: what it
@@ -171,7 +215,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ["none: the words of its link", `<p><a class="doc-dialog-trigger" href="#a">入<strong>口</strong></a></p>${plain("a", "<p>话</p>")}`, "入**口**\n\n- 入**口**\n\n    话"],
     ["none: the first link, not one inside it", `${plain("a", '<p>话<a href="#a">自己</a></p>')}<p><a href="#a">外面的</a></p>`, "外面的\n\n- 外面的\n\n    话自己"],
     ["none: the words of a button", `<p><button class="doc-button" type="button" data-doc-dialog-open="#a">按钮字</button></p>${plain("a", "<p>话</p>")}`, "按钮字\n\n- 按钮字\n\n    话"],
-    ["held by a block of it: no heading of the card's", `<p><a href="#a">入口</a></p>${plain("a", '<div class="doc-panel"><h3>面板里的题</h3><p>话</p></div>')}`, "入口\n\n- 入口\n\n    <aside>\n    面板里的题\n\n    话\n\n    </aside>"],
+    ["held by a block of it: no heading of the card's", `<p><a href="#a">入口</a></p>${plain("a", '<div class="doc-panel"><h3>面板里的题</h3><p>话</p></div>')}`, "入口\n\n- 入口\n\n    > [!highlight]\n    > ### 面板里的题\n    >\n    > 话"],
   ]) assert.equal(await titled(main), `# T\n\n${written}`, name);
   assert.equal(await titled(plain("a", "<h3>题</h3><p>话</p>")), "# T", "nothing opens it: it shows nowhere, and is left out");
   assert.equal(await titled(`<p>段</p>${plain("a", "<p>话</p>")}`), "# T\n\n段", "with no heading too");
@@ -200,7 +244,8 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 {
   assert.ok(validOptions({ format: "markdown" }), "the format is all an export needs");
   assert.ok(validOptions({ format: "pdf", paper: "Letter", scale: 1.5, subpages: true, folders: false, content: "no_files" }));
-  for (const bad of [{ format: "docx" }, { format: "pdf", scale: 2 }, { format: "pdf", scale: 0.1 }, { format: "pdf", paper: "B5" }, { format: "html", content: "some" }, { format: "html", subpages: "yes" }]) {
+  assert.ok(validOptions({ format: "docx", content: "no_files" }), "a Word file (rich/word.mjs)");
+  for (const bad of [{ format: "rtf" }, { format: "pdf", scale: 2 }, { format: "pdf", scale: 0.1 }, { format: "pdf", paper: "B5" }, { format: "html", content: "some" }, { format: "html", subpages: "yes" }]) {
     assert.ok(!validOptions(bad), `refused: ${JSON.stringify(bad)}`);
   }
 }
@@ -210,12 +255,12 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const reportsDirectory = path.join(root, "reports");
   const report = async (slug, title, body) => {
     await fs.mkdir(path.join(reportsDirectory, slug), { recursive: true });
-    await fs.writeFile(path.join(reportsDirectory, slug, "report.html"), `<!doctype html><html><head><title>${title}</title></head><body><main class="doc-page" data-doc-id="${slug}"><header class="doc-header"><h1 class="doc-title">${title}</h1></header>${body}</main></body></html>`);
+    await fs.writeFile(path.join(reportsDirectory, slug, "doc.html"), `<!doctype html><html><head><title>${title}</title></head><body><main class="doc-page" data-doc-id="${slug}"><header class="doc-header"><h1 class="doc-title">${title}</h1></header>${body}</main></body></html>`);
   };
   await report("t", "页 (1)", "<p>正文</p>");
   await report("c", "子页", "<p>子页的正文</p>");
   const site = {
-    reportsDirectory,
+    places: documentsOf(reportsDirectory).places, // the runtime's resolver, as a folder runtime's export site holds it
     titleOf: async (slug) => ({ t: "页 (1)", c: "子页" })[slug],
     childrenOf: async (slug) => (slug === "t" ? ["c"] : []),
     links: async () => ({ links: new Map() }),
@@ -235,7 +280,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   // Links between pages: to the file of a page the export holds, relative; to any other, the words alone.
   await report("l", "父页", '<p><a href="../o/doc.html#ab12cd34">子页的块</a>和<a href="../x/doc.html">别的页</a></p><p><a href="http://localhost:3000/#/login">别的程序</a></p>');
   await report("o", "子页 (2)", '<p><a href="../l/doc.html">回去</a></p>');
-  const pages = { l: await fs.readFile(path.join(reportsDirectory, "l", "report.html"), "utf8"), o: await fs.readFile(path.join(reportsDirectory, "o", "report.html"), "utf8") };
+  const pages = { l: await fs.readFile(path.join(reportsDirectory, "l", "doc.html"), "utf8"), o: await fs.readFile(path.join(reportsDirectory, "o", "doc.html"), "utf8") };
   const kept = new Map();
   const linking = {
     ...site,
@@ -322,12 +367,12 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const pageOf = (main) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="m">${main}</main></body></html>`;
   const fuller = await reportMarkdown((await openReport(pageOf(`<section class="doc-section"><h2>节</h2><div><h3>小题</h3><p>话</p><div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div></div><div class="kpi"><p>只有字</p><span>和这些</span></div></section>
   <figure class="doc-bookmark"><a class="doc-bookmark-card" href="https://example.com/"><span class="doc-bookmark-text"><span class="doc-bookmark-title">书签</span><span class="doc-bookmark-description">网页的描述</span></span></a><figcaption>说明</figcaption></figure>
-  <div class="doc-database"><script type="application/json">{"columns":[{"id":"title","name":"任务","type":"title"},{"id":"p","name":"进度","type":"number","numberFormat":{"format":"percent","decimals":0}},{"id":"cost","name":"花费","type":"number","numberFormat":{"format":"cny"}},{"id":"f","name":"剩余","type":"formula","formula":"ROUND(10 * (1 - {p}), 1)"},{"id":"bad","name":"坏","type":"formula","formula":"{p} / 0"},{"id":"c","name":"完成","type":"checkbox"},{"id":"s","name":"状态","type":"select","options":[{"id":"o1","name":"进行中","color":"blue"}]}],"views":[{"id":"v1","name":"表","layout":"table","hidden":["cost"]}]}</script><table><thead><tr><th data-column="title">任务</th><th data-column="p">进度</th><th data-column="cost">花费</th><th data-column="c">完成</th><th data-column="s">状态</th></tr></thead><tbody><tr data-record="r1"><td>甲</td><td>0.6</td><td>1200</td><td>✓</td><td>进行中</td></tr><tr data-record="r2"><td>乙</td><td></td><td></td><td></td><td></td></tr></tbody></table><div class="doc-database-pages"><div data-doc-slot="record:r1"><p>甲的正文</p></div></div></div>`))).document, { title: "T" });
+  <div class="doc-database"><script type="application/json">{"columns":[{"id":"title","name":"任务","type":"title"},{"id":"p","name":"进度","type":"number","numberFormat":{"format":"percent","decimals":0}},{"id":"cost","name":"花费","type":"number","numberFormat":{"format":"cny"}},{"id":"f","name":"剩余","type":"formula","formula":"ROUND(10 * (1 - {p}), 1)"},{"id":"bad","name":"坏","type":"formula","formula":"{p} / 0"},{"id":"c","name":"完成","type":"checkbox"},{"id":"s","name":"状态","type":"select","options":[{"id":"o1","name":"进行中","color":"blue"}]}],"views":[{"id":"v1","name":"表","layout":"table","hidden":["cost"]}]}</script><table><thead><tr><th data-column="title">任务</th><th data-column="p">进度</th><th data-column="cost">花费</th><th data-column="c">完成</th><th data-column="s">状态</th></tr></thead><tbody><tr data-record="r1"><td>甲</td><td>0.6</td><td>1200</td><td>✓</td><td>进行中</td></tr><tr data-record="r2"><td>乙</td><td></td><td></td><td></td><td></td></tr></tbody></table><div class="doc-database-pages"><div data-doc-slot="template"><p>模板的正文</p></div><div data-doc-slot="record:r1"><p>甲的正文</p></div></div></div>`))).document, { title: "T" });
   assert.equal(fuller, [
     "# T", "", "## 节", "", "### 小题", "", "话", "", "| 1 | 2 |", "| --- | --- |", "", "只有字 · 和这些", "",
     "[书签](https://example.com/)", "网页的描述", "", "说明", "",
     "| 任务 | 进度 | 花费 | 剩余 | 坏 | 完成 | 状态 |", "| --- | --- | --- | --- | --- | --- | --- |", "| 甲 | 60% | ¥1,200.00 | 4 | #错误 | ✓ | 进行中 |", "| 乙 |  |  | 10 | #错误 |  |  |", "", "**甲**", "", "甲的正文",
-  ].join("\n"), "a widget's blocks, a bookmark's description, a database's every column as its view shows it");
+  ].join("\n"), "a widget's blocks, a bookmark's description, a database's every column as its view shows it, a record's body after it (its record template none of them)");
   // A formula in a block the page does not edit (one holding a picture), as in any other: $…$, beside the picture.
   const locked = await reportMarkdown((await openReport(pageOf('<p><strong>粗</strong> <span class="doc-math-inline">\\(a &lt; b\\)</span> 和图 <img src="assets/p.png" alt="图"></p>'))).document, { title: "T" });
   assert.equal(locked, "# T\n\n**粗** $a < b$ 和图 ![图](assets/p.png)", "a read-only block's formula");
@@ -345,7 +390,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ["a dialog of the file's own in a paragraph", "<p>前<dialog open><p>框里</p></dialog>后</p><p>末</p>", "前\n\n框里\n\n后\n\n末"],
     ["a detail card in a paragraph: after the blocks, once", `<a href="#d"></a><p>前${dialog}后</p><p>末</p>`, "前\n\n后\n\n末\n\n- 题\n\n    框里"],
     ["words straight in the page", "裸字<strong>粗</strong>又字<p>段</p>尾字", "裸字**粗**又字\n\n段\n\n尾字"],
-    ["an inline element", '<a href="#x">落单的链接</a><p>段</p>', "落单的链接\n\n段"],
+    ["an inline element (a link to a place of the page as written)", '<a href="#x">落单的链接</a><p>段</p>', "[落单的链接](#x)\n\n段"],
     ["a form", "<form><label>名字</label><input></form><p>段</p>", "名字\n\n段"],
     ["what a table's lead line says", '<div class="doc-table-meta">范围</div><div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td>1</td></tr></tbody></table></div>', "范围\n\n| 1 |\n| --- |"],
     ["in a section", "<section>节字<p>甲<p>乙</section>", "节字\n\n甲\n\n乙"],
@@ -357,9 +402,11 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ["in a list, an entry of it", "<ul><p>字</p><li>项</li></ul>", "- 字\n- 项"],
     ["words in a list", "<ol>字<li>项</li></ol>", "1. 字\n2. 项"],
     ["nothing of a list's script", "<ul><script>var a = 1;</script><li>项</li></ul>", "- 项"],
-    ["a highlight block of words", '<div class="doc-panel">plain <strong>text</strong></div>', "<aside>\nplain **text**\n\n</aside>"],
-    ["a callout of words (written the old way)", '<div class="doc-callout">plain <strong>text</strong></div>', "<aside>\nplain **text**\n\n</aside>"],
-    ["a callout of blocks, as a highlight block", '<div class="doc-callout"><p>提示</p><ul><li>一</li></ul></div>', "<aside>\n提示\n\n- 一\n\n</aside>"],
+    ["a highlight block of words (md-highlight: a Markdown page's highlight block)", '<div class="doc-panel">plain <strong>text</strong></div>', "> [!highlight]\nplain **text**".replace("\nplain", "\n> plain")],
+    ["a highlight block's emoji and background", '<div class="doc-panel doc-highlight-yellow doc-text-red"><div class="doc-icon">💡</div><p>话</p><div class="doc-table-wrap"><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div></div>', "> [!highlight|yellow] 💡\n> 话\n>\n> | a |\n> | --- |\n> | 1 |"],
+    ["a highlight block of a glyph icon: none, a table first after an empty line", '<div class="doc-panel"><div class="doc-icon" data-icon="/icons/airplane_blue.svg"></div><div class="doc-table-wrap"><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div></div>', "> [!highlight]\n>\n> | a |\n> | --- |\n> | 1 |"],
+    ["a callout of words (written the old way)", '<div class="doc-callout">plain <strong>text</strong></div>', "> [!NOTE]\n> plain **text**"],
+    ["a callout of blocks: GitHub's alert, a note", '<div class="doc-callout"><p>提示</p><ul><li>一</li></ul></div>', "> [!NOTE]\n> 提示\n>\n> - 一"],
     ["a section of words", '<section class="doc-panel">节字</section>', "节字"],
     ["nothing of what no reader sees", "<script>var a = 1;</script><style>p { color: red }</style><template><p>模板</p></template><noscript>无脚本</noscript><p>段</p>", "段"],
   ]) assert.equal(await written(main), `# T\n\n${text}`, name);
@@ -367,189 +414,6 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const shown = shownSource('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>T</title></head><body><main class="doc-page" data-doc-id="k"><p>甲<p>乙</main></body></html>').text;
   assert.equal(await reportMarkdown((await openReport(shown)).document, { title: "T" }), "# T\n\n甲\n\n乙", "and as the page is shown");
 }
-
-// ---------- 写作偏好 as <workspace>/preferences/通用写作.md ----------
-{
-  // What Agents read (src/shared/writing-preferences.mjs): the page as Markdown under "# 通用写作" (its file's name)
-  // whatever the page's title (an old page's is 说明), the heading alone while the page has nothing
-  // under its title (the file stays: the studio's default never comes back over it). The file is what
-  // counts and only the dialog's 保存 writes it (the request without `opening`): the page written as
-  // the file. As the dialog opens (`opening`), the page is made again of the file (the default, made
-  // since there was none; one written by someone else; after what was typed or colored and not saved),
-  // under its own title, the page as it was kept first, the file left as written and the lines of it
-  // the page cannot show named; unless neither changed since the two were last made the same (the
-  // page's report.json "madeSame"), or the page did not and the two say the same.
-  const reportsDirectory = path.join(root, "workspace");
-  const directory = path.join(reportsDirectory, ".gallery", "pages", "instructions"); // the page's place (shared/workspace.mjs), in the old names (report.*) here
-  await fs.mkdir(directory, { recursive: true });
-  // As the studio before 保存 left it: its "synced" (the Markdown's digests, for the save on close).
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ title: "说明", description: "", type: "说明", instructions: true, synced: { file: "0123456789abcdef", page: "0123456789abcdef" } }));
-  const metadata = async () => JSON.parse(await fs.readFile(path.join(directory, "report.json"), "utf8"));
-  const page = (body) => fs.writeFile(path.join(directory, "report.html"), `<!doctype html><html><head><title>说明</title></head><body><main class="doc-page" data-doc-id="instructions"><header class="doc-header"><h1 class="doc-title">通用写作</h1></header>${body}</main></body></html>`);
-  const pageText = () => fs.readFile(path.join(directory, "report.html"), "utf8");
-  // The page as its preview shows it (the edit service's readTaken), written in its queue (respond).
-  const service = createEditService({ reportsDirectory });
-  let body = {};
-  const versions = []; // the page as it was before each time it was made again (edits.keepVersion)
-  const { handle } = createTransferService({ edits: { check: async () => ({ body }), readTaken: service.readTaken, respond: service.respond, keepVersion: (slug, source) => versions.push([slug, source]) }, reportsDirectory });
-  const post = async (given = {}) => {
-    body = given;
-    const response = { setHeader() {}, end(text) { this.body = JSON.parse(text); } };
-    await handle({}, response, "preferences");
-    return [response.statusCode, response.body];
-  };
-  const kept = { ok: true, path: path.join(reportsDirectory, "preferences/通用写作.md"), remade: false, unshown: [] }; // nothing made again, no line the page does not show
-  const remadeOf = { ...kept, remade: true };
-  const file = path.join(reportsDirectory, "preferences/通用写作.md");
-  const written = () => fs.readFile(file, "utf8").catch(() => null);
-  await page("<p>用简短的句子。</p>");
-  assert.deepEqual(await post(), [200, kept], "saved");
-  assert.equal(await written(), "# 通用写作\n\n用简短的句子。\n", "written under its own heading, not the page's title");
-  const first = await metadata();
-  assert.ok(first.synced === undefined && /^[a-f0-9]{16}$/.test(first.madeSame?.file) && /^[a-f0-9]{16}$/.test(first.madeSame?.page) && first.instructions === true && first.title === "通用写作", `made the same: the file's digest and the page's version kept, the old "synced" gone ${JSON.stringify(first)}`);
-  await page("<p></p>");
-  assert.deepEqual(await post(), [200, kept], "a page with nothing under its title");
-  assert.equal(await written(), "# 通用写作\n", "the heading alone: the file stays");
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened again: nothing to make the page of");
-  assert.equal(await written(), "# 通用写作\n");
-  // Blocks left empty still write their marks ("- ", "1. ", "- [x]  ", "---", a highlight's <aside>
-  // and emoji, a code block's fences and language, a table's lines): the heading alone all the same.
-  const empties = [
-    "<ul><li></li></ul>", "<ol><li></li></ol>", '<ul class="doc-todo"><li data-checked></li></ul>', "<hr>",
-    '<div class="doc-panel"><div class="doc-icon">💡</div><p></p></div>',
-    '<div class="doc-code" data-language="python"><div class="doc-code-title"></div><pre><code></code></pre></div>',
-    '<div class="doc-table-wrap"><table class="doc-table"><thead><tr><th></th></tr></thead><tbody><tr><td></td></tr></tbody></table></div>',
-    "<details><summary></summary></details>",
-  ];
-  for (const empty of empties) {
-    await page(empty);
-    assert.deepEqual(await post(), [200, kept], empty);
-    assert.equal(await written(), "# 通用写作\n", empty);
-  }
-  await page(empties.join(""));
-  assert.deepEqual(await post(), [200, kept], "all of them");
-  assert.equal(await written(), "# 通用写作\n", "all of them");
-  await page('<div class="doc-panel"><div class="doc-icon">💡</div><p>不要用表格</p></div><ol><li>3</li></ol>');
-  assert.deepEqual(await post(), [200, kept]);
-  assert.equal(await written(), "# 通用写作\n\n<aside>\n💡 不要用表格\n\n</aside>\n\n1. 3\n", "a word or a number written is");
-  const saved = await pageText();
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened: the file is the page, nothing made again");
-  assert.equal(await pageText(), saved, "the page as it was saved");
-  // Two still as they were last made the same: answered from what was kept then (madeSame's
-  // unshown), the page not read as Markdown (the conversion worker, seconds to start, not asked);
-  // a madeSame of before `unshown` works them out once and keeps them.
-  const agreed = await metadata();
-  assert.deepEqual(agreed.madeSame.unshown, [], "the lines the page does not show kept with the two");
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ ...agreed, madeSame: { ...agreed.madeSame, unshown: ["（记下的一行）"] } }));
-  assert.deepEqual(await post({ opening: true }), [200, { ...kept, unshown: ["（记下的一行）"] }], "neither changed: answered from what was kept, nothing read again");
-  const { unshown: _, ...older } = agreed.madeSame;
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ ...agreed, madeSame: older }));
-  assert.deepEqual(await post({ opening: true }), [200, kept], "a madeSame of before unshown: worked out");
-  assert.deepEqual((await metadata()).madeSame, agreed.madeSame, "and kept");
-  assert.equal(await pageText(), saved, "the page as it was saved");
-
-  // Written by someone else (an Agent the user asked): opened, the page is made of the file, under
-  // its own title, the file as it was written.
-  await fs.writeFile(file, "# 通用写作\n\n- 先写结论。\n- 数字带单位。\n");
-  assert.deepEqual(await post({ opening: true }), [200, remadeOf]);
-  const remade = await pageText();
-  assert.ok(/<h1 class="doc-title">通用写作<\/h1>/.test(remade) && /<li>先写结论。<\/li>\s*<li>数字带单位。<\/li>/.test(remade) && !remade.includes("不要用表格"), remade);
-  assert.deepEqual(versions.at(-1), ["instructions", saved], "the page as it was kept first");
-  assert.equal(await written(), "# 通用写作\n\n- 先写结论。\n- 数字带单位。\n", "the file as it was written");
-  assert.deepEqual(await post({ opening: true }), [200, kept], "the same: nothing made again");
-
-  // Colored and not saved (what the Markdown does not carry: the two still say the same): opened
-  // again, the page made again of the file all the same, the color gone; colored and saved, the file
-  // as it was, and opened again the page as saved, its color kept.
-  const pageFile = path.join(directory, "report.html");
-  const red = (text) => text.replace("<li>先写结论。</li>", '<li class="doc-text-red">先写结论。</li>');
-  await fs.writeFile(pageFile, red(await pageText()));
-  assert.deepEqual(await post({ opening: true }), [200, remadeOf], "colored and not saved: made again of the file");
-  assert.ok(!(await pageText()).includes("doc-text-red") && /<li>先写结论。<\/li>/.test(await pageText()), await pageText());
-  await fs.writeFile(pageFile, red(await pageText()));
-  assert.deepEqual(await post(), [200, kept], "colored and saved");
-  assert.equal(await written(), "# 通用写作\n\n- 先写结论。\n- 数字带单位。\n", "the file as it was: its Markdown carries no color");
-  const colored = await pageText();
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened again: nothing made again");
-  assert.equal(await pageText(), colored, "the page as saved, its color kept");
-  // None kept yet (a page from before): the two saying the same is enough, and it is kept from then on.
-  const { madeSame, ...before } = await metadata();
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify(before));
-  await fs.writeFile(pageFile, colored.replace("<li>数字带单位。</li>", '<li class="doc-highlight-blue">数字带单位。</li>'));
-  assert.deepEqual(await post({ opening: true }), [200, kept], "none kept: the same, nothing made again");
-  assert.ok((await pageText()).includes("doc-highlight-blue") && (await metadata()).madeSame?.file === madeSame.file && (await metadata()).madeSame?.page !== madeSame.page, JSON.stringify(await metadata()));
-
-  // Typed into and not saved (the dialog closed by ×, Esc or a click outside, the workbench
-  // reloaded, its tab closed: none of it asks to write): the file as it was; opened again, the page
-  // is made again of the file, what was typed gone (kept among the page's versions).
-  await fs.writeFile(pageFile, (await pageText()).replace("</main>", "<p>没保存的一句。</p></main>"));
-  const typed = await pageText();
-  assert.deepEqual(await post({ opening: true }), [200, remadeOf], "opened again: made again of the file");
-  assert.ok(!(await pageText()).includes("没保存的一句。") && /<li>先写结论。<\/li>/.test(await pageText()), await pageText());
-  assert.deepEqual(versions.at(-1), ["instructions", typed], "the page typed into kept first");
-  assert.equal(await written(), "# 通用写作\n\n- 先写结论。\n- 数字带单位。\n", "the file as it was");
-
-  // None yet: the studio's default, made the first time it is read and then the page's.
-  await fs.rm(file);
-  const configFile = path.join(reportsDirectory, "gallery.json");
-  const config = JSON.parse(await fs.readFile(configFile, "utf8"));
-  delete config.preferences.initialized;
-  await fs.writeFile(configFile, JSON.stringify(config));
-  await page("<p></p>");
-  assert.deepEqual(await post({ opening: true }), [200, remadeOf], "the page shows every line of the default");
-  const made = await written();
-  assert.ok(made.startsWith("# 通用写作\n\n## 读者和目的\n\n- 动笔前先想清楚") && made.includes("\n## 数字和事实\n"), made.slice(0, 300));
-  assert.equal(made, await fs.readFile(defaultPreferencesFile, "utf8"), "the default byte for byte: the page made of it is not written back");
-  assert.ok((await pageText()).includes("读者和目的"), "the page shows the default");
-  const shownDefault = await pageText();
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened again: the page made of the default left as it is, every line shown (the two never say the same)");
-  assert.equal(await pageText(), shownDefault, "not made again at each opening");
-  assert.equal(await written(), made, "made once");
-
-  // Typed into and saved: the page is the file; opened again, the page as it was saved, not made again.
-  await fs.writeFile(pageFile, (await pageText()).replace("</main>", "<p>新加的一句。</p></main>"));
-  const edited = await pageText();
-  assert.deepEqual(await post(), [200, kept], "saved");
-  assert.ok((await written()).endsWith("\n\n新加的一句。\n") && (await written()).includes("## 读者和目的"), "the page written as the file");
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened again: nothing made again");
-  assert.equal(await pageText(), edited, "the page as saved");
-
-  // Written by hand with what a page cannot hold (a comment, a link to a file on this computer): the
-  // page made of it once (the two never say the same), the file left as written, and the lines the
-  // page does not show named at each opening; saved, the file is the page, those lines gone.
-  const hand = "# 通用写作\n\n<!-- 只给自己看的备注 -->\n\n* 用短句。\n* 术语第一次出现时\n给出全称。\n\n参考 [模板文档](report-3/report.html) 的结构。\n\n<details><summary>折叠</summary>里面的字</details>\n\n再写依据[^1]。\n\n[^1]: 脚注内容。\n";
-  await fs.writeFile(file, hand);
-  const unshown = ["<!-- 只给自己看的备注 -->", "参考 [模板文档](report-3/report.html) 的结构。"];
-  assert.deepEqual(await post({ opening: true }), [200, { ...remadeOf, unshown }]);
-  assert.ok((await pageText()).includes("里面的字") && (await pageText()).includes("用短句。"), await pageText());
-  assert.equal(await written(), hand, "the file as it was written");
-  assert.deepEqual(await post({ opening: true }), [200, { ...kept, unshown }], "opened again: not made again, the same lines named");
-  assert.equal(await written(), hand, "still as written");
-  await fs.writeFile(pageFile, (await pageText()).replace("</main>", "<p>再加一句。</p></main>"));
-  assert.deepEqual(await post(), [200, kept], "saved: no line left the page does not show");
-  const rewritten = await written();
-  assert.ok(rewritten.includes("再加一句。") && rewritten.includes("用短句。") && !rewritten.includes("备注"), rewritten);
-
-  // Written with what the user's own rules hold and Gallery's short default does not (numbered steps,
-  // one continued on an indented line, bold, inline code, an HTML example in a code block, a table):
-  // opened, the page made of it shows every line, the file left as written. (Until 2026-11-13 the
-  // default itself, the user's project-report rules, was this test's rich file.)
-  const rich = "# 通用写作\n\n## 步骤\n\n1. 先读材料，再定版式。\n   需要交代背景时，写一段有实际内容的正文。\n2. **结论先行。** 开头一两句话说清最重要的事。\n\n## 写法\n\n- 交稿前运行 `gallery check`，列表项写成 `<strong>标题：</strong>内容`。\n\n```html\n<ul>\n  <li><strong>范围：</strong>说明版本和口径。</li>\n</ul>\n```\n\n| 文档 | 正文顺序 |\n| --- | --- |\n| 会议纪要 | 决定 → 待办 |\n";
-  await fs.writeFile(file, rich);
-  assert.deepEqual(await post({ opening: true }), [200, remadeOf], "every line of a rich file shown");
-  const richPage = await pageText();
-  assert.ok(/<ol[\s>]/.test(richPage) && richPage.includes("需要交代背景时") && /<strong>结论先行。<\/strong>/.test(richPage) && /<code>gallery check<\/code>/.test(richPage) && richPage.includes("说明版本和口径。") && /<table[\s>]/.test(richPage) && richPage.includes("会议纪要"), richPage);
-  assert.equal(await written(), rich, "the file as it was written");
-  assert.deepEqual(await post({ opening: true }), [200, kept], "opened again: not made again");
-}
-
-// The lines of a file whose letters a page's Markdown does not hold (what writing the page back
-// would take out): its heading aside; HTML tags and a picture's address are no words, a comment's
-// words are; words joined or split again, spaced, numbered or marked otherwise are the same.
-assert.deepEqual(unshownLines("# 写作偏好\n\n用短句。\n", "# 写作偏好\n\n用短句。\n"), []);
-assert.deepEqual(unshownLines("# 偏好\n\n* 先写**结论**，\n再写依据\n1. GPT评测\n1. 第二\n", "# 写作偏好\n\n- 先写**结论**，再写依据\n\n1. GPT 评测\n2. 第二\n"), [], "joined, spaced, numbered");
-assert.deepEqual(unshownLines("# 写作偏好\n\n![图一](dot.png)\n\n<details><summary>折叠</summary>里面</details>\n", "# 写作偏好\n\n![图一](instructions/assets/image-0123456789ab.png)\n\n- 折叠\n    里面\n"), [], "a picture's address, tags");
-assert.deepEqual(unshownLines("# 写作偏好\n\n<!--\n备注\n-->\n\n[链接](a/b.html)\n", "# 写作偏好\n\n链接\n"), ["备注", "[链接](a/b.html)"], "a comment's words, a link's address");
 
 // ---------- import ----------
 const write = async (name, data) => {

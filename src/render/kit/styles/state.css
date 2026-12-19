@@ -47,28 +47,28 @@ select.doc-state-field { padding-right: 32px; background-position: right 10px ce
 
 .doc-state-actions { margin-top: 10px; }
 
-/* A filter's button: a control's corners (8, no pill), its fill under the pointer at once and going over 100ms,
-   pressed a step deeper at once (the accent's pale fill with a tenth more of the accent). */
+/* A filter's button, drawn as the kit's own tabs (sheets.css): a control's corners (8, no pill), no line (2026-12-12), the
+   muted words and no fill at rest; under the pointer the gray fill and the text's color, at once and gone at once; the
+   chosen one (.is-active, aria-pressed) the text's color on the gray, a step deeper under the pointer; pressed a step
+   deeper again. Not the accent's blue: the chosen one is not a primary button. The line it had is in the padding. */
 .doc-filter-button {
   min-height: 30px;
-  padding: 4px 10px;
-  border: 1px solid var(--doc-border);
+  padding: 5px 11px;
+  border: 0;
   border-radius: var(--doc-radius-control);
   color: var(--doc-muted);
   background: transparent;
   font-size: var(--doc-small-font-size);
   cursor: pointer;
-  transition: color 100ms ease-out, background-color 100ms ease-out, border-color 100ms ease-out;
 }
 
 .doc-filter-button:hover,
 .doc-filter-button:is(.is-active, [aria-pressed="true"]) {
   color: var(--doc-text);
-  border-color: color-mix(in srgb, var(--doc-accent) 48%, var(--doc-border));
-  background: var(--doc-accent-soft);
+  background: var(--doc-hover);
 }
-.doc-filter-button:hover { transition: none; }
-.doc-filter-button:active { background: color-mix(in srgb, var(--doc-accent) 10%, var(--doc-accent-soft)); transition: none; }
+.doc-filter-button:is(.is-active, [aria-pressed="true"]):hover { background: var(--doc-hover-row); }
+.doc-filter-button:active, .doc-filter-button:is(.is-active, [aria-pressed="true"]):active { background: var(--doc-press); }
 
 .doc-state-list {
   display: grid;

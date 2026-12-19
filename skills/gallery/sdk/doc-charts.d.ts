@@ -65,7 +65,9 @@ export interface DocChartsApi {
    * (its JSON, or its table's rows: DocTableRows). `type` is lowercase letters, digits and hyphens,
    * a letter first (`interval`, `ci-plot`). `draw` is called again when a chart's width, the theme
    * or its card's height change, and when its table's rows do; a part (`{ mount }`) keeps what it
-   * starts until its host leaves the page.
+   * starts until its host leaves the page. In Gallery a chart is drawn in an isolated frame (d3, the
+   * tokens, the document's chart scripts and the chart's data; no network, nothing else of the page):
+   * draw into `host` alone and read nothing outside it.
    */
   define<Data = any>(type: string, draw: ((context: DocChartDrawContext<Data>) => void) | DocChartPart<Data>): void;
   /** The chart drawn in a host; null if none. */

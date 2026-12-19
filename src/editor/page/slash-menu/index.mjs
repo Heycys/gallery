@@ -6,7 +6,8 @@ import { belowTargets, convertible, typeOf, typedTargets } from "../convert.mjs"
 import { rangeAt, rangeOffsets } from "../marks.mjs";
 import { createMenu } from "../menu.mjs";
 import { offered } from "../offered.mjs";
-import { menuRow, variantKeys } from "../page-objects.mjs";
+import { allows } from "../profile.mjs";
+import { menuRow, pageObjects, variantKeys } from "../page-objects.mjs";
 import { recentList } from "../storage.mjs";
 import { createTypedField, nothingAfter } from "../typed-field.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -16,8 +17,9 @@ import { t } from "../../../shared/i18n/index.mjs";
 // initials; while composing too). In a block holding nothing else, a block chosen is what the block
 // turns into; in one with text, a new block of the type goes below it (insertBelow), and so it does
 // below a flowchart node's first line (its title, which turns into nothing: core.mjs firstLineOf); 公式,
-// 链接 and 页面 go where the "/" was. In text no block can come of (a table's cell, a caption, a card's
-// title: what takes links, as the "@" menu goes by) it holds those three alone. Unfiltered, the menu
+// 链接 and 页面 go where the "/" was, and so do the rows a component's page object offers among them (`inline`: a local
+// folder's Markdown page's 脚注, its reference where the "/" was, the footnote at the page's end). In text no block can
+// come of (a table's cell, a caption, a card's title: what takes links, as the "@" menu goes by) it holds those alone. Unfiltered, the menu
 // shows 建议 (the four blocks used last, kept on this computer) and the blocks by group, the
 // workspace's component packages the last of those
 // (自定义块: variants, "installed:<id>", each named as the reader reads and found by its
@@ -43,7 +45,14 @@ const INLINE = {
   "inline:formula": { label: t("公式"), icon: FORMULA_ICON, words: "公式 行内公式 gongshi hangneigongshi gs hngs equation inline math latex tex $" },
   "inline:link": { label: t("链接"), icon: LINK_ICON, words: "链接 超链接 lianjie chaolianjie lj link url href" },
   "inline:page": { label: t("页面"), icon: PAGE_ICON, words: "页面 页面块 子页面 yemian yemiankuai ziyemian ym zym page subpage mention" },
+  // A local folder's Markdown page's (which has no page block): a new note under it, its link where the "/" was (S4b of the subpages').
+  "inline:subpage": { label: t("子页面"), icon: PAGE_ICON, words: "子页面 新建子页面 页面 ziyemian xinjianziyemian yemian zym ym subpage page new" },
 };
+// The rows the components' page objects offer among those (`inline`: [{ key, label, icon, words, takes(host), run(host,
+// typed) }]: a Markdown page's 脚注, components/footnote/page.mjs), as they are now.
+const ownRows = () => pageObjects().flatMap((page) => page.inline ?? []);
+const ownRow = (key) => ownRows().find((row) => row.key === key) ?? null;
+const inlineRow = (key) => INLINE[key] ?? ownRow(key);
 
 // Groups of the unfiltered menu: 基本区块, 高级区块 (media, code, tabs and formula blocks: what
 // holds more than text; the types' own `menu`, registry.mjs MENU_GROUPS), 自定义块 (what the variants
@@ -54,7 +63,7 @@ const SECTIONS = [
   { title: t("自定义块"), types: variantKeys },
 ];
 
-const infoOf = (key) => INLINE[key] ?? menuRow(key);
+const infoOf = (key) => inlineRow(key) ?? menuRow(key);
 
 /**
  * How well a row (a block type, or 公式 / 链接 / 页面) matches what the reader typed after "/": 0 when
@@ -99,7 +108,7 @@ export function typeItems(those, run, query = "", { blocks = false } = {}) {
   const rowOf = (key) => ({ ...infoOf(key), run: () => run(key) });
   if (query) {
     // Best match first, the menu's order within each (sort is stable).
-    const rank = (key, score) => (blocks && INLINE[key] ? 10 : 0) + score;
+    const rank = (key, score) => (blocks && inlineRow(key) ? 10 : 0) + score;
     return keys.map((key) => [key, matchScore(key, query)]).filter(([, score]) => score !== null).sort((a, b) => rank(a[0], a[1]) - rank(b[0], b[1])).map(([key]) => rowOf(key));
   }
   const items = [];
@@ -109,7 +118,7 @@ export function typeItems(those, run, query = "", { blocks = false } = {}) {
     const shown = types().filter((key) => keys.includes(key));
     if (shown.length > 0) items.push({ title }, ...shown.map(rowOf));
   }
-  const inline = keys.filter((key) => INLINE[key]);
+  const inline = keys.filter((key) => inlineRow(key));
   if (inline.length > 0) items.push({ title: t("内联") }, ...inline.map(rowOf));
   return items;
 }
@@ -119,7 +128,8 @@ export function typeItems(those, run, query = "", { blocks = false } = {}) {
  * turned into the type (editor.mjs convertHost); insertBelow(host, type, typed): a new block of the
  * type below the block, the typed "/…" taken away; inline.formula(host, typed), inline.link(host,
  * typed) and inline.page(host, typed): a formula, a link or a page block where the "/…" was, its field
- * open. composing():
+ * open; inline.subpage(host, typed), offered where inline.subpages() says (a local folder's Markdown page): a
+ * new note's link, its title asked. composing():
  * whether an input method is composing (editor.mjs). closed(host): the menu the "+" opened in `host`
  * closed (its hint, 输入以筛选…, goes: typing/ updatePlaceholder). over(): the menu closed, however
  * it was opened, before a row chosen does what it does (typing/spaces.mjs settles a "、" after both).
@@ -204,7 +214,8 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
     if (/^\s/.test(query) || /\s\s$/.test(query) || (query.length > 16 && !composing())) return null;
     const empty = alone(host, typed);
     const blocks = !takesBlocks(host) ? [] : empty ? typedTargets(host, true) : belowTargets(host);
-    const keys = [...blocks, ...(can(host, "links") ? Object.keys(INLINE).filter((key) => key !== "inline:formula" || takesFormula(host)) : [])];
+    // 页面 where the page has page blocks (its profile: a Markdown document's has none until stage P4).
+    const keys = [...blocks, ...(can(host, "links") ? [...Object.keys(INLINE).filter((key) => (key !== "inline:formula" || takesFormula(host)) && (key !== "inline:page" || allows("mentions")) && (key !== "inline:subpage" || Boolean(inline.subpages?.()))), ...ownRows().filter((row) => row.takes(host)).map((row) => row.key)] : [])];
     const found = typeItems(keys, (key) => choose(state, key), query, { blocks: empty }); // the menu closes before a row runs
     if (found.length > 0) {
       slash.missed = null;
@@ -267,6 +278,8 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
     if (key === "inline:formula") return inline.formula(host, typed);
     if (key === "inline:link") return inline.link(host, typed);
     if (key === "inline:page") return inline.page(host, typed);
+    if (key === "inline:subpage") return inline.subpage(host, typed);
+    if (ownRow(key)) return ownRow(key).run(host, typed);
     if (alone(host, typed)) return convert(host, key, typed);
     // At the block's end, the spaces typed before the "/" go with it (they were for the menu).
     const [start, end] = rangeOffsets(host, typed);

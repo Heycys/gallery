@@ -84,18 +84,29 @@ export function counterpart(base, current, block, candidates) {
 // since still does and another block does not. Dice's coefficient of their pairs of characters, at
 // least one half; two with no words at all (a chart, a divider) cannot be told apart by them.
 export function resembles(a, b) {
-  const words = (source) => source.replace(/<[^>]*>/g, " ").replace(/&(?:[a-z]+|#\d+);/gi, " ").replace(/\s+/g, " ").trim();
-  const x = words(a);
-  const y = words(b);
-  if (!x || !y) return !x && !y;
-  if (x.length < 2 || y.length < 2) return x === y;
-  const pairs = (text) => {
-    const counts = new Map();
-    for (let index = 0; index < text.length - 1; index++) counts.set(text.slice(index, index + 2), (counts.get(text.slice(index, index + 2)) ?? 0) + 1);
-    return counts;
-  };
-  const theirs = pairs(y);
-  let shared = 0;
-  for (const [pair, count] of pairs(x)) shared += Math.min(count, theirs.get(pair) ?? 0);
-  return (2 * shared) / (x.length - 1 + y.length - 1) >= 0.5;
+  return likeness(a, b) >= 0.5;
 }
+
+// The words of a piece of source: its tags and entities left out, its whitespace folded.
+export const wordsOf = (source) => source.replace(/<[^>]*>/g, " ").replace(/&(?:[a-z]+|#\d+);/gi, " ").replace(/\s+/g, " ").trim();
+
+// The pairs of characters of some words, counted (likeness's, kept by a caller that compares one piece with many).
+export function pairsOf(words) {
+  const counts = new Map();
+  for (let index = 0; index < words.length - 1; index++) counts.set(words.slice(index, index + 2), (counts.get(words.slice(index, index + 2)) ?? 0) + 1);
+  return counts;
+}
+
+// Dice's coefficient of two words' pairs of characters (wordsOf, pairsOf: given, or worked out): 1 for two with no words,
+// 0 for one with none; one character on either side alike only when both are the same.
+export function likenessOf(x, y, xPairs = null, yPairs = null) {
+  if (!x || !y) return !x && !y ? 1 : 0;
+  if (x.length < 2 || y.length < 2) return x === y ? 1 : 0;
+  const theirs = yPairs ?? pairsOf(y);
+  let shared = 0;
+  for (const [pair, count] of xPairs ?? pairsOf(x)) shared += Math.min(count, theirs.get(pair) ?? 0);
+  return (2 * shared) / (x.length - 1 + y.length - 1);
+}
+
+// How much two pieces of source say the same, 0 to 1 (resembles: at least one half).
+export const likeness = (a, b) => likenessOf(wordsOf(a), wordsOf(b));

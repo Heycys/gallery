@@ -64,6 +64,7 @@ Put a figure (a chart, a diagram, a timeline) in a card; make a layout that is n
 | [sheets.md](components/sheets.md) | Sheet tabs |
 | [details.md](components/details.md) | disclosures |
 | [dialog.md](components/dialog.md) | modal detail cards |
+| [footnote.md](components/footnote.md) | footnotes: a reference in the text, the footnotes' area at the page's end |
 | [code.md](components/code.md) | code blocks and declared diffs |
 | [math.md](components/math.md) | formulas |
 

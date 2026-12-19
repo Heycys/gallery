@@ -1,0 +1,239 @@
+/* =========================================================
+   迁移卡片（4a-2，照用户确认的迁移卡片设计稿第二版；docs/workbench.md「The migration card」）
+   居中的一张卡片，后面一层淡淡的暗色（比确认对话框的淡：卡片后面的侧栏还看得出来）；按钮不带线，主按钮淡蓝底（.dialog-btn.primary）
+   ========================================================= */
+:root {
+  --migScrim: rgba(24,24,22,.22);
+  --migInset: rgba(29,29,27,.035);
+  --migLine: rgba(29,29,27,.09); --migLine2: rgba(29,29,27,.055);
+  --migAmbBg: rgba(214,140,20,.12); --migAmb: #c27a12; --migAmbTex: #95600a;
+  --migGreBg: rgba(47,148,97,.11); --migGre: #2f9461;
+  --migRedBg: rgba(214,69,59,.10); --migRedTex: #c13a31;
+  --migBlue: #2f7fd8; --migBlueTex: #1d6cc2;
+  --migCard: #ffffff;
+  --migRing: rgba(29,29,27,.085);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --migScrim: rgba(0,0,0,.48);
+    --migInset: rgba(255,255,255,.04);
+    --migLine: rgba(255,255,255,.09); --migLine2: rgba(255,255,255,.05);
+    --migAmbBg: rgba(224,165,66,.15); --migAmb: #e0a542; --migAmbTex: #edbb66;
+    --migGreBg: rgba(86,191,135,.15); --migGre: #56bf87;
+    --migRedBg: rgba(239,107,97,.16); --migRedTex: #ff9189;
+    --migBlue: #4b9be8; --migBlueTex: #7db8f3;
+    --migCard: #262626;
+    --migRing: rgba(255,255,255,.09);
+  }
+}
+:root[data-theme="dark"] {
+  --migScrim: rgba(0,0,0,.48);
+  --migInset: rgba(255,255,255,.04);
+  --migLine: rgba(255,255,255,.09); --migLine2: rgba(255,255,255,.05);
+  --migAmbBg: rgba(224,165,66,.15); --migAmb: #e0a542; --migAmbTex: #edbb66;
+  --migGreBg: rgba(86,191,135,.15); --migGre: #56bf87;
+  --migRedBg: rgba(239,107,97,.16); --migRedTex: #ff9189;
+  --migBlue: #4b9be8; --migBlueTex: #7db8f3;
+  --migCard: #262626;
+  --migRing: rgba(255,255,255,.09);
+}
+
+/* 暗色和卡片：和对话框一起淡入（styles/base.css 的 overlay-in、fade-in），关上时一起淡出（lib/afterimage.ts） */
+.mig-overlay { position: fixed; inset: 0; z-index: 1400; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--migScrim); animation: overlay-in var(--dialogIn) var(--easeOut); }
+.mig-card {
+  width: min(540px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; padding: 22px 24px 18px;
+  border-radius: var(--r-shell); background: var(--migCard); color: var(--texPri); font-size: 14px; line-height: 1.45;
+  box-shadow: 0 0 0 1px var(--migRing), 0 4px 14px rgba(0,0,0,.05), 0 28px 70px rgba(0,0,0,.17);
+  animation: fade-in var(--dialogIn) var(--easeOut);
+}
+.mig-card[data-status="running"] { width: min(520px, 100%); }
+.mig-card.wide { width: min(760px, 100%); padding: 20px 24px 16px; }
+.mig-card svg { width: 16px; height: 16px; flex: none; }
+
+.mig-head { display: flex; align-items: flex-start; gap: 12px; }
+.mig-badge { width: 38px; height: 38px; border-radius: 10px; background: var(--migInset); display: grid; place-items: center; color: var(--texSec); flex: none; }
+.mig-card .mig-badge svg { width: 20px; height: 20px; }
+.mig-badge.ok { background: var(--migGreBg); color: var(--migGre); }
+.mig-badge.warn { background: var(--migAmbBg); color: var(--migAmb); }
+.mig-badge.err { background: var(--migRedBg); color: var(--migRedTex); }
+.mig-badge.run { color: var(--migBlue); }
+.mig-head-text { min-width: 0; flex: 1; }
+.mig-title { font-size: 17px; font-weight: 600; letter-spacing: -.005em; line-height: 1.35; overflow-wrap: anywhere; }
+.mig-sub { font-size: 12.5px; color: var(--texTer); margin-top: 2px; line-height: 1.5; overflow-wrap: anywhere; }
+.mig-icon-btn { width: 28px; height: 28px; margin: -2px -6px 0 0; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--texSec); flex: none; }
+.mig-icon-btn:hover { background: var(--fillQuiet); }
+.mig-icon-btn:active { background: var(--fillStrong); }
+.mig-icon-btn:focus-visible { outline: none; background: var(--fill); }
+
+/* 计划的几个数 */
+.mig-counts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 8px; padding: 10px 14px; border-radius: 9px; background: var(--migInset); }
+.mig-counts span { font-size: 12.5px; color: var(--texTer); white-space: nowrap; }
+.mig-counts b { font-size: 15px; font-weight: 600; color: var(--texPri); margin-right: 3px; font-variant-numeric: tabular-nums; }
+
+/* 新文件、备份、页面层级：左边小灰字，右边一行值和一行说明 */
+.mig-kv { display: grid; grid-template-columns: 60px 1fr; column-gap: 12px; align-items: start; padding: 7px 0; }
+.mig-kv + .mig-kv, div > .mig-kv:first-child { border-top: 1px solid var(--migLine2); }
+.mig-counts + div > .mig-kv:first-child { border-top: 0; }
+.mig-k { font-size: 12.5px; color: var(--texTer); padding-top: 3px; }
+.mig-v { font-size: 13.5px; color: var(--texPri); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mig-vl { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.mig-vl svg { color: var(--texTer); }
+.mig-vl-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mig-v small { font-size: 12px; color: var(--texTer); }
+.mig-tag { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 6px; border-radius: 5px; background: var(--fillQuiet); color: var(--texTer); font-size: 11.5px; }
+
+/* 全部 / 要留意 / 迁不了：字下面一道线，不是按钮的样子 */
+.mig-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--migLine); margin: 10px 0 0; }
+.mig-tab { position: relative; font-size: 13px; color: var(--texSec); padding: 6px 0 8px; }
+.mig-tab small { color: var(--texTer); margin-left: 4px; font-size: 12px; }
+.mig-tab.on { color: var(--texPri); }
+.mig-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--texPri); }
+.mig-tab:focus-visible { outline: none; color: var(--texPri); }
+
+.mig-rows { max-height: min(42vh, 360px); overflow-y: auto; }
+.mig-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 214px; column-gap: 12px; align-items: center; height: 33px; border-bottom: 1px solid var(--migLine2); font-size: 13.5px; color: var(--texPri); }
+.mig-row.head { position: sticky; top: 0; z-index: 1; height: 30px; font-size: 12px; color: var(--texTer); background: var(--migCard); }
+.mig-row.more { color: var(--texTer); font-size: 12.5px; border-bottom: 0; }
+.mig-row.more > span:first-child { grid-column: 1 / -1; }
+.mig-src, .mig-dst { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.mig-dst { gap: 6px; color: var(--texSec); font-size: 13px; }
+.mig-dst svg { width: 13px; height: 13px; color: var(--texTer); }
+.mig-emoji { font-size: 14px; line-height: 1; flex: none; width: 16px; text-align: center; }
+.mig-page { display: grid; place-items: center; flex: none; color: var(--texTer); }
+.mig-page svg { width: 15px; height: 15px; }
+.mig-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+.mig-state svg { width: 14px; height: 14px; }
+.mig-state.ok { color: var(--texTer); }
+.mig-state.warn { color: var(--migAmbTex); }
+.mig-state.err { color: var(--migRedTex); }
+
+/* 底下一行：左边灰字说明，右边按钮 */
+.mig-foot { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.mig-foot-note { display: flex; align-items: center; gap: 6px; margin-right: auto; min-width: 0; font-size: 12.5px; color: var(--texTer); }
+.mig-foot-note svg { width: 14px; height: 14px; }
+.mig-card .dialog-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; font-size: 13.5px; font-weight: 500; flex: none; }
+.mig-card .dialog-btn svg { width: 15px; height: 15px; }
+.dialog-btn.small { height: 26px; padding: 0 9px; font-size: 12.5px; border-radius: var(--r-small); }
+.dialog-btn.small svg { width: 14px; height: 14px; }
+.mig-copy { display: inline-flex; align-items: center; gap: 6px; }
+/* 打开时焦点在卡片本身（不在哪个按钮上：按钮平时没有底，键盘走到时 :focus-visible 才有，4a-2） */
+.mig-card:focus { outline: none; }
+.mig-start[aria-busy] { cursor: progress; }
+.mig-start .mig-spin { margin-left: -2px; }
+/* 挡着计划的一件：说法，下面列出迁不了的几篇 */
+.mig-blocker + .mig-blocker { margin-top: 8px; }
+.mig-problem-docs { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.mig-problem-doc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texTer); }
+.mig-problem-doc b { font-weight: 500; color: var(--texSec); }
+.mig-res[data-hidden] small { color: var(--texTer); }
+
+/* 进行中的几步：圆点、竖线、当前那一步的转圈和细进度条 */
+.mig-steps { margin: 18px 0 4px; }
+.mig-step { position: relative; display: grid; grid-template-columns: 22px 1fr auto; column-gap: 12px; align-items: start; padding: 0 0 14px; }
+.mig-step::before { content: ""; position: absolute; left: 10.5px; top: 25px; bottom: 3px; width: 1px; background: var(--migLine); }
+.mig-step:last-child::before { display: none; }
+.mig-step:last-child { padding-bottom: 0; }
+.mig-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.mig-card .mig-dot svg { width: 13px; height: 13px; stroke-width: 2.1; }
+.mig-card .mig-dot.cur svg { width: 18px; height: 18px; stroke-width: 1.5; }
+.mig-dot.done { background: var(--migGreBg); color: var(--migGre); }
+.mig-dot.cur { color: var(--migBlue); }
+.mig-dot.todo { box-shadow: inset 0 0 0 1.5px var(--migLine); }
+.mig-st { font-size: 14px; color: var(--texPri); line-height: 22px; min-width: 0; }
+.mig-st small { display: block; font-size: 12px; color: var(--texTer); line-height: 1.5; overflow-wrap: anywhere; }
+.mig-step.todo .mig-st { color: var(--texTer); }
+.mig-step.cur .mig-st { font-weight: 500; }
+.mig-step.cur .mig-st small { font-weight: 400; }
+.mig-sr { font-size: 12px; color: var(--texTer); line-height: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mig-bar { height: 4px; border-radius: 2px; background: var(--fillQuiet); overflow: hidden; margin: 7px 0 5px; }
+.mig-bar i { display: block; height: 100%; background: var(--migBlue); border-radius: 2px; transition: width .3s var(--easeOut); }
+.mig-spin { animation: mig-spin .9s linear infinite; transform-origin: 50% 50%; }
+@keyframes mig-spin { to { transform: rotate(360deg); } }
+
+/* 灰底的一块说明（关掉窗口不影响迁移……）；要留意、出错的同样的一块，图标带颜色 */
+.mig-calm { display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--migInset); font-size: 12.5px; color: var(--texSec); line-height: 1.6; overflow-wrap: anywhere; }
+.mig-card .mig-calm svg { width: 15px; height: 15px; color: var(--texTer); margin-top: 2px; }
+.mig-card .mig-calm.warn svg { color: var(--migAmb); }
+.mig-card .mig-calm.err svg { color: var(--migRedTex); }
+
+/* 放心的几件事：绿色的勾 */
+.mig-okl { display: flex; flex-direction: column; gap: 7px; margin: 14px 0 4px; }
+.mig-okl div { display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--texPri); overflow-wrap: anywhere; }
+.mig-card .mig-okl svg { color: var(--migGre); stroke-width: 2; }
+.mig-reason { margin-top: 12px; font-size: 13px; color: var(--texSec); line-height: 1.6; }
+
+/* 灰底的一块：备份、外面改过的文件 */
+.mig-box { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--migInset); display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; }
+.mig-card .mig-box svg { color: var(--texSec); }
+.mig-files .mig-box { margin-top: 8px; }
+.mig-files .mig-box:first-child { margin-top: 16px; }
+.mig-box-t { font-size: 13.5px; color: var(--texPri); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-box-s { font-size: 12px; color: var(--texTer); margin-top: 2px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-box.backup .mig-box-s { white-space: normal; overflow-wrap: anywhere; }
+/* 备份那一块右边的两个按钮：显示、复制给 Agent 的话 */
+.mig-box-a { display: flex; align-items: center; gap: 2px; }
+.mig-more-files { margin-top: 6px; font-size: 12px; color: var(--texTer); }
+
+/* 完成：合集、文件夹、迁移报告各一行（报告只有一行数：完整的在 gallery migrate --status 里） */
+.mig-res-list { margin-top: 14px; }
+.mig-res { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--migLine2); font-size: 13.5px; color: var(--texPri); }
+.mig-res:first-child { border-top: 0; }
+.mig-card .mig-res > svg { color: var(--texSec); }
+.mig-res > span { min-width: 0; display: flex; flex-direction: column; }
+.mig-res small { display: block; font-size: 12px; color: var(--texTer); }
+
+/* 收起以后：右下角一条小进度，点一下展开 */
+.mig-chip {
+  position: fixed; right: 24px; bottom: 24px; z-index: 900; display: flex; align-items: center; gap: 10px; max-width: min(420px, calc(100vw - 48px));
+  padding: 8px 6px 8px 12px; border-radius: 11px; background: var(--migCard); color: var(--texPri); font-size: 13px; white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--migRing), 0 2px 6px rgba(0,0,0,.04), 0 12px 32px rgba(0,0,0,.11);
+  animation: fade-in var(--dialogIn) var(--easeOut);
+}
+.mig-chip svg { width: 15px; height: 15px; flex: none; }
+.mig-chip-spin { display: grid; color: var(--migBlue); }
+.mig-chip-bar { width: 72px; height: 4px; flex: none; border-radius: 2px; background: var(--fillQuiet); overflow: hidden; }
+.mig-chip-bar i { display: block; height: 100%; background: var(--migBlue); border-radius: 2px; transition: width .3s var(--easeOut); }
+.mig-chip-num { font-size: 12px; color: var(--texTer); font-variant-numeric: tabular-nums; }
+.mig-chip-expand { width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-small); color: var(--texSec); }
+.mig-chip:hover .mig-chip-expand { background: var(--fillQuiet); }
+.mig-chip:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--migRing), 0 0 0 3px var(--btnPriBg), 0 12px 32px rgba(0,0,0,.11); }
+
+/* =========================================================
+   侧栏（设计稿第 1、4、5、7 张）：旧版工作区那一栏的小卡片、栏头的标记、淡着的内容
+   ========================================================= */
+.mig-note { margin: 4px 4px 2px; padding: 11px 12px 10px; border-radius: 9px; background: var(--migCard); box-shadow: 0 0 0 1px var(--migRing); font-size: 13px; }
+.mig-note-t { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--texPri); }
+.mig-note-t svg { width: 15px; height: 15px; flex: none; color: var(--migBlueTex); }
+.mig-note-s { margin: 4px 0 9px; font-size: 12px; line-height: 1.55; color: var(--texSec); overflow-wrap: anywhere; }
+.mig-note-a { display: flex; gap: 4px; align-items: center; }
+/* 侧栏卡片上的复制按钮也带着 .mig-copy（卡片里图标加字的那种按钮，inline-flex），它把 .mig-icon-btn 的 grid 盖掉了，图标贴着左边；这里再说一次居中 */
+.mig-note-a .mig-icon-btn { width: 26px; height: 26px; margin: 0 -4px 0 auto; border-radius: var(--r-small); display: grid; place-items: center; }
+.mig-note-a .mig-icon-btn svg { width: 14px; height: 14px; }
+.mig-note .dialog-btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.mig-note .dialog-btn svg { width: 14px; height: 14px; flex: none; }
+
+/* 栏头右端的标记：悬停时 ＋ ··· 出现在它左边（order），它自己不挪位置，指针移过去点得到 */
+.mig-old-tag { order: 3; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 18px; margin-left: auto; margin-right: 6px; padding: 0 6px; border-radius: 5px; background: var(--fillQuiet); color: var(--texTer); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
+.mig-old-tag svg { width: 11px; height: 11px; }
+.mig-old-tag:hover { background: var(--fill); color: var(--texSec); }
+.mig-old-tag.paused { background: var(--migAmbBg); color: var(--migAmbTex); }
+.mig-old-tag.failed { background: var(--migRedBg); color: var(--migRedTex); }
+/* 只在后面有 ＋ ··· 的栏头上让位（旧版内容那一节没有：它的标记一直在右端，5a-B） */
+.sec-head:hover .mig-old-tag:has(~ .sec-actions), .sec-head.menu-open .mig-old-tag:has(~ .sec-actions), .sec-head[data-keys] .mig-old-tag:has(~ .sec-actions) { margin-left: 2px; }
+.sec-head:hover .mig-old-tag ~ .sec-actions, .sec-head.menu-open .mig-old-tag ~ .sec-actions, .sec-head[data-keys] .mig-old-tag ~ .sec-actions { padding-right: 0; }
+/* 小卡片不在时的一行字（5a-B，MigrationSidebar.tsx OldLine）：淡淡的，左边和栏里的行对齐，指针移上去灰底 */
+.sb-note.mig-line { display: block; width: calc(100% - 8px); margin: 2px 4px 4px; padding: 4px 8px 4px 24px; border-radius: var(--r-ctl); text-align: left; font-size: 12px; line-height: 1.5; color: var(--texTer); }
+.sb-note.mig-line:hover { background: var(--fillQuiet); color: var(--texSec); }
+body:not(.dragging) .sb-note.mig-line:active { background: var(--fillStrong); }
+.sb-note.mig-line[data-mig-status="paused"] { color: var(--migAmbTex); }
+.sb-note.mig-line[data-mig-status="failed"] { color: var(--migRedTex); }
+
+/* 首页顶上的那一张（5a-B，ReportView.tsx HomeMigration）：页面上面一条，和页面同一个底色，小卡片左对齐在页面的边距里 */
+.home-mig { flex: none; padding: 16px 32px 4px; background: var(--pageBac); }
+.mig-note.wide { box-sizing: border-box; width: min(560px, 100%); margin: 0; padding: 13px 14px 12px; }
+.home-mig .sb-note.mig-line { width: auto; display: inline-block; margin: 0; padding: 4px 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mig-spin { animation-duration: 1.8s !important; animation-iteration-count: infinite !important; }
+}

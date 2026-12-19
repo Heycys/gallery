@@ -10,7 +10,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 
 // The formula editor (both for an inline formula, index.mjs, and a display formula,
 // components/math/page.mjs): a field of TeX, colored as it is typed (commands,
-// numbers, braces), as wide as the editor, and below it KaTeX's reason when the TeX does not read
+// numbers, braces; where the TeX does not read, a brace that pairs with none red with a wavy line under
+// it: unpairedBraces), as wide as the editor, and below it KaTeX's reason when the TeX does not read
 // ("无效的公式：", two lines at the most; resting on it 600ms shows all of it, KaTeX's quote of the TeX
 // whole, and a click copies that, "已复制" there and on the status line, the box staying open, the keys
 // in the field).
@@ -91,6 +92,9 @@ const STYLE = `
   .ge-fx-paint .n { color: light-dark(#b05a2b, #e0915e); }
   .ge-fx-paint .b { color: var(--ge-tx3); }
   .ge-fx-paint .o { color: light-dark(#9a4fb4, #c38bdb); }
+  /* A brace that pairs with none in a formula that does not read: KaTeX's reason's red, a wavy line under it (the paint
+     takes no room of its own: what the field lays out is the textarea's). */
+  .ge-fx-paint .x { color: var(--ge-btn-danger-text); text-decoration: underline wavy var(--ge-btn-danger-text) 1.5px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
   /* KaTeX's reason: two lines at the most, its end "…" (what the window keeps room for: AROUND); resting on it
      shows all of it there (data-whole: KaTeX's quote of the TeX whole, scrolling inside what the window
      leaves on the box's far side), and a click puts it on the clipboard. */
@@ -119,10 +123,31 @@ export const formulaSays = {
   unloaded: (inserting) => (inserting ? t("公式功能没能加载，不能插入公式。") : t("公式功能没能加载，不能修改公式。")),
 };
 
-// TeX colored: commands, numbers, braces and brackets, the operators ^ _ & and \\.
-export const paintTex = (text) => text.replace(/(\\[a-zA-Z]+|\\\\|\\.)|(\d+(?:\.\d+)?)|([{}[\]])|([\^_&])|([^\\\d{}[\]^_&]+)/g,
-  (match, command, number, brace, operator) => command ? `<span class="${command === "\\\\" ? "o" : "c"}">${escapeTyped(command)}</span>`
-    : number ? `<span class="n">${number}</span>` : brace ? `<span class="b">${brace}</span>` : operator ? `<span class="o">${escapeTyped(operator)}</span>` : escapeTyped(match));
+// TeX colored: commands, numbers, braces and brackets, the operators ^ _ & and \\; the braces at the places
+// in `unpaired` (unpairedBraces) underlined in red, a wavy line.
+export const paintTex = (text, unpaired = null) => text.replace(/(\\[a-zA-Z]+|\\\\|\\.)|(\d+(?:\.\d+)?)|([{}[\]])|([\^_&])|([^\\\d{}[\]^_&]+)/g,
+  (match, command, number, brace, operator, plain, at) => command ? `<span class="${command === "\\\\" ? "o" : "c"}">${escapeTyped(command)}</span>`
+    : number ? `<span class="n">${number}</span>` : brace ? `<span class="${unpaired?.has(at) ? "b x" : "b"}">${brace}</span>` : operator ? `<span class="o">${escapeTyped(operator)}</span>` : escapeTyped(match));
+
+/**
+ * The places in `tex` of the braces that pair with none: a group's "{" never closed, a "}" closing
+ * none. What the field marks when the formula does not read (the user's of 2026-12-07: a brace left
+ * out or one too many, KaTeX's reason saying "Expected '}'" at the end or "got '}'"). An escaped one
+ * (\{ \}) is a character, no group's; a comment (% to the line's end) is none of the formula.
+ */
+export function unpairedBraces(tex) {
+  const open = [];
+  const extra = [];
+  for (let at = 0; at < tex.length; at++) {
+    const char = tex[at];
+    if (char === "\\") at++; // a command's first letter, or the character it escapes
+    else if (char === "%") at = tex.includes("\n", at) ? tex.indexOf("\n", at) : tex.length;
+    else if (char === "{") open.push(at);
+    else if (char === "}" && open.length > 0) open.pop();
+    else if (char === "}") extra.push(at);
+  }
+  return new Set([...open, ...extra]);
+}
 
 // What was put in lately (at most twelve: a line's worth of symbols), this browser's.
 const recentFormulas = recentList(RECENT, { max: 12, valid: (entry) => Array.isArray(entry) && typeof entry[0] === "string", same: (a, b) => a[0] === b[0] });
@@ -228,8 +253,9 @@ export function openFormulaPanel({ value = "", display = false, anchor, center =
   // ---------- the field ----------
   function draw() {
     const tex = input.value;
-    paint.innerHTML = `${paintTex(tex)}\n`;
     const read = tex.trim() ? renderTex(tex, display) : null;
+    // A formula that does not read: the braces that pair with none, where it went wrong as often as not.
+    paint.innerHTML = `${paintTex(tex, read?.error ? unpairedBraces(tex) : null)}\n`;
     fails = read?.error ?? null;
     entire = read?.whole ?? fails;
     if (held) caretShown();

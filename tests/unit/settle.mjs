@@ -1,14 +1,12 @@
-import "./workspace-env.mjs";
+import { asGallery, openFolder, openedDoc } from "./folder-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { rewriteLines, takeRewrites } from "../../src/editor/rewrites.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
 import { createSettle } from "../../src/editor/settle.mjs";
 import { halfWritten, hashOf, naturalize } from "../../src/editor/source.mjs";
 import { createAnnouncer } from "../../src/server/announce.mjs";
+import { unpackMap } from "../../src/shared/edit-map.mjs";
 
 // The preview never takes a half-written file (docs/editor.md, "Writing"): an Agent changes a
 // structure in several edits, and between two of them the file is a page its author does not mean.
@@ -21,14 +19,19 @@ import { createAnnouncer } from "../../src/server/announce.mjs";
 // (it waits, then answers busy), serves a page's load what it last took, and keeps what a reader's
 // commit or hand-in wrote of the Agent's natural HTML as the kit's markup for gallery check and
 // gallery export to say once.
+// The edit service is a registered folder's (5a-D-单元: the unified folders' switch on, as a user's Gallery runs since 4b):
+// its page a Gallery document (demo.html, its head declaring the format: tests/unit/folder-env.mjs asGallery), its engine the
+// folder runtime's (src/server/folder-runtime.mjs galleryEdits), its requests the folder's routes, its state (history, 批注,
+// rewrites) the DocumentStateStore's by its file id (<data>/documents/<file id>/).
 
-const page = (body) => `<!doctype html>
+
+const page = (body) => asGallery(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>报告</title></head><body>
 <main class="doc-page" data-doc-id="demo">
   <header class="doc-header"><h1 class="doc-title">报告</h1></header>
 ${body}</main>
 </body></html>
-`;
+`);
 const keys = (source) => halfWritten(source).map((sign) => sign.key);
 
 const SECTION = `<section class="doc-section">
@@ -160,33 +163,33 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
   assert.ok(!state.held, `left so past HOLD: its author's, taken (${JSON.stringify(state)})`);
   assert.ok(!settle.judge("demo", { source: "", mtime: clock - 30000 }).held, "and no longer held");
 
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-empty-"));
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
   const note = { id: "note0001", text: "补一句", created: "2026-10-31T00:00:00.000Z", anchor: { kind: "text", blocks: ["paraaaaa"], quote: "第一段", prefix: "", suffix: "。" } };
   const report = page('<p data-block-id="paraaaaa">第一段。</p>\n');
-  await fs.writeFile(file, report);
-  const notes = path.join(root, "demo", "annotations.json");
-  await fs.writeFile(notes, `${JSON.stringify({ v: 1, items: [note] }, null, 2)}\n`);
-  const service = createEditService({ reportsDirectory: root, settling: { wait: 0 } });
-  const count = async () => JSON.parse(await fs.readFile(notes, "utf8").catch(() => '{"items":[]}')).items.length;
+  const folder = await openFolder({ files: { "demo.html": report }, settling: { wait: 0 } });
   try {
-    assert.equal((await service.readTaken("demo")).text, report, "taken");
-    await service.checkAnnotations("demo");
+    const { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
+    // Its 批注 in its state (documents/<file id>/annotations.json), none beside it in the folder.
+    const notes = state.annotations;
+    await fs.mkdir(path.dirname(notes), { recursive: true });
+    await fs.writeFile(notes, `${JSON.stringify({ v: 1, items: [note] }, null, 2)}\n`);
+    const count = async () => JSON.parse(await fs.readFile(notes, "utf8").catch(() => '{"items":[]}')).items.length;
+    assert.equal((await service.readTaken(id)).text, report, "taken");
+    await service.checkAnnotations(id);
     assert.equal(await count(), 1, "its 批注 found");
     await fs.writeFile(file, "");
-    assert.equal((await service.readTaken("demo")).text, report, "caught empty: a reader is served what was last taken");
-    await service.checkAnnotations("demo");
+    assert.equal((await service.readTaken(id)).text, report, "caught empty: a reader is served what was last taken");
+    await service.checkAnnotations(id);
     assert.equal(await count(), 1, "its 批注 stay");
     await fs.writeFile(file, report.replace("</main>", "  <details><summary>收起</summary>\n</main>"));
-    assert.equal((await service.readTaken("demo")).text, report, "then half written: the same");
-    await service.checkAnnotations("demo");
+    assert.equal((await service.readTaken(id)).text, report, "then half written: the same");
+    await service.checkAnnotations(id);
     assert.equal(await count(), 1, "and they stay");
     await fs.writeFile(file, report);
-    await service.checkAnnotations("demo");
+    await service.checkAnnotations(id);
     assert.equal(await count(), 1, "and are there once it is whole");
+    assert.deepEqual(await fs.readdir(folder.root), ["demo.html"], "nothing of its state in the folder");
   } finally {
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
   }
 }
 
@@ -241,6 +244,17 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
   const fresh = createSettle({ now: () => clock, hold: 30000, quiet: 1500 });
   assert.ok(!fresh.judge("old", { source: half, mtime: clock - 60000 }).held, "half written for longer than HOLD: taken at once");
   assert.ok(fresh.judge("new", { source: half, mtime: clock - 1000 }).held, "half written a moment ago: held");
+  // Its quiet counted from when it was asked (`at`: the edit service's settled asks the clock before it reads the file), not
+  // from when it is judged (C3: a busy server, a large document's telling seconds long, came back to a file written every
+  // second after more than its quiet, and took it for quiet in the middle of its run).
+  {
+    const asked = clock;
+    const late = createSettle({ now: () => asked + 3000, hold: 30000, quiet: 1500 });
+    assert.equal(late.judge("late", { source: whole, mtime: asked - 500, at: asked }).wait, 1000, "judged 3 s late: its quiet still 1 s off, as when it was read");
+    assert.equal(late.peek("late", { source: whole, mtime: asked - 500, at: asked }).wait, 1000, "peek the same");
+    assert.equal(late.judge("now", { source: whole, mtime: asked - 500 }).wait, 0, "no `at`: counted from now");
+    assert.equal(late.judge("ahead", { source: whole, mtime: asked + 200, at: asked }).wait, 1500, "written after it was asked: the whole quiet to wait");
+  }
   // A slow change (a Sheet area written in four edits over 29s, 14s apart at most): held
   // from its last write, so never given up between two edits less than HOLD apart; at most LIMIT from
   // the write that made it half written (a file its Agent keeps writing so is taken then).
@@ -333,33 +347,261 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
   assert.deepEqual(told, ["whole"], "told after it");
 }
 
+// ---------- a run of changes told while it goes on (C3, announce.mjs MOST) ----------
+// A file written again and again, each write within the quiet of the one before (a script's log, an Agent writing as it
+// goes), was told its pages once it stopped (a minute of writing: a minute of nothing). Now a run is told `most` after its
+// first change at the latest (`early`), and again every `most` while it goes on, and once more when it is quiet (its last
+// take the run's, as before). A lone write is told as before; a file held starts its run again (once it is whole its quiet
+// is waited for); a document whose telling takes long waits `stretch` times that after its end; a text told early is not
+// told early again (a file whose time is ahead of the clock), and told once quiet as any (its pages may have taken in a
+// later write meanwhile); a telling that told no page (`tell` resolving false: none listens) leaves nothing told early.
+{
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const QUIET_MS = 150;
+  // A file an Agent writes, settled as the edit service says (settle.mjs: its wait the quiet left since its last write), held
+  // while `half(text)` says so; `cost`: what each telling takes (ms).
+  const sim = ({ most, stretch = 0, cost = 0, half = () => false, tellResult = () => undefined }) => {
+    const file = { text: "v0", mtime: Date.now() - 60000 };
+    const told = [];
+    const announce = createAnnouncer({
+      delay: 10,
+      recheck: 100,
+      most,
+      stretch,
+      settled: async () => (half(file.text) ? { source: file.text, held: true, wait: 30000, signs: [] } : { source: file.text, held: false, wait: Math.min(QUIET_MS, Math.max(0, QUIET_MS - (Date.now() - file.mtime))) }),
+      tell: async (_slug, state) => {
+        const at = Date.now();
+        if (cost) await sleep(cost);
+        told.push({ at, ended: Date.now(), text: state.source, early: state.early === true, closing: state.closing === true });
+        return tellResult(state);
+      },
+    });
+    const write = (text) => {
+      file.text = text;
+      file.mtime = Date.now();
+      announce("demo");
+    };
+    return { file, told, write, announce };
+  };
+  const shown = (list) => JSON.stringify(list.map(({ at, text, early }) => ({ at: at % 100000, text, early })));
+
+  // A lone write: told once its quiet is over, as before (no cap: the same).
+  for (const most of [400, Infinity]) {
+    const run = sim({ most });
+    const at = Date.now();
+    run.write("v1");
+    await sleep(500);
+    assert.ok(run.told.length === 1 && run.told[0].text === "v1" && !run.told[0].early && !run.told[0].closing, `a lone write told once (${most}): ${shown(run.told)}`);
+    assert.ok(run.told[0].at - at >= QUIET_MS - 5, `once its quiet is over (${run.told[0].at - at} ms)`);
+  }
+
+  // A run of writes 40 ms apart for 1.2 s: told every `most` while it goes on, the newest each time, and once quiet; with no cap, once.
+  for (const most of [400, Infinity]) {
+    const run = sim({ most });
+    const start = Date.now();
+    let last = start;
+    for (let n = 1; n <= 30; n++) {
+      run.write(`v${n}`);
+      last = Date.now();
+      await sleep(40);
+    }
+    await sleep(600);
+    const early = run.told.filter((each) => each.early);
+    const end = run.told.at(-1);
+    assert.ok(end && end.text === "v30" && !end.early && end.at - last >= QUIET_MS - 5, `the run's last told once it is quiet (${most}): ${shown(run.told)}`);
+    // The telling that closes a run told early says so (`closing`: its pages told whatever it is, C3b's second review); none else.
+    assert.ok(end.closing === (most !== Infinity) && run.told.slice(0, -1).every((each) => !each.closing), `closing: the run's last alone, once told early (${most})`);
+    if (most === Infinity) {
+      assert.equal(run.told.length, 1, `no cap: told once, when the run stopped (${shown(run.told)})`);
+      continue;
+    }
+    assert.ok(early.length >= 2, `told while it goes on (${shown(run.told)})`);
+    assert.ok(early[0].at - start <= most + 200, `the first ${most} ms after its first change, at the latest (${early[0].at - start} ms)`);
+    for (let index = 1; index < early.length; index++) assert.ok(early[index].at - early[index - 1].ended >= most - 15, `then every ${most} ms (${shown(early)})`);
+    for (const each of early) assert.match(each.text, /^v\d+$/, "each the text the file held then");
+    assert.ok(early.every((each, index) => index === 0 || Number(each.text.slice(1)) > Number(early[index - 1].text.slice(1))), `the newest each time (${shown(early)})`);
+  }
+
+  // A file held for a while (half written, written again and again), then whole: its quiet waited for, its run started again
+  // (the first look that found it whole), never told at once for a run that started while it was held. Found by an event and
+  // by the recheck alike.
+  for (const event of [true, false]) {
+    const run = sim({ most: 300, half: (text) => text.startsWith("half") });
+    for (let n = 1; n <= 12; n++) {
+      run.write(`half${n}`);
+      await sleep(50);
+    }
+    const whole = Date.now();
+    if (event) run.write("whole");
+    else Object.assign(run.file, { text: "whole", mtime: Date.now() });
+    await sleep(600);
+    assert.deepEqual(run.told.map(({ text }) => text), ["whole"], `told whole alone (${shown(run.told)})`);
+    assert.ok(!run.told[0].early && run.told[0].at - whole >= QUIET_MS - 5, `its quiet waited for, as ever (${run.told[0].at - whole} ms, ${event ? "an event" : "the recheck"})`);
+  }
+
+  // A telling that takes long: the next waits `stretch` times what it took, from its end.
+  {
+    const run = sim({ most: 200, stretch: 2, cost: 150 });
+    for (let n = 1; n <= 40; n++) {
+      run.write(`v${n}`);
+      await sleep(40);
+    }
+    await sleep(900);
+    const early = run.told.filter((each) => each.early);
+    assert.ok(early.length >= 2, `told while it goes on (${shown(run.told)})`);
+    for (let index = 1; index < early.length; index++) {
+      const took = early[index - 1].ended - early[index - 1].at;
+      assert.ok(early[index].at - early[index - 1].ended >= 2 * took - 15, `${2 * took} ms after the one before ended at least (${early[index].at - early[index - 1].ended})`);
+    }
+  }
+
+  // A file whose time is ahead of the clock (never quiet): told early once, not again while it holds the text told; told once
+  // its quiet comes, as any telling (no flag: its pages may have taken in a later write between, the file since put back).
+  {
+    const run = sim({ most: 200 });
+    Object.assign(run.file, { text: "ahead", mtime: Date.now() + 60000 });
+    run.announce("demo");
+    await sleep(900);
+    assert.deepEqual(run.told.map(({ text, early }) => [text, early]), [["ahead", true]], `told early once (${shown(run.told)})`);
+    run.file.mtime = Date.now() - 1000;
+    await sleep(500);
+    assert.deepEqual(run.told.map(({ text, early }) => [text, early]), [["ahead", true], ["ahead", false]], `then once quiet, as any (${shown(run.told)})`);
+    // A telling that told no page (none listening: false) leaves nothing told early: told once quiet as any.
+    const none = sim({ most: 200, tellResult: (state) => (state.early ? false : undefined) });
+    Object.assign(none.file, { text: "ahead", mtime: Date.now() + 60000 });
+    none.announce("demo");
+    await sleep(500);
+    none.file.mtime = Date.now() - 1000;
+    await sleep(400);
+    const end = none.told.at(-1);
+    assert.ok(none.told.some((each) => each.early) && end && !end.early, `none listening: told once quiet as any (${shown(none.told)})`);
+  }
+}
+
+// A run told early whose file is put back to the very text told early before it is quiet (a write after it taken in by a page
+// meanwhile, an Agent's edit undone): told once quiet all the same, as any write ("other", no "early"), so that a page that took
+// the later write in is told the file has it no more (it stayed on that write, which the file never had again). Early ones are
+// said so on the stream ("other early"). The file's time ahead of the clock keeps it from being quiet until the test says.
+{
+  const folder = await openFolder({ files: { "笔记.md": "# 笔记\n\n第 0 段。\n" }, settling: { quiet: 300 } });
+  const stream = new AbortController();
+  try {
+    const id = folder.idOf("笔记.md");
+    const file = path.join(folder.root, "笔记.md");
+    await folder.page(id);
+    const told = [];
+    fetch(`${folder.origin}/__gallery/events?slug=${id}`, { signal: stream.signal }).then(async (response) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of response.body) for (const line of decoder.decode(chunk).split("\n")) if (line.startsWith("data: report ")) told.push({ at: Date.now(), line });
+    }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    told.length = 0;
+    const ahead = new Date(Date.now() + 60000);
+    const written = async (text, time) => {
+      await fs.writeFile(file, text);
+      await fs.utimes(file, time, time);
+      await folder.runtime.noticed(["笔记.md"]);
+    };
+    const first = "# 笔记\n\n第 0 段。\n\nAgent 写的第 1 段。\n";
+    await written(first, ahead);
+    for (const until = Date.now() + 5000; Date.now() < until && told.length === 0; ) await new Promise((resolve) => setTimeout(resolve, 50));
+    const timeline = () => JSON.stringify(told.map((each) => each.line.slice(13)));
+    assert.ok(told.length === 1 && / other early$/.test(told[0].line), `told early, said so (${timeline()})`);
+    const version = told[0].line.split(" ")[2];
+    await written("# 笔记\n\n第 0 段。\n\nAgent 写的第 1 段。\n\n多出来的一段。\n", ahead);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await written(first, new Date(Date.now() - 10000));
+    for (const until = Date.now() + 3000; Date.now() < until && told.length < 2; ) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.ok(told.length === 2 && told[1].line === `data: report ${version} other`, `then the very text told once quiet, as any write (${timeline()})`);
+  } finally {
+    stream.abort();
+    await folder.close();
+  }
+}
+
+// A folder's Markdown document an Agent writes 100 ms apart for 5 s, a page listening (its event stream): its pages told while
+// the run goes on (MOST 2000 after its start, settle's quiet 300 ms here), once more when it is quiet; one version kept for the
+// run (its last), however often its page is served and its review read meanwhile (as each telling is taken in), one edit counted in the record of
+// edits (the Agent's), as before the cap.
+{
+  const folder = await openFolder({ files: { "笔记.md": "# 笔记\n\n第 0 段。\n" }, settling: { quiet: 300 } });
+  const { statePaths } = await import("../../src/core/documents/state.mjs");
+  const today = new Date().toISOString().slice(0, 10);
+  const activity = async () => {
+    const { body } = await folder.get(`/__gallery/workspace/query?kind=activity&options=${encodeURIComponent(JSON.stringify({ days: 1 }))}`);
+    return body.data.at(-1);
+  };
+  const stream = new AbortController();
+  try {
+    const id = folder.idOf("笔记.md");
+    await folder.page(id); // served: the record knows it, its engine has taken it
+    const told = [];
+    fetch(`${folder.origin}/__gallery/events?slug=${id}`, { signal: stream.signal }).then(async (response) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of response.body) for (const line of decoder.decode(chunk).split("\n")) if (line.startsWith("data: report ")) told.push({ at: Date.now(), line });
+    }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const history = statePaths(process.env.GALLERY_DATA_DIR, id).history;
+    const versions = async () => (await fs.readdir(history).catch(() => [])).filter((name) => name.endsWith(".md")).length;
+    const kept = await versions();
+    const before = await activity();
+    told.length = 0;
+    const start = Date.now();
+    let text = "";
+    let served = 0;
+    for (let n = 1; Date.now() - start < 5000; n++) {
+      text = `# 笔记\n\n第 0 段。\n\n${Array.from({ length: n }, (_, at) => `Agent 写的第 ${at + 1} 段。`).join("\n\n")}\n`;
+      await folder.write("笔记.md", text);
+      // Its page served again each time it is told, and the review its bar reads then (the page's pull and its bar's read of
+      // a telling): no version kept of a text told early.
+      if (told.length > served) {
+        served = told.length;
+        await folder.page(id);
+        await folder.post("/__gallery/edit/changes", { slug: id, action: "read" });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const last = Date.now();
+    const timeline = () => JSON.stringify(told.map((each) => [each.at - start, each.line.slice(13)]));
+    const during = told.filter((each) => each.at < last);
+    assert.ok(during.length >= 1 && during.every((each) => / other early$/.test(each.line)), `its page told while the run went on, said so (${timeline()})`);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    // The version a page opening now is told (its stream says it as it connects): the one its page was told last.
+    const opening = new AbortController();
+    const now = await fetch(`${folder.origin}/__gallery/events?slug=${id}`, { signal: opening.signal }).then(async (response) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of response.body) {
+        const said = decoder.decode(chunk).split("\n").find((line) => line.startsWith("data: report "));
+        if (said) return said.slice("data: report ".length).trim();
+      }
+      return null;
+    }).finally(() => opening.abort());
+    assert.ok(now && told.at(-1)?.line.startsWith(`data: report ${now}`), `its page told the run's last (${now}; ${timeline()})`);
+    assert.ok((await folder.page(id)).includes(`Agent 写的第 ${text.split("Agent 写的").length - 1} 段`), "which is the file's");
+    assert.equal(await versions(), kept + 1, `one version kept for the run (${kept} before)`);
+    const after = await activity();
+    assert.equal(after.agent.edits - (before?.agent.edits ?? 0), 1, `one edit of the Agent's counted for the run (${JSON.stringify([before, after])}, ${today})`);
+  } finally {
+    stream.abort();
+    await folder.close();
+  }
+}
+
 // ---------- the edit service ----------
 // A commit waits while the file is half written and is applied once it is whole; one that waited
 // WAIT in all is answered busy, nothing written; the revert check waits as well; a page is served
 // the file once it is whole (whenTaken); a file that stays so is taken after HOLD.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-settle-"));
-  const state = path.join(root, ".state");
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
   const whole = page(`${SECTION}<p>另一段。</p>\n`);
-  await fs.writeFile(file, whole);
-  const service = createEditService({ reportsDirectory: root, stateDirectory: state, settling: { wait: 1200, hold: 5000 } });
-  const server = http.createServer((request, response) => (request.url === "/__gallery/edit/reverted" ? service.reverted : service.commit)(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = async (body, route = "commit") => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-      body: JSON.stringify({ slug: "demo", ...body }),
-    });
-    return { status: response.status, body: await response.json() };
-  };
+  const folder = await openFolder({ files: { "demo.html": whole }, settling: { wait: 1200, hold: 5000 } });
+  const { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
+  // The page's requests: the folder's routes (its runtime answers commit and reverted by the document's engine).
+  const post = async (body, route = "commit") => folder.post(`/__gallery/edit/${route}`, { slug: id, ...body });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   try {
-    const report = await service.read("demo");
-    const map = JSON.parse(service.preview("demo", report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
+    const report = await service.read(id);
+    const map = unpackMap(JSON.parse(service.preview(id, report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]));
     const paragraph = (words) => map.blocks.find((entry) => entry.inner.includes(words));
     const unitOf = (words) => ({ key: paragraph(words).unit, open: paragraph(words).unit, hash: map.units[paragraph(words).unit].hash });
     const typing = (html) => ({ opening: map.version, known: map.version, texts: [{ key: "t", block: { unit: unitOf("另一段"), self: true, before: "另一段。" }, parts: [{ keep: true, html }] }] });
@@ -376,16 +618,18 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
     const first = await answered;
     const text = await fs.readFile(file, "utf8");
     assert.ok(first.status === 200 && first.body.ok && first.body.wrote && first.body.foreign, JSON.stringify(first.body));
-    assert.ok(Date.now() - started >= 400 && text.includes("另一段（一）。") && /<details class="doc-details">[\s\S]*<\/ul>\n {2}<\/div><\/details>/.test(text), "applied once whole: both edits and the typing in the file, the disclosure the kit's");
+    assert.ok(Date.now() - started >= 400 && text.includes("另一段（一）。") && text.includes("<details><summary>收起</summary>") && text.includes("</ul>\n  </details>"), "applied once whole: both edits and the typing in the file, the disclosure as the Agent wrote it (written back in place)");
+    assert.ok(/<details class="doc-details">[\s\S]*<\/ul>\n {2}<\/div><\/details>/.test((await service.read(id)).text), "which its pages see as the kit's");
     assert.deepEqual(halfWritten(text), [], "whole");
     // The versions kept, not a write in flight (its temporary file, renamed away between the listing
     // and its reading: the gate once failed on one at random).
-    const history = (await fs.readdir(path.join(state, "history", "demo")).catch(() => [])).filter((name) => name.endsWith(".html")); // not who made each (.json), nor a write in flight (.tmp)
+    const history = (await fs.readdir(state.history).catch(() => [])).filter((name) => name.endsWith(".html")); // not who made each (.json), nor a write in flight (.tmp)
+    assert.ok(history.length > 0, "its versions kept in its state (documents/<file id>/history)");
     for (const name of history) {
-      const kept = await fs.readFile(path.join(state, "history", "demo", name), "utf8").catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
+      const kept = await fs.readFile(path.join(state.history, name), "utf8").catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
       if (kept !== null) assert.deepEqual(halfWritten(kept), [], `no version kept of the half-written file (${name})`);
     }
-    const own = await service.settled("demo");
+    const own = await service.settled(id);
     assert.ok(own.own && !own.held && own.wait === 0, "the commit's write: the service's own, told its pages at once");
 
     // Half written for longer than the commit waits: busy, nothing written; the revert check too.
@@ -397,20 +641,19 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
     const asked = await post({ opening: map.version, texts: [] }, "reverted");
     assert.ok(asked.status === 409 && asked.body.reason === "busy", `the revert check: busy (${JSON.stringify(asked)})`);
     // The page's load waits for it too, and gets it as it is once its time is up.
-    let served = await service.whenTaken("demo", Date.now() + 300);
+    let served = await service.whenTaken(id, Date.now() + 300);
     assert.ok(served.held && served.source === now && served.signs[0]?.key === "<div> not closed", "still held when the wait ends: as it is");
     // Held for HOLD from the write that made it so: taken as it is (the Agent's own odd markup).
     await sleep(Math.max(0, 5000 - (Date.now() - (await fs.stat(file)).mtimeMs)) + 50);
-    served = await service.whenTaken("demo");
+    served = await service.whenTaken(id);
     assert.ok(!served.held, "taken after HOLD");
     const later = await post({ opening: map.version, known: hashOf(now), texts: [] });
     assert.ok(later.status === 200 && later.body.ok && later.body.foreign === false, `then committed to (${JSON.stringify(later.body)})`);
     const revert = await post({ opening: map.version, texts: [] }, "reverted");
     assert.ok(revert.status === 200 && revert.body.ok, "and the revert check answered");
   } finally {
-    server.close();
     await service.stored();
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await folder.close();
   }
 }
 
@@ -418,14 +661,8 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
 // A page's load while the file stays held is served what the preview last took (readTaken; the file
 // as it is when it has taken none); a commit sent again whose answer is kept gets it at once, held
 // file or not; the reader's hand-in (the workbench's 导出, the export dialog) is never of a held file
-// (busy, nothing written) and keeps what it wrote of the Agent's natural HTML for the Agent as a
-// commit does, while the Agent's own (gallery export) says that itself.
+// (busy, nothing exported) and, since 2a, writes nothing of it either way (an export is made of the file in memory).
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-held-"));
-  const state = path.join(root, ".state");
-  const directory = path.join(root, "demo");
-  const file = path.join(directory, "report.html");
-  await fs.mkdir(directory);
   const natural = page(`${SECTION}<p>另一段。</p>\n<p>带 <mark>标记</mark> 的段。</p>\n`);
   // A disclosure opened under the section's heading, its end not written yet.
   const halfOf = (text) => {
@@ -433,36 +670,32 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
     assert.ok(halfWritten(half).length, "half written");
     return half;
   };
-  await fs.writeFile(file, natural);
-  const service = createEditService({ reportsDirectory: root, stateDirectory: state, settling: { wait: 600 } });
-  const server = http.createServer((request, response) => service.commit(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = async (body, route = "commit") => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-      body: JSON.stringify({ slug: "demo", ...body }),
-    });
-    return { status: response.status, body: await response.json() };
-  };
+  const folder = await openFolder({ files: { "demo.html": natural }, settling: { wait: 600 } });
+  const { id, file, engine: service } = await openedDoc(folder, "demo.html");
+  const post = async (body, route = "commit") => folder.post(`/__gallery/edit/${route}`, { slug: id, ...body });
   try {
     // A page's load.
-    assert.equal((await service.readTaken("demo")).source, natural, "the file, taken");
+    assert.equal((await service.readTaken(id)).source, natural, "the file, taken");
     await fs.writeFile(file, halfOf(natural));
     let started = Date.now();
-    let served = await service.readTaken("demo");
+    let served = await service.readTaken(id);
     assert.ok(served.source === natural && Date.now() - started >= 550, `held: after the wait, what the preview last took (${Date.now() - started}ms)`);
     started = Date.now();
-    served = await service.readTaken("demo", { wait: 0 });
+    served = await service.readTaken(id, { wait: 0 });
     assert.ok(served.source === natural && Date.now() - started < 300, "asked not to wait (复制页面内容): at once");
-    const fresh = createEditService({ reportsDirectory: root, settling: { wait: 0 } });
-    assert.equal((await fresh.readTaken("demo")).source, halfOf(natural), "a server that has taken none of it: the file as it is");
+    // A server that has taken none of it (another folder's runtime, its file written half a moment ago, opened as Gallery opens it).
+    const other = await openFolder({ files: { "demo.html": halfOf(natural) }, settling: { wait: 0 } });
+    try {
+      const fresh = await openedDoc(other, "demo.html");
+      assert.equal((await fresh.engine.readTaken(fresh.id)).source, halfOf(natural), "a server that has taken none of it: the file as it is");
+    } finally {
+      await other.close();
+    }
 
     // A commit sent again.
     await fs.writeFile(file, natural);
-    const report = await service.read("demo");
-    const map = JSON.parse(service.preview("demo", report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
+    const report = await service.read(id);
+    const map = unpackMap(JSON.parse(service.preview(id, report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]));
     const block = map.blocks.find((entry) => entry.inner.includes("另一段"));
     const commit = { request: "again12345", opening: map.version, known: map.version, texts: [{ key: "t", block: { unit: { key: block.unit, open: block.unit, hash: map.units[block.unit].hash }, self: true, before: "另一段。" }, parts: [{ keep: true, html: "另一段（人）。" }] }] };
     const first = await post(commit);
@@ -473,85 +706,70 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
     const again = await post(commit);
     assert.ok(again.status === 200 && again.body.again && Date.now() - started < 400, `answered at once from what it kept (${Date.now() - started}ms, ${JSON.stringify(again.body)})`);
     assert.equal(await fs.readFile(file, "utf8"), halfOf(committed), "nothing written");
-    await service.takeRewrites("demo"); // the commit's: said elsewhere
+    await service.takeRewrites(id); // the commit's: said elsewhere
 
     // The reader's hand-in.
-    const handed = await service.handIn("demo", { reader: true });
+    const handed = await service.handIn(id, { reader: true });
     assert.ok(!handed.ok && handed.reason === "busy", `the reader's hand-in of a held file: busy (${JSON.stringify(handed)})`);
     assert.equal(await fs.readFile(file, "utf8"), halfOf(committed), "nothing written");
     await fs.writeFile(file, natural);
-    const written = await service.handIn("demo", { reader: true });
-    assert.ok(written.ok && written.written, JSON.stringify(written));
-    const kept = await service.takeRewrites("demo");
-    assert.deepEqual(kept.map(({ changes }) => changes.map(({ rule }) => rule).join()), ["mark"], `what the reader's hand-in wrote of natural HTML, kept for the Agent (${JSON.stringify(kept)})`);
-    await fs.writeFile(file, natural);
-    assert.ok((await service.handIn("demo")).written, "the Agent's own hand-in");
-    assert.deepEqual(await service.takeRewrites("demo"), [], "says what it wrote itself: nothing kept");
+    // Once whole: handed in, nothing written (2a: an export is made of the file in memory), so nothing kept for the Agent.
+    const handedIn = await service.handIn(id, { reader: true });
+    assert.ok(handedIn.ok && !handedIn.written && handedIn.text.includes("doc-highlight-yellow") && (await fs.readFile(file, "utf8")) === natural, JSON.stringify(handedIn));
+    assert.deepEqual(await service.takeRewrites(id), [], "the reader's hand-in wrote nothing of the natural HTML: nothing kept");
+    assert.ok((await service.handIn(id)).ok && (await fs.readFile(file, "utf8")) === natural, "the Agent's own hand-in writes nothing either");
 
   } finally {
-    server.close();
     await service.stored();
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await folder.close();
   }
 }
 
 // ---------- what the preview wrote, said once ----------
-// A reader's commit in a report of natural HTML writes it as the kit's markup: the service keeps
-// when and what (each rule at its line, a chart with its key), in its state directory where
-// gallery check and gallery export take it (rewrites.mjs), or in memory without one; taken once.
+// A reader's commit in a report of natural HTML writes what it changed in place (2a): the rules of the lines it rewrote, the
+// service keeps when and what (each rule at its line; a chart with its key, when its table is written), in the document's state
+// (documents/<file id>/rewrites/) where gallery check and gallery export take it (rewrites.mjs); taken once.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-rewrites-"));
-  const state = path.join(root, ".state");
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
   const natural = page(`  <p>带 <mark>标记</mark> 的段落。</p>
   <table data-doc-chart="dots"><tr><th>模型</th><th>得分</th></tr><tr><td>A</td><td>1</td></tr></table>
   <p>另一段。</p>
 `);
   const chart = naturalize(natural).changes.find((change) => change.rule === "chart");
   assert.ok(chart && chart.key === "t1" && chart.line === 6, `a chart's change carries its key (${JSON.stringify(chart)})`);
-  for (const stateDirectory of [state, null]) {
-    await fs.writeFile(file, natural);
-    const service = createEditService({ reportsDirectory: root, stateDirectory });
-    const server = http.createServer((request, response) => service.commit(request, response));
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const host = `127.0.0.1:${server.address().port}`;
+  {
+    const folder = await openFolder({ files: { "demo.html": natural } });
+    const { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
     try {
-      const report = await service.read("demo");
-      const map = JSON.parse(service.preview("demo", report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
-      const block = map.blocks.find((entry) => entry.inner.includes("另一段"));
-      const response = await fetch(`http://${host}/__gallery/edit/commit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-        body: JSON.stringify({ slug: "demo", opening: map.version, known: map.version, texts: [{ key: "t", block: { unit: { key: block.unit, open: block.unit, hash: map.units[block.unit].hash }, self: true, before: "另一段。" }, parts: [{ keep: true, html: "另一段（人）。" }] }] }),
-      });
-      assert.ok((await response.json()).wrote);
+      const report = await service.read(id);
+      const map = unpackMap(JSON.parse(service.preview(id, report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]));
+      const block = map.blocks.find((entry) => entry.inner.includes("的段落"));
+      const response = await folder.post("/__gallery/edit/commit", { slug: id, opening: map.version, known: map.version, texts: [{ key: "t", block: { unit: { key: block.unit, open: block.unit, hash: map.units[block.unit].hash }, self: true, before: block.inner }, parts: [{ keep: true, html: block.inner.replace("的段落", "的段落（人）") }] }] });
+      assert.ok(response.body.wrote, JSON.stringify(response.body));
       await service.stored();
-      const entries = stateDirectory ? await takeRewrites({ stateDirectory, reportsDirectory: root, slug: "demo" }) : await service.takeRewrites("demo");
+      const entries = await takeRewrites({ folder: state.rewrites });
       assert.equal(entries.length, 1, "one write kept");
       assert.ok(Math.abs(Date.parse(entries[0].time) - Date.now()) < 60000, "with its time");
       const said = entries[0].changes.map(({ line, rule, key }) => `${line} ${rule}${key ? ` ${key}` : ""}`).sort();
-      assert.deepEqual(said, ["5 mark", "6 chart t1", "6 header row", "6 table"], `each rule it wrote, at its line (${said})`);
-      const again = stateDirectory ? await takeRewrites({ stateDirectory, reportsDirectory: root, slug: "demo" }) : await service.takeRewrites("demo");
+      assert.deepEqual(said, ["5 mark"], `each rule of the lines it wrote, at its line, the table not (${said})`);
+      const again = await takeRewrites({ folder: state.rewrites });
       assert.deepEqual(again, [], "said once: taken away");
-      if (stateDirectory) {
-        const lines = rewriteLines(file, entries, { today: new Date(entries[0].time) });
-        assert.match(lines[0], /^preview \S*demo[\\/]report\.html: at \d\d:\d\d, when the reader edited the page, the preview wrote your natural HTML as the kit's markup: line 5 mark, line 6 chart t1, line 6 header row, line 6 table$/, lines[0]);
-        assert.equal(lines.at(-1), "  those lines are the file's as you had left it");
-        assert.match(rewriteLines(file, entries, { today: new Date(Date.parse(entries[0].time) + 3 * 86400000) })[0], / at \d{4}-\d\d-\d\d \d\d:\d\d, /, "another day: with its date");
-        assert.deepEqual(rewriteLines(file, []), [], "nothing kept: nothing said");
-        // A kept write that cannot be taken away (locked: here a folder by an entry's name) stops nothing.
-        const locked = path.join(state, "rewrites", "demo", "20261022T000000Z-abcdef12.json"); // the workspace's own state: no key of a directory
-        await fs.mkdir(locked, { recursive: true });
-        assert.deepEqual(await takeRewrites({ stateDirectory, reportsDirectory: root, slug: "demo" }), [], "one not taken away: the rest said, no error");
-        await fs.rm(locked, { recursive: true });
-      }
+      assert.deepEqual(await service.takeRewrites(id), [], "the engine's own take: the same place, nothing left");
+      const lines = rewriteLines(file, entries, { today: new Date(entries[0].time) });
+      assert.match(lines[0], /^preview \S*demo\.html: at \d\d:\d\d, when the reader edited the page, the preview wrote your natural HTML as the kit's markup: line 5 mark$/, lines[0]);
+      assert.equal(lines.at(-1), "  those lines are the file's as you had left it");
+      assert.match(rewriteLines(file, entries, { today: new Date(Date.parse(entries[0].time) + 3 * 86400000) })[0], / at \d{4}-\d\d-\d\d \d\d:\d\d, /, "another day: with its date");
+      assert.deepEqual(rewriteLines(file, []), [], "nothing kept: nothing said");
+      // A kept write that cannot be taken away (locked: here a folder by an entry's name) stops nothing.
+      const locked = path.join(state.rewrites, "20261022T000000Z-abcdef12.json");
+      await fs.mkdir(locked, { recursive: true });
+      assert.deepEqual(await takeRewrites({ folder: state.rewrites }), [], "one not taken away: the rest said, no error");
+      await fs.rm(locked, { recursive: true });
     } finally {
-      server.close();
       await service.stored();
+      await folder.close();
     }
   }
-  await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
-console.log("Checked half-written files: the signs (a block element not closed, an end tag closing nothing, a Sheet area's tabs and panels not paired, each with its tag; not an unclosed <p>, comments, scripts, styles, code, attributes, drawings, templates), when a file is taken (held until whole, HOLD from its last write or LIMIT from the first, its odd signs then holding no more but a new one of its kind, told after the quiet, the service's own writes at once), pages told by the announcer (a change during a look not put off, a held file looked at again), a commit and the revert check waiting for it (applied once whole, busy after WAIT; a commit sent again answered at once), a page's load served what was last taken, the reader's hand-in busy on it, and what a reader's commit or hand-in wrote of natural HTML kept and said once.");
+
+console.log("Checked half-written files: the signs (a block element not closed, an end tag closing nothing, a Sheet area's tabs and panels not paired, each with its tag; not an unclosed <p>, comments, scripts, styles, code, attributes, drawings, templates), when a file is taken (held until whole, HOLD from its last write or LIMIT from the first, its odd signs then holding no more but a new one of its kind, told after the quiet, the service's own writes at once), pages told by the announcer (a change during a look not put off, a held file looked at again; a file's quiet counted from when it was asked, a run of writes told every MOST while it goes on and once quiet, a lone write as before, a held file starting its run again, a slow telling stretching it, a text told early not told early again and told once quiet as any; on a folder said early on the stream, one version and one edit for the run, the very text told early told again once quiet), a commit and the revert check waiting for it (applied once whole, busy after WAIT; a commit sent again answered at once), a page's load served what was last taken, the reader's hand-in busy on it, and what a reader's commit or hand-in wrote of natural HTML kept and said once.");

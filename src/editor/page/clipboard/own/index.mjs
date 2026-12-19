@@ -5,7 +5,7 @@
 // made their own (chart-keys.mjs), as are the ids a copy's drawing names itself (ids.mjs), and written for other programs
 // (export.mjs, by the table of writers the page export uses too: writers.mjs).
 export { HTML_MARK, MIME, OLD_MIME, copied, copyOf, describe, ownData, projectName, projectOf, reportOf, sameDocument } from "./describe.mjs";
-export { describeAcross, ownRange, selectedHtml } from "./selection.mjs";
+export { describeAcross, ownRange, selectedHtml, wordsBlock } from "./selection.mjs";
 export { PASTED_SOURCE, build, checkBlocks, filesOf, holdsFormulas, joinedHtml, parse, parseCells, parseText, unmadeCopy } from "./blocks.mjs";
 export { relinkCopies } from "./chart-keys.mjs";
 export { prefixCopies } from "./ids.mjs";

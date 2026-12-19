@@ -7,6 +7,7 @@ import { createMediaStore } from "../../src/editor/media-store.mjs";
 import { applyEdits, findBlocks, findUnits } from "../../src/editor/source.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { embedImages, imageFailures } from "../../src/render/images.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -20,8 +21,8 @@ const unstamped = (html) => html.replace(new RegExp("[?]v=[0-9a-f]{12}", "g"), "
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-images-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "alpha", "report.json"), "{}");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.json"), "{}");
 await fs.writeFile(path.join(root, "alpha", "assets", "image-0123456789ab.png"), PNG);
 
 const figure = (inner, open = '<figure class="doc-image">') => `<main class="doc-page">\n  ${open}\n    ${inner}\n  </figure>\n</main>`;
@@ -42,18 +43,18 @@ assert.match(imageFailures({ html: figure('<img alt="">\n    <figcaption></figca
 // read the same.
 const written = figure("<IMG SRC = 'assets/image-0123456789ab.png' alt=\"\">\n    <figcaption></figcaption>", "<FIGURE class=doc-image>");
 assert.deepEqual(imageFailures({ html: written, directory: path.join(root, "alpha") }), []);
-assert.ok(embedImages(written, { slug: "alpha", reportsDirectory: root }).includes(`<IMG src="data:image/png;base64,${PNG.toString("base64")}" alt="">`));
-assert.ok(unstamped(embedImages(written, { slug: "alpha", mode: "preview", reportsDirectory: root })).includes('<IMG src="/__gallery/edit/asset/alpha/assets/image-0123456789ab.png" data-ge-src="assets/image-0123456789ab.png" alt="">'));
+assert.ok(embedImages(written, { ...placed("alpha", root) }).includes(`<IMG src="data:image/png;base64,${PNG.toString("base64")}" alt="">`));
+assert.ok(unstamped(embedImages(written, { ...placed("alpha", root), mode: "preview" })).includes('<IMG src="/__gallery/edit/asset/alpha/assets/image-0123456789ab.png" data-ge-src="assets/image-0123456789ab.png" alt="">'));
 const lookalike = figure('<img src="assets/image-0123456789ab.png" alt="">', '<figure class="doc-image-like">');
-assert.equal(embedImages(lookalike, { slug: "alpha", reportsDirectory: root }), lookalike, "a class that only starts like it is none of it");
+assert.equal(embedImages(lookalike, { ...placed("alpha", root) }), lookalike, "a class that only starts like it is none of it");
 
 // The preview serves it from the report's folder and says the file; an export holds it.
-const preview = unstamped(embedImages(good, { slug: "alpha", mode: "preview", reportsDirectory: root }));
+const preview = unstamped(embedImages(good, { ...placed("alpha", root), mode: "preview" }));
 assert.ok(preview.includes('<img src="/__gallery/edit/asset/alpha/assets/image-0123456789ab.png" data-ge-src="assets/image-0123456789ab.png" alt="">'));
-const exported = embedImages(good, { slug: "alpha", reportsDirectory: root });
+const exported = embedImages(good, { ...placed("alpha", root) });
 assert.ok(exported.includes(`<img src="data:image/png;base64,${PNG.toString("base64")}" alt="">`));
-assert.equal(embedImages(good.replace("0123456789ab", "missing"), { slug: "alpha", reportsDirectory: root }), good.replace("0123456789ab", "missing"), "a missing picture stays as written");
-assert.equal(embedImages('<p><img src="assets/image-0123456789ab.png"></p>', { slug: "alpha", reportsDirectory: root }), '<p><img src="assets/image-0123456789ab.png"></p>', "only image blocks (a picture elsewhere is asset-references.mjs's: tests/unit/references.mjs)");
+assert.equal(embedImages(good.replace("0123456789ab", "missing"), { ...placed("alpha", root) }), good.replace("0123456789ab", "missing"), "a missing picture stays as written");
+assert.equal(embedImages('<p><img src="assets/image-0123456789ab.png"></p>', { ...placed("alpha", root) }), '<p><img src="assets/image-0123456789ab.png"></p>', "only image blocks (a picture elsewhere is asset-references.mjs's: tests/unit/references.mjs)");
 
 // The editor: one block (a card), its caption a text block that may be empty, plain inline text.
 const page = `<main>\n  <p>前文</p>\n${good.replace(/^<main[^>]*>\n|\n<\/main>$/g, "")}\n  <p>后文</p>\n</main>\n`;
@@ -73,7 +74,7 @@ for (const bad of [{ src: "https://example.com/x.png", caption: "" }, { src: "as
 }
 
 // Its pictures go into the report's folder: images only, 10 MB at most, named image-<hash>.
-const files = createMediaStore({ reportsDirectory: root });
+const files = createMediaStore({ places: documentsOf(root).places });
 const [status, kept] = await files.upload({ slug: "alpha", kind: "image", data: PNG.toString("base64") });
 assert.equal(status, 200);
 assert.match(kept.path, /^assets\/image-[a-f0-9]{12}\.png$/);

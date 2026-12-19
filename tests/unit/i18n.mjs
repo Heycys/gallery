@@ -20,10 +20,25 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // the plurals that matter are held below.
 
 const HAN = /[一-鿿]/;
-const UI = ["src/workbench/app", "src/editor/page", "src/editor/components"];
+// A shared module whose words a page shows as they are (a copied reference: src/shared/line-reference.mjs) counts as the UI's.
+const UI = ["src/workbench/app", "src/editor/page", "src/editor/components", "src/shared/line-reference.mjs"];
+// A host's quote as plain text (src/shared/host-quote.mjs quoteText) is written as a copied reference is, in the UI's words.
+UI.push("src/shared/host-quote.mjs");
+// What an embedded panel can do with a file (src/shared/host-capabilities.mjs): its refusals' words, shown on the panel and to a host.
+UI.push("src/shared/host-capabilities.mjs");
+// What gallery host says (src/cli/host.mjs): in the system's language, as a host's refusals are.
+UI.push("src/cli/host.mjs");
+// What became of a copy's pictures, charts and formulas (src/shared/rich-notes.mjs), said after 复制为富文本 by the workbench and the page.
+UI.push("src/shared/rich-notes.mjs");
 // The server's files whose messages the UI shows (failures, refusals), and the strings of theirs that
 // are a report's content or a developer's (a new report's title, an export's file name), not messages.
-const SERVER = ["src/shared/preference-documents.mjs", "src/editor/service.mjs", "src/editor/media-store.mjs", "src/editor/net-fetch.mjs", "src/editor/unfurl.mjs", "src/workbench/service.mjs", "src/server/extensions.mjs", "src/server/extension-install.mjs", "src/shared/extension-manifest.mjs", "src/shared/web-links.mjs", "src/transfer/service.mjs", "src/transfer/browser.mjs", "src/transfer/jobs.mjs", "src/transfer/zip.mjs"];
+const SERVER = ["src/server/trash-policy.mjs", "src/shared/preference-documents.mjs", "src/editor/service.mjs", "src/editor/history.mjs", "src/server/document-service.mjs", "src/editor/media-store.mjs", "src/editor/net-fetch.mjs", "src/editor/unfurl.mjs", "src/workbench/service.mjs", "src/workbench/external-editor.mjs", "src/server/extensions.mjs", "src/server/extension-install.mjs", "src/shared/extension-manifest.mjs", "src/shared/web-links.mjs", "src/transfer/service.mjs", "src/transfer/browser.mjs", "src/transfer/jobs.mjs", "src/transfer/zip.mjs", "src/server/folder-runtime.mjs", "src/server/folder-rich.mjs", "src/server/folder-entries.mjs", "src/server/document-lifecycle.mjs", "src/server/folder-batch.mjs", "src/server/folder-batch-across.mjs", "src/shared/new-kinds.mjs", "src/server/folder-web.mjs", "src/server/trusted-page.mjs", "src/server/projects.mjs", "src/server/collections.mjs", "src/server/app-routes.mjs", "src/server/frame-notice.mjs", "src/server/snapshot-page.mjs", "src/server/embed-source.mjs", "src/server/preview-grants.mjs"];
+// A file's panel's cards and notes in the embed (src/server/embed-file.mjs fileWords), its page's words as the embed source's.
+SERVER.push("src/server/embed-file.mjs");
+// 应用到工作区's card (src/server/embed-apply.mjs applyWords): its words as the embed source's.
+SERVER.push("src/server/embed-apply.mjs");
+// What a drop of the system's files on the sidebar's tree refuses, by name (src/server/folder-drop.mjs partRefusal; tree-drop).
+SERVER.push("src/server/folder-drop.mjs");
 const CONTENT = new Set(["未命名文档", "新文档", "写作偏好", "preferences/通用写作.md", "preferences/项目报告写作.md", "Agent 每次写报告前都会先读的写作偏好", "（副本）"]);
 
 const files = (directories) => directories.flatMap((directory) => {
@@ -132,6 +147,29 @@ assert.ok(Object.values(EN).filter((value) => typeof value === "function").lengt
 const AHEAD = new Set([]);
 const stale = Object.keys(EN).filter((key) => !keys.has(key) && !messages.has(key) && !AHEAD.has(key));
 assert.deepEqual(stale, [], `entries no string uses (en.mjs):\n${stale.join("\n")}`);
+// en.mjs names each Chinese string once: of two entries of one key the later quietly takes the earlier's place (the object at run
+// time has the key once, so its source is read here). One Chinese string that wants two English ones says which after an @ (index.mjs t()).
+{
+  const sf = parse(path.join(projectRoot, "src/shared/i18n/en.mjs"));
+  const seen = new Map(); // key -> its line
+  const twice = [];
+  const visit = (node) => {
+    if (ts.isExportAssignment(node) && ts.isObjectLiteralExpression(node.expression)) {
+      for (const entry of node.expression.properties) {
+        if (!entry.name) continue;
+        const key = ts.isStringLiteral(entry.name) || ts.isNoSubstitutionTemplateLiteral(entry.name) || ts.isNumericLiteral(entry.name) ? entry.name.text : entry.name.getText();
+        const line = sf.getLineAndCharacterOfPosition(entry.getStart()).line + 1;
+        if (seen.has(key)) twice.push(`${JSON.stringify(key)}  lines ${seen.get(key)} and ${line}`);
+        else seen.set(key, line);
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.equal(seen.size, Object.keys(EN).length, "every entry of en.mjs was read from its source");
+  assert.deepEqual(twice, [], `keys written twice in en.mjs (the later one is the one in use: keep one, or tell the two apart after an @):\n${twice.join("\n")}`);
+}
 assert.deepEqual(Object.entries(EN).filter(([key, value]) => forms(key, value).some((form) => HAN.test(form) || (typeof value === "function" && /\{\d+\}/.test(form)))).map(([key]) => key), [], "the English holds no Chinese, and a function's no {0} left unfilled, in any of its forms");
 
 // English at one and at many (en.mjs many() and one()): the count and its noun agree, and so do the verb
@@ -164,16 +202,24 @@ assert.deepEqual(Object.entries(EN).filter(([key, value]) => forms(key, value).s
   assert.equal(english("{0} {1} 行", "Added", 1), "Added 1 row", "a count in the second place, a verb in the first");
   assert.equal(english("{0} 列 × {1} 行", 1, 1), "1 column × 1 row");
   assert.equal(english("{0} 列 × {1} 行", 3, 12), "3 columns × 12 rows");
+  // 表格设置's 固定列 (a workbook's and a CSV's) and 属性 of a CSV beside 固定行's: one column is no “1 columns” (the visual check of 2026-12-17).
+  assert.equal(english("{0} 列", 1), "1 column");
+  assert.equal(english("{0} 列", 2), "2 columns");
+  assert.equal(english("{0} 行", 1), "1 row");
+  // One Chinese string, two Englishes (2026-12-16, en.mjs's keys written twice): a table's rows (data-view), a text's lines
+  // (text-view/stream.mjs, the web page's 复制批注); the find bars' 区分大小写 a switch's name, as its neighbours are.
+  assert.equal(english("第 {0} 行", "12"), "Row 12");
+  assert.equal(english("第 {0} 行@text", "12"), "Line 12");
+  assert.equal(chinese("第 {0} 行@text", "12"), "第 12 行");
+  assert.equal(english("有 {0} 行新内容", 1), "1 new row");
+  assert.equal(english("有 {0} 行新内容@line", 3), "3 new lines");
+  assert.equal(chinese("有 {0} 行新内容@line", 3), "有 3 行新内容");
+  assert.deepEqual(["区分大小写", "全词匹配", "正则表达式"].map((text) => english(text)), ["Match case", "Match whole word", "Use regular expression"]);
   assert.equal(english("已导入 {0} 个页面，{1} 个文件不支持：{2}", 1, 1, "a.xyz"), "Imported 1 page; 1 file not supported: a.xyz");
   assert.equal(english("已导入 {0} 个页面，{1} 个文件不支持：{2}", 5, 2, "a.xyz, b.xyz"), "Imported 5 pages; 2 files not supported: a.xyz, b.xyz");
-  assert.equal(english("永久删除回收区中的全部 {0} 项？", 1), "Permanently delete the 1 item in the trash?");
-  assert.equal(english("永久删除回收区中的全部 {0} 项？", 9), "Permanently delete all 9 items in the trash?");
-  assert.equal(english("{0} 个字", "1"), "1 word", "a count written as text");
-  assert.equal(english("{0} 个字", "1,234"), "1,234 words", "and one with a separator, which is many");
-  assert.equal(english("已复制 {0} 项，原项保留", 1), "Copied 1 item; original kept");
-  assert.equal(english("已复制 {0} 项，原项保留", 3), "Copied 3 items; originals kept");
-  assert.equal(english("已删除「{0}」栏，里面的 {1} 项回到了「{2}」", "A", 1, "B"), "Removed the column “A”: its 1 entry went back to “B”");
-  const annotations = "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id 和批注的原文。";
+  assert.equal(english("将 Gallery 保留的 {0} 项移到系统回收站？", 1), "Move 1 item from Gallery to the system trash?");
+  assert.equal(english("将 Gallery 保留的 {0} 项移到系统回收站？", 9), "Move 9 items from Gallery to the system trash?");
+  const annotations = "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。";
   assert.ok(english(annotations, 1).startsWith("This is my 1 annotation on this document."));
   assert.ok(english(annotations, 7).startsWith("These are my 7 annotations on this document."));
   assert.equal(english("{0}已成功导入", "a.md"), "a.md imported", "a string entry is filled as before");

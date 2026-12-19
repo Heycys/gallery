@@ -13,7 +13,10 @@
 // it with the request (the new document's lang, the copy's suffix), which wins over this.
 //
 // The fixed words the commands print for an Agent (交给用户：, 下一步：, 问题：) are not files' and stay
-// Chinese; so does the default 写作偏好, the user's own content.
+// Chinese; so does the default 写作偏好, the user's own content. What gallery notes prints on stdout (its
+// annotations' lines and labels) and gallery check's skip line of a file it has no check for (a plain page, a
+// .txt) follow this same rule (MF-16c; the user, 2026-12-12: "跟系统语言走"): src/cli/notes.mjs, src/cli/check.mjs. Their line
+// marks (提示：, 问题：) stay Chinese in either language: SKILL.md tells an Agent to read them by those marks.
 
 /** The environment variable that says which language the words written into files are in. */
 export const LANGUAGE_VARIABLE = "GALLERY_LANGUAGE";
@@ -56,8 +59,29 @@ export const fileWords = (words, language = fileLanguage()) => words[language ==
 export const NEW_DESCRIPTION = { zh: "新文档", en: "New document" };
 /** What follows the title of a copy of a document (gallery duplicate, when the workbench gave no suffix of the reader's language). */
 export const COPY_SUFFIX = { zh: "（副本）", en: " (copy)" };
+/** What follows the name of a copy of a file in its folder (创建副本, gallery duplicate <path>: 周报 副本.html, " 2" after it when taken). */
+export const COPY_FILE = { zh: " 副本", en: " copy" };
 /** The name a copy of an untitled document takes its title from. */
 export const UNTITLED = { zh: "未命名文档", en: "Untitled" };
+/** The name of a Markdown file 新建 makes in a local folder, before its title names it (docs/folders.md "New documents"; `<name>.md`, ` 2` after it when taken). */
+export const UNTITLED_FILE = { zh: "未命名", en: "Untitled" };
+/** The name of a folder 新建文件夹 makes in a local folder (" 2", " 3" after it when taken). */
+export const NEW_FOLDER = { zh: "新建文件夹", en: "New folder" };
+/** The key a column of a CSV with no name for it (no header, an empty one, one past it) is given when the CSV is converted into a JSONL (MF-18b: src/transfer/convert/data.mjs), its place in {0}: 列 3, Column 3; a new CSV's columns and a new JSONL's keys are named so too (src/shared/new-kinds.mjs plainStarter). */
+export const COLUMN_KEY = { zh: "列 {0}", en: "Column {0}" };
+/**
+ * What a new CSV and a new JSONL start with (src/shared/new-kinds.mjs plainStarter; the user's of 2026-12-17: "像表格一样，默认有一个例如三行
+ * 四列的"): `columns` columns (a CSV's header of names, a JSONL's keys: 列 1 to 列 4, COLUMN_KEY's) over `rows` rows of empty cells, as a
+ * database made from the "/" menu has three empty records (the review of 2026-12-17: two rows under a header read as two).
+ */
+export const NEW_TABLE_SHAPE = Object.freeze({ columns: 4, rows: 3 });
+/** The hint line at the start of a Gallery document Gallery makes (2b; src/formats/gallery-html/index.mjs draftNote): what a plain browser shows of it. */
+export const DRAFT_NOTE_WORDS = { zh: "这是 Gallery 的可编辑底稿，用 Gallery 打开；分享请从 Gallery 导出。", en: "This is an editable Gallery draft: open it in Gallery; to share it, export it from Gallery." };
+/** The comment in the <head> of a Gallery document Gallery makes, for an Agent that opens it as text (src/server/gallery-starter.mjs). */
+export const DRAFT_COMMENT = {
+  zh: "Gallery 文档：用 Gallery 打开阅读和编辑（gallery open <本文件>）。Agent 照 Gallery skill 改，改完运行 gallery check <本文件>；<body> 开头那行提示请保留（Gallery 显示和导出时会去掉）。",
+  en: "A Gallery document: open it in Gallery to read and edit it (gallery open <this file>). An Agent edits it as the Gallery skill says and runs gallery check <this file> after; keep the hint line at the start of <body> (Gallery takes it off as it shows and exports the document).",
+};
 /** The description of an imported document, the name of the file it came from in {0}. */
 export const IMPORTED_FROM = { zh: "导入自 {0}", en: "Imported from {0}" };
 

@@ -7,7 +7,7 @@ import { commandArguments, UsageError } from "./arguments.mjs";
 export async function run(argv) {
   const { positional } = commandArguments({ argv });
   if (positional.length > 0) throw new UsageError(`gallery stop takes no arguments: ${positional[0]}`);
-  const found = await readAnnouncement();
+  const found = await readAnnouncement({ ask: false }); // answerOf asks its port
   const answer = found ? await answerOf(found, 10_000) : "no";
   if (answer === "no") return void console.log(`No Gallery server runs.`);
   if (answer === "busy") {

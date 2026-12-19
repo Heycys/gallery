@@ -9,6 +9,7 @@ import { parseMeta } from "../../src/editor/unfurl.mjs";
 import { applyEdits, findBlocks, findUnits } from "../../src/editor/source.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { embedImages, imageFailures } from "../../src/render/images.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -22,8 +23,8 @@ const unstamped = (html) => html.replace(new RegExp("[?]v=[0-9a-f]{12}", "g"), "
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-bookmarks-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "alpha", "report.json"), "{}");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.json"), "{}");
 await fs.writeFile(path.join(root, "alpha", "assets", "bookmark-cover-0123456789ab.png"), PNG);
 const directory = path.join(root, "alpha");
 
@@ -41,8 +42,8 @@ assert.match(imageFailures({ html: figure(`${card("javascript:alert(1)")}\n    <
 assert.match(imageFailures({ html: figure(`${card("https://example.com/", '<span class="doc-bookmark-cover"><img src="https://example.com/x.png" alt=""></span>')}\n    <figcaption></figcaption>`), directory })[0], /a bookmark's icon or cover/);
 
 // The preview serves its cover from the report's folder; an export holds it; the link stays the page's.
-assert.ok(unstamped(embedImages(good, { slug: "alpha", mode: "preview", reportsDirectory: root })).includes('src="/__gallery/edit/asset/alpha/assets/bookmark-cover-0123456789ab.png" data-ge-src="assets/bookmark-cover-0123456789ab.png"'));
-const exported = embedImages(good, { slug: "alpha", reportsDirectory: root });
+assert.ok(unstamped(embedImages(good, { ...placed("alpha", root), mode: "preview" })).includes('src="/__gallery/edit/asset/alpha/assets/bookmark-cover-0123456789ab.png" data-ge-src="assets/bookmark-cover-0123456789ab.png"'));
+const exported = embedImages(good, { ...placed("alpha", root) });
 assert.ok(exported.includes(`src="data:image/png;base64,${PNG.toString("base64")}"`) && exported.includes('href="https://example.com/page"'));
 
 // What a page says of itself: og: first, then twitter:, then <title> and description; addresses absolute.
@@ -72,7 +73,7 @@ const server = http.createServer((request, response) => {
   response.end("not an image");
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const files = createMediaStore({ reportsDirectory: root });
+const files = createMediaStore({ places: documentsOf(root).places });
 const [status, page] = await files.unfurl({ slug: "alpha", url: `http://127.0.0.1:${server.address().port}/page` });
 const [, inline] = await files.unfurl({ slug: "alpha", url: `http://127.0.0.1:${server.address().port}/inline` });
 server.close();
@@ -113,9 +114,9 @@ for (const bad of [{ href: "javascript:alert(1)", title: "x" }, { href: "https:/
     chip.replace('href="https', 'onclick="x()" href="https'), chip.replace("https://example.com/a?b=1&amp;c=2", "javascript:alert(1)"),
     globe.replace("example.com</a>", "<strong>example.com</strong></a>"), globe.replace("example.com</a>", "</a>"),
   ]) assert.equal(findBlocks(`<main>\n  <p>见 ${bad}。</p>\n</main>\n`).length, 0, bad);
-  const served = unstamped(embedImages(text, { slug: "alpha", mode: "preview", reportsDirectory: root }));
+  const served = unstamped(embedImages(text, { ...placed("alpha", root), mode: "preview" }));
   assert.ok(served.includes('<img class="doc-link-mention-icon" src="/__gallery/edit/asset/alpha/assets/bookmark-icon-0123456789ab.png" data-ge-src="assets/bookmark-icon-0123456789ab.png" alt="">'), served);
-  assert.ok(embedImages(text, { slug: "alpha", reportsDirectory: root }).includes(`<img class="doc-link-mention-icon" src="data:image/png;base64,${PNG.toString("base64")}" alt="">`));
+  assert.ok(embedImages(text, { ...placed("alpha", root) }).includes(`<img class="doc-link-mention-icon" src="data:image/png;base64,${PNG.toString("base64")}" alt="">`));
   assert.deepEqual(imageFailures({ html: text, directory }), []);
   assert.match(imageFailures({ html: text.replace("0123456789ab", "ffffffffffff"), directory })[0], /a link's icon assets\/bookmark-icon-ffffffffffff\.png is not in the document's folder/);
   assert.deepEqual(componentFailures(text), []);
@@ -163,9 +164,9 @@ for (const bad of [{ href: "javascript:alert(1)", title: "x" }, { href: "https:/
   const url = `http://127.0.0.1:${server.address().port}/page`;
   const [, titled] = await files.unfurl({ slug: "alpha", url, parts: "title" });
   const [, iconed] = await files.unfurl({ slug: "alpha", url, parts: "icon" });
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ template: true }));
+  await fs.writeFile(path.join(directory, "doc.json"), JSON.stringify({ template: true }));
   const [old] = await files.unfurl({ slug: "alpha", url, parts: "icon" });
-  await fs.writeFile(path.join(directory, "report.json"), "{}");
+  await fs.writeFile(path.join(directory, "doc.json"), "{}");
   server.close();
   assert.deepEqual([titled.title, titled.icon, titled.cover], ["只有标题", null, null], "the title alone");
   assert.ok(/^assets\/bookmark-icon-[a-f0-9]{12}\.png$/.test(iconed.icon) && iconed.cover === null, "its icon, no cover");

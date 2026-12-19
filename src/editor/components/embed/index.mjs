@@ -1,6 +1,7 @@
 import { EMBED_ICONS } from "./icons.mjs";
-import { SPAN, SPAN_SIZE, embedFile } from "../../../shared/media.mjs";
-import { WEB_SANDBOX } from "../../../shared/web-links.mjs";
+import { SPAN, SPAN_SIZE } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
+import { FILE_SANDBOX, WEB_SANDBOX } from "../../../shared/web-links.mjs";
 import { captionHolding, captionNode, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, shownFile } from "../media/parts.mjs";
 import { barMarkup } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -27,8 +28,7 @@ export const HEIGHT = "--doc-embed-height";
 export const HEIGHT_SIZE = { min: 96, max: 2000, px: true };
 
 /** The sandbox of a web page's frame (the sidebar's web links have it too, shared/web-links.mjs), and of an HTML file's (no origin of its own). */
-export { WEB_SANDBOX };
-export const FILE_SANDBOX = "allow-scripts allow-popups allow-forms allow-modals";
+export { FILE_SANDBOX, WEB_SANDBOX };
 
 /**
  * An embed's placeholder bar, as markup: in a new one, and in one the file keeps empty from the first paint (the server
@@ -97,15 +97,15 @@ export default {
           const carried = embedNode(node, serializeInner);
           return node.querySelector(":scope > iframe") && !carried.src ? null : { type: "embed", ...carried };
         },
-        files: (block) => (carried(block) && embedFile(block.src) ? [{ path: block.src, kind: "embed" }] : []),
+        files: (block) => (carried(block) && refs().file(block.src, "embed") ? [{ path: block.src, kind: "embed" }] : []),
         check: (block, { webPage, string, sizeValue }) => (carried(block)
-          ? string(block.caption, 20000) && (block.src === "" || embedFile(block.src) || (HTTPS.test(block.src) && webPage(block.src)))
+          ? string(block.caption, 20000) && (block.src === "" || refs().file(block.src, "embed") || (HTTPS.test(block.src) && webPage(block.src)))
             && (block.height === undefined || sizeValue("embed", HEIGHT, block.height) === block.height) && (block.span === undefined || sizeValue("embed", SPAN, block.span) === block.span)
           : webPage(block.src)),
         build: (what) => (carried(what.block) ? madeAgain(what) : what.pending(newEmbed(what.doc), what.block.src)),
         text: (block) => (carried(block) && block.caption ? [block.caption] : []),
         // What a copy of it says to other programs (writers.mjs): its page, or its file where this page shows it, and its words (its caption, else its address).
-        said: (block, how) => (block.src ? { src: embedFile(block.src) ? how.served("embed", block.src) : block.src, label: how.plain(block.caption ?? "") || block.src.split("/").pop() } : null),
+        said: (block, how) => (block.src ? { src: refs().file(block.src, "embed") ? how.served("embed", block.src) : block.src, label: how.plain(block.caption ?? "") || block.src.split("/").pop() } : null),
       },
       // What a new one is written with (core.mjs nodeOf): its page or file, height, width and caption; an
       // empty figure while it has neither (its placeholder, kept: file.mjs).

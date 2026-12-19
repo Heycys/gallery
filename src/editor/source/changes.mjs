@@ -1,6 +1,6 @@
 import { parseFragment } from "parse5";
 import { treeText } from "../../shared/annotations.mjs";
-import { escapeAttribute } from "../../shared/escape.mjs";
+import { escapeAttribute, scriptJson } from "../../shared/escape.mjs";
 import { attr } from "../../shared/html-tree.mjs";
 import { applyEdits } from "./apply.mjs";
 import { scan } from "./blocks.mjs";
@@ -39,6 +39,33 @@ function cut(source, start, end, holes) {
     at = Math.max(at, hole.end);
   }
   return text + source.slice(at, end);
+}
+
+// Of `spans` (blockIdSpans': sorted by their start, none overlapping, so by their end too), those that overlap one of
+// `ranges` ({ start, end } each), in their order: the first that ends past a range's start found by halving, then each until
+// one starts at its end. What cut() takes of a unit's own content is the same with these alone as with every span of the
+// text (it passes over a hole that ends before its start or starts at its end), found in the log of the spans, not their
+// number: a row each unit, all the text's spans each row, held a diff of a Markdown view of 1 MB (14,000 units) for 3 s a
+// side (md-agent-save, 2026-12-12).
+function spansIn(spans, ranges) {
+  const found = [];
+  const taken = ranges.length > 1 ? new Set() : null; // a span in two ranges taken once (none is: they are apart)
+  for (const { start, end } of ranges) {
+    let low = 0;
+    let high = spans.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (spans[middle].end <= start) low = middle + 1;
+      else high = middle;
+    }
+    for (let at = low; at < spans.length && spans[at].start < end; at++) {
+      if (taken?.has(spans[at])) continue;
+      taken?.add(spans[at]);
+      found.push(spans[at]);
+    }
+  }
+  if (taken) found.sort((a, b) => a.start - b.start);
+  return found;
 }
 
 const squeeze = (text) => text.replace(/\s+/g, " ").trim();
@@ -82,7 +109,10 @@ export function rowsOf(text) {
   const children = new Map();
   for (const unit of units) {
     const outer = container.get(unit);
-    if (outer) children.set(outer, [...(children.get(outer) ?? []), unit]);
+    if (!outer) continue;
+    const held = children.get(outer);
+    if (held) held.push(unit);
+    else children.set(outer, [unit]);
   }
   const title = blocks.find((block) => block.kind === "title") ?? null;
   const entries = [
@@ -98,7 +128,7 @@ export function rowsOf(text) {
       return { unit: null, title: true, kind: "title", key: `title\u0000${own}`, own, counts: 1, parent: null, blockId: null, text: treeText(title.node).slice(0, TEXT_MOST) };
     }
     const inner = children.get(unit) ?? [];
-    const holes = [...inner.flatMap(rangesOf), ...ids].sort((a, b) => a.start - b.start);
+    const holes = [...inner.flatMap(rangesOf), ...spansIn(ids, rangesOf(unit))].sort((a, b) => a.start - b.start);
     const own = squeeze(rangesOf(unit).map(({ start, end }) => cut(text, start, end, holes)).join("\u0000"));
     const holder = inner.length > 0 && !says(own); // a container that only holds blocks
     const outer = container.get(unit);
@@ -127,9 +157,9 @@ export function rowsOf(text) {
   return { rows, scanned, ref };
 }
 
-// A list of keys aligned to another: index pairs of what they share, in order (commonRun); past
+// A list of keys aligned to another: index pairs of what they share, in order (commonRun; lines.mjs aligns a file's lines by it too); past
 // ALIGN_MOST, the keys each side holds once first (the longest run of them in order), then each gap.
-function align(xs, ys) {
+export function align(xs, ys) {
   if (xs.length * ys.length <= ALIGN_MOST) return commonRun(xs, ys);
   const counts = (list) => list.reduce((map, key) => map.set(key, (map.get(key) ?? 0) + 1), new Map());
   const [inX, inY] = [counts(xs), counts(ys)];
@@ -216,9 +246,13 @@ function ghostRow(rows, at, shows) {
  * a ref being { id }, { hash, nth } or { title: true } of the file now. `named(row, rows)`: what names a
  * row of the text now in their place instead (rows: rowsOf's of it), for a caller that marks them in it
  * (markedVersion). `paired(was, is)`: told of every row of the baseline that stands in the text now, the
- * same or changed, in order, each side as { row, rows } (markedBefore).
+ * same or changed, in order, each side as { row, rows } (markedBefore). `marked`: ids of the baseline's blocks (a Set)
+ * whose deletion is said apart (the reader's saved blocks a write took out with no card raised: the service's `mine`,
+ * docs/editor.md "Agent's changes"): each group of `removed` holding any has `mine` (how many of its count they are, a
+ * container that only holds blocks one only where none of those is), and the answer `mine`: { count, first (the id of
+ * the first, in the baseline's order) }, neither where none was deleted.
  */
-export function diffRows(baseText, nowText, { named = null, paired = null } = {}) {
+export function diffRows(baseText, nowText, { named = null, paired = null, marked = null } = {}) {
   if (baseText === nowText) return null;
   const old = rowsOf(baseText);
   const now = rowsOf(nowText);
@@ -306,19 +340,28 @@ export function diffRows(baseText, nowText, { named = null, paired = null } = {}
   let title;
   let group = null;
   let lastNew = null; // the last row of the text now passed
+  let mine = null; // of `marked`: { count, first }
   const close = (next) => {
     if (!group) return;
     const more = Math.max(0, group.rows.length - ROWS_MOST);
-    removed.push({ ...(next !== null ? { before: nameOf(now.rows[next]) } : lastNew !== null ? { after: nameOf(now.rows[lastNew]) } : { into: "main" }), count: group.count, rows: group.rows.slice(0, ROWS_MOST), ...(more ? { more } : {}) });
+    const ours = group.mine > 0 ? Math.max(1, group.mineCount) : 0;
+    if (ours) mine = { count: (mine?.count ?? 0) + ours, first: mine?.first ?? group.first };
+    removed.push({ ...(next !== null ? { before: nameOf(now.rows[next]) } : lastNew !== null ? { after: nameOf(now.rows[lastNew]) } : { into: "main" }), count: group.count, rows: group.rows.slice(0, ROWS_MOST), ...(more ? { more } : {}), ...(ours ? { mine: ours } : {}) });
     group = null;
   };
   // A deleted row the ghost shows: any but a container with no words of its own (a picture, a divider among them).
   const shown = (at) => deleted.has(at) && old.rows[at].counts > 0;
   for (const step of steps) {
     if (step.type === "del") {
-      group ??= { count: 0, rows: [] };
+      group ??= { count: 0, rows: [], mine: 0, mineCount: 0, first: null };
       group.count += removedWeight(step.i);
       counts.removed += removedWeight(step.i);
+      const id = old.rows[step.i].blockId;
+      if (marked && id && marked.has(id)) {
+        group.mine += 1;
+        group.mineCount += removedWeight(step.i);
+        group.first ??= id;
+      }
       if (shown(step.i)) group.rows.push(ghostRow(old.rows, step.i, shown));
       continue;
     }
@@ -355,7 +398,7 @@ export function diffRows(baseText, nowText, { named = null, paired = null } = {}
     }
   }
   close(null);
-  return { counts, added, changed, ...(title ? { title } : {}), removed };
+  return { counts, added, changed, ...(title ? { title } : {}), removed, ...(mine ? { mine } : {}) };
 }
 
 const LISTED_WORDS = 40; // a block as a list of blocks names it: its first words
@@ -408,9 +451,10 @@ const afterName = (node) => node.sourceCodeLocation.startOffset + 1 + node.tagNa
  * the version before) on each of its text blocks that changed, its words compared there word by word; the blocks
  * deleted, a ghost each place they stood: `data-ge-hist-before`, `-after` (the index of the group in
  * `ghosts`) on the block after the place or the last one, `data-ge-hist-into` on the main when none is left, and
- * the groups ({ count, rows, more? }: diffRows' removed) in a JSON script before </body>
- * (`script[data-ge-hist-ghosts]`). { text, counts }, or null when no block changed. Only a page is shown this text:
- * nothing of it is ever a file's.
+ * the groups ({ count, rows, more? }: diffRows' removed) apart (`ghosts`), which the server puts in the page as a JSON
+ * script of its own, carrying the page's nonce, where the tree says (`script[data-ge-hist-ghosts]`: ghostsTag): never
+ * into the text by a pattern of it, where a document's "<!-- </body> -->" would take it in. { text, counts, ghosts }, or
+ * null when no block changed. Only a page is shown this text: nothing of it is ever a file's.
  */
 export function markedVersion(baseText, nowText) {
   const diff = diffRows(baseText, nowText, { named: (row, rows) => ({ row, rows }) });
@@ -442,13 +486,11 @@ export function markedVersion(baseText, nowText) {
   });
   let text = nowText;
   for (const { at, text: put } of inserts.sort((a, b) => b.at - a.at)) text = text.slice(0, at) + put + text.slice(at);
-  if (ghosts.length) {
-    const script = `<script type="application/json" data-ge-hist-ghosts data-doc-dev>${JSON.stringify(ghosts).replace(/</g, "\\u003c")}</script>\n`;
-    const end = text.search(/<\/body>(?![^]*<\/body>)/i);
-    text = end >= 0 ? text.slice(0, end) + script + text.slice(end) : text + script;
-  }
-  return { text, counts: diff.counts };
+  return { text, counts: diff.counts, ghosts };
 }
+
+/** The page's script of a version's ghosts (markedVersion's `ghosts`), for the server to give the nonce and place; "" for none. */
+export const ghostsTag = (ghosts) => (ghosts?.length ? `<script type="application/json" data-ge-hist-ghosts data-doc-dev>${scriptJson(ghosts)}</script>` : "");
 
 /**
  * `baseText` (a review's baseline, as pages see it) as the page of a document under review shows it with its +N switch
@@ -532,6 +574,21 @@ export function textRows(text) {
   const shows = (at) => rows[at].counts > 0;
   const shown = rows.map((_, at) => at).filter(shows);
   return { rows: shown.slice(0, TEXT_ROWS_MOST).map((at) => ghostRow(rows, at, shows)), more: Math.max(0, shown.length - TEXT_ROWS_MOST) };
+}
+
+/**
+ * A report's text (as its pages see it) as the words of each block that has words of its own, in the file's order (textRows'
+ * rows, with what names each): [{ id (its data-block-id, null for none), within (the ids of the blocks it is in, outermost
+ * first), text, title?: true }]. What 批注's 对比 and the reader's own edits compare block by block (../annotations-review.mjs, W7).
+ */
+export function blockWords(text) {
+  const { rows } = rowsOf(text);
+  const shows = (at) => rows[at].counts > 0;
+  return rows.map((_, at) => at).filter(shows).map((at) => {
+    const within = [];
+    for (let up = rows[at].parent; up !== null && up !== undefined; up = rows[up].parent) if (rows[up].blockId) within.unshift(rows[up].blockId);
+    return { id: rows[at].blockId ?? null, within, text: ghostRow(rows, at, shows).text, ...(rows[at].title ? { title: true } : {}) };
+  });
 }
 
 /**

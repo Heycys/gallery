@@ -64,15 +64,15 @@
   line-height: var(--doc-small-line-height);
 }
 
-/* The room between the parts: 10px under the title, whatever follows; a caption alone under a title 4px
-   from it. The first and the last of what the card holds (any child but its title, its caption and what
-   draws nothing) keep no margin at the card's side; weighted, as a drawing's own class may give one. */
+/* The room between the parts: 10px under the title, whatever follows; a caption alone under a title (the card's first
+   part that draws) 4px from it, its top margin taking the title's 10px back (the card is a grid: their margins add).
+   The first and the last of what the card holds (any child but its title, its caption and what draws nothing) keep
+   no margin at the card's side; weighted, as a drawing's own class may give one. No sibling :has() (code.css). */
 .doc-figure > :where(h2, h3) { margin-bottom: 10px; }
-.doc-figure > :where(h2, h3):only-child,
-.doc-figure > :where(h2, h3):has(+ :is(.doc-figure-caption, figcaption):last-child) { margin-bottom: 0; }
-.doc-figure > :where(h2, h3) + :where(.doc-figure-caption, figcaption):last-child { margin-top: 4px; }
+.doc-figure > :where(h2, h3):only-child { margin-bottom: 0; }
+.doc-figure > :where(h2, h3):where(:nth-child(1 of :not(script, style, template))) + :where(.doc-figure-caption, figcaption):last-child { margin-top: -6px; }
 .doc-figure > :not(h2, h3, .doc-figure-caption, figcaption, script, style, template):not(:not(h2, h3, .doc-figure-caption, figcaption, script, style, template) ~ *) { margin-top: 0; }
-.doc-figure > :not(h2, h3, .doc-figure-caption, figcaption, script, style, template):not(:has(~ :not(h2, h3, .doc-figure-caption, figcaption, script, style, template))) { margin-bottom: 0; }
+.doc-figure > :nth-last-child(1 of :not(h2, h3, .doc-figure-caption, figcaption, script, style, template)) { margin-bottom: 0; }
 
 @media (max-width: 760px) {
   /* A card at the reading width. */

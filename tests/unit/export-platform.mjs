@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -7,15 +7,21 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { offlineReports, withExportPolicy } from "../../src/render/pipeline.mjs";
-import { embedsAsLinks } from "../../src/render/embeds.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
+import { embedsAsLinks as linksOf } from "../../src/render/embeds.mjs";
+import { makePlace } from "../../src/core/documents/place.mjs";
+// A page's place (its rule names which frames show a file of its folder: src/core/resources.mjs).
+const linkPlace = makePlace({ fileId: "page", sourcePath: path.join(os.tmpdir(), "page", "doc.html"), baseDir: path.join(os.tmpdir(), "page"), resourceRoot: path.join(os.tmpdir(), "page"), locationRevision: "r" });
+const embedsAsLinks = (html) => linksOf(html, linkPlace);
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { parseReport } from "../../src/render/report-tree.mjs";
 import { EXPORT_CSP, IMAGE_SOURCES_MAX, exportPolicy, exportSourceOf, imageSources } from "../../src/shared/export-wrap.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
-import { findBrowser, startBrowser, sandboxArguments } from "../../src/transfer/browser.mjs";
-import { exportPage, exportSite, titleReader } from "../../src/transfer/export.mjs";
-import { createTransferService } from "../../src/transfer/service.mjs";
 import { USAGE } from "../../src/cli/usage.mjs";
+import { findBrowser, startBrowser, sandboxArguments } from "../../src/transfer/browser.mjs";
+import { openFolder, TOKEN } from "./folder-env.mjs";
+import { galleryStarter } from "../../src/server/gallery-starter.mjs";
+
 
 // An export for another platform (feedback of 2026-11-17): gallery export
 // --allow-images <https sources>, which lets the file's pictures load from those sources as well (for a
@@ -26,18 +32,17 @@ import { USAGE } from "../../src/cli/usage.mjs";
 //       of source; the policy otherwise the offline file's, directive by directive
 //   embedsAsLinks   a web page's card (its title or host and its address), a file's (its name, linking
 //       nowhere), the figure's classes, id and caption kept, an empty block as it is
-//   offlineReports   the file made with them; never by the workbench's 导出 route, whatever its options say
+//   offlineReports   the file made with them; never by the workbench's 导出 route (a folder runtime's), whatever its options say
 //   gallery export   the options on the command line: their names in exports/, the deliverable's label, the
 //       network line, the offline file left as it was, every mistake refused with 2 and nothing written; a
-//       document the checks fail (or a page under it, with --subpages) refused as the offline file's export refuses
-//       it (1, no file, --allow-failures exit 0 and no file either), while the 导出 dialog's writes it; nothing said
-//       written that was not; with --subpages, <slug>-web.zip beside <slug>.zip
+//       document the checks fail refused as the offline file's export refuses it (1, no file, --allow-failures
+//       exit 0 and no file either); nothing said written that was not
 //   a browser   the file opened from disk: a picture from an allowed source loads, from any other the
 //       policy blocks it (a securitypolicyviolation, img-src), and without the option it is blocked
 // (where Chrome or Edge is installed; said and skipped where not).
 
 const run = promisify(execFile);
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-export-platform-"));
+const root = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-export-platform-")));
 // The policy as directive -> its sources.
 const directives = (policy) => new Map(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name, ...sources]) => [name, sources.join(" ")]));
 const policyOfFile = (html) => /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
@@ -166,7 +171,7 @@ const EMPTY = '<figure class="doc-embed" data-block-id="emp12345"></figure>';
 }
 
 // ---------- the file made ----------
-// A document of a picture, two embeds (a web page, a PDF of its folder) in a workspace of its own.
+// A document of a picture, two embeds (a web page, a PDF of its folder) in a folder of its own.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 const BODY = `<figure class="doc-image"><img src="assets/dot.png" alt="点"><figcaption></figcaption></figure>
@@ -180,41 +185,38 @@ await fs.writeFile(path.join(direct, "embeds", "doc.json"), JSON.stringify({ tit
 await fs.writeFile(path.join(direct, "embeds", "assets", "dot.png"), PNG);
 await fs.writeFile(path.join(direct, "embeds", "assets", "plan.pdf"), PDF);
 {
-  const offline = await (await offlineReports({ directory: direct }))("embeds");
+  const offline = await (await offlineReports(documentsOf(direct)))("embeds");
   assert.equal(policyOfFile(offline), EXPORT_CSP, "the offline file as always");
   assert.match(offline, /<iframe class="doc-embed-frame" src="https:\/\/www\.example\.com/);
   assert.match(offline, /src="data:application\/pdf;base64,/, "its PDF inside it");
-  const web = await (await offlineReports({ directory: direct, images: ["https://cdn.example.com"], embedsAsLinks: true }))("embeds");
+  const web = await (await offlineReports({ ...documentsOf(direct), images: ["https://cdn.example.com"], embedsAsLinks: true }))("embeds");
   assert.equal(policyOfFile(web), exportPolicy({ images: ["https://cdn.example.com"] }));
   assert.ok(!/<iframe\b/.test(web), "no frame");
   assert.ok(!web.includes("data:application/pdf"), "nor the file a frame showed: the export carries none it does not show");
   assert.match(web, /<a class="doc-bookmark-card" href="https:\/\/www\.example\.com\/board\?a=1&amp;b=2"/);
   assert.match(web, /<img src="data:image\/png;base64,/, "its own pictures inside it, as always");
-  await assert.rejects(offlineReports({ directory: direct, images: ["https://a.com;script-src *"] }), /holds a space/, "nothing unread reaches the policy");
-  // The workbench's 导出 route never widens it, whatever options it is sent: its offline() gives neither.
-  const edits = { check: async () => ({ body: { slug: "embeds", options: { format: "html", images: ["https:"], embedsAsLinks: true, allowImages: ["https:"] } } }), handIn: async () => ({ ok: true, repeated: [] }) };
-  const answer = { headers: {}, setHeader(name, value) { this.headers[name] = value; }, writeHead(status, headers) { this.statusCode = status; Object.assign(this.headers, headers); }, end(body) { this.body = body; } };
-  const service = createTransferService({ edits, workspace: { outline: async () => ({ children: {} }) }, reports: {}, reportsDirectory: direct, offline: () => offlineReports({ directory: direct }) });
-  await service.handle({}, answer, "export");
-  assert.equal(answer.statusCode, 200, String(answer.body).slice(0, 300));
-  const routed = answer.body.toString("utf8");
-  assert.equal(policyOfFile(routed), EXPORT_CSP, "the route's file has the offline file's policy");
-  assert.match(routed, /<iframe class="doc-embed-frame" src="https:/, "and its embeds");
-  // exportPage reads no such option either: the site's offline file decides.
-  const site = exportSite({ reportsDirectory: direct, titleOf: titleReader(direct), outline: async () => ({ children: {} }), render: await offlineReports({ directory: direct }), format: "html" });
-  assert.equal(policyOfFile((await exportPage("embeds", { format: "html", images: ["https:"], embedsAsLinks: true }, site)).data.toString("utf8")), EXPORT_CSP);
+  await assert.rejects(offlineReports({ ...documentsOf(direct), images: ["https://a.com;script-src *"] }), /holds a space/, "nothing unread reaches the policy");
 }
 
 // ---------- gallery export ----------
+// A Gallery document that is one .html (its head's gallery:format and gallery:id, its main a doc-page: what makes it one),
+// exported by its path as gallery export exports a file (src/cli/export.mjs exportFiles): its
+// pictures and files in the assets/ beside it, written to the data folder's exports/ (its name the document's title) or --out's
+// folder, a number after the name when it is taken. A fresh --out for each export whose name must be exact.
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const workspace = path.join(root, "ws");
 const data = path.join(root, "data");
+const files = path.join(root, "files");
+const exists = (file) => fs.access(file).then(() => true, () => false);
+const linesOf = (text) => text.trimEnd().split(/\r?\n/);
+const galleryPageOf = (body, id) => pageOf(body)
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta name="gallery:format" content="1"><meta name="gallery:id" content="${id}">`)
+  .replace('data-doc-id="embeds"', `data-doc-id="${id}"`);
 const gallery = async (args) => {
   try {
-    const { stdout, stderr } = await run(process.execPath, [bin, "--workspace", workspace, ...args], {
-      cwd: root,
+    const { stdout, stderr } = await run(process.execPath, [bin, ...args], {
+      cwd: files,
       timeout: 120000,
-      env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_DATA_DIR: data, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_TREE: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1" },
+      env: { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(root, "home"), GALLERY_ASSETS_DIR: path.join(root, "assets-home"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1" },
     });
     return { code: 0, stdout, stderr };
   } catch (error) {
@@ -222,50 +224,54 @@ const gallery = async (args) => {
     return { code: error.code, stdout: error.stdout, stderr: error.stderr };
   }
 };
-const linesOf = (text) => text.trimEnd().split(/\r?\n/);
-const exports = path.join(workspace, "exports");
-const exists = (file) => fs.access(file).then(() => true, () => false);
+const exports = path.join(data, "exports");
+let outNumber = 0;
+const fresh = () => path.join(root, `out-${++outNumber}`);
 let browserFile = null; // the file the browser opens, below
+const embedsFile = path.join(files, "embeds.html");
 {
-  assert.equal((await gallery(["init", workspace])).code, 0);
-  assert.equal((await gallery(["new", "embeds", "嵌入"])).code, 0);
-  await fs.mkdir(path.join(workspace, "embeds", "assets"), { recursive: true });
-  await fs.writeFile(path.join(workspace, "embeds", "doc.html"), pageOf(BODY));
-  await fs.writeFile(path.join(workspace, "embeds", "assets", "dot.png"), PNG);
-  await fs.writeFile(path.join(workspace, "embeds", "assets", "plan.pdf"), PDF);
-  const offline = await gallery(["export", "embeds"]);
+  await fs.mkdir(path.join(files, "assets"), { recursive: true });
+  await fs.writeFile(embedsFile, galleryPageOf(BODY, "6c0d8f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6"));
+  await fs.writeFile(path.join(files, "assets", "dot.png"), PNG);
+  await fs.writeFile(path.join(files, "assets", "plan.pdf"), PDF);
+  const sourceBytes = await fs.readFile(embedsFile);
+  const offline = await gallery(["export", "embeds.html"]);
   assert.equal(offline.code, 0, offline.stdout + offline.stderr);
-  const offlinePath = path.join(exports, "embeds.html");
+  const offlinePath = path.join(exports, "嵌入.html");
   const offlineBytes = await fs.readFile(offlinePath);
   assert.equal(policyOfFile(offlineBytes.toString("utf8")), EXPORT_CSP);
   assert.ok(!/network:/.test(offline.stdout), "the offline file says nothing of the network");
 
-  // --allow-images: exports/<slug>-web.html, said, its policy widened by the sources alone.
-  const images = await gallery(["export", "embeds", "--allow-images", "https://cdn.example.com,https://*.nlark.com", "--allow-images", "HTTPS://CDN.EXAMPLE.COM/"]);
+  // --allow-images: <name>-web.html beside it, said, its policy widened by the sources alone.
+  const images = await gallery(["export", "embeds.html", "--allow-images", "https://cdn.example.com,https://*.nlark.com", "--allow-images", "HTTPS://CDN.EXAMPLE.COM/"]);
   assert.equal(images.code, 0, images.stdout + images.stderr);
-  const webPath = path.join(exports, "embeds-web.html");
+  const webPath = path.join(exports, "嵌入-web.html");
   assert.ok(linesOf(images.stdout).includes(`交给用户（离线文件，可显示网络图片）：${webPath}`), images.stdout);
   const exportedAt = linesOf(images.stdout).findIndex((line) => line.startsWith(`Exported ${webPath} (`));
   assert.ok(exportedAt >= 0, images.stdout);
   assert.equal(linesOf(images.stdout)[exportedAt + 1], "  network: its pictures may load from https://cdn.example.com https://*.nlark.com (its policy's img-src); nothing else in it reaches the network but an embed's page, as in any export");
   assert.equal(policyOfFile(await fs.readFile(webPath, "utf8")), exportPolicy({ images: ["https://cdn.example.com", "https://*.nlark.com"] }));
-  assert.deepEqual(await fs.readFile(offlinePath), offlineBytes, "exports/<slug>.html is the offline file as it was");
+  assert.deepEqual(await fs.readFile(offlinePath), offlineBytes, "<name>.html is the offline file as it was");
+  assert.deepEqual(await fs.readFile(embedsFile), sourceBytes, "the document as it was: an export writes nothing of it");
   // --embeds-as-links alone: no network said, the frames cards.
-  const links = await gallery(["export", "embeds", "--embeds-as-links"]);
+  const linksOut = fresh();
+  const links = await gallery(["export", "embeds.html", "--embeds-as-links", "--out", linksOut]);
   assert.equal(links.code, 0, links.stdout + links.stderr);
-  assert.ok(linesOf(links.stdout).includes(`交给用户（离线文件，嵌入块换成链接）：${webPath}`), links.stdout);
+  assert.ok(linesOf(links.stdout).includes(`交给用户（离线文件，嵌入块换成链接）：${path.join(linksOut, "嵌入-web.html")}`), links.stdout);
   assert.ok(!/network:/.test(links.stdout));
-  const linked = await fs.readFile(webPath, "utf8");
+  const linked = await fs.readFile(path.join(linksOut, "嵌入-web.html"), "utf8");
   assert.equal(policyOfFile(linked), EXPORT_CSP);
   assert.ok(!/<iframe\b/.test(linked) && linked.includes("doc-bookmark-card"), "its embeds are cards");
-  // Both, with --no-files, and with --out, where the file is <slug>.html.
-  const both = await gallery(["export", "embeds", "--allow-images", "https:", "--embeds-as-links", "--no-files"]);
+  // Both, with --no-files; and with --out a file, the file itself.
+  const bothOut = fresh();
+  const both = await gallery(["export", "embeds.html", "--allow-images", "https:", "--embeds-as-links", "--no-files", "--out", bothOut]);
   assert.equal(both.code, 0, both.stdout + both.stderr);
-  assert.ok(linesOf(both.stdout).includes(`交给用户（离线文件，不含文件和图片，可显示网络图片，嵌入块换成链接）：${path.join(exports, "embeds-no-files-web.html")}`), both.stdout);
-  const out = path.join(root, "for-yuque");
-  const placed = await gallery(["export", "embeds", "--allow-images", "https://cdn.nlark.com", "--embeds-as-links", "--out", out]);
+  const bothLine = linesOf(both.stdout).find((line) => line.startsWith("交给用户（"));
+  assert.ok(bothLine?.startsWith("交给用户（离线文件，不含文件和图片，可显示网络图片，嵌入块换成链接）：") && path.dirname(bothLine.split("：").slice(1).join("：")) === bothOut, both.stdout);
+  const out = path.join(fresh(), "for-yuque.html");
+  const placed = await gallery(["export", "embeds.html", "--allow-images", "https://cdn.nlark.com", "--embeds-as-links", "--out", out]);
   assert.equal(placed.code, 0, placed.stdout + placed.stderr);
-  browserFile = path.join(out, "embeds.html");
+  browserFile = out;
   assert.ok(linesOf(placed.stdout).includes(`交给用户（离线文件，可显示网络图片，嵌入块换成链接）：${browserFile}`), placed.stdout);
   assert.match(placed.stdout, /network: its pictures may load from https:\/\/cdn\.nlark\.com /);
   assert.deepEqual(await fs.readFile(offlinePath), offlineBytes);
@@ -288,66 +294,72 @@ let browserFile = null; // the file the browser opens, below
     [["--allow-images", "*"], /any address of any kind/],
   ];
   for (const [args, why] of mistakes) {
-    const refused = await gallery(["export", "embeds", ...args]);
+    const refused = await gallery(["export", "embeds.html", ...args]);
     assert.equal(refused.code, 2, `${args.join(" ")}: ${refused.stdout}${refused.stderr}`);
     assert.match(refused.stderr, why, args.join(" "));
   }
   assert.deepEqual((await fs.readdir(exports)).sort(), before, "a refused command writes nothing");
-  for (const said of ["--allow-images <sources>", "--embeds-as-links", "<slug>-web.html", "network: its pictures may load from"]) assert.ok(USAGE.export.includes(said), `gallery export's usage says ${said}`);
+  // What its usage says (wrapped lines read as one).
+  const usage = USAGE.export.replace(/\s+/g, " ");
+  for (const said of ["--allow-images <sources>", "--embeds-as-links", "<name>-web.html", "network: its pictures may load from"]) assert.ok(usage.includes(said), `gallery export's usage says ${said}`);
 }
 
-// ---------- a file for another platform keeps the checks; what is said of a file not written; a zip's name ----------
+// ---------- a file for another platform keeps the checks; what is said of a file not written ----------
 {
-  // A document the checks fail (its starter text still there): the offline file's export refuses it (1, no file);
-  // so does a file for another platform, which a program publishes unread, whatever else is given; --allow-failures
-  // exits 0, and writes none either. The 导出 dialog's export (--no-files alone) writes it, its failure a 问题： line.
-  assert.equal((await gallery(["new", "starter", "起始"])).code, 0);
-  const plain = await gallery(["export", "starter"]);
+  // A document the checks fail (a picture of it that is not in its folder): the offline file's export refuses it (1, no file); so does a
+  // file for another platform, which a program publishes unread, whatever else is given; --allow-failures exits 0, and writes
+  // none either (an export of a file is held to the checks whole).
+  const starter = path.join(files, "starter.html");
+  await fs.writeFile(starter, (await galleryStarter({ title: "起始", language: "zh" })).replace("<p></p>", '<figure class="doc-image"><img src="assets/missing.png" alt="缺"><figcaption></figcaption></figure>'));
+  const before = (await fs.readdir(exports)).sort();
+  const plain = await gallery(["export", "starter.html"]);
   assert.equal(plain.code, 1, plain.stdout + plain.stderr);
-  for (const args of [["--allow-images", "https://cdn.nlark.com"], ["--embeds-as-links"], ["--allow-images", "https:", "--no-files"], ["--format", "html", "--embeds-as-links", "--out", path.join(root, "for-yuque")]]) {
-    const refused = await gallery(["export", "starter", ...args]);
+  const fail = new RegExp(`FAIL ${starter.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}: 1 problem\\n {2}- line \\d+: an image's picture assets/missing\\.png is not in the document's folder`);
+  assert.match(plain.stderr, fail);
+  for (const args of [["--allow-images", "https://cdn.nlark.com"], ["--embeds-as-links"], ["--allow-images", "https:", "--no-files"], ["--format", "html", "--embeds-as-links", "--out", fresh()]]) {
+    const refused = await gallery(["export", "starter.html", ...args]);
     assert.equal(refused.code, 1, `${args.join(" ")}: ${refused.stdout}${refused.stderr}`);
-    assert.match(refused.stderr, /FAIL starter: 1 problem\n {2}- starter placeholder content/, args.join(" "));
-    assert.ok(!refused.stdout.includes("问题：") && !refused.stdout.includes("交给用户"), args.join(" "));
+    assert.match(refused.stderr, fail, args.join(" "));
+    assert.ok(!refused.stdout.includes("交给用户"), args.join(" "));
   }
-  const allowed = await gallery(["export", "starter", "--allow-images", "https:", "--allow-failures"]);
+  const allowed = await gallery(["export", "starter.html", "--allow-images", "https:", "--allow-failures"]);
   assert.equal(allowed.code, 0, allowed.stdout + allowed.stderr);
-  assert.match(allowed.stderr, /FAIL starter/);
-  for (const name of ["starter-web.html", "starter-no-files-web.html"]) assert.ok(!(await exists(path.join(exports, name))), `no ${name}`);
-  assert.ok(!(await exists(path.join(root, "for-yuque", "starter.html"))));
-  const dialog = await gallery(["export", "starter", "--no-files"]);
-  assert.equal(dialog.code, 0, dialog.stdout + dialog.stderr);
-  assert.ok(linesOf(dialog.stdout).some((line) => line.startsWith("问题：starter 没通过检查（1 处），文件照写了，和界面的「导出」一样")), dialog.stdout);
-  assert.ok(await exists(path.join(exports, "starter-no-files.html")));
+  assert.match(allowed.stderr, /FAIL /);
+  assert.ok(!allowed.stdout.includes("交给用户"), allowed.stdout);
+  assert.deepEqual((await fs.readdir(exports)).sort(), before, "no file of it, whichever way");
+  for (const name of ["起始.html", "起始-web.html"]) assert.ok(!(await exists(path.join(exports, name))), `no ${name}`);
 
-  // The dialog's export of a document whose export cannot be made (an embed's address holding a quote, which any
-  // export refuses): exit 1, no file, and nothing says it was written.
-  assert.equal((await gallery(["new", "quoted", "引号"])).code, 0);
-  await fs.writeFile(path.join(workspace, "quoted", "doc.html"), pageOf(WEB.replace("b=2", "b=&quot;2&quot;")).replace('data-doc-id="embeds"', 'data-doc-id="quoted"'));
-  const quoted = await gallery(["export", "quoted", "--no-files"]);
-  assert.equal(quoted.code, 1, quoted.stdout + quoted.stderr);
-  assert.match(quoted.stderr, /FAIL quoted/);
-  assert.ok(!quoted.stdout.includes("文件照写了") && !quoted.stdout.includes("交给用户"), quoted.stdout);
-  assert.ok(!(await exists(path.join(exports, "quoted-no-files.html"))));
+  // A document whose export cannot be made (an embed's address holding a quote, which any export refuses): exit 1, no file,
+  // and nothing says it was written.
+  const quoted = path.join(files, "quoted.html");
+  await fs.writeFile(quoted, galleryPageOf(WEB.replace("b=2", "b=&quot;2&quot;"), "7d1e9a2b-3c4d-4e5f-9a01-b2c3d4e5f607"));
+  const quotedOut = fresh();
+  const refusedQuote = await gallery(["export", "quoted.html", "--out", quotedOut]);
+  assert.equal(refusedQuote.code, 1, refusedQuote.stdout + refusedQuote.stderr);
+  assert.match(refusedQuote.stderr, /FAIL |没有导出/);
+  assert.ok(!refusedQuote.stdout.includes("交给用户") && !refusedQuote.stdout.includes("Exported"), refusedQuote.stdout);
+  assert.ok(!(await exists(quotedOut)) || (await fs.readdir(quotedOut)).length === 0, "nothing written");
+}
 
-  // With --subpages: a page under it that fails the checks fails the file for another platform too (its own FAIL,
-  // and the page's saying why); mended, the zip is <slug>-web.zip, its label saying what it is, and the zip whose
-  // pages reach nothing, <slug>.zip, stays as it was.
-  assert.equal((await gallery(["new", "child", "子页", "--under", "embeds"])).code, 0);
-  const failing = await gallery(["export", "embeds", "--subpages", "--allow-images", "https:"]);
-  assert.equal(failing.code, 1, failing.stdout + failing.stderr);
-  assert.match(failing.stderr, /FAIL child: 1 problem[\s\S]*FAIL embeds: 1 problem\n {2}- its subpage child failed the checks \(above\)/);
-  assert.ok(!(await exists(path.join(exports, "embeds-web.zip"))));
-  await fs.writeFile(path.join(workspace, "child", "doc.html"), pageOf("<p>子页的正文。</p>").replace('data-doc-id="embeds"', 'data-doc-id="child"'));
-  const zipped = await gallery(["export", "embeds", "--subpages"]);
-  assert.equal(zipped.code, 0, zipped.stdout + zipped.stderr);
-  const zipPath = path.join(exports, "embeds.zip");
-  assert.ok(linesOf(zipped.stdout).includes(`交给用户（离线文件 压缩包）：${zipPath}`), zipped.stdout);
-  const zipBytes = await fs.readFile(zipPath);
-  const web = await gallery(["export", "embeds", "--subpages", "--allow-images", "https:"]);
-  assert.equal(web.code, 0, web.stdout + web.stderr);
-  assert.ok(linesOf(web.stdout).includes(`交给用户（离线文件 压缩包，可显示网络图片）：${path.join(exports, "embeds-web.zip")}`), web.stdout);
-  assert.deepEqual(await fs.readFile(zipPath), zipBytes, "exports/<slug>.zip as it was");
+// ---------- the workbench's 导出 of a Gallery document never widens the policy ----------
+// A folder runtime's route (the dialog's export: src/server/folder-runtime.mjs transferExport) asks for neither --allow-images nor
+// --embeds-as-links, whatever options it is sent: its file is the offline file, its embeds frames.
+{
+  const folder = await openFolder({ files: { "embeds.html": galleryPageOf(BODY, "6c0d8f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6"), "assets/dot.png": PNG, "assets/plan.pdf": PDF } });
+  try {
+    const docId = folder.idOf("embeds.html");
+    await folder.page(docId); // served once: a Gallery document detected
+    const routed = await fetch(`${folder.origin}/__gallery/transfer/export`, {
+      method: "POST", headers: { Origin: folder.origin, "Content-Type": "application/json", "X-Gallery-Token": TOKEN },
+      body: JSON.stringify({ slug: docId, options: { format: "html", images: ["https:"], embedsAsLinks: true, allowImages: ["https:"] } }),
+    });
+    const served = Buffer.from(await routed.arrayBuffer()).toString("utf8");
+    assert.equal(routed.status, 200, served.slice(0, 300));
+    assert.equal(policyOfFile(served), EXPORT_CSP, "the route's file has the offline file's policy");
+    assert.match(served, /<iframe class="doc-embed-frame" src="https:/, "and its embeds");
+  } finally {
+    await folder.close();
+  }
 }
 
 // ---------- in a browser: a picture from the network, allowed and not ----------
@@ -393,7 +405,7 @@ else {
     assert.deepEqual(allowed.loaded, [true, false], `with --allow-images https://cdn.nlark.com: the platform's picture loads, another site's does not (${JSON.stringify(allowed)})`);
     assert.deepEqual(allowed.asked, ["https://cdn.nlark.com/yuque/0/dot.png"], "only the allowed one was asked for");
     assert.deepEqual(allowed.violations, ["img-src https://other.example.com/dot.png"]);
-    const blocked = await look(path.join(exports, "embeds.html"), ["https://cdn.nlark.com/yuque/0/dot.png"]);
+    const blocked = await look(path.join(exports, "嵌入.html"), ["https://cdn.nlark.com/yuque/0/dot.png"]);
     assert.deepEqual([blocked.loaded, blocked.asked, blocked.violations], [[false], [], ["img-src https://cdn.nlark.com/yuque/0/dot.png"]], "the offline file blocks it, as before");
     // Its embeds: cards, the web page's a link to it.
     const page = await running.browser.newPage();

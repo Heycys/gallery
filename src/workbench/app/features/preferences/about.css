@@ -1,0 +1,55 @@
+/* 设置 › 安装 Skill… 和 检查更新…（AboutCard.tsx、SkillInstall.tsx、Updates.tsx；docs/workbench.md「Install Skill and Check for updates」）：
+   确认对话框那一层的卡片（.dialog：底、圆角 16、阴影、离顶上 18%），宽一点放得下提示词；扁平：按钮不带边框，平时没有底，
+   主按钮淡蓝底（.dialog-btn.primary）；状态的图标是一枚圆角方块，淡淡的颜色，只在这里有颜色 */
+.about-card { width: min(468px, 100%); padding: 18px 20px 18px; outline: none; }
+.about-card.about-updates { width: min(420px, 100%); }
+.about-head { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.about-badge { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--fillQuiet); color: var(--texSec); }
+.about-badge svg { width: 17px; height: 17px; }
+.about-badge svg.lu { width: 16px; height: 16px; }
+.about-badge[data-tone="blue"] { background: var(--btnPriBg); color: var(--btnPriTex); }
+.about-badge[data-tone="green"] { background: color-mix(in srgb, var(--gre-tx) 14%, transparent); color: var(--gre-tx); }
+.about-badge[data-tone="amber"] { background: color-mix(in srgb, var(--yel-tx) 16%, transparent); color: var(--warnTex); }
+/* 查着：一个细的圆圈转着（减少动态效果时停住，只剩一段弧） */
+.about-spinner { width: 14px; height: 14px; border-radius: 50%; border: 1.6px solid currentColor; border-right-color: transparent; opacity: .75; animation: about-spin .8s linear infinite; }
+@keyframes about-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .about-spinner { animation: none; } }
+.about-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.about-title { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--texPri); }
+.about-sub { font-size: 12.5px; line-height: 1.4; color: var(--texTer); }
+.about-close { flex: none; width: 28px; height: 28px; margin: -2px -6px 0 0; }
+.about-close svg { width: 18px; height: 18px; }
+
+.about-text { margin: 12px 0 0; font-size: 14px; line-height: 1.6; color: var(--texPri); overflow-wrap: anywhere; }
+.about-muted { color: var(--texSec); }
+.about-warn { color: var(--warnTex); }
+.about-detail { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--texTer); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.about-foot { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--texTer); }
+.about-card .dialog-actions { margin-top: 16px; }
+
+/* 可以复制的一段：淡灰的框（空工作区「跟 Agent 说」那一条的样子，放在卡片的白底上用说明框的灰），字可以选；
+   提示词是几行字，「复制」在框的右下；命令是一行，「复制」在右边 */
+.about-say { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 10px 8px 8px 12px; border-radius: 10px; background: var(--noteBg); }
+.about-say-text { padding-right: 4px; font-size: 13.5px; line-height: 1.7; color: var(--texPri); user-select: text; overflow-wrap: anywhere; }
+.about-say code { font-family: var(--mono); font-size: .9em; padding: 1px 4px; border-radius: 4px; background: var(--fillQuiet); color: var(--texPri); }
+.about-say.mono { flex-direction: row; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; }
+.about-say.mono .about-say-text { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+.about-loading { color: var(--texTer); }
+.about-copy { flex: none; align-self: flex-end; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texSec); }
+.about-say.mono .about-copy { align-self: auto; }
+.about-copy svg { width: 15px; height: 15px; }
+.about-copy:hover:not(:disabled) { background: var(--fillQuiet); color: var(--texPri); }
+body:not(.dragging) .about-copy:active:not(:disabled) { background: var(--fillStrong); }
+.about-copy:focus-visible { outline: none; background: var(--bacTerTra); color: var(--texPri); }
+.about-copy.done { color: var(--gre-tx); }
+.about-copy:disabled { opacity: var(--off); cursor: default; }
+
+/* 设置菜单「检查更新…」右边的“有新版本”和设置按钮上的点（sidebar.css .ws-dot.update）：同一个蓝点 */
+.about-kbd-new { display: inline-flex; align-items: center; gap: 6px; color: var(--blueTex); }
+.about-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--newDot); }
+
+/* 设置 › 默认打开方式…（FileAssoc.tsx）：和检查更新一样宽；格式的名字一行，扩展名一行（等宽、小一点） */
+.about-card.about-assoc { width: min(440px, 100%); }
+.about-assoc .about-detail { margin: 8px 0 0; }
+.about-assoc .about-detail + .about-detail { margin-top: 2px; }
+.about-exts { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }

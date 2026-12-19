@@ -1,2 +1,23 @@
 * text=auto eol=lf
 *.webp binary
+tests/fixtures/markdown/crlf-bom.md -text
+tests/fixtures/markdown/cr-only.md -text
+tests/fixtures/markdown/mixed-eol.md -text
+tests/fixtures/markdown/trailing-spaces.md -text
+tests/fixtures/gallery-html/crlf-natural.html -text
+*.gz binary
+tests/fixtures/formats/samples/** -text
+# The media corpus pinned byte for byte (pictures, PDFs, sounds; a hand-written PDF's cross-reference table counts its bytes)
+tests/fixtures/media/** -text
+
+# The desktop app's Windows command file is read by cmd.exe
+desktop/bin/*.cmd text eol=crlf
+# The demo data files pinned byte for byte (the CSV's CRLF as a spreadsheet writes it)
+tests/fixtures/data-types/** -text
+# The mock host's samples pinned byte for byte (one text with LF, CRLF, a CR alone and a byte order mark)
+tests/fixtures/embed-host/snapshots/** -text
+# The xlsx corpus pinned byte for byte: workbooks and the files that are not (an OLE file, a lock file, a text with an .xlsx name) are binary; the answers are JSON with LF
+tests/fixtures/xlsx/samples/** binary
+tests/fixtures/xlsx/excel/** binary
+tests/fixtures/xlsx/answers/** text eol=lf
+tests/fixtures/obsidian-look/vault/CRLF*.md -text

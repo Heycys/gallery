@@ -2,29 +2,16 @@ export { defaultPreferencesFile, preferenceExamplesDirectory } from "./paths.mjs
 
 // Storage and migration live in preference-documents.mjs.
 
-/** Whether preferences (their Markdown) say anything: a letter or a digit under the title (its first line, a # heading). */
-export const saysAnything = (text) => /[\p{L}\p{N}]/u.test(text.replace(/^\s*# [^\n]*/, ""));
-
-// Markdown's words as their letters alone, under its title: a comment's words are words; every other
-// tag, a picture's address (the page keeps its pictures under names of its own), the marks, spaces
-// and numbers are not.
-const lettersOf = (text) => text
-  .replace(/<!--|-->/g, " ")
-  .replace(/!\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, "$1")
-  .replace(/<\/?[A-Za-z][^>]*>/g, " ")
-  .replace(/[^\p{L}]/gu, "");
-const underTitle = (text) => text.replace(/^\s*# [^\n]*/, "");
+/**
+ * The project id 写作偏好's page runtime answers at (src/server/preferences-runtime.mjs): a folder id's shape (fp- and
+ * 26 lower-case base32 characters, its last one's two low bits zero: src/core/ids.mjs isFolderId), fixed, never one
+ * the FolderRegistry gives (those are random), never in the sidebar.
+ */
+export const PREFERENCES_PROJECT = "fp-gallerywritingpreferencesa";
 
 /**
- * The lines of preferences `file` (Markdown) whose words the page made of it does not hold, as its
- * Markdown `page` writes them (what writing the page back over the file would take out: a comment, a
- * link's address on this computer), trimmed, in order: each a line whose letters are not, in a row,
- * among the page's. Words joined or split again, spaced, numbered or marked otherwise are the same.
+ * The address of the page that edits preference `id` (preferences/<名字>.md) itself, in a frame of its own (?solo):
+ * the runtime's /preference, which sends it on to the file's page by its file id (so that a page open on it stays on
+ * it through a rename).
  */
-export function unshownLines(file, page) {
-  const shown = lettersOf(underTitle(page));
-  return underTitle(file).split("\n").map((line) => line.trim()).filter((line) => {
-    const letters = lettersOf(line);
-    return letters !== "" && !shown.includes(letters);
-  });
-}
+export const preferencePage = (id) => `/~${PREFERENCES_PROJECT}/preference?id=${encodeURIComponent(id)}&solo`;

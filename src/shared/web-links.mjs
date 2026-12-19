@@ -1,28 +1,23 @@
 import { iconKind } from "./emoji/icon-value.mjs";
 
-// A web link of the sidebar (docs/workbench.md "Web links"): a folder at the workspace's root, named by
-// a slug from the pool documents and custom pages share, holding link.json alone:
-//   { "url": "https://open-meteo.com/en/docs", "title": "天气接口文档", "icon": "🌤️", "siteIcon": "data:image/png;base64,…" }
-// `url` an http or https address of 2048 characters at most, `title` 1 to 200 characters, `icon` an
-// emoji or an icon of the 图标 tab, the user's (no picture: a link keeps no files), `siteIcon` the site's
-// own icon, fetched once as the link is added (src/editor/unfurl.mjs siteIcon) and kept in the file as a
-// data: address (PNG, ICO, SVG, JPEG, WebP or GIF, 16 KB at most: SITE_ICON_BYTES), shown when the
-// user chose none (the grid globe when neither is there). The workbench shows it in its
-// content area in a sandboxed frame (features/link/LinkView.tsx), never as a document: no session, no
-// export, no check, no search of its text. A folder holding doc.html (or report.html) is a document
-// whatever else it holds. What is read and checked here is the same on the server, in the gallery
-// command and in the workbench; reading and writing the file is ./workspace.mjs's (Node's).
+// Web addresses as the workbench and the pages take them (docs/workbench.md "Web links"): an address checked (linkAddress,
+// linkValue: http or https, 2048 characters at most, a title of 1 to 200), an icon an emoji or an icon of the 图标 tab
+// (linkIcon), a site's own icon as a data: address (SITE_ICON_TYPES, SITE_ICON_BYTES: one a link.json holds, kept), the
+// sandbox a web page's frame has (WEB_SANDBOX: the embed block's, an extension's entry with an address) and where the
+// workbench frames one (webFrameAddress), whether an address is this Gallery's own (ownAddress). An extension's entries take
+// their addresses and icons by these (./extension-sidebar.mjs). The same on the server, in the gallery command and in the
+// workbench. A web link's folder of an old workspace (<slug>/link.json) is read by the migration (src/migrations/weblinks.mjs).
 
-/** A link's file in its folder. */
+/** A web link's file in its folder (an old workspace's). */
 export const LINK_FILE = "link.json";
-export const LINK_LIMITS = { url: 2048, title: 200 };
+const LINK_LIMITS = { url: 2048, title: 200 };
 /** The largest site icon a link keeps, in bytes (its data: address holds them in base64). */
 export const SITE_ICON_BYTES = 16 * 1024;
 /** The media types of a site icon a link keeps. */
 export const SITE_ICON_TYPES = ["image/png", "image/x-icon", "image/vnd.microsoft.icon", "image/svg+xml", "image/jpeg", "image/webp", "image/gif"];
 
 /** Whether `value` is a site icon a link keeps: a base64 data: address of one of SITE_ICON_TYPES, SITE_ICON_BYTES at most. */
-export function isSiteIcon(value) {
+function isSiteIcon(value) {
   if (typeof value !== "string") return false;
   const match = /^data:([a-z+./-]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match || !SITE_ICON_TYPES.includes(match[1])) return false;
@@ -31,16 +26,23 @@ export function isSiteIcon(value) {
 }
 
 /**
- * The sandbox of a web page's frame, the embed block's: scripts, its own origin (a page of
- * another site, which can then not reach the workbench's), forms, popups that leave the sandbox, a
- * top navigation only by the reader's own click.
+ * The sandbox of a web page's frame, the embed block's and the sidebar's web link's: scripts, its own origin (a page of
+ * another site, which can then not reach the workbench's), forms, popups that leave the sandbox. No navigation of the window
+ * around it (5a-Q2's review: allow-top-navigation-by-user-activation let a link of the page's named _top, or a
+ * script of it after the reader's click, take the workbench away, whatever it held unsaved): a link of the page's that names
+ * _top does nothing, one of _blank opens a tab of its own; the reader opens the page itself by 在浏览器中打开.
  */
-export const WEB_SANDBOX = "allow-scripts allow-popups allow-top-navigation-by-user-activation allow-forms allow-same-origin allow-storage-access-by-user-activation allow-popups-to-escape-sandbox";
+export const WEB_SANDBOX = "allow-scripts allow-popups allow-forms allow-same-origin allow-storage-access-by-user-activation allow-popups-to-escape-sandbox";
+/** The sandbox of an HTML file's frame (an embed block's): scripts with no origin of its own, popups, forms, dialogs. */
+export const FILE_SANDBOX = "allow-scripts allow-popups allow-forms allow-modals";
 
-/** Login/error headings are not document names (also used for browser-provided clipboard titles). */
-export function loginTitle(title) {
-  return /(?:^|[|·—–-]\s*)(?:钉钉)?统一身份认证\s*$|^(?:(?:登录|登入|sign[ -]?in|log[ -]?in)(?:$|\s*(?:[|·—–-]|to\b))|(?:401|403)(?:\s|$)|unauthorized|access denied|forbidden|无权访问|访问受限)|(?:[|·—–-]\s*)(?:登录|登入|sign[ -]?in|log[ -]?in)\s*$/i.test(title);
-}
+/**
+ * Where the workbench shows web page `url` (a web link, an extension's entry with an address): a page of Gallery's own
+ * that frames it (GET /__gallery/web-frame?url=…, src/server/web-frame.mjs), so that the workbench's own policy frames
+ * Gallery's origin and the chart sandbox's alone (a document's frame that a meta refresh or its own navigation would take to
+ * the web goes nowhere: docs/workbench.md "Web links", docs/render.md "The trusted page").
+ */
+export const webFrameAddress = (url) => `/__gallery/web-frame?url=${encodeURIComponent(String(url ?? ""))}`;
 
 const tidy = (value) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 
@@ -110,30 +112,4 @@ export function ownAddress(url, port) {
   const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   const given = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   return ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(host) && String(port) === given;
-}
-
-/**
- * A slug made of words: their Latin letters and digits, lowercase, kebab-case, 60 characters at most
- * (cut where a word ends); "" when none of them is a word of three letters (a title in Chinese, or one
- * whose Latin is a version alone: "… v2.2 …"). gallery import's, and a link's.
- */
-export const kebab = (text) => {
-  const words = String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!/[a-z]{3}/.test(words)) return "";
-  return words.length <= 60 ? words : words.slice(0, 61).replace(/-[^-]*$/, "") || words.slice(0, 60);
-};
-
-/**
- * The stem of a new link's slug (a number added after it when it is taken: the workspace's freeSlug):
- * its title's Latin words, else its site's name (open-meteo of open-meteo.com, www passed over), else "link".
- */
-export function linkStem(title, url) {
-  const words = kebab(title);
-  if (words) return words;
-  let host = "";
-  try {
-    host = new URL(url).hostname.replace(/^www\./, "");
-  } catch {}
-  const site = kebab(host.split(".")[0] ?? "");
-  return site || "link";
 }

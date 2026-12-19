@@ -1,5 +1,6 @@
-import { ELEMENT_ID, blocksText, ownHTML, ownText, captureLayout, collectEdits, drawFormulas, editableAhead, firstByAttribute, identityOf, isEmpty, keepLine, knownElements, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, prepareBlock, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
+import { ELEMENT_ID, blocksText, ownHTML, ownText, plainText, captureLayout, collectEdits, collectParagraph, drawFormulas, editableAhead, editorHandles, firstByAttribute, identityOf, inLacked, isEmpty, keepLine, knownElements, largeMarkdown, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, partOwner, prepareBlock, rebuildable, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
 import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, emptyYields, holdsStraight, shapeOfTag, takesBox } from "../components/registry.mjs";
+import { PARAGRAPH } from "../components/kit.mjs";
 import { COPY_KEYS } from "../components/figure/index.mjs";
 import { select } from "./caret.mjs";
 import { ownTypeOf } from "./convert.mjs";
@@ -124,6 +125,9 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // file's id of the unit it is in, null for none; for one it moved, of the one it was in before; for
   // one put back around its blocks, the source it came back with: dropped's `around`).
   const placed = restore?.placed ?? new Map();
+  // The empty paragraphs made on a Markdown page that wait for words (collectEdits `quiet`), as collect() last found them:
+  // no block to put in yet (skipUnit), no draft (nothing in them), none the pull waits for (pull/apply.mjs, `quiet`).
+  let quietNodes = new WeakSet();
   const keyedBlocks = restore?.keyedBlocks ?? new Map(); // id -> the element of a keyed block (a detail card) made on the page and saved (adoptKeyed)
   // Units the page opened on standing where their box takes none of their kind from the reader (a
   // section in a section): unit id -> the kind of that box. The reader can put none there, so undo alone
@@ -177,11 +181,18 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   const onPage = (key) => key === undefined ? null : root.querySelector(`[${ELEMENT_ID}="${key}"]`);
   const unitElement = (id) => entryOf(onPage(map.units[id]?.cid))?.unit === id ? onPage(map.units[id].cid) : null;
   // The type each unit holding a text block of its own (a paragraph, a heading, an item) shows as now, added to those it
-  // was seen as (shapesSeen); of `units` alone when given.
+  // was seen as (shapesSeen); of `units` alone when given. A pass over every unit (the page opening, a pull) finds
+  // their elements in one index of the page's identities (firstByAttribute: the first of each, as querySelector), not
+  // in two walks of the page each (on a 704 KB Markdown page, 9,500 blocks: seconds).
   const noteShapes = (units = null) => {
+    const index = units ? null : firstByAttribute(root, ELEMENT_ID);
+    const elementOf = index ? (id) => {
+      const node = index.get(map.units[id]?.cid) ?? null;
+      return node && entryOf(node)?.unit === id ? node : null;
+    } : unitElement;
     for (const block of map.blocks) {
       if (!block?.self || (units && !units.has(block.unit))) continue;
-      const element = unitElement(block.unit);
+      const element = elementOf(block.unit);
       if (!element) continue;
       const shape = shapeOfTag(element.localName, [...element.classList]);
       (shapesSeen.get(block.unit) ?? shapesSeen.set(block.unit, new Set()).get(block.unit)).add(shape);
@@ -234,7 +245,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     shown: (unit) => getLayout()?.types?.get(unit),
     element: (unit) => unitElement(unit),
   };
-  /** Write the page's marks from the table (sync-state.mjs): before every look at the page, after every answer. */
+  /** Write the page's marks from the table (sync-state.mjs) after structural changes and answers. */
   function marks() {
     learn();
     // What is sealed goes by its id from the moment it is on the page (the kit keeps a component's
@@ -271,9 +282,32 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     // Words no commit will send any more, given up for the file's (保留 Agent 的, 用文件里的; the page shows
     // the file's once nothing else waits), and what the reader would write beside them: read-only until
     // then, whatever element stands for them (the block converted, or put back by undo), as the server's
-    // locks are (a hover says why).
-    if (discarded.size > 0) {
-      for (const host of root.querySelectorAll("[contenteditable='true']")) if (discarded.has(issueKey("text", blockOf(host))) || givenWords(unitAround(host))) lockHost(host, "given-up");
+    // locks are (a hover says why). Beside them too: a block split off one (Enter, a paste: partOwner), whose
+    // words go as a part of its edit, given up with it, and a new empty one that would be such a part once
+    // typed in (5a-I review R1: words typed there after 用文件里的 went nowhere, not even the list of words
+    // not saved, which giveUp makes as it is clicked). One locked so that is neither any more (beside words
+    // the page shows as the file's again: a pull took them in, no part split off them; an empty one written as a
+    // block of its own since, a part of none; one beside a block the file has none of, which is a part of none: lacking)
+    // is the reader's again. So too what stands in a block this load made that someone else's write took out, the file's
+    // taken for it (接受外部的: autosave.mjs `forsaken`), until the page shows the file without it: the file has none of
+    // it, so nothing typed there is sent (placedUnits places nothing in it, its words go as no change) and the page shown
+    // anew takes it off (md-fuzz-108's second review: Enter in such a list while another card kept the page, the item's
+    // words gone with it, listed nowhere).
+    const given = (node) => discarded.has(issueKey("text", blockOf(node))) || givenWords(unitAround(node));
+    const lacked = lacking();
+    const beside = (host) => {
+      const owner = partOwner(host, { empty: true, lacked })?.owner;
+      return Boolean(owner) && given(owner);
+    };
+    const forsaken = new Set(forsakenOf());
+    const taken = (host) => inLacked(host, forsaken);
+    if (discarded.size > 0 || forsaken.size > 0) {
+      for (const host of root.querySelectorAll("[contenteditable='true']")) if (given(host) || beside(host) || taken(host)) lockHost(host, "given-up");
+    }
+    for (const host of root.querySelectorAll('[data-ge-lock="given-up"]')) {
+      if (given(host) || beside(host) || taken(host)) continue;
+      host.removeAttribute("data-ge-lock");
+      host.setAttribute("contenteditable", "true");
     }
   }
 
@@ -330,13 +364,24 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // The id a block made on the page is to have in the file, proposed by the page and kept for its
   // identity, so every commit that carries the block proposes the same one: sent twice (its answer
   // lost, or again from the crash buffer), a commit makes it once (commitEdits). A unit put back
-  // proposes the id it had, and so does one the file dropped, written anew (a column of a row put back).
+  // proposes the id it had, and so does one the file dropped, written anew (a column of a row put back). But not one
+  // holding a block a Markdown page emptied (apply: its `words`) that now has other words: that is the reader's new
+  // block, not the file's put back, and under the old id an old copy of the file putting the old words back would be
+  // taken for it, the reader's words gone with no card (revertedUnits; the review of md-empty-para, 2026-12-13).
+  const rewritten = (element, key) => {
+    for (const [at, was] of dropped) {
+      if (typeof was.words !== "string") continue;
+      const node = at === key ? element : onPage(at);
+      if (node && element.contains(node) && serializeInner(node) !== was.words) return true;
+    }
+    return false;
+  };
   const proposedId = (element) => {
     if (!element) return undefined;
     const unit = idOf(element);
     if (unit !== null && map.units[unit].blockId) return map.units[unit].blockId;
     const key = identityOf(element);
-    if (!proposals.has(key)) proposals.set(key, map.units[dropped.get(key)?.unit]?.blockId ?? randomBlockId()); // never one an element carries: a copy's would be its original's
+    if (!proposals.has(key)) proposals.set(key, (rewritten(element, key) ? undefined : map.units[dropped.get(key)?.unit]?.blockId) ?? randomBlockId()); // never one an element carries: a copy's would be its original's
     return proposals.get(key);
   };
   const identity = (element) => element?.getAttribute?.(ELEMENT_ID) ?? null;
@@ -369,13 +414,19 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // Whether a unit's change is one the reader gave up: the one its card was about, as it was (of what a
   // component writes, each part as it was: givenParts), or any where the file has no one unit for it. Another
   // change of that kind made since (the block moved elsewhere, converted to another type, its table's rows
-  // changed too) goes as any does, and asks where the file has the unit otherwise.
+  // changed too) goes as any does, and asks where the file has the unit otherwise. A table's operation is compared by
+  // its rows and cells alone (bare): the words of a cell typed in since, which it carries where they changed (grid.mjs
+  // tableChange), are given up with it, as they wait with it (holdsWords), listed first (givenWith). Compared with them,
+  // it went again as another change: refused again, the same card back, or the page shown anew first and those words
+  // nowhere (the page-held review's follow-up, 2026-12-13).
   const givenUp = (change) => {
     const given = discarded.get(issueKey("unit", change.id));
     if (!given?.kind || lacks(given)) return Boolean(given);
-    if (given.kind !== kindOf(change)) return false;
+    // The card's change, or one more it held (`also`: a move refused with the conversion).
+    const same = (one) => one.kind === kindOf(change) && (!one.change || bare(one.change) === bare(change));
+    if (given.kind !== kindOf(change)) return (given.also ?? []).some(same);
     if (change.source) return Object.keys(change.source).every((name) => givenParts(change).has(name));
-    return !given.change || JSON.stringify({ ...given.change, id: undefined }) === JSON.stringify({ ...change, id: undefined });
+    return same(given);
   };
   // Of what a unit's component writes (`change.source`), the parts given up as they are now: none other goes.
   const givenParts = (change) => {
@@ -392,9 +443,33 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // A text block off the page of a kind that goes with its block alone (a part a component's drawing
   // took out, the block still there): the file keeps it, as nothing can take it out.
   const stays = (edit) => edit.parts.length === 0 && !capsFor(map.blocks[edit.id].kind).split(" ").includes("remove");
-  const skipText = (edit, blanks, all) => {
+  // A text block in a unit the file is known to have none of (`lacked`, lacking(): a block this load made that someone
+  // else's write took out, its card standing, or after 接受外部的 on it until the page shows the file): its words wait with
+  // that card, written with the block by 恢复我的 (it is made on the page again: putBack), listed by 接受外部的 (decideAll's
+  // `unshown`). Sent, they went as a change of a block the file has none of, refused as missing: a second card saying it
+  // was deleted outside, the page held until the reader answered that one too (held-rematch; md-fuzz-108's review, its
+  // case `typedIn`). So too in one this load made inside such a unit (an item made in a list someone else's write took
+  // out), or with one this load made between it and such a unit: the file knows none of them. A unit of the file inside
+  // one (the items of a list the reader turned into a numbered one, which that write took out and put back as they were)
+  // is not held: the file has it still, its words go as any (applied where the file has it, refused as missing where it
+  // has it no more, a card as before). Holding those too (d6382ebdb) kept what used to go straight in waiting on that
+  // card, listed as not saved if the reader took the file's (the gate of 0.5.0, seed 12 of tests/unit/model.mjs:
+  // offfile-scope). The crash buffer's commit (`all`) carries them still, as it carries words held for a card.
+  // Made by this load: a unit the page made or put back and committed (`placed`, no `from`: one it moved has one), or one
+  // of no version the page names its units by (openUnits).
+  const madeHere = (unit) => (placed.has(unit) && placed.get(unit).from === undefined) || !openUnits.has(unit);
+  const offFileText = (edit, lacked) => {
+    if (lacked.size === 0) return false;
+    const around = [...chain(map.blocks[edit.id].unit)];
+    const at = around.findIndex((unit) => lacked.has(unit));
+    if (at < 0) return false;
+    // The unit itself taken out (its card stands for it: what 恢复我的 makes again holds its words), or one this load made.
+    if (at === 0) return offFile().includes(around[0]) || madeHere(around[0]);
+    return around.slice(0, at).some(madeHere);
+  };
+  const skipText = (edit, blanks, all, lacked = all ? null : lacking()) => {
     const host = hostOf(edit.id);
-    return (issues.has(issueKey("text", edit.id)) && !all) || discarded.has(issueKey("text", edit.id)) || (host && blanks.has(host)) || !map.blocks[edit.id] || unitHeld(map.blocks[edit.id].unit, all, !host) || keyedAway(edit) || stays(edit);
+    return (issues.has(issueKey("text", edit.id)) && !all) || discarded.has(issueKey("text", edit.id)) || (host && blanks.has(host)) || !map.blocks[edit.id] || unitHeld(map.blocks[edit.id].unit, all, !host) || (!all && offFileText(edit, lacked)) || keyedAway(edit) || stays(edit);
   };
   // Of what a unit's component wrote (`change.source`), the parts a write held back for the reader holds,
   // with those one edit wrote together with any of them: the rest goes, as the write of another part
@@ -411,7 +486,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   const skipUnit = (change, blanks, all) => {
     if (change.insert) {
       const element = madeFrom.get(change);
-      return !element || (refused.has(identity(element)) && !all) || [...blanks].some((node) => element.contains(node));
+      // (One the reader gave up and the page keeps, for the blocks of the file it holds, until it is shown anew: never
+      // sent again, the crash buffer's commit, `all`, either.)
+      const key = refused.get(identity(element));
+      return !element || quietNodes.has(element) || (key !== undefined && (!all || discarded.has(key))) || [...blanks].some((node) => element.contains(node));
     }
     const held = all ? null : heldParts(change);
     const apart = Boolean(held) && Object.keys(change.source).some((name) => !held.has(name));
@@ -446,19 +524,64 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // the page has its first marks (the end of createCommits).
   const Observer = root.defaultView?.MutationObserver ?? null;
   let changes = 0;
-  const matters = (records) => records.some((record) => record.type !== "attributes" || record.target !== root.documentElement);
-  const observer = Observer ? new Observer((records) => { if (matters(records)) changes += 1; }) : null;
-  const touched = () => { changes += 1; };
+  let needsMarks = true;
+  let structure = 0;
+  const wordSaves = new WeakMap(); // a live pending commit -> the structure its one paragraph was sent under
+  let changedHost; // undefined until the first change, null if more than one host might have changed
+  const touched = () => {
+    structure++;
+    changedHost = null;
+    needsMarks = true;
+    changes += 1;
+  };
+  // Moving the pointer from one pane to the other hides or shows the controls on the
+  // page layer. Only those exact nodes, outside the content, can be ignored. A batch
+  // containing even one other insertion or removal still invalidates the layout.
+  const onLayer = (node) => node?.parentElement === root.body && node.classList.contains("ge-layer") && node.hasAttribute("data-doc-dev");
+  const observed = (records) => {
+    let words = false;
+    for (const record of records) {
+      if (record.type === "attributes" && record.target === root.documentElement) continue;
+      const target = record.target;
+      if (record.type === "childList" && onLayer(target) && [...record.addedNodes, ...record.removedNodes].every((node) => editorHandles.has(node))) continue;
+      if (record.attributeName === "style" && editorHandles.has(target) && onLayer(target.parentElement)) continue;
+      // A long word changes wrapping (long-runs.mjs), not the paragraph's identity.
+      const wrap = record.attributeName === "data-ge-long-run" && target.localName === PARAGRAPH.tag;
+      if (record.type !== "characterData" && !wrap) return touched();
+      const host = wrap ? target : target.nodeType === 3 ? target.parentElement : null;
+      changedHost = changedHost === undefined || changedHost === host ? host : null;
+      words = true;
+    }
+    if (words) changes += 1;
+  };
+  const observer = Observer ? new Observer(observed) : null;
   /**
    * Where the page and what the commits know of it stand: the same number as long as neither
    * changed (null when not watched: never the same).
    */
   function generation() {
     if (!observer) return null;
-    if (matters(observer.takeRecords())) changes += 1;
+    observed(observer.takeRecords());
     return changes;
   }
-  let last = null; // collect()'s last answer: { collected, generation, layout }
+  let last = null; // collect()'s last answer: { collected, generation, layout, lacked }
+
+  // The units the page shows that the file is known to have none of, no block's place (core.mjs placedUnits): a block
+  // this load made that someone else's write took out, its card standing (the revert check's, which autosave keeps and
+  // tells of: offFile; and after 接受外部的 on it, until the page shows the file), and one whose own change the file
+  // refused for having none of it (`lacks`). A block placed next to one was refused for its place and went to the end of
+  // its box, where the page does not show it (seed 109 of the Markdown fuzz: Enter at the end of an item an old copy took
+  // out, its card standing, the new item written after the list's last item while the page showed it right below the
+  // held one, and every word typed in it there). Nor is a block made beside one written with it (partOwner), nor one
+  // put in a box in one (placedUnits): md-fuzz-108's review, a second card saying it was deleted outside.
+  let offFile = () => [];
+  let forsakenOf = () => []; // of those, the ones the reader took the file's for (接受外部的): locked (marks)
+  const lacking = () => {
+    const units = new Set(offFile());
+    for (const entry of issues.values()) if (entry.kind === "unit" && lacks(entry) && map.units[entry.unit]) units.add(entry.unit);
+    return units;
+  };
+  const lackedKey = (units) => [...units].sort((a, b) => a - b).join();
 
   /**
    * What changed on the page since the last commit (collectEdits), its marks written first; the
@@ -466,21 +589,34 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    */
   function collect() {
     const now = generation();
-    if (now !== null && last?.generation === now && last.layout === getLayout()) return last.collected;
-    marks();
-    const collected = collectEdits(root, baselines, getLayout());
-    last = { collected, generation: generation(), layout: getLayout() };
+    const lacked = lacking();
+    const sameLayout = now !== null && last && last.layout === getLayout() && last.lacked === lackedKey(lacked);
+    if (sameLayout && last.generation === now) return last.collected;
+    // Typing in an existing text node cannot change element identities or the type of
+    // their units. Always read the edits. Re-project marks for structural changes, edits
+    // to the table, and any conflict whose read-only locks may depend on nearby words.
+    const refresh = !sameLayout || needsMarks || discarded.size || lacked.size || issues.size;
+    if (refresh) marks();
+    const markdown = map.profile === "markdown";
+    const paragraph = !refresh && largeMarkdown(map) && changedHost && !doubled.length
+      ? collectParagraph(root, baselines, getLayout(), last.collected, changedHost) : null;
+    const collected = paragraph ?? collectEdits(root, baselines, getLayout(), { holdEmpty: markdown, lacked });
+    quietNodes = new WeakSet(collected.quiet ?? []);
+    last = { collected, generation: generation(), layout: getLayout(), lacked: lackedKey(lacked) };
+    needsMarks = false;
+    changedHost = undefined;
     return collected;
   }
 
   /** Whether `collected` (collect()'s) is what collect() would answer now: nothing changed since. */
-  const current = (collected) => collected !== null && collected !== undefined && last?.collected === collected && last.generation !== null && last.generation === generation() && last.layout === getLayout();
+  const current = (collected) => collected !== null && collected !== undefined && last?.collected === collected && last.generation !== null && last.generation === generation() && last.layout === getLayout() && last.lacked === lackedKey(lacking());
 
   /** How many changes the next commit would carry (of `collected`: collect()'s result). */
   function waiting(collected = collect()) {
     if (holdsAll(collected)) return 0;
     const blanks = new Set(collected.blank);
-    return collected.edits.filter((edit) => !skipText(edit, blanks, false)).length + collected.units.filter((change) => !skipUnit(change, blanks, false)).length
+    const lacked = lacking();
+    return collected.edits.filter((edit) => !skipText(edit, blanks, false, lacked)).length + collected.units.filter((change) => !skipUnit(change, blanks, false)).length
       + [...naming].filter((id) => map.units[id] && !map.units[id].blockId && !removed.has(id) && unitElement(id)).length;
   }
 
@@ -531,7 +667,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * `collected`: collect()'s result, when the caller has it from the same task.
    */
   function buffer(collected = collect()) {
-    return { request: build({ held: true, whole: true, collected })?.request ?? null, drafts: drafts(collected), typed: typedParts() };
+    return { request: build({ held: true, whole: true, collected, requestOnly: true })?.request ?? null, drafts: drafts(collected), typed: typedParts() };
   }
 
   /**
@@ -540,14 +676,17 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * of what components wrote what one commit carries goes, unless `whole` (the crash buffer again,
    * which keeps all a page leaves).
    */
-  function build({ held: all = false, whole = false, collected = null } = {}) {
+  function build({ held: all = false, whole = false, collected = null, requestOnly = false } = {}) {
     collected ??= collect();
     // A text block holding structure its words cannot (collectEdits `strays`): what the page lost track
     // of may be anywhere (the words of a list taken into a paragraph, the list gone from its place), so
     // nothing is written until it holds words alone again (undo), but by the crash buffer (`all`).
     if (!all && holdsAll(collected)) return null;
     const { edits, units: changes, blank } = collected;
-    const snapshot = snapshotLayout(root);
+    // Only apply() reads the layout and the new hosts' HTML. The crash buffer keeps
+    // the request alone and never applies a receipt against this copy of the page.
+    const snapshot = requestOnly ? null : snapshotLayout(root);
+    const proposed = proposals.size;
     const blanks = new Set(blank);
     const texts = [];
     const ops = [];
@@ -557,7 +696,11 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const pending = { texts: new Map(), units: new Map(), made: new Map(), restores: new Map(), html: new Map(), snapshot, moves: new Set(changes.filter((change) => change.move).map((change) => change.id)) };
     // Every new text block's html as sent: what it starts from once committed.
     // (Each of its three kinds asked apart: a list of them has the browser match every element of the page to each.)
-    for (const selector of ["[data-ge-new][contenteditable='true']", "[data-ge-convert] [contenteditable='true']", "[contenteditable='true'][data-ge-convert]"]) for (const host of root.querySelectorAll(selector)) if (!pending.html.has(host)) pending.html.set(host, serializeInner(host));
+    if (!requestOnly) {
+      for (const selector of ["[data-ge-new][contenteditable='true']", "[data-ge-convert] [contenteditable='true']", "[contenteditable='true'][data-ge-convert]"]) {
+        for (const host of root.querySelectorAll(selector)) if (!pending.html.has(host)) pending.html.set(host, serializeInner(host));
+      }
+    }
     // A unit takes along what its component says (a Sheet tab, its panel: boxOwner), so a change in
     // such a box is a change of that unit too (its hash covers the box).
     const touchOwner = (box) => {
@@ -659,10 +802,11 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       return { ...rest, ...put, ...stoodOf(was?.unit), key: nodeKey, ...(blockId ? { blockId } : {}), ...(children ? { children: children.map(nodeRef) } : {}) };
     };
 
+    const lacked = all ? null : lacking();
     for (const edit of edits) {
       const textKey = issueKey("text", edit.id); // the key of a conflict of its text too
       const host = hostOf(edit.id);
-      if (skipText(edit, blanks, all)) continue;
+      if (skipText(edit, blanks, all, lacked)) continue;
       const parts = edit.parts.map((part) => {
         if (part.keep) return { keep: true, html: part.html };
         const partKey = key();
@@ -798,7 +942,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       // has the unit as the refusal they were shown gave it (its `hash`). A change of another kind made since
       // (the block converted anyway deleted meanwhile) is held to what the page saw, as any is.
       const word = forced.get(change.id);
-      if (word && word.kind === kindOf(change)) Object.assign(op, { force: true }, word.hash !== undefined ? { hash: word.hash } : {});
+      if (word && (word.kind === kindOf(change) || word.also?.includes(kindOf(change)))) Object.assign(op, { force: true }, word.hash !== undefined ? { hash: word.hash } : {});
       if (!change.remove) touchAround(element);
       ops.push({ key: opKey, unit, ...op });
       pending.units.set(opKey, { id: change.id, change: op.source ? { ...change, source: op.source } : change, ...(op.source ? { parts: op.parts } : {}), ...(op.force ? { forced: true } : {}), ...(along ? { along } : {}) });
@@ -822,9 +966,37 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         pending.named.push(id);
       }
     }
-    marks(); // the ids proposed
+    // collect() already projected the marks. Only new proposals or a page that has
+    // changed since then need them again (always when there is no observer).
+    if (proposals.size !== proposed || !current(collected)) marks();
+    else if (!requestOnly && largeMarkdown(map) && texts.length === 1 && !ops.length && !pending.named.length && !pending.made.size) {
+      wordSaves.set(pending, structure);
+    }
     if (texts.length === 0 && ops.length === 0 && pending.named.length === 0) return null;
     return { request: { opening: map.version, texts, units: ops, touch: [...touch.values()], pageIds: pageIds() }, pending };
+  }
+
+  // A save of just the words of a paragraph that already has its final id cannot change
+  // a mark. Only for an unambiguous answer to that live request, with no other change
+  // since it was built. Still apply every hash, baseline, journal entry and layout update.
+  function answeredParagraph(pending, receipt) {
+    const now = generation();
+    if (wordSaves.get(pending) !== structure || !last || last.layout !== getLayout()) return null;
+    if (now === null || needsMarks || discarded.size || issues.size || doubled.length || lacking().size || forsakenOf().length) return null;
+    if (receipt.foreign || receipt.texts?.length !== 1 || receipt.units?.length || receipt.gone?.length || receipt.chartKeys) return null;
+    const answer = receipt.texts[0];
+    const sent = pending.texts.get(answer.key);
+    if (answer.status !== "applied" || !sent || sent.parts.length !== 1 || !sent.parts[0].keep) return null;
+    const block = map.blocks[sent.id];
+    const unit = map.units[block?.unit];
+    if (!block?.self || !unit?.blockId || unit.kind !== PARAGRAPH.kind || unit.parent !== null || unit.keep) return null;
+    const fact = receipt.file?.[unit.blockId];
+    if (fact?.kind !== unit.kind || fact.parent !== null || fact.keep || fact.grid || fact.boxes?.length !== 0 || fact.blocks?.length !== 1 || !fact.blocks[0].self) return null;
+    if (Object.keys(receipt.file).length !== 1 || Object.keys(receipt.ids ?? {}).length !== 1 || receipt.ids[unit.id] !== unit.blockId) return null;
+    if (Object.keys(receipt.made ?? {}).length || Object.keys(receipt.keyed ?? {}).length) return null;
+    const host = last.layout?.elements.get(unit.id);
+    if (!host || (last.generation !== now && changedHost !== host) || blockOf(host) !== sent.id) return null;
+    return collectParagraph(root, baselines, last.layout, last.collected, host) ? host : null;
   }
 
   // ---------- taking in the answer ----------
@@ -1291,10 +1463,12 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * A conflict of a change sent as the reader said to make it anyway says so (`again`).
    */
   function apply(pending, receipt, { alone = true } = {}) {
+    const paragraph = alone ? answeredParagraph(pending, receipt) : null;
     touched(); // the baselines, the layout and the table change: collect() anew
+    const applying = changes;
     // Asked once: a unit the file could not name (gone meanwhile) is not asked for again and again.
     for (const id of pending.named ?? []) naming.delete(id);
-    marks();
+    if (!paragraph) marks();
     const conflicts = [];
     const merged = [];
     let stale = false;
@@ -1364,6 +1538,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       keptOver.delete(sent.id); // gone in: the file's words from now on
       const kept = sent.parts.find((part) => part.keep);
       if (!kept) {
+        const words = baselines.get(sent.id);
         sources.delete(sent.id);
         baselines.delete(sent.id);
         // Emptied (the file dropped it, whatever blocks split off it went in): what stands for it
@@ -1372,13 +1547,32 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         const block = map.blocks[sent.id];
         if (block?.self) drop(block.unit);
         else dropBlock(sent.id);
+        // On a Markdown page (a paragraph of the file emptied: collectEdits `holdEmpty`), the words it had, so that it
+        // proposes its old id again only when written with them (undo: proposedId).
+        const was = block?.self && map.profile === "markdown" && typeof words === "string" ? dropped.get(map.units[block.unit]?.cid) : undefined;
+        if (was) was.words = words;
         continue;
       }
       const host = hostOf(sent.id);
       // What the file has now (its own text, below, for a block of a unit; the answer's `outside`
       // for one outside any unit), until then what went in.
       sources.set(sent.id, outsideText(sent.id, receipt.outside) ?? (entry.status === "merged" ? entry.html : kept.html));
-      if (entry.status === "merged" && !(host && serializeInner(host) === kept.html && !host.querySelector("[data-ge-atom]"))) {
+      // The block as it was sent, with atoms of the document's own in it or in the file's words for it (`atoms`: where they are
+      // in those, learn's answer of a file that read the words otherwise): built again as a load builds it, the file's words
+      // shown, the caret kept (a vault's #tag of a letter typed right after one, `#abcx` the pill, or of words typed: `#新标签`; the
+      // pill of one the space before it went from, `x#def`, words again). Else it would show a pill the file has no more, which
+      // the next commit sends.
+      const asSent = Boolean(host) && serializeInner(host) === kept.html;
+      const atoms = Array.isArray(entry.atoms) ? entry.atoms : [];
+      const rebuilt = entry.status === "merged" && asSent && (atoms.length > 0 || host.querySelector("[data-ge-atom]") !== null) && rebuildable(host, entry.html, atoms);
+      if (rebuilt) {
+        const caret = caretKept(host);
+        const baseline = prepareBlock(host, { inner: entry.html, atoms, kind: host.getAttribute("data-ge-kind") ?? "flow", caps: (host.getAttribute("data-ge-caps") ?? "").split(/\s+/).filter(Boolean) });
+        caret();
+        baselines.set(sent.id, baseline);
+        merged.push(host);
+        written.add(sent.id);
+      } else if (entry.status === "merged" && !(asSent && !host.querySelector("[data-ge-atom]"))) {
         // Someone else's words went in too, and the block is not as it was sent (or holds a formula): the
         // next commit merges again, from what the page sent, which stays its `before` (a commit of the
         // block from the file's text, theirs in it, would write theirs out). So it is none the commit wrote.
@@ -1464,11 +1658,20 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         if (change?.source && before?.change?.source) change = { ...change, source: { ...before.change.source, ...change.source } };
         const kept = change?.source && before?.change?.source ? { theirs: { ...before.theirs, ...entry.theirs }, parts: { ...before.parts, ...entry.parts } } : {};
         // Sent as the reader said to make it anyway, it was written again since they were shown it (`again`).
-        const conflict = sent.insert ? { ...entry, key, kind: "insert", element: sent.element, mine: nodeHTML(sent.node) || null } : { ...entry, ...kept, key, kind: "unit", unit: sent.id, change, mine: writtenHTML(change), ...(sent.forced ? { again: true } : {}) };
+        // Two changes of one unit refused by the same answer (a list's item turned into text, and moved out of its list
+        // with it: a Backspace) are one card, which holds both (`also`: the reader's word on the card is for each, so
+        // that 用文件里的 gives up the move as it gives up the conversion, and neither is sent again alone to be refused
+        // for its place); the card shows the first, the conversion before the move as the page sent them.
+        const also = !sent.insert && before?.kind === "unit" && before.change && !change?.source && !before.change.source && kindOf(before.change) !== kindOf(change) && conflicts.includes(before)
+          ? [...(before.also ?? []), change] : null;
+        const conflict = sent.insert ? { ...entry, key, kind: "insert", element: sent.element, mine: nodeHTML(sent.node) || null }
+          : also ? { ...before, also }
+          : { ...entry, ...kept, key, kind: "unit", unit: sent.id, change, mine: writtenHTML(change), ...(sent.forced ? { again: true } : {}) };
         issues.set(key, conflict);
         if (sent.insert && sent.element) refused.set(identityOf(sent.element), key);
         else skip.add(sent.id);
-        conflicts.push(conflict);
+        if (also) conflicts.splice(conflicts.indexOf(before), 1, conflict);
+        else conflicts.push(conflict);
         continue;
       }
       // Moved: from the unit it was in (the file's id of it), for the revert check.
@@ -1530,7 +1733,12 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     // differs from that, and goes with the next.
     const previous = getLayout();
     const data = new Map([...(previous?.data ?? [])].map(([id, held]) => [id, wrote.has(id) ? { ...held, ...wrote.get(id) } : held]));
+    // The own text of each unit converted whole (`replace`), as it stood before: the text the file held (its source) and
+    // what the page committed of it (the journal's), carried to the text of what it became (convertedTexts, below).
+    const replaced = new Set([...converted].filter(([, change]) => change?.replace).map(([unit]) => unit));
+    const convertedFrom = new Map([...selfBlocks(replaced)].map(([unit, block]) => [unit, { block, source: sources.get(block), entry: journal.get(issueKey("text", block)) }]));
     const { orders, madeIn, made, parents, arounds } = adopt(receipt.file ?? {}, elements, skip, converted, pending, written, alone, data, wrote, receipt.hashes ?? {});
+    convertedTexts(new Map([...convertedFrom].filter(([unit]) => made.has(unit))), hashedBefore);
     for (const [unit, parent] of parents) {
       if (made.has(unit)) placed.set(unit, { parent, given: given.filter((id) => id !== map.units[unit]?.blockId), ...(arounds.has(unit) ? { around: arounds.get(unit) } : {}) });
       else if (movedFrom.has(unit)) placed.set(unit, { parent, from: placed.get(unit)?.from ?? movedFrom.get(unit) });
@@ -1605,7 +1813,13 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       }
     }
     setLayout(next);
-    marks();
+    if (paragraph && generation() === applying) {
+      // Re-read this paragraph against the new baseline on the next collect, including
+      // words typed while waiting. Any intervening structural mutation cancels this.
+      last.layout = next;
+      changedHost = paragraph;
+      needsMarks = false;
+    } else marks();
     noteShapes(new Set(Object.keys(receipt.hashes ?? {}).map(Number))); // the types the units it wrote show as now (a conversion's)
     return { conflicts, merged, stale, outdated: shownAgain, forced: [...landed], rekeyed };
   }
@@ -1640,6 +1854,52 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     if (mine === original && earlier.length === 0) return void journal.delete(key);
     const shapes = [...new Set([...(Array.isArray(was?.shapes) ? was.shapes : []), ...(typeof shape === "string" ? [shape] : [])])];
     journal.set(key, { key, block: blockRef(sent.id), original, mine, ...(earlier.length > 0 ? { earlier } : {}), ...(shapes.length > 0 ? { shapes } : {}), ...(was ? (typeof was.base === "string" ? { base: was.base, ...(Number.isInteger(was.baseCount) ? { baseCount: was.baseCount, baseIndex: was.baseIndex } : {}) } : {}) : typeof base === "string" ? { base, ...baseOrder(map.blocks[sent.id]?.unit, base) } : {}), at: Date.now() });
+  }
+  // A unit converted whole (`replace`: an item Backspace made a paragraph, a paragraph made a heading) carries its words in
+  // what replaced it, never as a text: what the reader typed in it on the way (in the same commit, or after an earlier
+  // commit of the text) is a text committed all the same, its own text's of before (`from`: the block, the file's text of
+  // it then, its journal) carried to the text of what the unit is now. Else a copy from before, putting back the item with
+  // its words of then, takes out the reader's saved words with no card (fuzz --markdown seed 23: Backspace at an item's
+  // start, a word typed, an old copy putting back the item without it; md-fuzz-10, 2026-12-17).
+  // (Only units the commit's answer took in, `made`: one held keeps its text as it was.)
+  function convertedTexts(convertedFrom, hashedBefore) {
+    const now = selfBlocks(new Set(convertedFrom.keys()));
+    for (const [unit, from] of convertedFrom) {
+      const block = now.get(unit);
+      const mine = block === undefined ? undefined : sources.get(block);
+      const was = from.entry;
+      const original = was?.original ?? from.source;
+      const key = block === undefined ? null : issueKey("text", block);
+      if (was && was.key !== key) journal.delete(was.key);
+      if (block === undefined || typeof mine !== "string" || typeof original !== "string" || issues.has(key)) continue;
+      const earlier = [...new Set([...(was?.earlier ?? []), ...(was ? [was.mine] : []), ...(typeof from.source === "string" ? [from.source] : [])])].filter((text) => text !== mine && text !== original).slice(-TEXTS_KEPT);
+      if (mine === original && earlier.length === 0) {
+        journal.delete(key);
+        continue;
+      }
+      const base = typeof was?.base === "string" ? { base: was.base, ...(Number.isInteger(was.baseCount) ? { baseCount: was.baseCount, baseIndex: was.baseIndex } : {}) } : typeof hashedBefore.get(unit) === "string" ? { base: hashedBefore.get(unit), ...baseOrder(unit, hashedBefore.get(unit)) } : {};
+      journal.set(key, { key, block: blockRef(block), original, mine, ...(earlier.length > 0 ? { earlier } : {}), ...(Array.isArray(was?.shapes) && was.shapes.length > 0 ? { shapes: was.shapes } : {}), ...base, at: Date.now() });
+    }
+  }
+  // The text block each of `units` holds its words in, by one walk of the blocks: page unit -> block. Its own (`self`: a
+  // paragraph's, an item's); for a type whose words are at a place in it (`inside`: a code block's, in its code element), the
+  // one block of the kind its type's text is (the code, not the title). A paragraph made a code block carries its words to the
+  // code and back (the review of md-fuzz-10, 2026-12-17: the code's text, no unit's own, was never found, the record of the
+  // paragraph's dropped, and a copy from before took the reader's saved words out with no card).
+  function selfBlocks(units) {
+    const found = new Map();
+    if (units.size === 0) return found;
+    const placed = new Map(); // unit -> its blocks of its type's text kind
+    for (const block of map.blocks) {
+      if (!block || block.gone || !units.has(block.unit)) continue;
+      if (block.self) {
+        if (!found.has(block.unit)) found.set(block.unit, block.id);
+      } else if (BLOCK_TYPES[map.units[block.unit]?.kind]?.inside && block.kind === BLOCK_TYPES[map.units[block.unit].kind].kind) {
+        (placed.get(block.unit) ?? placed.set(block.unit, []).get(block.unit)).push(block.id);
+      }
+    }
+    for (const [unit, blocks] of placed) if (!found.has(unit) && blocks.length === 1) found.set(unit, blocks[0]);
+    return found;
   }
 
   // A part of what a unit's component writes, written by a commit (`before`, `after`: the hashes the file
@@ -1704,11 +1964,11 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       // again. What its component writes goes over each part as the reader was shown it (the refusal's
       // hashes of them), the word lasting until every part it held has gone in.
       const source = entry?.change?.source;
-      forced.set(id, { kind: kindOf(entry?.change), ...(typeof entry?.hash === "string" ? { hash: entry.hash } : {}), ...(source ? { parts: Object.keys(source) } : {}) });
+      forced.set(id, { kind: kindOf(entry?.change), ...(entry?.also?.length ? { also: entry.also.map(kindOf) } : {}), ...(typeof entry?.hash === "string" ? { hash: entry.hash } : {}), ...(source ? { parts: Object.keys(source) } : {}) });
       if (entry?.parts && map.units[id]) map.units[id].parts = { ...map.units[id].parts, ...entry.parts };
     } else if (action === "discard") {
       if (kind === "text") keptOver.delete(id);
-      discarded.set(key, kind === "unit" ? { kind: kindOf(entry?.change), ...(entry?.change ? { change: entry.change } : {}), reason: entry?.reason, words: holdsWords(entry) } : {});
+      discarded.set(key, kind === "unit" ? { kind: kindOf(entry?.change), ...(entry?.change ? { change: entry.change } : {}), ...(entry?.also?.length ? { also: entry.also.map((each) => ({ kind: kindOf(each), change: each })) } : {}), reason: entry?.reason, words: holdsWords(entry) || Boolean(entry?.also?.some((each) => holdsWords({ change: each }))) } : {});
       // The parts its component wrote are the file's, as the reader chose: what the page wrote of them before
       // is asked of no more.
       if (kind === "unit" && entry?.change?.source) unwrite(id, Object.keys(entry.change.source));
@@ -1845,9 +2105,24 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     });
     return [...all];
   }
+  /**
+   * shapesOf of every id at once, in one walk of the units: file id -> Set of shapes, each id as shapesCarried has it and
+   * then as the units name it first, its shapes in the order shapesOf gives them. Asked of id by id, shapesOf walks every
+   * unit each time: on a 1 MB Markdown page (12,000 units and more) a page going away (pagehide, a pull's stash) spent 0.5
+   * to 1.5 s in shapeHistory (C3 shape-linear, 2026-12-15).
+   */
+  function shapeIndex() {
+    const index = new Map([...shapesCarried].filter(([id]) => typeof id === "string").map(([id, shapes]) => [id, new Set(shapes)]));
+    map.units.forEach((unit, at) => {
+      const id = unit?.blockId;
+      if (typeof id !== "string") return;
+      const all = index.get(id) ?? index.set(id, new Set()).get(id);
+      for (const shape of shapesSeen.get(at) ?? []) all.add(shape);
+    });
+    return index;
+  }
   /** What of those a page going away keeps, for the next (autosave journal): [{ id, shapes }] of the units seen as two types or more. */
-  const shapeHistory = () => [...new Set([...shapesCarried.keys(), ...map.units.map((unit) => unit?.blockId).filter((id) => typeof id === "string")])]
-    .map((id) => ({ id, shapes: shapesOf(id) })).filter(({ shapes }) => shapes.length > 1);
+  const shapeHistory = () => [...shapeIndex()].map(([id, all]) => ({ id, shapes: [...all] })).filter(({ shapes }) => shapes.length > 1);
   /**
    * The ids the file gave units a write made outside the commits named (autosave decideAll: the reader's text written again
    * over theirs, 恢复我的), as an answer's `ids` gives them: [{ unit, was, id }], the page's unit, the id it named it by and
@@ -1935,8 +2210,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
    * gone needs to take up exactly where it was (createCommits' `restore`), `pending` being the commit
    * whose answer is not known. As JSON: keep().
    */
+  // (The map's profile too: a page taken up collects as this one does, a Markdown page's empty paragraph waiting for words,
+  // `holdEmpty`, never sent as an empty block; S1-3 of the cross-check of 2026-12-13.)
   const save = (pending) => ({
-    map: { version: map.version, frame: map.frame, units: map.units, blocks: map.blocks, boxes: map.boxes },
+    map: { version: map.version, frame: map.frame, units: map.units, blocks: map.blocks, boxes: map.boxes, ...(map.profile ? { profile: map.profile } : {}) },
     openUnits, openHashes, openBlocks,
     baselines, sources, keptOver, issues, refused, removed, removedWith, discarded, unwritten, forced, elsewhere, movedElsewhere, removedElsewhere, journal, writes, shapesSeen, shapesCarried, placed, keyedBlocks, stood, serial,
     table, dropped, keyedIds, proposals,
@@ -1955,6 +2232,15 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     }
   }
   observer?.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+
+  /**
+   * Whether the file holds the id of `element` (a unit of the page: one it had, or one a commit gave it, idFor): true or
+   * false, null for what is no unit (annotate/: a 批注 is saved once its blocks' ids are written).
+   */
+  function idWritten(element) {
+    const unit = idOf(element);
+    return unit === null || !map.units[unit] ? null : Boolean(map.units[unit].blockId);
+  }
 
   /**
    * The id `element` (a unit of the page, or a block made on it) has in the file, or is to have: the
@@ -2261,18 +2547,21 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       return null;
     };
     const firstUnit = (box) => [...box.children].find(isUnit) ?? null;
+    // An empty paragraph a Markdown page holds until it has words (collectEdits `quiet`): no unit, nothing of the box's own
+    // either; the units are arranged as if it were not there, and it is put back between its neighbours after (`waiting`).
+    const waits = (node) => quietNodes.has(node);
     // A box's own elements: none of its units, their leads or the editor's (a header's title, a dialog of the main).
-    const ownOf = (node) => !isUnit(node) && !node.hasAttribute("data-ge-lead") && !node.hasAttribute("data-ge-unit") && !node.hasAttribute("data-doc-dev");
+    const ownOf = (node) => !isUnit(node) && !node.hasAttribute("data-ge-lead") && !node.hasAttribute("data-ge-unit") && !node.hasAttribute("data-doc-dev") && !waits(node);
     // How many of its box's own elements stand before file unit `unit` in the page served.
     const ownBefore = (unit) => {
       let count = 0;
       for (let at = servedUnits.get(unit)?.previousElementSibling; at; at = at.previousElementSibling) if (ownOf(at)) count++;
       return count;
     };
-    // The element before `node` in its box, the editor's aside.
+    // The element before `node` in its box, the editor's and an empty paragraph waiting for words aside.
     const elementBefore = (node) => {
       let at = node.previousElementSibling;
-      while (at?.hasAttribute("data-doc-dev")) at = at.previousElementSibling;
+      while (at && (at.hasAttribute("data-doc-dev") || waits(at))) at = at.previousElementSibling;
       return at;
     };
     const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING (no Node in the unit tests' window)
@@ -2353,12 +2642,68 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const anchor = selection?.rangeCount ? selection.anchorNode : null;
     const caretHost = (anchor?.nodeType === 1 ? anchor : anchor?.parentElement)?.closest?.("[contenteditable='true']") ?? null;
     const caret = caretHost && caretHost.contains(selection.focusNode) ? { host: caretHost, offsets: rangeOffsets(caretHost, selection.getRangeAt(0)), focused: Boolean(root.activeElement) && (root.activeElement === caretHost || caretHost.contains(root.activeElement)) } : null;
+    // Each empty paragraph waiting for words, with the units of its box before it and after it (nearest first), read
+    // before anything moves: arrange() places units by units alone, so one put in right after the unit before it, or
+    // before the first, went in front of it (the empty paragraph the reader's caret is in pushed to the box's end, or
+    // left at its top above the unit put in place of the one before it, their words then written there).
+    const waiting = [...root.querySelectorAll("[data-ge-new]")].filter((node) => waits(node) && node.parentElement).map((node) => {
+      const units = (step) => {
+        const found = [];
+        for (let at = node[step]; at; at = at[step]) if (isUnit(at)) found.push(at);
+        return found;
+      };
+      return { node, box: node.parentElement, before: units("previousElementSibling"), after: units("nextElementSibling") };
+    });
     for (const box of fileBoxes) {
       if (box.unit !== null && box.unit !== undefined) continue;
       const node = boxElement(pageBoxOf.get(box.id));
       if (node) arrange(box.id, node, null);
     }
     for (const unit of plan.removed) drop(unit);
+    // Each put back between the two units it stood between: right after the one before it where that one is still in
+    // its box, else right before the one after it; with both gone, among what the write put in their place as many units
+    // on as it stood after those taken out between the nearest that stay (the units alone once those two changed order).
+    const afterOf = new Map(); // a unit -> the last of those waiting put right after it
+    for (const { node, box, before, after } of waiting) {
+      if (!node.isConnected || node.parentNode !== box) continue; // went with what held it
+      const stays = (unit) => unit.isConnected && unit.parentNode === box;
+      let previous = null;
+      let next = null;
+      if (before.length > 0 && stays(before[0])) previous = before[0];
+      else if (after.length > 0 && stays(after[0])) next = after[0];
+      else {
+        const skipped = before.findIndex(stays);
+        const from = skipped < 0 ? null : before[skipped];
+        const to = after.find(stays) ?? null;
+        const gap = [];
+        const around = new Set([...before, ...after]);
+        let ordered = !from || !to || Boolean(from.compareDocumentPosition(to) & FOLLOWING);
+        for (let at = from ? from.nextElementSibling : box.firstElementChild; ordered && at && at !== to; at = at.nextElementSibling) {
+          if (!isUnit(at)) continue;
+          if (around.has(at)) ordered = false; // the units that stay changed order
+          else gap.push(at);
+        }
+        const count = Math.min(skipped < 0 ? before.length : skipped, gap.length);
+        if (!ordered) previous = from;
+        else if (count > 0) previous = gap[count - 1];
+        else if (from) previous = from;
+        else next = gap[0] ?? to; // none stays above it: above the first unit of its box
+      }
+      if (previous) {
+        const target = afterOf.get(previous) ?? previous;
+        if (node.previousElementSibling !== target) {
+          target.after(node);
+          placed.push(node);
+        }
+        afterOf.set(previous, node);
+      } else if (next) {
+        const first = withLeads(next)[0];
+        if (node.nextElementSibling !== first) {
+          first.before(node);
+          placed.push(node);
+        }
+      }
+    }
     // What was made, prepared as a load prepares it, now that each holds what it holds (a list item its nested list:
     // that list read-only in it, the item keeping its line over it); a text block of the map as a commit's answer
     // makes one (its baseline what the page shows), its source the file's.
@@ -2416,11 +2761,100 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     return { removed: taken.filter((node) => !node.isConnected), placed: placed.filter((node) => node.isConnected), framing };
   }
 
+  /**
+   * What taking `nodes` off the page takes with it that the reader has nowhere else: 接受删除 on card `entry` (a text's
+   * or a unit's) takes its block's whole unit off the page with its leads (editor.mjs decide), every block in it gone
+   * with it: the cells of a table, a card's title and caption, the items under an item. Of each text block in them that
+   * the page changed (collect().edits, with the blocks split off it): the words this card did not show (its `mine`, of
+   * its own block; of a unit's card, what the card holds of the unit, a conversion's markup), all the words of one
+   * another card holds (that card goes with this one, its block gone: `keys`), and of one no card holds the words where
+   * the file has others (sources: the file's as the page knows them; typed after the cards came, not sent yet); of a
+   * block made on the page and not written (another card's, which lapses with it, or none), all its words. { text: a
+   * block a line, "" for none; keys: the other cards about blocks in them, text or made on the page }. Before, 接受删除
+   * on one cell of a table took the others with it, the words typed in them after their cards came listed nowhere, their
+   * cards standing about blocks no longer on the page (the review of S1-1c of the cross-check of 2026-12-13).
+   */
+  function takenWith(entry, nodes) {
+    const doc = root.ownerDocument ?? root;
+    const within = (node) => Boolean(node) && nodes.some((one) => one.contains(node));
+    const unitShows = entry?.kind === "unit" ? entry.mine : null;
+    const own = entry?.kind === "text" ? entry.block : null;
+    const lines = [];
+    const keys = [];
+    const covered = new Set(); // the hosts the edits below carry
+    if (nodes.length > 0) {
+      for (const edit of collect().edits) {
+        const host = hostOf(edit.id);
+        if (!within(host)) continue;
+        covered.add(host);
+        for (const part of edit.parts) if (madeFrom.get(part)) covered.add(madeFrom.get(part));
+        const card = edit.id === own ? null : issues.get(issueKey("text", edit.id));
+        if (card && card.key !== entry?.key) keys.push(card.key);
+        const now = edit.parts.map((part) => plainText(part.html ?? "", doc)).filter(Boolean).join("\n");
+        const shown = edit.id === own ? entry.mine : card ? null : sources.get(edit.id);
+        if (!shows(shown, now, doc) && !(unitShows && shows(unitShows, now, doc))) lines.push(now);
+      }
+      // The other cards about blocks in them that hold no edit now: a text's words as its card holds them.
+      for (const card of issues.values()) {
+        if (card.key === entry?.key || keys.includes(card.key)) continue;
+        if (card.kind === "text" && card.block !== own && within(hostOf(card.block))) {
+          keys.push(card.key);
+          if (card.mine) lines.push(plainText(card.mine, doc));
+        } else if (card.kind === "insert" && within(card.element)) keys.push(card.key);
+      }
+      // Blocks made on the page in them that no edit carries: their own words.
+      for (const node of nodes) {
+        for (const host of [node, ...node.querySelectorAll("[contenteditable='true']")]) {
+          if (host.getAttribute?.("contenteditable") !== "true" || covered.has(host) || blockOf(host) !== null) continue;
+          const words = ownText(host);
+          if (!shows(null, words, doc) && !(unitShows && shows(unitShows, words, doc))) lines.push(words);
+        }
+      }
+    }
+    return { text: lines.join("\n"), keys };
+  }
+
+  /**
+   * What giving up unit card `entry`'s change for the file's (保留 Agent 的, 用文件里的, 撤销这处改动: resolve "discard",
+   * the page then shown as the file has it; editor.mjs decide) gives up with it that the reader has nowhere else: where
+   * the words of the blocks in its unit wait with it and go with it nowhere again (holdsWords, the `words` discard keeps:
+   * a table's operation, its cells' however they changed since, givenUp comparing it without them; any change of a unit
+   * the file has no one of, lacks), what takenWith lists of that unit: the words the file has not, typed before its card
+   * came or after (a table's card shows none of them: its `mine` is null), and all those of another card about a block
+   * in it (`keys`, that card going with this one); and of a table whose rows or columns changed, the words of each cell
+   * its operation carries now (grid.mjs tableChange: those that changed, a new cell's), which no edit of their own does.
+   * A conversion carries its block's words and goes again where they changed since (givenUp), refused again with them:
+   * nothing. { text, keys } as takenWith.
+   */
+  function givenWith(entry) {
+    const changes = [entry?.change, ...(entry?.also ?? [])].filter(Boolean);
+    const unit = entry?.kind === "unit" ? parseIssueKey(entry.key).ref : null;
+    const element = unit !== null && (lacks(entry) || changes.some((change) => change.table)) ? unitElement(unit) : null;
+    if (!element) return { text: "", keys: [] };
+    const doc = root.ownerDocument ?? root;
+    const taken = takenWith(entry, [element]);
+    const cells = (collect().units.find((change) => change.id === unit && change.table)?.table.rows ?? []).flatMap((row) => row.cells ?? [])
+      .map((cell) => (typeof cell.html === "string" ? plainText(cell.html, doc) : "")).filter((words) => !shows(null, words, doc));
+    return { text: [...new Set([...(taken.text ? taken.text.split("\n") : []), ...cells])].join("\n"), keys: taken.keys };
+  }
+
   if (!restore?.shapesSeen) noteShapes(); // the types the units show as the page opens
 
   return {
-    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, shapesOf, shapeHistory, carryShapes, named, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor,
+    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, idWritten, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, shapesOf, shapeHistory, carryShapes, named, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor, shapeIndex,
     pendingOf, pullView, knownFrame, pulled, unseen,
+    /** Whether `element` is an empty paragraph made on a Markdown page that waits for words (collectEdits `quiet`). */
+    quiet: (element) => quietNodes.has(element),
+    /** Whose word says which units the page shows the file has none of, besides the commits' own (autosave's revert cards): `units()` gives their ids. */
+    offFileBy: (units) => {
+      offFile = units;
+    },
+    /** Of those, the units the reader took the file's for (接受外部的), until the page shows the file: `units()` gives their ids, what stands in them read-only (marks). */
+    forsakenBy: (units) => {
+      forsakenOf = units;
+    },
+    /** The original block a block split off one is written with (core.mjs partOwner, as collect() asks it: none beside one the file has none of), or null. */
+    partOwner: (node) => partOwner(node, { lacked: lacking() })?.owner ?? null,
     /** The text blocks the page shows words of that the reader gave up for the file's (用文件里的), by their ids. */
     givenUpTexts: () => [...discarded.keys()].map(parseIssueKey).filter(({ kind, ref }) => kind === "text" && map.blocks[ref] && !map.blocks[ref].gone && hostOf(ref)?.isConnected).map(({ ref }) => ref),
     /** How many changes of blocks' (not of words) the reader gave up for the file's (保留 Agent 的, 用文件里的). */
@@ -2434,6 +2868,46 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       const edit = collect().edits.find((one) => one.id === id);
       return edit ? { mine: edit.parts.map((part) => part.html).filter(Boolean).join("\n") || null, split: edit.parts.some((part) => !part.keep) } : null;
     },
+    /**
+     * What the page holds now that waits on card `entry` (one of `issues`) and that the card did not show (its `mine`, the
+     * version sent): the words the reader typed there after it came, which an answer other than 用文件里的 on words
+     * (autosave giveUp, which lists them so) takes off the page or gives up with it (editor.mjs decide). A text's: its
+     * block's words and those of the blocks split off it (as textNow); a block made on the page: its words, not those of
+     * the blocks of the file in it (moved there: the file has them). (接受删除 takes more off the page: takenWith.)
+     * Their text, a block a line, or null where the card showed all of it (words compared, spaces aside: S1-1c of the
+     * cross-check of 2026-12-13, they went without a word).
+     */
+    unshown: (entry) => {
+      const doc = root.ownerDocument ?? root;
+      let now = [];
+      if (entry?.kind === "text") {
+        const edit = collect().edits.find((one) => one.id === entry.block);
+        now = (edit?.parts ?? []).map((part) => plainText(part.html ?? "", doc));
+      } else if (entry?.kind === "insert" && entry.element?.isConnected) {
+        const element = entry.element;
+        const ofFile = (host) => {
+          const unit = host.closest("[data-ge-unit]");
+          return Boolean(unit) && unit !== element && element.contains(unit);
+        };
+        now = [element, ...element.querySelectorAll("[contenteditable='true']")].filter((host) => host.getAttribute?.("contenteditable") === "true" && !ofFile(host)).map(ownText);
+      }
+      const text = now.filter(Boolean).join("\n");
+      return shows(entry?.mine, text, doc) ? null : text;
+    },
+    takenWith,
+    givenWith,
+    /**
+     * The blocks split off a text a card holds (its own conflict, or a change of a unit around it that holds its words,
+     * as skipText holds them): written with it (collectEdits `parts`), they wait with it whenever they were made, and
+     * are flagged with it (conflicts.mjs `reflag`), so that what is typed in them is seen to wait on that card.
+     */
+    heldSplits: (collected = collect()) => collected.edits
+      .filter((edit) => map.blocks[edit.id] && (issues.has(issueKey("text", edit.id)) || [...chain(map.blocks[edit.id].unit)].some((at) => {
+        const entry = issues.get(issueKey("unit", at));
+        return Boolean(entry) && holdsWords(entry, !hostOf(edit.id));
+      })))
+      .flatMap((edit) => edit.parts.filter((part) => !part.keep).map((part) => madeFrom.get(part)))
+      .filter((element) => element?.isConnected),
     /** How many of those there are. */
     givenUpWords: () => [...discarded.keys()].map(parseIssueKey).filter(({ kind, ref }) => kind === "text" && map.blocks[ref] && !map.blocks[ref].gone && hostOf(ref)?.isConnected).length,
     /** The element of text block `id` of the map on the page, or null. */
@@ -2460,9 +2934,31 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     /** The hash a unit of the page has in the file now (its map's, kept by every answer); null for none (changes/ finds the Agent's blocks by it). */
     fileHash: (unit) => map.units[unit]?.hash ?? null,
     /** save(pending) as JSON, with the page's body (sync-state.mjs pack). */
-    keep: (pending) => pack(root, save(pending)),
+    keep(pending, maxChars = Infinity) {
+      const value = save(pending);
+      // These two parts are JSON data (sources is encoded as { $map: [...sources] }).
+      // If they already exceed the budget there is no reason to mark and clone the DOM.
+      if (maxChars !== Infinity && JSON.stringify([value.map, [...value.sources]]).length > maxChars) return null;
+      return pack(root, value);
+    },
     /** Identities more than one element on the page carries (none, ever). */
     doubled: () => [...doubled],
+    /**
+     * Run `change`, a change of the page that changes nothing collect() would find (text blocks a long page prepares while it
+     * is idle, editor.mjs prepareLater, each as the file has it: no edit, no baseline but its own), unseen: what collect()
+     * answered last stands (its count, the crash buffer's), where the page changed nothing else since.
+     */
+    unobserved(change) {
+      generation(); // count what came before
+      try {
+        return change();
+      } finally {
+        if (observer?.takeRecords().length) {
+          structure++;
+          needsMarks = true; // the next edit may see new elements
+        }
+      }
+    },
   };
 }
 
@@ -2488,12 +2984,23 @@ export const kindOf = (change) => Object.keys(change ?? {}).find((key) => !["id"
 // there twice.
 const lacks = (entry) => entry?.reason === "missing" || entry?.reason === "ambiguous";
 
+// Whether markup `html` (a card's version, the file's words; none: nothing) holds all of the words `text`, spaces aside:
+// true for no words (what the cards did not show: unshown, takenWith).
+const shows = (html, text, doc) => {
+  const flat = (words) => String(words ?? "").replace(/\s+/g, "");
+  return !flat(text) || flat(plainText(html ?? "", doc)).includes(flat(text));
+};
+
 // Whether the texts in a unit wait with a change of it held back (`entry`, its conflict): where the change
 // carries them (a conversion the words of its block, a table's operation those of its cells, a deletion
 // those of the blocks it took off the page, `off`, which go or are given up with it), or where the file has
 // no one unit to write them to (they would be refused the same). A move, a look, a deletion of blocks on the
 // page again (undone since) or what a component writes holds none of them.
 const holdsWords = (entry, off = false) => !entry?.change || Boolean(entry.change.replace || entry.change.table || (entry.change.remove && off)) || lacks(entry);
+
+// A unit's change as givenUp compares it with the one given up: its id aside, and a table's operation its rows and cells
+// without the cells' words (`html`), which go or are given up with it (holdsWords).
+const bare = (change) => JSON.stringify({ ...change, id: undefined, ...(change.table ? { table: { ...change.table, rows: change.table.rows?.map((row) => ({ ...row, cells: row.cells?.map(({ html, ...cell }) => cell) })) } } : {}) });
 
 // What a layout holds of a unit's look and of its table's rows and cells (core.mjs captureLayout): what a
 // unit held back keeps, and what one deleted whole takes along and is put back with.

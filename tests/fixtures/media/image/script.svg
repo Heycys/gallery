@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80" onload="window.__ran = true">
+  <script>window.__ran = true; fetch("http://example.invalid/script-ran");</script>
+  <a href="http://example.invalid/clicked">
+  <rect width="120" height="80" fill="#e8f0fe"/>
+  <circle cx="40" cy="40" r="24" fill="#4285f4"/>
+  <rect x="70" y="24" width="32" height="32" fill="#ea4335"/>
+  </a>
+</svg>

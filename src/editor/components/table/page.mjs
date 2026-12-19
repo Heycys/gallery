@@ -1,4 +1,5 @@
 import { loadScript } from "../../page/ui.mjs";
+import { allows, aside } from "../../page/profile.mjs";
 import { BLOCK_COLORS } from "../colors.mjs";
 import { capsFor } from "../registry.mjs";
 import { tableOf } from "./grid.mjs";
@@ -91,7 +92,7 @@ export function newTable(doc, { rows, header = false, column = false, numbers = 
 export function build({ doc, block, lines }) {
   const rows = block.rows.map((row) => row.map((html) => cellNodes(doc, html, (text) => lines(text, { pictures: true })))); // a cell's pictures its own
   const table = newTable(doc, { rows, header: Boolean(block.header), column: Boolean(block.column), numbers: block.numbers !== false, looks: block.looks, widths: block.widths, spans: block.spans, chart: block.chart });
-  if (block.outside) optimizeTable(table);
+  if (block.outside && !aside("tableHeaderColumn")) optimizeTable(table); // (a Markdown page's: as GFM has it, no note)
   return table;
 }
 
@@ -110,13 +111,16 @@ export function build({ doc, block, lines }) {
  * (a new table has a header row, decided 2026-10-18), the caret in its first cell. It is two fifths as wide as the text
  * it stands in, its columns equal and fixed (typing does not move them); 自动调整列宽 is the reader's
  * to choose (a pasted table has the kit's widths). Its numeric columns are not read (识别数字列 off):
- * typing numbers does not center or sort them.
+ * typing numbers does not center or sort them. On a page whose profile has no widths, or keeps them aside (a Markdown
+ * document's, in its file's note: page/profile.mjs), a table as Markdown writes one: neither (the kit's widths and its
+ * reading of numbers), no note for a table no one gave a look.
  */
 export function make({ doc, put }) {
-  const table = newTable(doc, { rows: [["", "", ""], ["", "", ""], ["", "", ""]], header: true, numbers: false });
+  const plain = !allows("tableWidths") || aside("tableWidths");
+  const table = newTable(doc, { rows: [["", "", ""], ["", "", ""], ["", "", ""]], header: true, ...(plain ? {} : { numbers: false }) });
   put(table);
   const first = [...table.querySelector("tr").cells];
-  sharedWidths(table, first.length, 2 / 5).forEach((width, index) => first[index].style.setProperty(COLUMN_WIDTH, `${width}px`));
+  if (!plain) sharedWidths(table, first.length, 2 / 5).forEach((width, index) => first[index].style.setProperty(COLUMN_WIDTH, `${width}px`));
   return table.querySelector("th, td");
 }
 

@@ -11,7 +11,8 @@ import { BLOCK_COLORS, COLOR_CLASSES, blockColorsOf, colorLook } from "../../src
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { ASSETS } from "../../src/render/assets.mjs";
 import { parseReport } from "../../src/render/report-tree.mjs";
-import { CATEGORIES, COMPONENTS, EVENTS, FLOWS, FLOW_BLOCKS, GROUPING_FLOWS, componentProblems, instancesOf, partOf, vocabulary } from "../../src/shared/components/index.mjs";
+import { CATEGORIES, COMPONENTS, EVENTS, FLOWS, FLOW_BLOCKS, GROUPING_FLOWS, componentProblems, instancesOf, matchesNode, parseCompound, partOf, vocabulary } from "../../src/shared/components/index.mjs";
+import { unitKind } from "../../src/editor/source/units.mjs";
 import { attr, elementsOf, hasClass, walk as walkTree } from "../../src/shared/html-tree.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { newNames } from "../../src/shared/new-names.mjs";
@@ -22,6 +23,33 @@ import { PAGE_ATTRIBUTES } from "../../src/shared/page-cards.mjs";
 // browser finds on the page.
 
 assert.deepEqual(componentProblems(), [], componentProblems().join("\n"));
+
+// A reused rule sees the element as it is now. Its alternatives are still read only up to
+// the first match and the description a caller gets cannot change the matcher.
+{
+  const classes = { name: "class", value: "first\tdoc-icon other" };
+  const node = { tagName: "section", attrs: [classes] };
+  const selector = "div, section.doc-icon,  .bad > child ";
+  assert.ok(matchesNode(node, selector));
+  assert.ok(matchesNode(node, " *, .bad > child"));
+  parseCompound(" section.doc-icon").classes.length = 0;
+  classes.value = "doc-icons";
+  assert.throws(() => matchesNode(node, selector), /selector "  \.bad > child "/);
+  assert.equal(unitKind(node), "section");
+  classes.value = "first\ndoc-icon other";
+  assert.equal(unitKind(node), "icon");
+  node.attrs.push({ name: "data-doc-component", value: "" });
+  assert.equal(unitKind(node), "installed", "tag, class and attribute rules keep their precedence");
+  assert.equal(matchesNode(node, 'section[data-doc-component=""]'), true);
+  node.attrs[1].value = "other";
+  assert.equal(matchesNode(node, 'section[data-doc-component=""]'), false);
+  const list = { tagName: "ol", attrs: [{ name: "class", value: "doc-flow" }] };
+  const item = { tagName: "li", parentNode: list };
+  assert.equal(unitKind(item), "step");
+  assert.equal(unitKind(item, { tagName: "ul" }), "item");
+  for (let i = 0; i < 150; i++) assert.equal(matchesNode(node, ".never-" + i), false);
+  assert.ok(matchesNode(node, selector));
+}
 
 // The descriptions catch what they should.
 {
@@ -77,10 +105,10 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
 // The editor spells only names the descriptions have: every doc-* name and data-doc-*
 // attribute in its sources (what it finds blocks by, writes and styles) is the kit's (or the prefix
 // of a family of the kit's names it completes, doc-text-${color}), or one of the preview's own
-// (its events, the map of a page it edits; 历史版本's doc-history-marks, which the workbench sends a version's page). Its routes and storage keys (/__gallery/edit/,
+// (its events, doc-embeds-changed (S10: a note a vault's embed shows changed) and doc-migrating among them (4a-2: its workspace being migrated, routes.mjs), the map of a page it edits; 历史版本's doc-history-marks, which the workbench sends a version's page). Its routes and storage keys (/__gallery/edit/,
 // gallery:*, and the old html-report-studio:*) are no names of the format; an old report-* name is old-names.mjs's to keep out.
 {
-  const PREVIEW_OWN = new Set(["doc-source-changed", "doc-assets-changed", "doc-components-changed", "doc-catalog-changed", "doc-settings-changed", "doc-annotations-changed", "doc-changes-changed", "doc-files-written", "doc-edit-map", "doc-history-marks"]);
+  const PREVIEW_OWN = new Set(["doc-source-changed", "doc-assets-changed", "doc-components-changed", "doc-catalog-changed", "doc-settings-changed", "doc-annotations-changed", "doc-changes-changed", "doc-links-changed", "doc-embeds-changed", "doc-files-written", "doc-edit-map", "doc-history-marks", "doc-migrating"]);
   const family = (name) => [...authoring.keys()].some((other) => other.startsWith(`${name}-`));
   const editorFiles = [];
   const walkEditor = (directory) => fs.readdirSync(directory, { withFileTypes: true }).forEach((entry) => {
@@ -184,7 +212,7 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
 // the flow nests in, and no other stylesheet spells it again; the formulas (math.js, tested in runtime.mjs) and the
 // checks (a <pre> straight in a flow) take it from the descriptions.
 {
-  assert.deepEqual(FLOWS, [".doc-page", ".doc-section", ".doc-summary", ".doc-panel", ".doc-callout", ".doc-details-content", ".doc-dialog-content", "[data-doc-sheet]", ".doc-column", "[data-doc-slot]"]);
+  assert.deepEqual(FLOWS, [".doc-page", ".doc-section", ".doc-summary", ".doc-panel", ".doc-callout", ".doc-details-content", ".doc-dialog-content", "[data-doc-sheet]", ".doc-column", "[data-doc-slot]", ".doc-md-footnote"]);
   assert.deepEqual(GROUPING_FLOWS, FLOWS.filter((flow) => flow !== ".doc-page" && flow !== "[data-doc-sheet]"), "a plain div groups blocks in every flow but the page and a Sheet panel");
   // The editor's boxes a plain div groups blocks in (`groups`, which the server's boxKind reads) are those
   // flows: each box the kit gives a class of its own, and the section (by its tag), whatever the
@@ -194,7 +222,7 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
     const grouping = new Set(GROUPING_FLOWS.filter((flow) => /^\.[\w-]+$/.test(flow)).map((flow) => flow.slice(1)));
     for (const [className, kind] of BOX_CLASSES) assert.equal(GROUPING.has(kind), grouping.has(className), `.${className} (a ${kind} box): a plain div groups blocks in it exactly when the descriptions' flows say so`);
     assert.ok(GROUPING.has("section") && grouping.has("doc-section"), "the section groups blocks (by its tag)");
-    assert.deepEqual([...GROUPING].sort(), ["callout", "column", "details", "dialog", "highlight", "record", "section", "slot"]);
+    assert.deepEqual([...GROUPING].sort(), ["callout", "column", "details", "dialog", "highlight", "mdFootnote", "record", "section", "slot"]);
   }
   const styles = path.join(projectRoot, "src", "render", "kit", "styles");
   const list = `:where(${FLOW_BLOCKS})`;
@@ -391,6 +419,12 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
   assert.ok(UNIT_KINDS.indexOf(rules[0]) < UNIT_KINDS.findIndex((rule) => rule.kind === "list") && UNIT_KINDS.indexOf(rules[1]) < UNIT_KINDS.findIndex((rule) => rule.kind === "item"), "matched before a list and an item");
   assert.deepEqual([ATTRIBUTES.flowchart?.start?.("3"), ATTRIBUTES.flowchart?.["data-direction"]?.("row"), ATTRIBUTES.step?.["data-direction"]?.("column"), ATTRIBUTES.step?.["data-direction"]?.("left"), ATTRIBUTES.list?.["data-direction"]], [true, true, true, false, undefined], "directions on a flowchart and a step, none on a list");
   assert.deepEqual([Object.keys(SIZES.step), sizeValue("step", "--doc-flow-ratio", ".4"), sizeValue("step", "--doc-flow-ratio", "2")], [["--doc-flow-ratio"], "0.4", null], "a step's weight in its row, a share");
+  // A picture's width down to the least a file's pixels read as (an undo of a Markdown file's `|60`: 0.084), and the shape of a
+  // height in Obsidian's words (S8 of the Obsidian alignment, its check: taken off and put back as a size).
+  assert.deepEqual([Object.keys(SIZES.image), sizeValue("image", "--doc-span", "0.084"), sizeValue("image", "--doc-span", "0.001"), sizeValue("image", "--doc-span", "0.0004"), sizeValue("image", "--doc-span", "1.2")],
+    [["--doc-span", "--doc-image-ratio"], "0.084", "0.001", null, null], "a picture's width: as narrow as a file writes one");
+  assert.deepEqual(["60 / 40", "60/40", " 200 / 100 ", "0 / 40", "60 / 0", "60", "1.5 / 2", "123456 / 1"].map((value) => sizeValue("image", "--doc-image-ratio", value)),
+    ["60 / 40", "60 / 40", "200 / 100", null, null, null, null, null], "a shape: whole pixels, W / H");
   const { TURN_INTO, MENU_GROUPS } = await import("../../src/editor/components/registry.mjs");
   const { tag, className, kind, box, leaf, hint, label } = BLOCK_TYPES.flowchart;
   assert.deepEqual({ tag, className, kind, box, leaf, hint }, { tag: "ol", className: "doc-flow", kind: "flowchart", box: "flowchart", leaf: undefined, hint: undefined });
@@ -427,14 +461,15 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
 {
   assert.deepEqual([...LEAVES_BY_ENTER].sort(), ["callout", "highlight"]);
   assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].resettable).sort(), ["bullets", "numbers", "quote", "todo"]);
-  assert.deepEqual([...REMOVED_EMPTY].sort(), ["callout", "code", "details", "highlight", "quote", "step"]);
+  assert.deepEqual([...REMOVED_EMPTY].sort(), ["callout", "code", "details", "highlight", "mdFootnote", "quote", "step"]);
   assert.deepEqual(REMOVED_EMPTY.filter(removedFromAnywhere), ["code"], "only a code block goes from any of its text blocks");
-  assert.deepEqual(TEXT_BLOCKS.split(", ").sort(), [".doc-details-content", "blockquote", "h1", "h2", "h3", "h4", "li", "ol", "p", "ul"]);
+  assert.deepEqual(TEXT_BLOCKS.split(", ").sort(), [".doc-details-content", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ol", "p", "ul"]);
   // The rules of the keys that read a kind of text block.
-  assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].opensBefore).sort(), ["flow", "label"], "not code, a cell, a card's field, or the title; Enter at the start of code stays inside it");
-  assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].textFilters === false).sort(), ["code", "tab"]);
+  assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].opensBefore).sort(), ["calloutTitle", "flow", "label"], "not code, a cell, a card's field, or the title; Enter at the start of code stays inside it");
+  assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].textFilters === false).sort(), ["code", "mdWords", "tab"]);
   assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].closed), ["code"]);
-  assert.deepEqual([...PLAIN_TEXT].sort(), ["heading1", "heading2", "heading3", "heading4", "note", "paragraph"]);
+  assert.deepEqual(Object.keys(HOSTS).filter((kind) => HOSTS[kind].keepsSpaces).sort(), ["code", "mdWords", "tex"], "every space of their text a word: the commits compare the file's words with the page's as they are (commitEdits `alike`)");
+  assert.deepEqual([...PLAIN_TEXT].sort(), ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "note", "paragraph"]);
   // Each unit kind's component (the block menu asks it).
   assert.deepEqual(["image", "file", "bookmark", "embed", "figure", "code", "sheets", "tab", "flowchart", "step", "table", "item"].map((kind) => UNIT_COMPONENT[kind]), ["image", "file", "bookmark", "embed", "figure", "code", "sheets", "sheets", "flowchart", "flowchart", "table", "list"]);
 }
@@ -524,13 +559,13 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
   const onPage = fs.readFileSync(path.join(projectRoot, "src/editor/components/pages.mjs"), "utf8");
   const made = (name) => /^export (?:function make\(|const make = )/m.test(fs.readFileSync(path.join(projectRoot, `src/editor/components/${name}/page.mjs`), "utf8"));
   const defined = Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].create);
-  assert.deepEqual(defined.sort(), ["bookmark", "divider", "embed", "file", "image"], "the types made of the DOM alone, by their definitions");
+  assert.deepEqual(defined.sort(), ["bookmark", "divider", "embed", "file", "githubAlert", "image", "obsidianCallout"], "the types made of the DOM alone, by their definitions");
   const needPage = ["code", "database", "math", "sheets", "table"];
   for (const type of needPage) assert.ok(made(TYPE_COMPONENT[type]) && onPage.includes(`${type}/page.mjs`), `${type} is made by its page object`);
   assert.deepEqual(FRESH.filter((type) => !BLOCK_TYPES[type].create && !needPage.includes(type)), [], "a type made as an empty block is made by a `create`");
   assert.deepEqual(TURN_INTO.filter((type) => !BLOCK_TYPES[type].create && !needPage.includes(type) && !BLOCK_TYPES[type].leaf && !BLOCK_TYPES[type].takesAsIs && BLOCK_TYPES[type].box !== "flowchart"), [], "every other type is a text block, or a block goes into it");
-  assert.deepEqual(HOLDERS, ["details", "quote", "highlight", "callout"], "the containers that turn into one another");
-  assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].takesAsIs).sort(), ["callout", "details", "highlight"], "a block goes into these as it is");
+  assert.deepEqual(HOLDERS, ["details", "quote", "obsidianCallout", "highlight", "callout"], "the containers that turn into one another (an Obsidian callout shown as a quote: turnsAs)");
+  assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].takesAsIs).sort(), ["callout", "details", "highlight", "obsidianCallout"], "a block goes into these as it is");
   assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].gathers).sort(), ["code", "math"], "several blocks turned into these at once are one of it, their texts its lines");
   for (const type of Object.keys(BLOCK_TYPES).filter((each) => BLOCK_TYPES[each].gathers)) assert.ok(needPage.includes(type) || BLOCK_TYPES[type].create, `${type} gathers texts into a block it makes (its create takes the text)`);
   assert.deepEqual([TYPE_COMPONENT.numbers, TYPE_COMPONENT.heading2], ["list", "heading"], "a block type names the component that defines it");
@@ -572,4 +607,13 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
   assert.equal(tokenCss.split("  --doc-block-title-padding: 5px;").length, 2, "--doc-block-title-padding is defined once, as 5px");
   for (const file of ["details.css", "code.css"]) assert.ok(!/padding: 8px/.test(read(file)) && read(file).includes("var(--doc-block-title-padding)"), `${file} pads its title row with --doc-block-title-padding`);
   assert.ok(docs.includes("5px above and below, `--doc-block-title-padding`"), "docs/render.md names the title row's padding");
+}
+
+// No sibling :has() in the kit (:has(+ …), :has(~ …)), in its stylesheets or the rules its scripts write: Chrome
+// restyles every element such a rule may apply to whenever any sibling of the page comes, goes or changes, 1.4 to 2.5
+// million elements restyled opening a 704 KB Markdown file. A
+// pair's gap is the second's margin taking the first's back (code.css), a last one :nth-last-child(1 of …) (figure.css).
+for (const file of files) {
+  const found = uncommented(fs.readFileSync(file, "utf8")).match(/:has\(\s*[+~][^)]*\)?/);
+  assert.equal(found, null, `${path.relative(projectRoot, file)} has a sibling :has() (${found?.[0]}): restyles the whole page as blocks change`);
 }

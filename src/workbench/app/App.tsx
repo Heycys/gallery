@@ -1,28 +1,35 @@
 import { startExtensions } from './features/extensions/runtime';
 import { refreshStartup } from './features/preferences/startup';
-import { ExtensionSettingsHost } from './features/extensions/ExtensionSettings';
+import { SettingsHost } from './features/preferences/Settings';
 import { useEffect } from 'react';
 import { DialogHost } from './components/Dialog';
 import { PopoverHost } from './components/Popover';
 import { toast, ToastHost } from './components/Toast';
 import { TooltipHost } from './components/Tooltip';
 import { ReportView } from './features/report/ReportView';
+import { CollectionMissing, FavoriteMissing } from './features/report/CollectionMissing';
 import { SearchModal } from './features/search/SearchModal';
 import { TransferHost } from './features/transfer/TransferDialogs';
-import { ComponentSettingsHost } from './features/preferences/ComponentSettings';
 import { WritingPreferencesHost } from './features/preferences/WritingPreferences';
+import { FileAssocHost } from './features/preferences/FileAssoc';
+import { followUpdateCheck } from './features/preferences/update-check';
 import { PresentationHost } from './features/present/Presentation';
+import { IsolatedPreviewHost } from './features/isolated/IsolatedPreview';
 import { HistoryHost } from './features/history/HistoryDialog';
+import { MigrationHost } from './features/migration/MigrationCard';
+import { WelcomeHost } from './features/welcome/WelcomeTour';
+import { followWelcome } from './features/welcome/welcome';
 import { Sidebar } from './features/sidebar/Sidebar';
-import { Topbar } from './features/topbar/Topbar';
 import { useStore } from './lib/store';
 import { cls } from './lib/util';
-import { isPending } from './session/sessionStore';
+import { anyPending } from './session/panes';
 import { useGlobalShortcuts } from './shortcuts';
 import { sidebarStore } from './state/sidebar';
 import { followUpdates } from './state/updates';
 import { followWorkspace } from './workspace/live';
+import { followDesktop } from './desktop';
 import { refreshWorkspace, workspaceStore } from './workspace/store';
+import { followLanguage } from './workspace/commands';
 import { t } from '../../shared/i18n/index.mjs';
 
 function supportsEditing() {
@@ -57,17 +64,30 @@ export function App() {
       void refreshWorkspace();
       void refreshStartup().catch(() => {});
     };
-    // 关闭 / 刷新工作台时，当前报告还有修改在等保存就提示（它们也在浏览器的崩溃缓冲里）
-    const onBeforeUnload = (e: BeforeUnloadEvent) => { if (isPending()) e.preventDefault(); };
+    // 关闭 / 刷新工作台时，哪一栏的报告还有修改在等保存就提示（它们也在浏览器的崩溃缓冲里；分屏时两栏都看：anyPending）。
+    // 桌面版的窗口里外壳先问过（desktop.ts，关窗口、退出之前请页面交出还在等的修改），这一下只在别的离开（重新载入）时由外壳替它问
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { if (anyPending()) e.preventDefault(); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('beforeunload', onBeforeUnload);
     // 工作台之外的改动（Agent 的 gallery 命令、别的标签页）：服务器说了就重新读，不用重新载入
     const unfollow = followWorkspace();
     // 别人（Agent）改了别的页面：侧栏里它那一行的蓝点，底部一句提示（state/updates.ts）
     const unfollowUpdates = followUpdates();
+    // 设置旁的更新入口。长时间在前台或回到这个标签页时，每小时至多查一次本地缓存。
+    const unfollowUpdateCheck = followUpdateCheck();
+    // 桌面版的窗口里：关窗口、退出之前先交出还在等的修改；菜单的「新建文档」「添加文件夹…」「检查更新…」（desktop.ts）；浏览器里什么都不做
+    const unfollowDesktop = followDesktop();
+    // 别的标签页、桌面版的别的窗口换了界面的语言（设置 › 语言）：这一页也照新的语言重新载入（workspace/commands.ts followLanguage）
+    const unfollowLanguage = followLanguage();
+    // 入门引导：这台电脑上还没看过这一版的，工作台画出来以后在正中出一次（features/welcome/welcome.ts）
+    const unfollowWelcome = followWelcome();
     return () => {
+      unfollowWelcome();
+      unfollowLanguage();
+      unfollowDesktop();
       unfollow();
       unfollowUpdates();
+      unfollowUpdateCheck();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
@@ -79,18 +99,22 @@ export function App() {
         <Sidebar />
         <main className="main">
           {sandbox && <div className="sandbox-banner" title={sandbox}>{t('沙盒')}</div>}
-          <Topbar />
           <ReportView />
+          <CollectionMissing />
+          <FavoriteMissing />
         </main>
       </div>
       <PopoverHost />
       <SearchModal />
       <TransferHost />
       <WritingPreferencesHost />
-      <ComponentSettingsHost />
-      <ExtensionSettingsHost />
+      <SettingsHost />
+      <FileAssocHost />
       <PresentationHost />
+      <IsolatedPreviewHost />
       <HistoryHost />
+      <MigrationHost />
+      <WelcomeHost />
       <DialogHost />
       <TooltipHost />
       <ToastHost />

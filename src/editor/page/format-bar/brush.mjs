@@ -1,6 +1,7 @@
 import { HIGHLIGHTS, TEXT_COLORS, UNDERLINE_COLORS, UNDERLINE_WEIGHTS } from "../marks.mjs";
 import { keep, stored } from "../storage.mjs";
 import { colorName, lineName } from "./colors.mjs";
+import { allows } from "../profile.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // The format brush (应用格式, the bar's first button): it remembers the formats last set on a
@@ -26,6 +27,22 @@ const valid = (saved) => typeof saved === "object" && saved !== null && !Array.i
 });
 
 let effects = stored(KEY, {}, valid);
+
+// The marks a page's profile may not have (profile.mjs), by the feature that says so: an underline and its facets,
+// a text color, a background. Every other mark (bold, italic, strikethrough, code, a link, a formula) every page has.
+const FEATURE = { underline: "underline", underlineColor: "underline", underlineWeight: "underline", text: "color", highlight: "color" };
+
+// The highlights a page of no colors has (an Obsidian vault's Markdown: profile.mjs `highlight`, its ==…== of Obsidian's colours).
+const VAULT_HIGHLIGHTS = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+/**
+ * Whether the page has the mark `name` (as formatRange and the brush's facets name it), of `value` (a color's: a highlight on
+ * a page of no colors one of Obsidian's six).
+ */
+export const hasMark = (name, value) => {
+  if (name === "highlight" && !allows("color")) return allows("highlight") && (value === undefined || value === null || VAULT_HIGHLIGHTS.includes(value));
+  return !FEATURE[name] || allows(FEATURE[name]);
+};
 let session = null; // the selection the brush remembers: { host, start, end } (character offsets)
 
 const same = (host, at) => session !== null && session.host === host && session.start === at.start && session.end === at.end;
@@ -51,8 +68,15 @@ export function brushed(host, at) {
   session = { host, start: at.start, end: at.end };
 }
 
-/** What the brush remembers (a copy). */
-export const currentEffects = () => JSON.parse(JSON.stringify(effects));
+/**
+ * What the brush remembers (a copy): what of it the page has (`has(name)`, a mark's name as formatRange takes it:
+ * hasMark, the page's profile; a Markdown document's no colors and no underline).
+ */
+export function currentEffects(has = hasMark) {
+  const copy = JSON.parse(JSON.stringify(effects));
+  for (const facet of Object.keys(copy)) if (!has(facet, copy[facet])) delete copy[facet];
+  return copy;
+}
 
 /** The brush as format changes ([[name, value]], marks.mjs formatRange), in a fixed order. */
 export function effectChanges(of = effects) {
@@ -64,8 +88,8 @@ export function effectChanges(of = effects) {
   return changes;
 }
 
-/** What the brush remembers, in words: "加粗、红色文本、蓝色粗下划线", or "" when nothing. */
-export function describeEffects(of = effects) {
+/** What the brush remembers, in words: "加粗、红色文本、蓝色粗下划线", or "" when nothing (of it, what the page has). */
+export function describeEffects(of = currentEffects()) {
   const words = [];
   if (of.bold) words.push(t("加粗"));
   if (of.italic) words.push(t("斜体"));

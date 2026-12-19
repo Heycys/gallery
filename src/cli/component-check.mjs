@@ -20,6 +20,8 @@ import { BROWSER_SECTION, documentsSection, lookAtDocuments, lookAtPackage, page
 import { slotReach, styleReach } from "./component-style.mjs";
 import { unopenedSaid } from "./qa.mjs";
 import { shown } from "./report-start.mjs";
+import { scratchDocuments } from "./scratch-documents.mjs";
+import { layoutOf } from "../shared/places.mjs";
 
 // gallery block check <id> [--documents] (./usage.mjs): five things, each a section of what it
 // prints, each problem at its place in the package's files (style.css:12), a note never a failure:
@@ -32,7 +34,7 @@ import { shown } from "./report-start.mjs";
 //   4 template.html and example.html, each as the page of a document, through what gallery check
 //     runs, and template.html as what a menu can put in, its slots holding what a menu can make
 //   5 both in a temporary document, exported and run in a browser (./component-look.mjs)
-// and with --documents a section more for each document of the workspace that holds instances of it,
+// and with --documents a section more for each Gallery document of the folders in the sidebar that holds instances of it,
 // those run as the example is (lookAtDocuments), each problem at its line of the document's file
 // (board/doc.html:15), no document written. One that passes all of it gets, written into its folder and said
 // nowhere, the menus' two pictures of it (./block-picture.mjs: its example, light and dark), unless it is one of
@@ -167,7 +169,7 @@ function manifestSection({ id, folder, catalog, off, parts }) {
   if (writing) problems.push(writing);
   const notes = writing || fileIn(folder, "writing.md")?.trim() ? [] : [{ file: "writing.md", what: "there is none, so gallery block show has nothing to say of how to write it" }];
   if (found && wantsPinyin(found)) notes.push({ file: MANIFEST, line: fieldLine(text, "words") ?? fieldLine(text, "name.zh"), what: HAN.test(found.name.zh) ? `no word of words spells its whole name ${found.name.zh} in pinyin as an input method composes it, its ${charactersIn(found.name.zh)} Chinese characters a syllable each in one word (as 方案打分 is fangandafen): "/" finds it while those letters are being composed only by such a word. What is counted is how many syllables a word reads as, not which characters they spell` : 'its words are Chinese and none of them is pinyin: "/" goes by the letters an input method is composing, so write the pinyin there (看板 kanban)' });
-  if (off) notes.push({ file: "gallery.json", what: "the user turned it off in 设置 › 组件列表, which is theirs to change and says nothing of the block: it is checked as if it were on, and the instances of a document show what they hold, read-only, until it is on" });
+  if (off) notes.push({ file: shown(off), what: "the user turned it off in 设置 › 组件列表, which is theirs to change and says nothing of the block: it is checked as if it were on, and the instances of a document show what they hold, read-only, until it is on" });
   if (found) {
     problems.push(...settingsProblems(found));
     notes.push(...placesNotes(found, text));
@@ -344,7 +346,10 @@ function markupSection({ id, folder, found, pages, parts }) {
   if (template) problems.push(...templateProblems(id, template), ...unmadeInSlots(id, template.written));
   const example = pages.find((page) => page.file === EXAMPLE);
   if (example && instancesOf(example.tree, found).length === 0) problems.push({ file: EXAMPLE, what: `it holds no instance of ${id}: a <div ${ATTRIBUTE}="${id}">` });
-  const reports = pages.map(({ slug, written, html, file }) => ({ file, slug, written, html, directory: path.join(folder, slug), htmlPath: path.join(folder, slug, "doc.html"), metadata: { title: slug, description: slug, type: "component" } }));
+  // Each page as a document of the package's folder (./scratch-documents.mjs: its own resolver, no registry's id), what
+  // the notes read its look and its links by.
+  const documents = scratchDocuments(folder);
+  const reports = pages.map(({ slug, written, html, file }) => ({ file, slug, written, html, directory: path.join(folder, slug), htmlPath: path.join(folder, slug, "doc.html"), metadata: { title: slug, description: slug, type: "component" }, place: documents.places.placeOf(slug), places: documents.places, looks: documents.looks }));
   const failures = checkReports(reports);
   for (const report of reports) {
     for (const what of failures.get(report.slug) ?? []) if (!OF_THE_PACKAGE.test(what)) problems.push(atItsLine(report.file, ofAPackage(what)));
@@ -359,16 +364,17 @@ function markupSection({ id, folder, found, pages, parts }) {
 }
 
 /**
- * The sections of what is checked of package `id` of the workspace at `root`, those that read files
+ * The sections of what is checked of package `id` (`root`: where the blocks are read, shared/gallery-paths.mjs internalWorkspace), those that read files
  * alone: [{ title, problems, notes, none: what is said of a file it has not, skipped: why it was not run }].
- * Problems and notes are { file, line, what }. Null when the workspace has no such package.
+ * Problems and notes are { file, line, what }. Null when there is no such package.
  */
 export function readSections(root, id) {
   const catalog = readCatalog(root, undefined, { on: id });
   const folder = packageFolder(root, id);
   if (!catalog.packages.has(id) && !catalog.problems.has(id)) return null;
   keepCatalog(root, catalog); // what gallery check runs goes by the catalog in use
-  const off = catalog.packages.has(id) && catalog.settings.disabled.includes(id);
+  // Where the user turned it off, when they did: the data folder's settings.json (shared/places.mjs layoutOf).
+  const off = catalog.packages.has(id) && catalog.settings.disabled.includes(id) ? layoutOf(root).settings : null;
   const found = catalog.packages.get(id) ?? { id, folder, files: ["kit.js", "style.css"].filter((file) => fs.existsSync(path.join(folder, file))) };
   const pages = checkedPages(folder);
   const skipped = catalog.packages.has(id) ? null : "its manifest does not load";
@@ -424,7 +430,7 @@ function notRunnable([manifest, script, style, markup]) {
  * gallery block check <id>: prints each section and the verdict, and sets the exit code; with
  * `documents` (--documents) a section more for each document holding instances of it (lookAtDocuments).
  */
-export async function checkCommand(root, id, { documents = false, elsewhere = null } = {}) {
+export async function checkCommand(root, id, { documents = false } = {}) {
   const read = readSections(root, id);
   if (!read) {
     console.error(missingSaid(root, id));
@@ -439,7 +445,7 @@ export async function checkCommand(root, id, { documents = false, elsewhere = nu
   const picture = picturesWritten(root, id) ? (browser) => blockPictures(browser, { root, found: read.found, example }) : null;
   const look = waiting ? { title: BROWSER_SECTION, skipped: `${waiting} first` } : await lookAtPackage(root, read.found, { example, template: fileIn(folder, TEMPLATE) }, { picture });
   console.log(sectionLines(look, 5).join("\n"));
-  const held = !documents ? [] : waiting ? [{ title: documentsSection(), skipped: `${waiting} first` }] : await lookAtDocuments(root, read.found, { elsewhere });
+  const held = !documents ? [] : waiting ? [{ title: documentsSection(), skipped: `${waiting} first` }] : await lookAtDocuments(root, read.found);
   held.forEach((section, index) => console.log(sectionLines(section, 6 + index).join("\n")));
   // The pictures of the run in one line, as page check ends: a hint, the block's two overviews named as the whole
   // of it; none needs opening.
@@ -456,6 +462,6 @@ export async function checkCommand(root, id, { documents = false, elsewhere = nu
   } else {
     // Said nowhere: nothing to look at or to do (the owner's rule, 2026-11-17: an Agent's burden only goes down).
     if (look.picture) await writePictures(folder, look.picture).catch(() => {});
-    console.log(`OK   ${id}${documents ? ` and its instances in the workspace's documents` : ""}`);
+    console.log(`OK   ${id}${documents ? " and its instances in the documents of the folders in the sidebar" : ""}`);
   }
 }

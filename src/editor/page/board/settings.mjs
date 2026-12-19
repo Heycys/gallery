@@ -1,4 +1,4 @@
-import { workspaceAddress } from "../../../shared/workspace-address.mjs";
+import { projectBase, workspaceAddress } from "../../../shared/workspace-address.mjs";
 import { Z } from "../../../shared/layers.mjs";
 import { language, t } from "../../../shared/i18n/index.mjs";
 import { createMenu } from "../menu.mjs";
@@ -14,7 +14,9 @@ import { addStyle, appear, button, element, fadeAway, mount, textButton } from "
 // ones (the project's flat look): no line round either, 取消 with no fill until the pointer is on it (grey), 保存 on
 // a pale blue fill of its own. A document is chosen from the
 // workspace's documents by title (the workbench's outline: GET /__gallery/workspace/outline, its web
-// links no documents), the slug what is kept. A choice from a list (select, document) is a field that
+// links no documents), the slug what is kept; with the unified folders on (the outline of the app host: its folders, no
+// documents) from the Gallery documents and Markdown of each folder in the sidebar, under its name, its file id what is kept
+// (what context.workspace.query takes: 5a-H, 8th). A choice from a list (select, document) is a field that
 // opens the editor's own menu card under it (menu.mjs: rows, the chosen one checked, ↑/↓ Enter Escape from
 // the field), a choice of the caller's (type "choice", `choices`: [[value, words]], what a document block adds
 // to its fields: the table a view reads) too, not a native <select>: the page cannot style that one's popup, which a browser draws in
@@ -56,18 +58,93 @@ const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4
 const said = (words) => (typeof words === "string" ? words : words?.[language] ?? words?.zh ?? words?.en ?? "");
 let shown = null; // the form standing now: { node, close }
 
+/**
+ * The menu's rows of a field's `options` ([key, words, where?]), the one chosen (`value`) checked, `show` run by each: a
+ * document of a folder (`where`: { folder, dir }, the unified folders' list) under its folder's name, a title of the menu's
+ * own (menu.mjs) before the first of each folder, its folder in it (dir) grey after its words. A title is no row: the rows
+ * stay in the options' order, which the highlight steps through.
+ */
+function rowsOf(options, value, show) {
+  const items = [];
+  let folder = null;
+  for (const [key, words, where] of options) {
+    if (where && where.folder !== folder) {
+      folder = where.folder;
+      items.push({ title: folder });
+    }
+    items.push({ label: words, ...(where?.dir ? { hint: where.dir } : {}), selected: key === value, run: () => show(key) });
+  }
+  return items;
+}
+
 /** Whether the form stands now. */
 export const formOpen = () => shown !== null;
 
-/** The workspace's documents, by title: [{ slug, title }] (none where the outline cannot be read). */
+/**
+ * The documents to choose from: the workspace's, by title, [{ slug, title }]; with the unified folders on, folderDocuments'
+ * (each with its `folder`). None where the outline cannot be read.
+ */
 async function documents() {
   try {
     const answer = await (await fetch(workspaceAddress("/__gallery/workspace/outline"))).json();
+    if (!answer.reports && answer.folders?.on) return await folderDocuments(answer);
     return Object.values(answer.reports ?? {}).filter((report) => !report.instructions && report.kind !== "link").map(({ slug, title }) => ({ slug, title: title || slug }))
       .sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
   } catch {
     return [];
   }
+}
+
+// What a block reads of the documents (the library, src/server/document-library.mjs: a folder's Gallery documents and Markdown).
+const READ_FORMATS = new Set(["gallery-html", "markdown"]);
+// How much of the folders is read for the list: the documents listed, the levels read (GET …/folder/tree, one a level).
+const DOCUMENTS_MOST = 500;
+const LEVELS_MOST = 120;
+const shownName = (name) => String(name ?? "").replace(/\.(?:html?|md|markdown)$/i, "");
+
+// A level of folder `id`'s column as GET /~<id>/__gallery/folder/tree?dir= answers it, or null.
+const readLevel = (id, dir) => fetch(`${projectBase(id)}/__gallery/folder/tree?dir=${encodeURIComponent(dir)}`).then((reply) => (reply.ok ? reply.json() : null)).catch(() => null);
+
+/**
+ * The Gallery documents and Markdown of each folder in the sidebar (the app host's outline `answer`: its folders, { [project id]:
+ * { name, there } }, in the order of the sidebar's columns, the default folder called 我的文档 as its column is), as its column
+ * lists them, level by level (`read(id, dir)`: readLevel's GET /~<id>/__gallery/folder/tree?dir=; the tests' own), its top level
+ * first: [{ slug: its file id, title: its name, folder: the folder's name, dir: the folder it is in there, "" at the top }], at most
+ * DOCUMENTS_MOST, LEVELS_MOST levels read in all. Each level read once: its folders' (in their order), then the folder of each
+ * page's subpages (its row's `kids`, docs/folders.md "Subpages": the folder of a pair is among the level's folders too, marked
+ * `paired`, and read once all the same), so that a subpage is listed once and none is left out. A folder that is not there, or a
+ * level that does not read, gives none.
+ */
+export async function folderDocuments(answer, { read = readLevel } = {}) {
+  const list = answer.folders.list ?? {};
+  const columns = (answer.outline?.groups ?? []).map((group) => group?.folder).filter((id) => typeof id === "string" && Object.hasOwn(list, id));
+  const ids = [...new Set([...columns, ...Object.keys(list)])];
+  const mine = answer.folders.unified?.default?.id ?? null;
+  const found = [];
+  let levels = 0;
+  for (const id of ids) {
+    const facts = { ...list[id], ...(id === mine ? { name: t("我的文档") } : {}) };
+    if (facts.there === false) continue;
+    const queue = [""];
+    const queued = new Set(queue);
+    const later = (dir) => {
+      if (typeof dir !== "string" || queued.has(dir)) return;
+      queued.add(dir);
+      queue.push(dir);
+    };
+    while (queue.length && levels < LEVELS_MOST && found.length < DOCUMENTS_MOST) {
+      const dir = queue.shift();
+      levels++;
+      const level = await read(id, dir);
+      if (!level?.ok) continue;
+      for (const doc of level.documents ?? []) {
+        if (READ_FORMATS.has(doc.format) && found.length < DOCUMENTS_MOST) found.push({ slug: doc.id, title: shownName(doc.name) || doc.id, folder: facts.name || id, dir });
+      }
+      for (const folder of level.folders ?? []) later(folder.path);
+      for (const doc of level.documents ?? []) later(doc.kids?.dir);
+    }
+  }
+  return found;
 }
 
 /**
@@ -98,7 +175,7 @@ export async function openSettings({ fields, values, name, anchor, save }) {
     let control;
     const choice = field.type === "select" || field.type === "document" || field.type === "choice"; // chosen from a list
     if (choice) {
-      const options = field.type === "select" ? field.options.map((option) => [String(option), String(option)]) : field.type === "choice" ? field.choices : [["", t("（未选择）")], ...listed.map(({ slug, title }) => [slug, title])];
+      const options = field.type === "select" ? field.options.map((option) => [String(option), String(option)]) : field.type === "choice" ? field.choices : [["", t("（未选择）")], ...listed.map(({ slug, title, folder, dir }) => [slug, title, { folder, dir }])];
       if (field.type === "document" && value && !listed.some(({ slug }) => slug === value)) options.push([String(value), String(value)]);
       const text = element("span", { class: "ge-board-pick-text" });
       control = element("button", { type: "button", class: "ge-board-pick", "data-key": field.key, "aria-haspopup": "menu", "aria-expanded": "false" }, text, element("span", { html: CHEVRON }));
@@ -112,7 +189,7 @@ export async function openSettings({ fields, values, name, anchor, save }) {
         const wide = control.getBoundingClientRect();
         picking = control;
         control.setAttribute("aria-expanded", "true");
-        pick.open(options.map(([key, words]) => ({ label: words, selected: key === control.value, run: () => show(key) })), wide, {
+        pick.open(rowsOf(options, control.value, show), wide, {
           label, width: Math.round(wide.width), icons: false, height: 280,
           onClose: () => { if (picking === control) picking = null; control.setAttribute("aria-expanded", "false"); },
         });

@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { reallyIn } from "../server/trusted-page.mjs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { shownSource } from "../editor/source.mjs";
 import { HOLD, QUIET } from "../editor/settle.mjs";
@@ -10,27 +12,28 @@ import { problemIn, readCatalog } from "../shared/component-catalog.mjs";
 import { isInstance, isSlot, partOf } from "../shared/components/index.mjs";
 import { ATTRIBUTE, FALLBACK, FIELDS, INSTANCE, PACKAGE_ID, SLOT } from "../shared/components/installed.mjs";
 import { attr, walk } from "../shared/html-tree.mjs";
-import { defaultWorkspace, documentDirectory, documentFiles, layoutOf, packageFolders, slugTaken } from "../shared/workspace.mjs";
+import { layoutOf, packageFolders } from "../shared/places.mjs";
 import { closed, findBrowser, lookingArguments, startBrowser } from "../transfer/browser.mjs";
-import { documentNamed, UsageError } from "./arguments.mjs";
+import { RetiredError, slugRefusal, UsageError } from "./arguments.mjs";
+import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { LAID_ANEW, LOADING, QUERIES, STEP, STILL, answered, changedLines, firstLine, laidAnewOf, linesChanged, partsSaid, refuseDialogs, stuckSaid, wentAway, watchQueries } from "./component-look.mjs";
 import { unopenedSaid } from "./qa.mjs";
 import { shown } from "./report-start.mjs";
-import { agentPageOf, serverFor } from "./server-process.mjs";
+import { serverFor } from "./server-process.mjs";
 
-// gallery block try <slug> [<instance id>] <gesture> [--then <key>] [--keep] | --steps <file> [--keep]
+// gallery block try <file.html> [<instance id>] <gesture> [--then <key>] [--keep] | --steps <file> [--keep]
 // (./usage.mjs): what a reader does to an instance of a document, made in its page, for an Agent to see
 // what it writes, the gestures its component answers and not the `example` that gallery block check
 // runs. A gesture is --press <selector>, --drag <selector> --to <selector>, --key <selector> <key>,
 // --type <selector> <words> or --select <selector> <value>, --then <key> a key pressed after it where the
 // focus is; --steps <file> a JSON list of them (stepsOf), made one after another in one page. The
 // instance is any of the document's, one in another's slot too (instancesIn), named by its data-block-id
-// or its package's id. By default the trial is made on a scratch copy of the document (its doc.html, its
-// doc.json and assets/, in .gallery/try/try-<8 hex>/, which shared/workspace.mjs documentDirectory serves as
-// any document's and lists nowhere): doc.html is never written, no page of the user's shows the trial,
+// or its package's id. By default the trial is made on a scratch copy of the document (the file and its
+// assets/, in a temporary folder of its own, opened by itself in the running server and forgotten at its end:
+// tryCommand): the file is never written, no folder of the sidebar shows the trial,
 // and the copy goes at its end, whatever came of it, never left to an undo; --keep makes it on the
-// document itself and leaves what it wrote. The copy's page alone, editable (Agent 自用, server-process.mjs
-// agentPageOf), opens on the workspace's server, found or started as gallery open does, in the browser
+// document itself and leaves what it wrote. The copy's page alone, editable (the Agent's own: ?agent),
+// opens on the running server, found or started as gallery open does, in the browser
 // gallery qa and the check look in, headless, in a profile of its own; the first gesture waits until the
 // server has told its pages of each write the disk holds (toldBy): a page opened a moment after its
 // package changed hears of that a moment later and loads itself again, and is taken again as it comes
@@ -66,7 +69,7 @@ import { agentPageOf, serverFor } from "./server-process.mjs";
 // are a problem, with what came of the last (no context.edit, one refused, a drag dropped nowhere). A
 // trial cut off (the page offline, a load of its own, the browser gone) says what the file held then.
 // A mistake found in a step after others were made says what those wrote first (madeSaid: with --keep,
-// doc.html holds it). Exits 0 when the steps wrote, the undos took it back (or --keep kept it) and a
+// the file holds it). Exits 0 when the steps wrote, the undos took it back (or --keep kept it) and a
 // fresh page read it back; 1 for a problem of the package's; 2 for a mistake in the command line (an
 // instance or a selector the page has not among them, a drag that ends where it starts, a steps file
 // that does not read); 3 when the trial was not seen through (no server or browser, a page that loaded
@@ -321,29 +324,34 @@ export function writtenLines(parts) {
 }
 
 /**
- * When the workspace's server at `root` has told its pages of each write the disk holds now, as a
- * time: the newest write of doc.html (`file`; none for a scratch copy, which no watcher tells of), of
- * gallery.json and of what stands under components/, then the catalog's first look at a change
+ * When the running server has told its pages of each write the disk holds now (`root`: where the blocks are, shared/gallery-paths.mjs
+ * internalWorkspace), as a time: the newest write of the document (`file`; none for a scratch copy, which no watcher tells of), of
+ * the settings (settings.json of the data folder) and of what stands under components/, then the catalog's first look at a change
  * (FIRST_LOOK) and the stillness a write is told after (QUIET), and a moment for a page told of it to
  * load itself again (MOMENT).
  */
 export async function toldBy(root, file = null) {
-  const { components, marker } = layoutOf(root);
+  const { components, settings: marker } = layoutOf(root);
   return (await newestWrite([file, marker, components].filter(Boolean))) + FIRST_LOOK + QUIET + MOMENT;
 }
 
 // ---------- the scratch copies ----------
 
 /**
- * A scratch copy of the document in `directory` (its files `files`, documentFiles'), its doc.html
- * holding `text`, under .gallery/try/ of the workspace at `root`: { slug, folder, file }. Its slug is
- * try-<8 hex>, taken by no document; its doc.json and assets/ are copied, what its page reads.
+ * A scratch copy of the custom page in `directory` (its files `files`: { html, json }), its file holding `text`, in try/ of the
+ * asset folder (layoutOf's pageScratch, beside the pages it trusts: where its page's trust is judged): { slug, folder, file }. Its
+ * slug is try-<8 hex>, taken by no page; its json and assets/ are copied, what its page reads. (Gallery 0.4 made a document's
+ * copies there too, under a workspace's .gallery/try/; 0.5.0's are opened by themselves: tryCommand.)
  */
 export async function scratchCopy(root, { directory, files, text }) {
-  const { scratch } = layoutOf(root);
+  const { pageScratch: scratch, customPages } = layoutOf(root);
+  // A custom page's copy runs its scripts as the page does where the page is Gallery's own (src/server/trusted-page.mjs
+  // readOwnPage trusts the scratch folder as it trusts pages/): so a page whose file is not really in pages/ (its folder a
+  // link out of it) is copied by none, as its trust would come with the copy.
+  if (!reallyIn(files.html, [customPages])) throw Object.assign(new Error(`${files.html} is not really in pages/ of Gallery's asset folder (its folder or file is a link to somewhere else): no scratch copy of it is made`), { code: "outside" });
   await fsp.mkdir(scratch, { recursive: true });
   let slug;
-  do slug = `try-${randomBytes(4).toString("hex")}`; while (slugTaken(slug, root) || existsSync(path.join(scratch, slug)));
+  do slug = `try-${randomBytes(4).toString("hex")}`; while (existsSync(path.join(customPages, slug)) || existsSync(path.join(scratch, slug)));
   const folder = path.join(scratch, slug);
   await fsp.mkdir(folder);
   await fsp.cp(path.join(directory, "assets"), path.join(folder, "assets"), { recursive: true }).catch((error) => { if (error.code !== "ENOENT") throw error; });
@@ -354,19 +362,18 @@ export async function scratchCopy(root, { directory, files, text }) {
 }
 
 /**
- * A scratch copy taken away: its folder, and what the server keeps of it by its slug in the edit
- * state (.gallery/state/<kind>/<slug>/: its recent versions, the answers to its commits, its review).
- * Never fails: what is left a later trial takes away (dropStale).
+ * A scratch copy taken away: its folder, and what the page service keeps of it by its slug where it keeps a page's writes
+ * (pages/<slug>/ of layoutOf's pageState: the data folder's). Never fails: what is left a later trial takes away (dropStale).
  */
 export async function dropScratch(root, slug) {
-  const { scratch, state } = layoutOf(root);
-  await fsp.rm(path.join(scratch, slug), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
-  for (const kind of await fsp.readdir(state).catch(() => [])) await fsp.rm(path.join(state, kind, slug), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
+  const { pageScratch, pageState } = layoutOf(root);
+  await fsp.rm(path.join(pageScratch, slug), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  await fsp.rm(path.join(pageState, "pages", slug), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
 }
 
 /** The scratch copies of trials that never ended (a process killed), STALE old or older, taken away. */
 export async function dropStale(root, now = Date.now()) {
-  const { scratch } = layoutOf(root);
+  const { pageScratch: scratch } = layoutOf(root);
   for (const entry of await fsp.readdir(scratch, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory() || !/^try-[a-f0-9]{8}$/.test(entry.name)) continue;
     const { mtimeMs } = await fsp.stat(path.join(scratch, entry.name)).catch(() => ({ mtimeMs: now }));
@@ -389,9 +396,9 @@ const catalogIn = (origin) => fetch(`${origin}/__gallery/workspace/components`, 
   .then((body) => (Array.isArray(body?.packages) ? body.packages : null), () => null);
 
 /**
- * When the workspace's server at `origin` takes what the disk at `root` holds of package `id`, by the
+ * When the server at `origin` takes what the disk at `root` holds of package `id`, by the
  * rule it takes a change under components/ by (server/catalog-watch.mjs): { by, held, behind, off,
- * stamp, state, reason }. `by` is a time: the newest write of the package's folder or of gallery.json,
+ * stamp, state, reason }. `by` is a time: the newest write of the package's folder or of the settings (settings.json of the data folder),
  * then the catalog's first look at a change and the stillness a change is taken after (QUIET); or,
  * while the disk reads the package as not loading and the server keeps it as it was, as it keeps a
  * package half written, HOLD after that write, `held` saying why it does not load. A write is known
@@ -399,12 +406,12 @@ const catalogIn = (origin) => fetch(`${origin}/__gallery/workspace/components`, 
  * Copy-Item), and the server by what the files hold: `behind`, the disk reading the package as loading
  * while the server's catalog in use has it otherwise, is a server that has not caught up with the disk
  * yet, and `stamp`, what the disk holds of the package as the catalog stamps it, tells a change seen
- * between two looks whatever its time (untilTaken). `off`: gallery.json turns it off. `state` and
+ * between two looks whatever its time (untilTaken). `off`: the settings turn it off (设置 › 组件列表). `state` and
  * `reason`: what the server's catalog in use says of it (packageStates's state, "none" for no such
  * package, null when the server does not answer; why it does not load, null for one turned off).
  */
 export async function takenBy(root, id, origin) {
-  const { components, marker } = layoutOf(root);
+  const { components, settings: marker } = layoutOf(root);
   const folder = packageFolders(root).find((each) => each.id.toLowerCase() === id)?.folder ?? path.join(components, ...id.split("/"));
   const [newest, listed] = await Promise.all([newestWrite([marker, folder]), catalogIn(origin)]);
   const { packages, problems, settings } = readCatalog(root);
@@ -427,7 +434,7 @@ const serverHas = ({ state, reason }) => (state === "none" ? "no such custom blo
  * package as the disk holds it, or no more is waited for: by a parse error of its script that the
  * console gave (`unparsed`, with its line of kit.js), the kit's words on a script that never ran aside;
  * by what the console said of the package (`said`, each with its line of kit.js); else by what
- * gallery.json and the server say of it (takenBy's `off`, `behind`, `state` and `reason`: one disabled
+ * the settings and the server say of it (takenBy's `off`, `behind`, `state` and `reason`: one disabled
  * with no reason is turned off, one with a reason is for an apiVersion this Gallery does not run).
  */
 export function fallbackSaid(id, { said, unparsed = null, off, behind = false, state, reason }) {
@@ -448,7 +455,7 @@ export function fallbackSaid(id, { said, unparsed = null, off, behind = false, s
 const waitingSaid = (id, taken, coming) => {
   if (taken.held) return `${id} does not load as components/ holds it (${taken.held}), and the server keeps it as it was until components/ has not changed for ${HOLD / 1000}s, as it keeps a custom block written file by file`;
   if (taken.behind) return `components/ holds ${id} as loading, and the server's catalog in use still has ${serverHas(taken)}: it takes what components/ holds once that has not changed for ${QUIET / 1000}s`;
-  if (coming) return `${id} or gallery.json changed a moment ago, and the server takes the change once components/ has not changed for ${QUIET / 1000}s, the page served before loading itself again for it`;
+  if (coming) return `${id} or the settings of 设置 › 组件列表 changed a moment ago, and the server takes the change once components/ has not changed for ${QUIET / 1000}s, the page served before loading itself again for it`;
   return `the server took ${id} as components/ holds it, and the page served before is to load itself again with it`;
 };
 
@@ -468,7 +475,7 @@ const boundSaid = (id, taken, told) => {
  * what the disk holds of the package changed since the one before, and past the first look that found
  * the server behind the disk: a file copied in keeps the time it had, and the server goes by what the
  * files hold.
- * A package gallery.json turns off is not waited for. A wait that is to last more than a moment, or
+ * A package the settings turn off is not waited for. A wait that is to last more than a moment, or
  * has, is said on a Waiting line, and how it ended on a Waited line (`say`). What the server said of
  * the package last (takenBy's).
  */
@@ -486,7 +493,7 @@ export async function untilTaken({ root, id, origin, loadedAt, loaded, told = TO
     if (taken.behind && !behind) behind = now;
     const by = Math.max(taken.by, ...[changed, behind].filter(Boolean).map((at) => at + FIRST_LOOK + QUIET));
     const ended = loaded() ? "the page loaded itself again"
-      : taken.off ? `gallery.json turns ${id} off now`
+      : taken.off ? `设置 › 组件列表 turns ${id} off now`
       : loadedAt >= by ? `the page was asked for after the server took ${id} as components/ holds it`
       : now > by + told ? boundSaid(id, taken, told)
       : null;
@@ -903,7 +910,7 @@ const stayedSaid = (state) => ({
   held: "a card waits for a reader: someone else changed the part meanwhile, and the page held its write for the reader there, which closing the page dropped",
   offline: "the page could not reach the server (offline)",
   stopped: "the page stopped saving (stopped): the server refused its write",
-  reloading: "the page loaded itself again (doc.html or a custom block it holds changed meanwhile)",
+  reloading: "the page loaded itself again (the document or a custom block it holds changed meanwhile)",
   waiting: `it waited ${SAVING / 1000}s to be saved and never was`,
   syncing: `its save took more than ${SAVING / 1000}s`,
 })[state];
@@ -1358,7 +1365,7 @@ export async function trial(browser, { root, address, fresh, steps, keep, file, 
     if (error instanceof UsageError) {
       // A mistake found in a step after others were made (a selector, an option, known only in the
       // page) carries what those made and wrote (`made`), which tryCommand says before the mistake:
-      // with --keep, doc.html holds what they wrote.
+      // with --keep, the file holds what they wrote.
       if (seen.steps.length) error.made = seen;
       // A selector that finds nothing in an instance whose component failed is the component's.
       if (!error.unfound) throw error;
@@ -1567,69 +1574,104 @@ export function madeSaid({ name, steps, keep, host = null }, made) {
   return lines;
 }
 
+// A POST of the running server (`port`, `token`: findPreviewServer's) as a page's: its JSON answer, or { ok: false }.
+async function askServer(port, token, route, body) {
+  const host = `127.0.0.1:${port}`;
+  const response = await fetch(`http://${host}${route}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": token }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) }).catch(() => null);
+  return (response ? await response.json().catch(() => null) : null) ?? { ok: false, reason: "answer", message: `the Gallery server on port ${port} gave no answer` };
+}
+
 /**
- * gallery block try: `named` the document and the instance, `values` the options' values, `seconds`
- * what --key, --type and --select take after their selector, `keep` --keep, `replace` --replace.
+ * gallery block try <file.html> (5a; no workspace): the Gallery document (one .html) named by its path or its folder's address
+ * (./markdown-docs.mjs fileNamed; a slug or an old workspace's document: slugRefusal), tried on a scratch copy of it (in a
+ * temporary folder of its own, its assets/ copied beside it, opened by itself in the running server: the loose files' route, then
+ * forgotten and taken away at the end, whatever came of it), or with --keep on the file itself (its folder's runtime, or opened by
+ * itself). `named` the document and the instance, `values` the options' values, `seconds` what --key, --type and --select take
+ * after their selector, `keep` --keep, `replace` --replace. The blocks are those at `home` (shared/gallery-paths.mjs
+ * internalWorkspace: ~/.gallery's, shared/places.mjs layoutOf); its pictures in qa/ of the data folder.
  */
-// `root`: the workspace of the document (gallery.mjs finds it as gallery open does: --workspace,
-// GALLERY_WORKSPACE, the nearest gallery.json, else home); the blocks are home's whatever it is
-// (`home`: the catalog, and the writes under components/ the server is to have told its pages of).
-export async function tryCommand(root, { named, values, seconds = {}, keep, replace = false, home = defaultWorkspace() }) {
-  const gesture = await gestureOf(values, seconds, replace); // null with --steps, read once the document is known
+export async function tryCommand(home, { named, values, seconds = {}, keep, replace = false }) {
+  const gesture = await gestureOf(values, seconds, replace);
   const steps = gesture ? [gesture] : null;
-  if (named.length === 0) throw new UsageError("Name the document: gallery block try <slug> [<instance id>] and the gesture.");
+  if (named.length === 0) throw new UsageError("Name the document: gallery block try <file.html> [<instance id>] and the gesture.");
   if (named.length > 2) throw new UsageError("gallery block try takes a document and an instance's id at most.");
   const stepsFile = values.has("--steps") ? path.resolve(values.get("--steps")) : null;
   const trying = steps ?? (await stepsOf(stepsFile));
-  const { slug, block } = await documentNamed(named[0]);
-  const directory = documentDirectory(slug, root);
-  const files = documentFiles(directory);
-  const file = files.html;
+  const { fileNamed } = await import("./markdown-docs.mjs");
+  const doc = await fileNamed(named[0]);
+  if (!doc) throw new RetiredError(slugRefusal(named[0]));
+  if (doc.refused) {
+    console.error(`问题：${doc.refused}`);
+    process.exit(1);
+  }
+  if (doc.format === "gallery-legacy") throw new RetiredError(slugRefusal(doc.file));
+  if (doc.format !== "gallery-html") throw new UsageError(`gallery block try takes a Gallery document (one .html): ${doc.file} is none.`);
+  await doc.mount?.close?.().catch(() => {});
+  const file = doc.file;
+  const name = path.basename(file);
   const source = await fsp.readFile(file, "utf8").catch(() => null);
   if (source === null) {
-    console.error(`No document "${slug}": ${shown(file)} does not exist (gallery list lists those there are).`);
+    console.error(`没有这个文件：${file}`);
     process.exit(1);
   }
   const instances = instancesIn(source);
   if (instances.length === 0) {
-    console.error(`${slug} holds no instance of a custom block (an element with ${ATTRIBUTE}): gallery block list says which there are, and gallery block show <id> how to write one.`);
+    console.error(`${name} holds no instance of a custom block (an element with ${ATTRIBUTE}): gallery block list says which there are, and gallery block show <id> how to write one.`);
     process.exit(1);
   }
-  const name = path.basename(file);
-  const at = chosenInstance(instances, named[1] ?? block, { slug, name });
+  const at = chosenInstance(instances, named[1] ?? doc.block ?? null, { slug: file, name });
   const { id, line } = instances[at];
-  // A package gallery.json turns off stands with those that do not load, said `off` (readCatalog).
   const catalog = readCatalog(home);
   const found = catalog.packages.get(id);
   if (!found) {
     const problem = catalog.problems.get(id);
-    console.error(problem?.off ? `${id} is turned off in 设置 › 组件列表: its instances show what they hold, read-only, so a reader can do nothing with them.` : problem ? `${id} does not load, so its instances show what they hold, read-only: gallery block check ${id} says why.` : `No component ${id} in this workspace, so its instance shows what it holds, read-only: gallery block list says which there are.`);
+    console.error(problem?.off ? `${id} is turned off in 设置 › 组件列表: its instances show what they hold, read-only, so a reader can do nothing with them.` : problem ? `${id} does not load, so its instances show what they hold, read-only: gallery block check ${id} says why.` : `No block ${id} among yours, so its instance shows what it holds, read-only: gallery block list says which there are.`);
     process.exit(1);
   }
-  console.log(`${id} in ${slug}, ${placeSaid(instances[at], name)}: ${shown(file)}`);
+  console.log(`${id} in ${name}, ${placeSaid(instances[at], name)}: ${file}`);
   if (stepsFile) console.log(`Steps: ${trying.length} from ${shown(stepsFile)}, made one after another in one page`);
-  const server = await serverFor({ slug, command: `gallery block try ${slug}` });
+  const server = await serverFor({ command: `gallery block try ${file}` });
   if (!server.ok) {
-    console.log(`UNVERIFIED ${slug}: ${server.message}`);
+    console.log(`UNVERIFIED ${name}: ${server.message}`);
     process.exitCode = 3;
     return;
   }
-  await dropStale(root);
-  const copies = []; // the scratch copies made, each taken away at the end
+  const { findPreviewServer } = await import("../shared/preview-server.mjs");
+  const { projectBase } = await import("../shared/workspace-address.mjs");
+  const token = (await findPreviewServer())?.token ?? "";
+  const pageAt = (project, docId) => `http://127.0.0.1:${server.port}${projectBase(project)}/generated/${docId}.html?agent`;
+  const opened = []; // the scratch copies: { id (their project), folder }, each forgotten and taken away at the end
+  // A scratch copy holding `text`, its assets/ the original's, opened by itself: { address, file }.
   const copyOf = async (text) => {
-    const copy = await scratchCopy(root, { directory, files, text });
-    copies.push(copy.slug);
-    return copy;
+    const folder = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-try-"));
+    const copy = path.join(folder, name);
+    await fsp.writeFile(copy, text);
+    await fsp.cp(path.join(path.dirname(file), "assets"), path.join(folder, "assets"), { recursive: true }).catch((error) => { if (error.code !== "ENOENT") throw error; });
+    const answer = await askServer(server.port, token, "/__gallery/workspace/loose", { path: copy });
+    opened.push({ id: answer.id ?? null, doc: answer.doc?.id ?? null, folder });
+    if (!answer.ok || !answer.doc) throw new Error(`the scratch copy was not opened: ${answer.message ?? answer.reason}`);
+    return { address: pageAt(answer.id, answer.doc.id), file: copy };
+  };
+  // The file itself (--keep): its folder's runtime's, or opened by itself.
+  const itself = async () => {
+    if (doc.scope === "folder" && doc.project) {
+      const answer = await askServer(server.port, token, `${projectBase(doc.project)}/__gallery/folder/locate`, { path: doc.relative });
+      if (!answer.ok || !answer.doc) throw new Error(`${file} was not opened: ${answer.message ?? answer.reason}`);
+      return { address: pageAt(doc.project, answer.doc.id), file };
+    }
+    const answer = await askServer(server.port, token, "/__gallery/workspace/loose", { path: file });
+    if (!answer.ok || !answer.doc) throw new Error(`${file} was not opened: ${answer.message ?? answer.reason}`);
+    return { address: pageAt(answer.id, answer.doc.id), file };
   };
   try {
-    const page = keep ? { slug, file } : await copyOf(source);
-    const address = agentPageOf(server.port, page.slug); // its saves no reader's edit: the Agent's, in the recent versions and the record of edits
+    const page = keep ? await itself() : await copyOf(source);
+    const address = page.address;
     console.log(keep
       ? `Page: ${address} (the document's page alone, editable: the Agent's own; --keep: what ${stepsCalled(trying)} write stays in ${name}; the server runs on after this command)`
-      : `Page: ${address} (a scratch copy of ${slug}, its page alone, editable, made for this trial and gone at its end: ${name} is not written, and no page of the user's shows the trial; the server runs on after this command)`);
+      : `Page: ${address} (a scratch copy of ${name}, its page alone, editable, made for this trial and gone at its end: ${name} is not written, and no folder of the sidebar shows the trial; the server runs on after this command)`);
     const executablePath = findBrowser();
     if (!executablePath) {
-      console.log(`UNVERIFIED ${slug}: no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one), so nothing was tried`);
+      console.log(`UNVERIFIED ${name}: no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one), so nothing was tried`);
       process.exitCode = 3;
       return;
     }
@@ -1637,35 +1679,39 @@ export async function tryCommand(root, { named, values, seconds = {}, keep, repl
     try {
       running = await startBrowser({ executablePath, args: lookingArguments() });
     } catch (error) {
-      console.log(`UNVERIFIED ${slug}: the browser ${executablePath} did not start, twice, each time with a fresh profile (${firstLine(error)}; GALLERY_BROWSER=<its executable> picks another), so nothing was tried`);
+      console.log(`UNVERIFIED ${name}: the browser ${executablePath} did not start, twice, each time with a fresh profile (${firstLine(error)}; GALLERY_BROWSER=<its executable> picks another), so nothing was tried`);
       process.exitCode = 3;
       return;
     }
-    const out = path.join(layoutOf(root).qa, slug, "try");
+    const { qaOf } = await import("./component-look.mjs");
+    const out = path.join(qaOf(), "try", (doc.docId ?? name).replace(/[^\w.-]+/g, "-"));
     try {
       await fsp.rm(out, { recursive: true, force: true });
       await fsp.mkdir(out, { recursive: true });
-      // The page a read back opens, and its file: a second copy of what the steps wrote, or doc.html with --keep.
-      const fresh = async (text) => {
-        if (keep) return { address, file: page.file };
-        const copy = await copyOf(text);
-        return { address: agentPageOf(server.port, copy.slug), file: copy.file };
-      };
+      const fresh = async (text) => (keep ? page : copyOf(text));
       let result;
       try {
         result = await trial(running.browser, { root: home, address, fresh, steps: trying, keep, file: page.file, name, line, found, out, host: documentHost({ at, found }) });
       } catch (error) {
         if (error instanceof UsageError && error.made) console.log(madeSaid({ name, steps: trying, keep }, error.made).join("\n"));
-        if (error.stuck) return stoppedTrial(slug, error, name, keep);
+        if (error.stuck) return stoppedTrial(name, error, name, keep);
         throw error;
       }
-      const { lines, code } = trialSaid({ slug, name, steps: trying, keep }, result);
+      const { lines, code } = trialSaid({ slug: name, name, steps: trying, keep }, result);
       console.log(lines.join("\n"));
       process.exitCode = code;
     } finally {
       await running.close();
     }
   } finally {
-    for (const copy of copies) await dropScratch(root, copy);
+    // What the server kept of each copy goes too (the record forgotten sets it aside in archive/, and loose/<id>/ stays): a trial leaves nothing.
+    const data = dataDirectory();
+    for (const { id: project, doc: copy, folder } of opened) {
+      if (project) await askServer(server.port, token, "/__gallery/workspace/loose-forget", { id: project });
+      await fsp.rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+      if (project) await fsp.rm(path.join(data, "loose", project.replace(/^fp-/, "")), { recursive: true, force: true }).catch(() => {});
+      const left = copy ? (await fsp.readdir(path.join(data, "archive")).catch(() => [])).filter((name) => name.startsWith(`${copy}-`)) : [];
+      for (const name of left) await fsp.rm(path.join(data, "archive", name), { recursive: true, force: true }).catch(() => {});
+    }
   }
 }

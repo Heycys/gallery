@@ -1,4 +1,3 @@
-import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -6,13 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { JSDOM } from "jsdom";
-import { naturalInMemory } from "../../src/cli/natural.mjs";
 import { handedInSource, naturalize, shownSource } from "../../src/editor/source.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
-import { checkReports } from "../../src/render/pipeline.mjs";
-import { loadReports } from "../../src/render/reports.mjs";
 import { newNames } from "../../src/shared/new-names.mjs";
-import { OLD_GLOBALS, OLD_NAMES, kitNamespace, newDomNames } from "../../src/shared/old-names.mjs";
+import { OLD_GLOBALS, OLD_NAMES, kitNamespace, newAttributeValue, newDomNames, oldIdValue } from "../../src/shared/old-names.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { oldNames } from "./fixtures/old-names.mjs";
 
@@ -31,7 +27,9 @@ const read = (file) => fs.readFileSync(path.join(projectRoot, file), "utf8");
   }).join("\n");
   // The names of the shared charts, retired with them (2026-10-27): an old report's still read as
   // doc-…, which nothing of the kit's styles or draws any more, and none left in src/ or skills/gallery/sdk/.
-  const RETIRED = new Set(["bar", "bar-series", "bar-shares", "legend", "pie-", "pie-center", "pie-labels", "pie-slice", "pie-slices", "plot-clip", "plot-clip-", "reference-legend", "swatch", "tooltip", "tooltip-row"]);
+  const RETIRED = new Set(["bar", "bar-series", "bar-shares", "legend", "pie-", "pie-center", "pie-labels", "pie-slice", "pie-slices", "plot-clip", "plot-clip-", "reference-legend", "swatch", "tooltip", "tooltip-row", "hero"]);
+  // hero: the header's old look (report-hero, before doc-header); no kit file styles or writes doc-hero any more. It stood here only
+  // because tests of the old workspace layout (deleted by 5a-G) held a page that wrote it.
   for (const name of OLD_NAMES) assert.ok(RETIRED.has(name) || kit.includes(`doc-${name}`), `report-${name} was the kit's: doc-${name} is in its code`);
   const code = ["src", "skills/gallery/sdk"].flatMap(function files(directory) {
     return fs.readdirSync(path.join(projectRoot, directory), { withFileTypes: true }).flatMap((entry) => {
@@ -51,7 +49,8 @@ const read = (file) => fs.readFileSync(path.join(projectRoot, file), "utf8");
 // Outside comments, an old name stands only in the compatibility (old-names.mjs, new-names.mjs), the
 // runtime's alias lines (global.ReportCharts = global.DocCharts), ui.js's report-theme-change told
 // beside doc-theme-change, code-grammars.mjs's NAMES_CODE reading ReportCode beside DocCode (a script no
-// tool rewrote draws code through code.js's alias, and an export keeps every grammar for it), and a
+// tool rewrote draws code through code.js's alias, and an export keeps every grammar for it), core/documents/legacy.mjs
+// reading a 0.4 document's report-page class (a file the migration has to know as one), and a
 // family named as one (report-*, data-report-*). The workbench's own
 // report-state is its class, no name of the format's (the page never sees it).
 {
@@ -70,7 +69,7 @@ const read = (file) => fs.readFileSync(path.join(projectRoot, file), "utf8");
   for (const file of files) {
     const text = read(file);
     (/\.(md|html|json)$/.test(file) ? text : uncommented(text)).split("\n").forEach((line, index) => {
-      if (ALIAS.test(line) || (file === "src/render/kit/ui.js" && line.includes('"doc-theme-change", "report-theme-change"')) || (file === "src/shared/code-grammars.mjs" && line.startsWith("export const NAMES_CODE = "))) return;
+      if (ALIAS.test(line) || (file === "src/render/kit/ui.js" && line.includes('"doc-theme-change", "report-theme-change"')) || (file === "src/shared/code-grammars.mjs" && line.startsWith("export const NAMES_CODE = ")) || (file === "src/core/documents/legacy.mjs" && line.includes('classes.includes("report-page")'))) return;
       for (const match of line.matchAll(OLD)) {
         if (match[1] !== undefined && !OLD_NAMES.has(match[1])) continue; // a word, a slug: no name of the old set
         if (line[match.index + match[0].length] === "*") continue; // the family named as one
@@ -213,56 +212,77 @@ document.querySelector(".${name("chart")}.js-on, #report-intro"); location.hash 
   assert.ok(!/report-(?:page|header|title|section)|data-report-/.test(handed.text) && /class="doc-page"/.test(handed.text), "the hand-in writes the new names");
 }
 
-// ---------- gallery check reads an old report as its new self ----------
+// The files the example shows.
+const exampleFiles = async (folder) => {
+  await fsp.mkdir(path.join(folder, "assets"), { recursive: true });
+  await fsp.writeFile(path.join(folder, "assets", "picture.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64"));
+  await fsp.writeFile(path.join(folder, "assets", "data.csv"), "a,b\n1,2\n");
+  await fsp.writeFile(path.join(folder, "assets", "embed.html"), "<!doctype html><p>x</p>");
+};
+
+// ---------- gallery check reads a document written in the old names as its new self ----------
+// `gallery check <file>` (src/cli/gallery-file.mjs checkGalleryFiles: the file read as its page shows it, its natural HTML and its
+// old names the kit's, in memory): the example as a Gallery document that is one .html, once in the new names and once in the
+// old, each by its path with its files in the assets/ beside it, says and fails the same, and neither file is written.
 {
-  const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "report-old-names-"));
+  const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "report-old-names-check-"));
   try {
     const example = read("skills/gallery/references/example-report.html");
-    for (const [slug, html] of [["example-report", example], ["old-example", oldNames(example).replace('data-report-id="example-report"', 'data-report-id="old-example"')]]) {
-      await fsp.mkdir(path.join(scratch, slug));
-      await fsp.writeFile(path.join(scratch, slug, "report.html"), html);
-      await fsp.writeFile(path.join(scratch, slug, "report.json"), JSON.stringify({ title: "块的写法", description: "d", type: "report" }));
-    }
-    const { reports } = await loadReports(["example-report", "old-example"], { directory: scratch, prepare: naturalInMemory({ say: false }) });
-    const failures = checkReports(reports);
-    assert.deepEqual(failures.get("old-example"), failures.get("example-report"), "the old file checked as the new one");
-    assert.equal(reports[1].html.replace('data-doc-id="old-example"', 'data-doc-id="example-report"'), reports[0].html, "read as the new one");
-    assert.ok(!/report-(?:page|title)\b/.test(reports[1].written.split("<main")[1].split(">")[0]), "the file's text for the notes with its names new too");
+    const asGalleryFile = (html, nativeId) => html
+      .replace('<meta charset="utf-8">', `<meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="${nativeId}">`)
+      .replace(/<main class="(?:doc|report)-page" data-(?:doc|report)-id="example-report">/, `<main class="doc-page" data-doc-id="${nativeId}">`);
+    const written = {
+      "new.html": asGalleryFile(example, "6c0d8f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6"),
+      "old.html": asGalleryFile(oldNames(example), "7d1e9a2b-3c4d-4e5f-9a01-b2c3d4e5f6a7"),
+    };
+    await exampleFiles(scratch);
+    for (const [name, html] of Object.entries(written)) await fsp.writeFile(path.join(scratch, name), html);
+    assert.ok(written["old.html"].includes('<header class="report-header">') && written["old.html"].includes("data-report-") && written["old.html"].includes("gallery:format"), "the file written in the old names but for what makes it a Gallery document");
+    const checks = Object.fromEntries(["new.html", "old.html"].map((name) => {
+      const done = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "check", path.join(scratch, name), "--no-look"], {
+        encoding: "utf8", cwd: scratch,
+        env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
+      });
+      const said = (done.stdout + done.stderr).split(path.join(scratch, name)).join("<file>").split(name).join("<file>");
+      return [name, { status: done.status, said }];
+    }));
+    assert.equal(checks["new.html"].status, 0, checks["new.html"].said);
+    assert.deepEqual(checks["old.html"], checks["new.html"], "the old file checked as the new one");
+    for (const [name, html] of Object.entries(written)) assert.equal(await fsp.readFile(path.join(scratch, name), "utf8"), html, `${name}: the check wrote nothing of its file`);
   } finally {
     await fsp.rm(scratch, { recursive: true, force: true });
   }
 }
 
-// ---------- the commands write an old report in the new names: add-block-ids.mjs, gallery export ----------
+// ---------- gallery export (writing nothing of it since 2a) exports a document written in the old names in the new ones ----------
+// A Gallery document that is one .html (its head's gallery:format and gallery:id, its main a doc-page: what makes it one), the
+// rest of it the example in the old names, its files in the assets/ beside it (a file opened by itself: its references reach
+// those); exported by its path, as either way of the unified folders' switch exports a file (src/cli/export.mjs exportFiles).
 {
-  const data = await fsp.mkdtemp(path.join(os.tmpdir(), "report-old-names-cli-"));
+  const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "report-old-names-export-"));
   try {
-    const example = read("skills/gallery/references/example-report.html");
-    const written = (slug) => fsp.readFile(path.join(data, "reports", slug, "report.html"), "utf8");
-    for (const slug of ["ids", "handed"]) {
-      await fsp.mkdir(path.join(data, "reports", slug), { recursive: true });
-      await fsp.writeFile(path.join(data, "reports", slug, "report.html"), oldNames(example).replace('data-report-id="example-report"', `data-report-id="${slug}"`));
-      await fsp.writeFile(path.join(data, "reports", slug, "report.json"), JSON.stringify({ title: "块的写法", description: "d", type: "report" }));
-      // The files the example shows.
-      await fsp.mkdir(path.join(data, "reports", slug, "assets"));
-      await fsp.writeFile(path.join(data, "reports", slug, "assets", "picture.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64"));
-      await fsp.writeFile(path.join(data, "reports", slug, "assets", "data.csv"), "a,b\n1,2\n");
-      await fsp.writeFile(path.join(data, "reports", slug, "assets", "embed.html"), "<!doctype html><p>x</p>");
-    }
-    const run = (command, slug) => spawnSync(process.execPath, [...command, slug], { encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: path.join(data, "reports") } });
-    const ids = run([path.join(projectRoot, "src", "cli", "add-block-ids.mjs")], "ids");
-    assert.equal(ids.status, 0, ids.stdout + ids.stderr);
-    assert.match(ids.stdout, /the kit's old names \(report-\*, data-report-\*, --report-\*, Report\*\) written as its new ones/, ids.stdout);
-    const exported = run([path.join(projectRoot, "src", "cli", "bin.mjs"), "export"], "handed");
+    const nativeId = "6c0d8f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6";
+    const old = oldNames(read("skills/gallery/references/example-report.html"))
+      .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="gallery:format" content="1">\n  <meta name="gallery:id" content="${nativeId}">`)
+      .replace('<main class="report-page" data-report-id="example-report">', `<main class="doc-page" data-doc-id="${nativeId}">`);
+    assert.ok(old.includes('<header class="report-header">') && old.includes('data-report-') && old.includes("gallery:format"), "the file written in the old names but for what makes it a Gallery document");
+    const file = path.join(scratch, "handed.html");
+    await fsp.writeFile(file, old);
+    await exampleFiles(scratch);
+    const out = path.join(scratch, "out");
+    const exported = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "export", file, "--out", out], {
+      encoding: "utf8", cwd: scratch,
+      env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
+    });
     assert.equal(exported.status, 0, exported.stdout + exported.stderr);
-    for (const slug of ["ids", "handed"]) {
-      const text = await written(slug);
-      assert.ok(text.includes(`<main class="doc-page" data-doc-id="${slug}">`) && !/class="[^"]*\breport-|data-report-|--report-|\bReport(?:Charts|Kit)\b/.test(text), `${slug}: written in the new names`);
-    }
-    const deliverable = await fsp.readFile(path.join(data, "reports", "exports", "handed.html"), "utf8");
-    assert.ok(deliverable.includes('<meta name="doc-export-source"') && deliverable.includes('class="doc-page"'), "the export in the new names");
+    assert.equal(await fsp.readFile(file, "utf8"), old, "handed: the export wrote nothing of its file (2a)");
+    const deliverable = await fsp.readFile(path.join(out, "块的写法.html"), "utf8");
+    assert.ok(deliverable.includes('<meta name="doc-export-source"') && deliverable.includes('class="doc-page"'), "the export");
+    assert.ok(deliverable.includes('<header class="doc-header">') && !deliverable.includes('class="report-header"') && !/<main[^>]*data-report-/.test(deliverable) && !/\sdata-report-(?:chart|sheets)=/.test(deliverable) && /\sdata-doc-chart="/.test(deliverable), "in the new names");
   } finally {
-    await fsp.rm(data, { recursive: true, force: true });
+    await fsp.rm(scratch, { recursive: true, force: true });
   }
 }
 
@@ -273,4 +293,31 @@ document.querySelector(".${name("chart")}.js-on, #report-intro"); location.hash 
   assert.equal(window.document.body.innerHTML, '<ol class="doc-flow" style="--doc-box-radius: 8px; font-family: &quot;Doc Segoe&quot;" data-doc-flow-key="1"><li class="doc-highlight-blue mine">甲 report-flow</li></ol>');
 }
 
-console.log("Checked the kit's old names (report-*, data-report-*, --report-*, Report*: before 2026-10-26): the old set the kit's names, a page made new where they stand (attributes, classes, a meta's name, properties in any attribute, on* code, javascript: addresses, its own style and script) and never in text, code samples, comments, JSON, the kit's own text, slugs or the project's name, a typo left and said as written, twice the same, a mixed file; naturalize, the preview's text, the hand-in and gallery check reading an old report as its new self, add-block-ids.mjs and gallery export writing it in the new names; a pasted old page.");
+// oldIdValue (2a's in-place write, src/editor/source/in-place/put.mjs keptIds): an attribute's value with the ids a file spells
+// report-<name> spelled so again where it names them, newAttributeValue's inverse there; a class, a style, code and an id the
+// file does not spell so left as they are.
+{
+  const ids = new Set(["note", "summary"]);
+  const cases = [
+    ["id", '="doc-note"', '="report-note"'],
+    ["aria-describedby", '="doc-note own doc-summary doc-callout"', '="report-note own report-summary doc-callout"'],
+    ["for", "=doc-summary", "=report-summary"],
+    ["href", '="#doc-note"', '="#report-note"'],
+    ["data-doc-dialog-open", "='#doc-summary'", "='#report-summary'"],
+    ["fill", '="url(#doc-note)"', '="url(#report-note)"'],
+    ["href", '="#doc-callout"', '="#doc-callout"'],
+    ["href", '="assets/doc-note.png"', '="assets/doc-note.png"'],
+    ["class", '="doc-note"', '="doc-note"'],
+    ["style", '="--doc-note: 1"', '="--doc-note: 1"'],
+    ["onclick", "=\"go('#doc-note')\"", "=\"go('#doc-note')\""],
+    ["href", "=\"javascript:go('#doc-note')\"", "=\"javascript:go('#doc-note')\""],
+  ];
+  for (const [name, value, want] of cases) {
+    assert.equal(oldIdValue(name, value, ids, "a"), want, `${name}${value}`);
+    if (want !== value) assert.equal(newAttributeValue(name, want, "a"), value, `${name}${want}: newAttributeValue makes it what it was`);
+  }
+  assert.equal(oldIdValue("id", '="doc-note"', new Set(), "p"), '="doc-note"', "no ids: as it is");
+  assert.equal(oldIdValue("name", '="doc-note"', ids, "meta"), '="doc-note"', "a meta's name is a class list");
+}
+
+console.log("Checked the kit's old names (report-*, data-report-*, --report-*, Report*: before 2026-10-26): the old set the kit's names, a page made new where they stand (attributes, classes, a meta's name, properties in any attribute, on* code, javascript: addresses, its own style and script) and never in text, code samples, comments, JSON, the kit's own text, slugs or the project's name, a typo left and said as written, twice the same, a mixed file, an id spelled the old way again for a write of part of a file (oldIdValue); naturalize, the preview's text, the hand-in and gallery check reading an old report as its new self, gallery export writing it in the new names; a pasted old page.");

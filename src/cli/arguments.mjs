@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { namedPlace } from "../shared/page-address.mjs";
-import { pageLinks } from "../shared/page-links.mjs";
-import { RESERVED, isSlugName, listTrash, slugPattern } from "../shared/workspace.mjs";
+import { readFolders, realFolderKey } from "../shared/folders.mjs";
+import { oldWorkspaceAt } from "../shared/places.mjs";
+import { WORKSPACE_ID } from "../shared/project-id.mjs";
+import { legacySourceInSync } from "../server/legacy-source.mjs";
 
 // The command line of a gallery command (and of a maintainers' script), read before the command
 // reads or writes anything, so that a mistake in it never reaches a document. A command's usage is
@@ -11,13 +13,11 @@ import { RESERVED, isSlugName, listTrash, slugPattern } from "../shared/workspac
 // those itself, before it loads the command). A mistake (an option the command does not take, a
 // wrong number of arguments…) exits 2, said first, then one line, the usage's first with where the
 // rest is (--help): the reason was buried under the whole usage. An option is an argument starting
-// with "--", or with "-" and a letter; every other argument is a positional one (a document's slug,
-// a title such as "-5% 的增长"), and after "--" every argument is. A command of documents processes
-// those it names, or every one with --all (check: every one when it names none). A document is named
-// by its slug, by its link or by a whole address (documentNamed), which is what a person hands an
-// Agent; naming one by anything else is a mistake, which could reach another document's file
-// ("Natural" is natural/ where case is ignored) or one outside the workspace ("../x"). An option
-// that takes a value (qa's --blocks) takes the argument after it, or what follows its "=".
+// with "--", or with "-" and a letter; every other argument is a positional one (a file's path,
+// a title such as "-5% 的增长"), and after "--" every argument is. A document is named by its file's
+// path or its folder's address (0.5.0: no slug, no workspace); what names none is refused in one line
+// (slugRefusal, a RetiredError). An option that takes a value takes the argument after it, or what
+// follows its "=".
 
 /** Whether an argument is an option: "--" and more, or "-" and a letter. */
 export const isOption = (argument) => /^--.|^-[A-Za-z]/.test(argument);
@@ -31,6 +31,118 @@ export class UsageError extends Error {
     super(message);
     this.name = "UsageError";
   }
+}
+
+/**
+ * What a command of 0.5.0 no longer does (5a: a document's slug, an old workspace's address, a document
+ * of an old workspace's layout): said in one line, exit 1 (gallery.mjs prints it), never with the usage (the command line is no
+ * mistake of its own: what it names is gone).
+ */
+export class RetiredError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "RetiredError";
+  }
+}
+
+const unquoted = (word) => String(word ?? "").trim().replace(/^["'](.*)["']$/, "$1");
+const isFile = (file) => {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+// Whether `folder` is the root of a folder registered in the sidebar (the folder scan reads a pair of names at a root as two plain
+// files: only below a root is one an old document, src/server/folder-scan.mjs).
+const registeredRoot = (folder) => {
+  try {
+    const key = realFolderKey(folder);
+    return readFolders().folders.some((entry) => realFolderKey(entry.root) === key);
+  } catch {
+    return false;
+  }
+};
+
+// The source's name (as the folder writes it) of the old document folder `folder` (absolute) is, or null: the one rule
+// (src/core/documents/legacy.mjs legacySource; its disk's side src/server/legacy-source.mjs): the folder's names, and of a
+// folder holding a pair its .html's first 64 KB (read on where they say nothing yet); in an old workspace the old runtime's rule; never at the root of a folder
+// registered in the sidebar (the registry read only for a folder holding a pair).
+const oldSourceIn = (folder) => {
+  let names = [];
+  try {
+    names = fs.readdirSync(folder);
+  } catch {
+    return null;
+  }
+  return legacySourceInSync(folder, names, { workspace: oldWorkspaceAt(path.dirname(folder)), root: () => registeredRoot(folder) });
+};
+
+/**
+ * The folder of the old document (0.4.3's layout) whose source is the file at `file` (a path), or null: the one rule of an old
+ * document (MF-16d: src/core/documents/legacy.mjs legacySource), which the folder scan (src/server/folder-scan.mjs), the
+ * migration (src/migrations/) and the default folder go by too. An old document is a folder holding doc.html with doc.json
+ * beside it (report.html with report.json, one made before 0.1) whose .html reads as one (its first 64 KB, read on where they say nothing yet: a real <head>, a
+ * <main class="doc-page">, report-page before 2026-10-26, and no gallery:format); in an old workspace (the folder above holds
+ * Gallery's gallery.json) its doc.html or report.html alone too, as the old runtime listed them, unless it declares
+ * gallery:format. Any other doc.html or report.html is a plain page like any .html of that name: one alone (a brief is often
+ * called report.html, MF-16c), one with a data file of its name beside it (a dashboard's report.html and its report.json: told
+ * by the names alone it had a dead end, gallery migrate finding nothing in it to migrate, MF-16d), one at the root of a folder
+ * registered in the sidebar (its scan lists a pair there as a plain page and a data file).
+ */
+export function oldLayoutSource(file) {
+  const named = unquoted(file);
+  const name = path.basename(named).toLowerCase();
+  if ((name !== "doc.html" && name !== "report.html") || !isFile(named)) return null;
+  const folder = path.dirname(path.resolve(named));
+  return oldSourceIn(folder)?.toLowerCase() === name ? folder : null;
+}
+
+// The folder of an old document `word` names (its source: oldLayoutSource; or its folder, by the same rule), or null.
+function oldDocumentFolder(word) {
+  const named = unquoted(word);
+  if (!named) return null;
+  let folder = null;
+  try {
+    if (fs.statSync(named).isDirectory()) folder = path.resolve(named);
+  } catch {}
+  if (folder === null) return oldLayoutSource(named);
+  return oldSourceIn(folder) ? folder : null;
+}
+// The old workspace holding `folder` (its nearest folder up with Gallery's gallery.json), else `folder` itself.
+function workspaceOf(folder) {
+  for (let directory = path.dirname(folder); ; directory = path.dirname(directory)) {
+    if (oldWorkspaceAt(directory)) return directory;
+    if (path.dirname(directory) === directory) return folder;
+  }
+}
+
+/**
+ * What a command says of `name` (a word that names no file Gallery shows; 5a): a document is named by
+ * its file's path (a Gallery document's .html, a .md, a .csv, a .jsonl, a .txt, .json or .yaml…) or a local folder's address
+ * (~fp-<id>/…); an old workspace's document is migrated first (gallery migrate, its workspace named); an old workspace's address
+ * (its project id, /generated/, a page of the workbench's) is gone with it. `none`: the command named nothing (check, export, qa:
+ * no "every document"). A plain text file's path is no word of these since MF-16c: every command takes it (./markdown-docs.mjs
+ * namesFile), and says what such a file has none of where it has none.
+ */
+// An address of an old workspace's (#~<its project id>/…: ../shared/project-id.mjs WORKSPACE_ID).
+const OLD_PROJECT = new RegExp(`~${WORKSPACE_ID}`, "i");
+const FILES_SAID = "Gallery 文档的 .html、.md、.csv、.jsonl、.txt、.json、.yaml 这些文件，或侧栏里的 ~fp- 地址";
+export function slugRefusal(name, { none = false } = {}) {
+  const tail = "gallery list 列出侧栏里的文件夹；旧工作区的文档先迁移：gallery migrate <工作区>。";
+  if (none) return `0.5.0 起没有“全部文档”和 slug 了：给出文件的路径（${FILES_SAID}）。${tail}`;
+  const word = unquoted(name);
+  const old = oldDocumentFolder(word);
+  if (old) return `${word} 是旧版工作区的文档（0.5.0 起文档是单个 .html 文件）：先迁移：gallery migrate "${workspaceOf(old)}"，再用迁移后文件的路径。`;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(word) || /(?:^|\/)generated\//i.test(word) || OLD_PROJECT.test(word)) return `${word} 是旧版工作区的地址：0.5.0 起用文件的路径，或侧栏里的 ~fp- 地址。${tail}`;
+  // A path that is there but names no file Gallery shows (a picture, a PDF, a Word file, a folder): said as what it is, not as a slug.
+  let there = null;
+  try {
+    there = fs.statSync(word);
+  } catch {}
+  if (there?.isDirectory()) return `${word} 是文件夹：命令要文件的路径（${FILES_SAID}）。gallery list 列出侧栏里的文件夹，gallery folder add ${word} 把它放进侧栏。`;
+  if (there?.isFile()) return `${word} 不是 Gallery 显示的文件：命令要的是 ${FILES_SAID}。Word、PDF 这类文件用 gallery import 做成 Gallery 文档；图片放在文档旁的 assets/ 里，在文档里引用。`;
+  return `${word}：0.5.0 起文档用文件的路径指明（${FILES_SAID}），不再用 slug 和链接。${tail}`;
 }
 
 /** The comment lines at the top of a maintainers' script (`script`: its import.meta.url), without their slashes. */
@@ -102,68 +214,12 @@ export function openAsked(options) {
   return options.has("--open");
 }
 
-/** Throw a UsageError unless `slug` is a document's slug (lowercase kebab-case, not a reserved name). */
-export function checkSlug(slug) {
-  if (!slugPattern.test(slug)) throw new UsageError(`Not a document's slug: ${slug} (lowercase kebab-case).`);
-  if (RESERVED.has(slug)) throw new UsageError(`Not a document's slug: ${slug} (a name the workspace keeps for itself).`);
-  return slug;
-}
-
-/**
- * What is said of `name` when it names a document of the trash, with its title, or a custom page of
- * the trash by its slug (no document, which the trash holds too: shared/workspace.mjs listTrash); else null.
- */
-export async function inTrashSaid(name) {
-  const { reportsDirectory } = await import("../shared/paths.mjs");
-  const trash = await listTrash(reportsDirectory);
-  const documents = trash.filter(({ kind }) => kind === "document");
-  const binned = namedPlace(name, pageLinks(documents));
-  if (binned) return `${name} is a document in the trash ("${documents.find(({ slug }) => slug === binned.slug).title}"): it has to be restored in the workbench first.`;
-  const page = trash.find(({ kind, slug }) => kind === "page" && slug === name);
-  return page ? `${name} is a custom page in the trash ("${page.title}"), not a document: once it is restored in the workbench, gallery page open ${name} --no-browser gives its address.` : null;
-}
-
-/**
- * The document `name` names, as { slug, block }: a slug, a link as it stands after the # of an address
- * (周报-k3xv9q2a, its page id alone), or a whole address with a block or without, on any port of this
- * computer (shared/page-address.mjs). A slug no document holds comes back as it is, for the command to
- * say so. A document in the trash, and what names no document, throw a UsageError.
- */
-export async function documentNamed(name) {
-  const { listReportSlugs } = await import("../shared/reports.mjs");
-  const slugs = (await listReportSlugs()).filter(isSlugName); // a folder named by no slug is no command's
-  const place = namedPlace(name, pageLinks(slugs.map((slug) => ({ slug }))));
-  if (place) return place;
-  const binned = await inTrashSaid(name);
-  if (binned) throw new UsageError(binned);
-  if (!slugPattern.test(name)) throw new UsageError(`Not a document's slug, link or address: ${name} (gallery list shows them).`);
-  return { slug: checkSlug(name), block: null };
-}
-
-/**
- * The documents a command of documents processes (`slugs`) and the other options it was given
- * (`options`, of those it takes besides --all; `values`, those with a value; `repeated`, those with a value
- * that may be given more than once, each a list of what was given): those it names, each
- * as documentNamed reads it, or every document of the workspace with --all, or (`noneIsAll`: check)
- * when it names none. Naming none (but with `noneIsAll`), naming some and passing --all, or naming
- * one by what names no document throws a UsageError.
- */
-export async function documentArguments({ options = [], values = [], repeated = [], argv, noneIsAll = false } = {}) {
-  const { listReportSlugs } = await import("../shared/reports.mjs");
-  const { positional, options: given, values: valued } = commandArguments({ options: ["--all", ...options], values, repeated, argv });
-  const all = given.has("--all");
-  if (all && positional.length > 0) throw new UsageError("Name documents or pass --all, not both.");
-  if (!all && positional.length === 0 && !noneIsAll) throw new UsageError("Name a document (or pass --all).");
-  const named = await Promise.all(positional.map(documentNamed));
-  return { slugs: all || positional.length === 0 ? await listReportSlugs() : [...new Set(named.map(({ slug }) => slug))], options: given, values: valued };
-}
-
 /**
  * For a maintainers' script run by node (its usage the comment at the top of its file): its
- * arguments as commandArguments or documentArguments (`documents`) read them, --help printing the
+ * arguments as commandArguments reads them, --help printing the
  * usage and exiting 0, a mistake said with the usage line and exiting 2.
  */
-export async function scriptArguments(script, { documents = false, ...spec } = {}) {
+export async function scriptArguments(script, spec = {}) {
   const usage = usageOf(script);
   const argv = spec.argv ?? process.argv.slice(2);
   if (asksHelp(argv)) {
@@ -171,7 +227,7 @@ export async function scriptArguments(script, { documents = false, ...spec } = {
     process.exit(0);
   }
   try {
-    return documents ? await documentArguments({ ...spec, argv }) : commandArguments({ ...spec, argv });
+    return commandArguments({ ...spec, argv });
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     console.error(usageFailureText(usage, error.message));

@@ -1,11 +1,11 @@
 import { createStore } from '../lib/store';
 import { storage } from '../lib/util';
+import { reduceMotion } from '../lib/motion';
 import { KEYS } from '../../../shared/renamed-storage.mjs';
 import { t } from '../../../shared/i18n/index.mjs';
 
 /**
- * 工作台的外观：浅色或深色两种（没有“跟随系统”这一项）。还没选过时用系统当时的那一种（prefers-color-scheme，
- * 选之前系统换了也跟着换）；选了就存下来（localStorage），以后一直是它，不再看系统。旧版存的 'system' 当作没选过。
+ * 浅色、深色，或跟随系统（默认，移除本地覆盖）。侧栏快速切换仍在两种实际外观之间切换。
  * 只管工作台自己的；报告页的阅读菜单（render/kit/ui.js 外观）不变，工作台里打开的报告页跟着这里（ReportView 的 theme 命令）。
  */
 export type Theme = 'light' | 'dark';
@@ -18,6 +18,10 @@ export const themeStore = createStore<{ picked: Theme | null; systemDark: boolea
   picked: saved(storage.get(KEY)),
   systemDark: darkMq.matches,
 });
+
+// Ignore late view-transition callbacks when the reader makes a faster second selection.
+let revision = 0;
+let transitioning = false;
 
 /** 现在用的外观：选过的那一种，没选过就是系统的 */
 export const themeOf = (s: { picked: Theme | null; systemDark: boolean }): Theme => s.picked ?? (s.systemDark ? 'dark' : 'light');
@@ -32,26 +36,40 @@ function apply() {
 apply();
 themeStore.subscribe(apply);
 darkMq.addEventListener('change', () => themeStore.set(s => ({ ...s, systemDark: darkMq.matches })));
+window.addEventListener('storage', event => {
+  if (event.key === KEY || event.key === null) {
+    revision++;
+    themeStore.set(s => ({ ...s, picked: saved(storage.get(KEY)) }));
+  }
+});
 
 /**
  * 换外观：浏览器有视图过渡（document.startViewTransition）、读者没要减少动态效果时，在它里面换，整个窗口 160ms 淡过去
  * （:root.theme-fade 的 ::view-transition-*，styles/base.css），不在一帧里从白跳到 #191919；报告页晚一两帧才换的那一下也在淡入的画面里。
  * 没有（Firefox）或减少动态效果时照旧一下子换
  */
-export function setTheme(theme: Theme) {
+export function setTheme(theme: Theme | null) {
+  if (themeStore.get().picked === theme && !transitioning) return;
+  const request = ++revision;
   const change = () => {
-    storage.set(KEY, theme);
+    if (request !== revision) return;
+    if (theme) storage.set(KEY, theme);
+    else storage.remove(KEY);
     themeStore.set(s => ({ ...s, picked: theme }));
   };
+  if (themeOf({ ...themeStore.get(), picked: theme }) === themeOf(themeStore.get())) { change(); return; }
   const doc = document as Document & { startViewTransition?: (update: () => void) => { finished: Promise<unknown> } };
-  let calm = false;
-  try { calm = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* 没有 matchMedia：照常 */ }
-  if (!doc.startViewTransition || calm) { change(); return; }
+  if (!doc.startViewTransition || reduceMotion() || transitioning) { change(); return; }
   const root = document.documentElement;
   root.classList.add('theme-fade');
   try {
-    void doc.startViewTransition(change).finished.finally(() => root.classList.remove('theme-fade'));
+    transitioning = true;
+    void doc.startViewTransition(change).finished.finally(() => {
+      transitioning = false;
+      root.classList.remove('theme-fade');
+    });
   } catch {
+    transitioning = false;
     root.classList.remove('theme-fade');
     change();
   }

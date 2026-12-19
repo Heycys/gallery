@@ -1,22 +1,23 @@
 /* 写作偏好：多份偏好文档。只在标题栏下面加一排标签，编辑区仍然占满整个宽度。
-   外壳和编辑区沿用 .pref-dialog / .pref-head / .pref-save / .pref-note / .pref-body；
+   外壳和编辑区沿用 .pref-dialog / .pref-head / .pref-note / .pref-body；
    开关、菜单、输入框用 Gallery 已有的 .mi-switch / .menu / .pop-input。
    选中的标签和侧栏里选中的一行一样：灰色底（--bacIntTra），悬停再深一点（--bacTerTra）。 */
-.wp-dialog { container-type: inline-size; }
+.wp-dialog { container-type: inline-size; --texSec: var(--wb-muted); }
 /* 菜单挂在 body，需位于偏好窗口（1500）之上。 */
 .menu.wp-menu { z-index: 1600; }
 
 .wp-tabs { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-bottom: 1px solid var(--borSec); }
 .wp-strip { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; height: 100%; padding: 0 4px; margin: 0 -4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .wp-strip::-webkit-scrollbar { display: none; }
+.wp-tablist { flex: none; display: flex; align-items: center; gap: 2px; }
 
 .wp-tab { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-ctl); color: var(--texSec); font-size: 14px; white-space: nowrap; cursor: pointer; user-select: none; outline: none; }
 .wp-tab:hover { background: var(--bacIntTra); }
 .wp-tab[aria-selected="true"] { background: var(--bacIntTra); color: var(--texPri); font-weight: 500; }
 .wp-tab[aria-selected="true"]:hover { background: var(--bacTerTra); }
 .wp-tab:active:not(.wp-dragging) { background: var(--bacPre); }
-.wp-tab-off .wp-tab-name { color: var(--texTer); }
-.wp-tag { color: var(--texTer); font-size: 12px; font-weight: 400; }
+.wp-tab-off .wp-tab-name { color: var(--texSec); }
+.wp-tag { color: var(--texSec); font-size: 12px; font-weight: 400; }
 .wp-tab .pop-input { width: 8em; height: 24px; margin: 0 -6px; padding: 0 6px; font-size: 14px; font-weight: 400; }
 .wp-tab.wp-dragging { opacity: .4; }
 
@@ -39,13 +40,22 @@
 .wp-tab[data-drop="before"]::after { left:-1px; }
 .wp-tab[data-drop="after"]::after { right:-1px; }
 
-/* 第一次打开时的说明（用户 2026-11-13）：标题栏和标签之间，样子同首页第一次打开时的说明（editor/page/board/hint.mjs
-   .ge-home-hint-box）：淡灰底、10px 圆角、没有边线，右上角一个 ×（关掉就不再出现）。两个示例按钮平的：没有边线、
-   平时没有底色，指针移上去灰一点（底已经是灰的，所以比它深一档：--bacTerTra），并排。 */
-.wp-hint { position: relative; flex: none; margin: 12px 12px 0; padding: 14px 44px 12px 16px; border-radius: 10px; background: var(--bacIntTra); color: var(--texPri); font-size: 14px; line-height: 1.6; }
+/* 首次说明沿用设置里的单层细边框。收起只腾出编辑空间，右上角的 × 才会关闭这份说明。 */
+.wp-hint {
+  position: relative; flex: none; display: flex; flex-direction: column; max-height: 42%; overflow: hidden;
+  margin: 12px 12px 0; border: 1px solid var(--borPriTra); border-radius: 10px;
+  color: var(--texPri); font-size: 14px; line-height: 1.6;
+}
 .wp-hint p { margin: 0; }
 .wp-hint p + p { margin-top: 4px; }
-.wp-hint .wp-hint-title { font-weight: 600; }
+.wp-hint-title {
+  flex: none; display: flex; align-items: center; gap: 7px; min-height: 40px;
+  margin-right: 40px; padding: 7px 0 7px 16px; font-weight: 600; border-radius: 9px;
+}
+.wp-hint-title svg { flex: none; width: 15px; height: 15px; color: var(--wb-muted); stroke-width: 1.7; }
+.wp-hint-title:hover svg { color: var(--texPri); }
+.wp-hint-title:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.wp-hint-body { min-height: 0; padding: 0 16px 12px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .wp-hint .wp-hint-ask { margin-top: 10px; color: var(--texSec); }
 .wp-hint-act { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 -8px; }
 .wp-hint-example { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: var(--r-ctl); color: var(--texPri); font-size: 14px; white-space: nowrap; }
@@ -53,5 +63,20 @@
 .wp-hint-example:hover:not(:disabled), .wp-hint-close:hover:not(:disabled) { background: var(--bacTerTra); }
 .wp-hint-example:active:not(:disabled), .wp-hint-close:active:not(:disabled) { background: var(--bacPre); }
 .wp-hint-example:disabled, .wp-hint-close:disabled { opacity: var(--off); cursor: default; }
-.wp-hint-close { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-small); color: var(--icoSec); }
+.wp-hint-close { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-small); color: var(--icoSec); }
 .wp-hint-close svg { width: 16px; height: 16px; }
+
+@media (max-width: 680px), (max-height: 480px) {
+  .pref-overlay { padding: 10px; }
+  .wp-dialog { height: 100%; }
+  .wp-dialog .pref-head { padding: 0 4px 0 16px; }
+  .wp-dialog .pref-actions { margin-left: auto; }
+  .wp-dialog .pref-close, .wp-dialog .wp-new { width: 40px; height: 40px; }
+  .wp-dialog .wp-tab, .wp-dialog .wp-enable { min-height: 36px; }
+  .wp-hint { margin-top: 8px; }
+  .wp-hint-title { min-height: 44px; margin-right: 44px; padding-left: 12px; font-size: 13px; }
+  .wp-hint-close { width: 36px; height: 36px; top: 4px; right: 4px; }
+  .wp-hint-body { padding: 0 12px 10px; font-size: 13px; }
+  .wp-hint-example { min-height: 36px; }
+}
+@container (max-width: 520px) { .wp-dialog .pref-sub { display: none; } }

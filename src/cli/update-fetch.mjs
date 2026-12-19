@@ -8,5 +8,4 @@ import { refreshCache } from "./updates.mjs";
 const [file, registry] = process.argv.slice(2);
 try {
   if (file && registry) await refreshCache(file, registry);
-} catch {}
-process.exit(0);
+} catch { process.exitCode = 1; }

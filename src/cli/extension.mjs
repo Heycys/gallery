@@ -10,25 +10,26 @@ import { SIDEBAR_FILE, readSidebarText } from "../shared/extension-sidebar.mjs";
 import { extensionSource, listExtensions, readExtension } from "../shared/extensions.mjs";
 import { isExtensionId } from "../shared/outline-shape.mjs";
 import { withOutlineLock } from "../shared/outline.mjs";
-import { reportsDirectory } from "../shared/paths.mjs";
-import { defaultWorkspace, ensureWorkspace, layoutOf } from "../shared/workspace.mjs";
+import { layoutOf } from "../shared/places.mjs";
+import { internalWorkspace } from "../shared/gallery-paths.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
 
-// Columns and program extensions share the default workspace and installation path.
-// Program checks run an isolated copy; sidebar-only checks read and print their tree.
+// Columns and program extensions are the asset folder's (~/.gallery/extensions, GALLERY_ASSETS_DIR: shared/places.mjs layoutOf of
+// Gallery's internal root, which is never made). Program checks run an isolated copy; sidebar-only checks read and print their tree.
 
 const count = (entries) => `${entries} ${entries === 1 ? "entry" : "entries"}`;
 
 async function list(positional, json = false) {
   if (positional.length > 0) throw new UsageError("list takes nothing: gallery extension check <id> reads one.");
   let capabilities = await listCapabilities();
-  const server = await readAnnouncement();
+  const server = await readAnnouncement({ ask: false }); // answerOf asks its port
   if (server && await answerOf(server, 2000) === "yes") {
     const result = await fetch(`http://127.0.0.1:${server.port}/__gallery/extensions`, { signal: AbortSignal.timeout(2000) }).then(response => response.json()).catch(() => null);
     if (result?.ok) capabilities = result.extensions;
   }
-  const folder = layoutOf(defaultWorkspace()).extensions;
-  return listExtensions(reportsDirectory, { all: true }).then((sources) => {
+  const root = internalWorkspace();
+  const folder = layoutOf(root).extensions;
+  return listExtensions(root, { all: true }).then((sources) => {
     // The columns an extension's program writes (columns/) are said under it, never as extensions of their own.
     const found = sources.filter((source) => !source.owner);
     const columnsOf = (id) => sources.filter((source) => source.owner === id);
@@ -42,10 +43,10 @@ async function list(positional, json = false) {
     }
     console.log(`Extensions: ${folder} (gallery extension new <id> "<name>" [--ui] [--server]).`);
     if (found.length === 0) {
-      console.log(`No extensions visible from ${reportsDirectory}. See gallery help extension and references/extensions.md to create one.`);
+      console.log(`No extensions in ${folder}. See gallery help extension and references/extensions.md to create one.`);
       return;
     }
-    console.log(`${found.length} extension${found.length === 1 ? "" : "s"} visible from ${reportsDirectory}:`);
+    console.log(`${found.length} extension${found.length === 1 ? "" : "s"} in ${folder}:`);
     for (const extension of found) {
       const capability = capabilities.find(item => item.id === extension.id);
       const said = extension.missing ? (capability?.manifest ? "" : `no ${SIDEBAR_FILE}: it gives the sidebar no column`) : extension.error ? `条目读不出来：${extension.error.message}` : `${extension.title}, ${count(extension.count)}${extension.notes.length ? `, ${extension.notes.length} note${extension.notes.length === 1 ? "" : "s"}` : ""}`;
@@ -74,9 +75,10 @@ async function check(positional, shot, press) {
   if (positional.length !== 1) throw new UsageError("Name one extension: gallery extension check <id>.");
   const [id] = positional;
   if (!isExtensionId(id)) throw new UsageError(`Not an extension's id: ${id} (its folder's name under extensions/: lowercase letters, digits and dashes, 48 at most).`);
-  const source = await extensionSource(reportsDirectory, id);
+  const root = internalWorkspace();
+  const source = await extensionSource(root, id);
   if (!source) {
-    console.error(`No extension "${id}" visible from ${reportsDirectory}: gallery extension list shows them.`);
+    console.error(`No extension "${id}" in ${layoutOf(root).extensions}: gallery extension list shows them.`);
     process.exit(1);
   }
   const extension = await readExtension(source.root, id);
@@ -92,7 +94,7 @@ async function check(positional, shot, press) {
     const declared = settingsOf(manifest);
     if (declared.length) console.log(`Settings (${declared.length}): ${declared.map((setting) => `${setting.key} (${setting.type}, default ${JSON.stringify(setting.default)}: ${setting.label})`).join("; ")}`);
     // The columns its program wrote (columns/), each read as the sidebar reads it, whether it is enabled or not.
-    for (const column of (await listExtensions(reportsDirectory, { all: true })).filter((value) => value.owner === id)) {
+    for (const column of (await listExtensions(root, { all: true })).filter((value) => value.owner === id)) {
       if (!showColumn(column, column.id, column.file)) process.exitCode = 1;
     }
     if (extension.missing) return;
@@ -124,7 +126,7 @@ async function settings(positional, json) {
   if (!isExtensionId(id ?? "")) throw new UsageError("Name one extension: gallery extension settings <id> [<key>=<value>...] [--json].");
   const item = (await listCapabilities({ ids: [id] }))[0];
   if (!item) {
-    console.error(`No extension "${id}" in ${layoutOf(defaultWorkspace()).extensions}: gallery extension list shows them.`);
+    console.error(`No extension "${id}" in ${layoutOf(internalWorkspace()).extensions}: gallery extension list shows them.`);
     process.exit(1);
   }
   if (!item.manifest) {
@@ -169,11 +171,11 @@ async function create(positional) {
   const [id, title] = positional;
   const read = readSidebarText(JSON.stringify({ title, entries: [] }));
   if (read.error) throw new UsageError(read.error.message);
-  const root = defaultWorkspace();
-  if (!(await ensureWorkspace(root)).ours) throw new UsageError(`Not a Gallery workspace: ${root}`);
+  // The extensions are ~/.gallery's (layoutOf of Gallery's internal root, a path never made).
+  const root = internalWorkspace();
   const folder = path.join(layoutOf(root).extensions, id);
   const file = path.join(folder, SIDEBAR_FILE);
-  await withOutlineLock(root, async () => {
+  await withOutlineLock(async () => {
     for (const directory of [layoutOf(root).extensions, folder]) {
       await fs.mkdir(directory, { recursive: true });
       const stat = await fs.lstat(directory);

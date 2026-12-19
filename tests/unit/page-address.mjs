@@ -1,13 +1,17 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { drawPageChips } from "../../src/render/page-chips.mjs";
+import { drawPageChips, linkTargets } from "../../src/render/page-chips.mjs";
 import { exportLinks, rewritePageLinks } from "../../src/render/page-link-rewrite.mjs";
 import { addressOn, decoded, elsewhere, fileLink, fromFile, fullAddress, hashAddress, hosted, isFileLink, isPageAddress, mayBePage, pageAddress, workbenchHash } from "../../src/shared/page-address.mjs";
 import { pageId, pageLinks } from "../../src/shared/page-links.mjs";
-import { slugPattern } from "../../src/shared/workspace.mjs";
+import { RECORD_ID, recordPlace, recordPlaceOf } from "../../src/shared/record-place.mjs";
+import { RECORD_ID as DATABASE_RECORD_ID } from "../../src/shared/database.mjs";
+import { slugPattern } from "../../src/shared/places.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 
 // A document's address in every form it is written (docs/workbench.md, "A document's addresses"):
 // one read of them for the link card, a paste, a click, the workbench's address and the checks.
@@ -172,6 +176,26 @@ assert.deepEqual(pageAddress(fullAddress("http://127.0.0.1:4173", page("weekly",
 assert.deepEqual(pageAddress(fullAddress("http://127.0.0.1:4173", page("weekly", "ab12cd34")), links), page("weekly", "ab12cd34"), "by its id too");
 assert.deepEqual(pageAddress(fileLink(page("weekly", "ab12cd34"), "doc")), page("weekly", "ab12cd34"), "a file's reads back with no list");
 
+// A link to a record of a database (<block id>/<record id>: shared/record-place.mjs) is one to a block whose block holds a
+// slash: every form writes it and reads it back as it is, nothing here splitting it (the page does, where nothing has the
+// whole for its id).
+{
+  const place = recordPlaceOf("ab12cd34", "rec_7-x");
+  assert.equal(place, "ab12cd34/rec_7-x");
+  assert.deepEqual(recordPlace(place), { block: "ab12cd34", record: "rec_7-x" });
+  for (const other of ["ab12cd34", "ab12cd34/", "/rec", "AB12CD34/rec", "ab12cd3/rec", "ab12cd34/rec/more", "ab12cd34/re c", `ab12cd34/${"r".repeat(65)}`, "", null, 7]) assert.equal(recordPlace(other), null, String(other));
+  assert.equal(DATABASE_RECORD_ID, RECORD_ID, "one rule for a record's id, the database's and a link's");
+  assert.equal(fileLink(page("weekly", place)), "../weekly/doc.html#ab12cd34/rec_7-x", "a file writes it after the #, its slash as it is");
+  assert.equal(fileLink(page("weekly", place), "weekly"), "#ab12cd34/rec_7-x", "within the document");
+  assert.deepEqual(pageAddress(fileLink(page("weekly", place), "doc")), page("weekly", place), "and reads it back");
+  const full = fullAddress("http://127.0.0.1:4173", page("weekly", place), links);
+  assert.equal(full, `http://127.0.0.1:4173/#项目周报-${weeklyId}/ab12cd34/rec_7-x`, "a workbench's address: the block's place after the link");
+  assert.deepEqual(pageAddress(full, links), page("weekly", place), "read back, the block's place whole");
+  assert.deepEqual(hashAddress(`${weeklyLink}/${place}`, links), page("weekly", place));
+  assert.deepEqual(pageAddress(fullAddress("http://127.0.0.1:4173", page("weekly", place)), links), page("weekly", place), "by its id too");
+  assert.equal(isFileLink(fileLink(page("weekly", place))), true);
+}
+
 assert.equal(decoded("%E5%91%A8"), "周");
 assert.equal(decoded("100%"), "100%", "no good encoding: as it is written");
 
@@ -239,8 +263,9 @@ assert.equal(exportLinks('<!doctype html><a class="doc-link-mention" href="../x/
 for (const href of ["../a/doc.html", "../a/report.html", "../a/doc.html#ab12cd34", "#ab12cd34"]) assert.ok(isFileLink(href), href);
 for (const href of ["", "#", "a.html", "/generated/a.html", "/#a", "../A/doc.html", "https://example.com/", "http://127.0.0.1:1/#a/b"]) assert.ok(!isFileLink(href), href);
 
-// A page block as a page shows it: the target's title and icon, the file's words for one with no
-// doc.json title, what only reads like one left alone, one whose document is not there marked.
+// A page block as a page shows it: the title and icon its folder's resolver says of the target (here a small resolver of the
+// test's own reading each document's doc.json, as a folder's runtime tells them), the file's words for one with no title, what
+// only reads like one left alone, one whose document is not there marked.
 {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-page-chips-"));
   const documented = async (slug, json) => {
@@ -254,7 +279,21 @@ for (const href of ["", "#", "a.html", "/generated/a.html", "/#a", "../A/doc.htm
   await documented("glyph", { title: "图标页签", icon: "/icons/airplane_blue.svg" });
   await documented("bare", {});
   const chip = (href, words = "文件里的词") => `<a class="doc-link-mention" href="${href}"><span class="doc-link-mention-icon"></span>${words}</a>`;
-  const draw = (html, mode) => drawPageChips(`<!doctype html><main>${html}</main>`, { slug: "own", mode, reportsDirectory: directory }).replace(/^<!doctype html><main>|<\/main>$/g, "");
+  const { places: scratch } = documentsOf(directory);
+  const none = { address: null, workbench: false, fileId: null, name: null, block: null, place: null, stray: false };
+  const places = {
+    placeOf: scratch.placeOf,
+    resolveLink: (from, href) => {
+      const slug = href.startsWith("#") ? from.fileId : /^\.\.\/([a-z0-9-]+)\/doc\.html(?:#.*)?$/.exec(href)?.[1];
+      if (!slug) return none;
+      const place = scratch.placeOf(slug);
+      if (!existsSync(place.sourcePath)) return { ...none, fileId: slug, name: slug };
+      const json = JSON.parse(readFileSync(path.join(place.baseDir, "doc.json"), "utf8"));
+      return { ...none, fileId: slug, name: slug, place, facts: { title: json.title ?? null, icon: json.icon ?? null } };
+    },
+  };
+  const drawn = (html, mode) => drawPageChips(html, { targetOf: linkTargets(scratch.placeOf("own"), places), mode });
+  const draw = (html, mode) => drawn(`<!doctype html><main>${html}</main>`, mode).replace(/^<!doctype html><main>|<\/main>$/g, "");
   assert.equal(draw(chip("../plain/doc.html"), "preview"), chip("../plain/doc.html", "没有图标 &lt;b&gt;"), "the title now, the icon left for the kit");
   assert.equal(draw(chip("../icon/doc.html#ab12cd34"), "preview"), '<a class="doc-link-mention" href="../icon/doc.html#ab12cd34"><img class="doc-link-mention-icon" src="/__gallery/edit/icon?value=%F0%9F%8E%AF&amp;slug=icon&amp;tab=1" alt="">有图标</a>', "the icon by the icon route");
   assert.match(draw(chip("../icon/doc.html"), "export"), /^<a class="doc-link-mention" href="\.\.\/icon\/doc\.html"><img class="doc-link-mention-icon" src="data:image\/svg\+xml;base64,[^"]+" alt="">有图标<\/a>$/, "in an export, inside the file");
@@ -265,13 +304,13 @@ for (const href of ["", "#", "a.html", "/generated/a.html", "/#a", "../A/doc.htm
   assert.equal(draw(chip("../gone/doc.html"), "preview"), chip("../gone/doc.html").replace('.html">', '.html" data-doc-gone>'), "a document that is not there: its words, marked");
   const others = `${chip("https://example.com/")}<a href="../plain/doc.html">词</a><a class="doc-link-mention"></a><a class="doc-link-mention" data-doc-page></a><code>${chip("../plain/doc.html").replaceAll("<", "&lt;")}</code>`;
   assert.equal(draw(others, "preview"), others, "a web page's chip, a plain link, one left empty and a code block showing one stay as they are");
-  assert.equal(drawPageChips("<p>无</p>", { slug: "own", reportsDirectory: directory }), "<p>无</p>", "a page with none: nothing read");
+  assert.equal(drawn("<p>无</p>"), "<p>无</p>", "a page with none: nothing read");
   const open = `<p>${chip("../plain/doc.html").replace("</a>", "")}</p><p>下一段</p>`;
   assert.equal(draw(open, "preview"), open, "a link left open has no end to draw to: not a byte changed");
   await fs.rm(directory, { recursive: true, force: true });
 }
 
-// The slug it knows is the workspace's, which it cannot import (that module needs Node).
+// The slug it knows is the one a document's folder has, which it cannot import (that module needs Node).
 for (const slug of ["a", "a-b", "a1-b2", "2026-q3"]) assert.ok(slugPattern.test(slug) && pageAddress(`../${slug}/doc.html`)?.slug === slug, slug);
 for (const slug of ["A", "a--b", "-a", "a-", "a_b"]) assert.ok(!slugPattern.test(slug) && pageAddress(`../${slug}/doc.html`) === null, slug);
 

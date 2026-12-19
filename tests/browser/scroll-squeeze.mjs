@@ -1,4 +1,4 @@
-// Browser scenarios of the scrollbars the kit draws giving way past an end (src/render/kit/scroll-squeeze.js), spread
+// Browser scenarios of the scrollbars the kit draws giving way past an end (src/shared/scrollbar/scroll-squeeze.mjs), spread
 // into scenarios.mjs: a table frame's bottom and right thumbs and a database's sideways one (its table view and its
 // board), each driven as a reader's hand drives it, by wheel events sent through the browser's own input (CDP's
 // mouseWheel, each with its time stamp, so the page reads them as a touchpad's sent 8 ms apart): a touchpad pushing
@@ -151,7 +151,7 @@ async function pushAtEnds(t, cdp, { scroller, thumb, axis = "x", label, wheels =
       JSON.stringify({ backAfter: backFrame && round(backFrame.t - lastHand), momentumBefore, grew: round(grew), again, wholeAfter: wholeAt && round(wholeAt.t - lastHand) }));
 
     // (c) A quick swipe from inside that coasts to the end: one bump as it gets there, by the speed it came at
-    // (scroll-squeeze.js bumpOf: within its least and most), sprung back, never squeezed again by the momentum still
+    // (scroll-squeeze.mjs bumpOf: within its least and most), sprung back, never squeezed again by the momentum still
     // coming, whole again at the end.
     const from = await place(420);
     await page.mouse.move(from.x, from.y);
@@ -298,7 +298,7 @@ export const squeezeScenarios = {
     await cdp.detach().catch(() => {});
   },
 
-  // A database's sideways rail giving way past an end (database/ui/rail.js, scroll-squeeze.js), under its table view
+  // A database's sideways rail giving way past an end (src/shared/scrollbar/rail.mjs, scroll-squeeze.mjs), under its table view
   // and its board: a touchpad's push and lift, a swipe coasting to the end, a mouse's notches and a drag of the thumb.
   async scrollSqueezeDatabase(t) {
     const { page } = t;

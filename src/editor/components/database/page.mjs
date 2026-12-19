@@ -1,6 +1,7 @@
 import { FIELDS, SLOT, componentAt, heldBy } from "../../../shared/components/installed.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 import { PROVISIONAL } from "../../../shared/provisional.mjs";
-import { DATABASE_CLASS, DATABASE_FORMAT, PAGES_CLASS, RECORD_ID, bodyOf, cleanDatabase, databasePages, layoutOf, newDatabase, provisionalOf, readElement, recordSlot, tableMarkup, writeDatabase } from "../../../shared/database.mjs";
+import { DATABASE_CLASS, DATABASE_FORMAT, PAGES_CLASS, RECORD_ID, TEMPLATE_SLOT, bodyOf, cleanDatabase, databasePages, layoutOf, newDatabase, provisionalOf, readElement, recordSlot, tableMarkup, templateOf, writeDatabase } from "../../../shared/database.mjs";
 import { DATA_MOST } from "../../../shared/components/installed.mjs";
 import { jsonIn } from "../../../shared/json-layout.mjs";
 import { caretAt, editable } from "../../page/caret.mjs";
@@ -36,11 +37,15 @@ import { bodiesTooLong, databaseMarkup } from "./index.mjs";
 // of its element (WIDE), where its views are wider than the text and it stands in the body (databaseWider, by the
 // width its drawing says its views take: the kit's database/across.js). An option's icon (a board's column head) is
 // picked in the page's icon picker, which its drawing asks for (doc-database-icon), and the pictures of its icons the
-// page does not carry yet are made here too (create: an option's icon).
+// page does not carry yet are made here too (create: an option's icon). Its record template (a slot of its pages named
+// "template": the document's blocks, a body's rules) is made, taken away and copied into a record's body here, as
+// its drawing asks (doc-database-template: `make`, `remove`, `add` a record with a copy of it, `apply` it to a blank body).
 
 const HOST = `div.${DATABASE_CLASS}`;
 const PARTS = { columns: ':scope > script[type="application/json"]', records: ":scope > table" };
 const isDatabase = (node) => node?.nodeType === 1 && node.matches(HOST);
+// Whether a node of a database is no field of the reader's (a cell selected, a button; the table's own field).
+const noField = (node) => !node.matches(FIELDS) || isTypeCatch(node);
 const databaseOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(HOST) ?? null;
 // The database a node stands in its own region of (itself, its parts, its drawing: installed.mjs heldBy, a database
 // a holder), or null: a node of its records' bodies (its slots) is the document's.
@@ -129,7 +134,7 @@ export function make({ doc, put, paragraph }) {
   return put(paragraph());
 }
 
-export function create({ active, sourceStep, struct, madeBox = () => null, look, say, refreshState = () => {}, openMediaPicker = null, assetUrl = (path) => path, importEmoji = null }) {
+export function create({ active, sourceStep, struct, madeBox = () => null, look, say, refreshState = () => {}, openMediaPicker = null, assetUrl = (path) => path, importEmoji = null, copyRecordLink = null, copiesOf = null }) {
   addStyle(BODY_EMPTY);
 
   // ---------- an option's icon ----------
@@ -179,10 +184,11 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
   // The database whose records' bodies a step changes (bodyChange): what its drawing writes meanwhile is part of
   // that step, recorded by it, no `source` step of its own.
   let within = null;
-  // Whether a key on a node of a database is undo or redo on what has no undo of its own (no field).
+  // Whether a key on a node of a database is undo or redo on what has no undo of its own (no field: the table's own
+  // field, where an input method composes before a cell opens, is the table's focus, shared/type-catch.mjs).
   const pageUndo = (node, event) => {
     const key = event?.key?.toLowerCase();
-    return Boolean(event?.ctrlKey || event?.metaKey) && !event.altKey && (key === "z" || key === "y") && !node.matches(FIELDS);
+    return Boolean(event?.ctrlKey || event?.metaKey) && !event.altKey && (key === "z" || key === "y") && noField(node);
   };
   // What its drawing asks to write (`detail` of doc-component-edit), one `source` step: whether it was taken.
   function write(detail, host) {
@@ -206,7 +212,10 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
     if (gone.length === 0) return false;
     const { script, table } = readElement(host);
     const { pages } = databasePages(host);
-    const parents = [host, script, table, ...(table ? [...table.children] : []), pages].filter(Boolean);
+    // The bodies' slots are recorded too, and emptied as they go: their blocks, with no parent, are units taken out of the
+    // file (core.mjs removedUnits), as any deleted block is; a block left in a slot off the page is none, and the file
+    // kept the slot with the cards and the lists it held (a text block alone went). Undo puts each back with its blocks.
+    const parents = [host, script, table, ...(table ? [...table.children] : []), pages, ...gone].filter(Boolean);
     return Boolean(struct(parents, [], () => {
       within = host;
       try {
@@ -214,7 +223,10 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
       } finally {
         within = null;
       }
-      for (const each of gone) each.remove();
+      for (const each of gone) {
+        each.replaceChildren();
+        each.remove();
+      }
       // Where a body before its first word is all they hold now, they are the page's, as made for it.
       if (pages && databasePages(host).slots.length === 0) provisionalOf(host) ? pages.setAttribute(PROVISIONAL, "") : pages.remove();
       return { touched: [], focus: null };
@@ -371,6 +383,175 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
       },
     };
   }
+  // ---------- its record template ----------
+  // A slot of its pages named "template" (src/shared/database.mjs TEMPLATE_SLOT), first in them: the document's blocks,
+  // a box of kind "record" keyed so, of a body's rules (no database in it). Made empty by its drawing's 记录模板 (`make`:
+  // one step, a paragraph to type in, the file making its slot as that paragraph goes in: database/file.mjs makeSlot),
+  // taken away by 删除模板 (`remove`: one step, its blocks with it; the file drops its slot as the commit empties it). A
+  // record its drawing makes (新建: `add`) has a copy of it for its body in the same step as the drawing's write of its
+  // row (its id on it, data-record), and a record whose body is blank (none yet, or empty paragraphs alone) takes one
+  // (使用记录模板: `apply`): the copy made of what the template holds as a paste of it in this document makes it
+  // (`copiesOf`: the clipboard's description of each block, made anew; a card or a table a copy of its unit, the file
+  // copying its source), every block new, no id the template's. None where the template holds nothing but empty
+  // paragraphs, where any of its blocks is no copy yet (a card not in the file yet), or where the body with the database
+  // is more than one commit writes (bodiesTooLong: the record is made with none, and the drawing says so).
+
+  // Whether a slot holds nothing a reader wrote: empty paragraphs alone.
+  const holdsNothing = (slot) => blank(slot);
+  // A database the page may write the template of: the document's, the file's already (not made on the page a moment ago).
+  const templatable = (host) => active() && isDatabase(host) && heldBy(host) === null && typeof struct === "function"
+    && host.hasAttribute("data-ge-unit") && !host.hasAttribute("data-ge-new");
+  // A slot of its pages for `name`, a box of the map's kinds, not on the page yet.
+  const newSlot = (doc, name) => {
+    const slot = doc.createElement("div");
+    slot.setAttribute(SLOT, name);
+    for (const [key, value] of [["data-ge-box", ""], ["data-ge-box-kind", "record"]]) slot.setAttribute(key, value);
+    return slot;
+  };
+  // Its pages, or new ones after its table (`made`: none were there).
+  const pagesFor = (host) => {
+    const { pages } = databasePages(host);
+    if (pages) return { pages, made: false };
+    const made = host.ownerDocument.createElement("div");
+    made.className = PAGES_CLASS;
+    return { pages: made, made: true };
+  };
+  const placePages = (host, pages) => {
+    const { table } = readElement(host);
+    const before = table ?? host.querySelector(":scope > script");
+    before ? before.after(pages) : host.prepend(pages);
+  };
+
+  // Its template taken away on the page (删除模板): its slot kept where it stood, empty and marked PROVISIONAL, as a
+  // record's body undone back to before its first word is (no slot databasePages reads, so none the drawing shows; no
+  // box a commit places anything in, core.mjs placedUnits), so that its blocks, out of it, are units taken out of the
+  // file (removedUnits: a unit with no parent; one in a slot taken off the page is none), the commit emptying the slot
+  // the file drops (dropSlot), and its undo, giving the blocks back to the same box of the map, puts them in the file
+  // again (a box off the page when a commit lays the page out is no box of the next one's). Made again, it is this one.
+  const takenTemplate = (host) => databasePages(host).pages?.querySelector(`:scope > [${SLOT}="${TEMPLATE_SLOT}"][${PROVISIONAL}]`) ?? null;
+
+  /** Database `host`'s record template made: an empty paragraph in it, one step of undo. Its slot, or null. */
+  function makeTemplate(host) {
+    if (!templatable(host)) return null;
+    const had = templateOf(host);
+    if (had) return had;
+    const doc = host.ownerDocument;
+    const { pages, made } = pagesFor(host);
+    const taken = made ? null : takenTemplate(host);
+    const slot = taken ?? newSlot(doc, TEMPLATE_SLOT);
+    const paragraph = newHost(doc, "paragraph");
+    const done = struct(made ? [host] : [pages, slot], [], () => {
+      if (made) placePages(host, pages);
+      // The page's no longer (made for a record's body before its first word: they are the file's now).
+      else pages.removeAttribute(PROVISIONAL);
+      slot.removeAttribute(PROVISIONAL);
+      slot.replaceChildren(paragraph);
+      // First of its slots, after what its drawing draws there (a record's details' head).
+      const first = pages.querySelector(`:scope > [${SLOT}]`);
+      if (first !== slot) first ? first.before(slot) : pages.append(slot);
+      madeBox(slot, "record", TEMPLATE_SLOT);
+      return { touched: [], focus: null, created: made ? [pages] : [], settle: (backwards) => { if (!backwards) madeBox(slot, "record", TEMPLATE_SLOT); } };
+    }, { attributes: made ? [] : [[pages, [PROVISIONAL]], [slot, [PROVISIONAL]]] });
+    if (!done) return null;
+    // The caret in it once its details show it.
+    requestAnimationFrame(() => { if (paragraph.isConnected && paragraph.getClientRects().length > 0) caretAt(paragraph, "end"); });
+    return slot;
+  }
+
+  /** Database `host`'s record template taken away with its blocks (takenTemplate), one step. Whether it was. */
+  function removeTemplate(host) {
+    const slot = templatable(host) ? templateOf(host) : null;
+    if (!slot) return false;
+    const pages = slot.parentElement;
+    return Boolean(struct([slot], [], () => {
+      slot.replaceChildren();
+      slot.setAttribute(PROVISIONAL, "");
+      // Where nothing of the file's is left in them, they are the page's, as made for a body before its first word.
+      if (databasePages(host).slots.length === 0) pages.setAttribute(PROVISIONAL, "");
+      return { touched: [], focus: null };
+    }, { attributes: [[slot, [PROVISIONAL]], [pages, [PROVISIONAL]]] }));
+  }
+
+  /**
+   * A copy of database `host`'s record template for the body of record `record` (its slot's name `name`): { made, fill }, or
+   * a refusal (`refused`: "none" where it holds nothing to copy or it has none, "unsaved" where a block of it is not in the
+   * file yet, "copy" where a block of it is one the page makes no copy of, `kind` what the reader calls its kind (the
+   * clipboard's copiesOf), "size" where it is more than one commit writes with the database).
+   */
+  function templateCopy(host, name) {
+    const template = templateOf(host);
+    if (!template || holdsNothing(template) || typeof copiesOf !== "function") return { refused: "none" };
+    const copies = copiesOf(template);
+    if (!copies) return { refused: "none" };
+    if (copies.refused) return { refused: copies.refused.unsaved ? "unsaved" : "copy", kind: copies.refused.kind };
+    if (bodiesTooLong(databaseMarkup(host, [name]), { [name]: copies.blocks })) return { refused: "size" };
+    return copies;
+  }
+
+  /**
+   * A record its drawing makes (新建) with a copy of the template for its body (`record`, the id its row is written with;
+   * `write`, the drawing's write that adds that row): one step, the row and its body, undone together. Whether it was;
+   * a refusal is said on `detail.refused`, the drawing then adding the row alone.
+   */
+  function addWithTemplate(host, { record, write: drawn }, detail) {
+    if (!templatable(host) || typeof drawn !== "function" || typeof record !== "string" || !RECORD_ID.test(record) || bodyOf(host, record)) return false;
+    const name = recordSlot(record);
+    const copies = templateCopy(host, name);
+    if (copies.refused) {
+      if (copies.refused !== "none") Object.assign(detail, { refused: copies.refused, kind: copies.kind ?? null });
+      return false;
+    }
+    const { script, table } = readElement(host);
+    const { pages, made } = pagesFor(host);
+    const slot = newSlot(host.ownerDocument, name);
+    const parents = [host, script, table, ...(table ? [...table.children] : []), ...(made ? [] : [pages])].filter(Boolean);
+    const done = struct(parents, [], () => {
+      within = host;
+      try {
+        drawn();
+      } finally {
+        within = null;
+      }
+      // Its write not taken (refused: the drawing says so and reads its parts again): no step, no body.
+      if (![...(readElement(host).table?.querySelectorAll("tr") ?? [])].some((row) => row.getAttribute("data-record") === record)) return null;
+      if (made) placePages(host, pages);
+      else pages.removeAttribute(PROVISIONAL);
+      slot.append(...copies.made);
+      pages.append(slot);
+      madeBox(slot, "record", name);
+      // The slot made in this step (empty before it, history.mjs struct), so that its undo empties it: the copies, with no
+      // parent, are units taken out of the file (core.mjs removedUnits); left in the slot off the page they are none,
+      // and the file kept a slot of no row with the cards and the lists of the copy in it.
+      return { touched: [], focus: null, created: [slot, ...(made ? [pages] : [])], settle: (backwards) => { if (!backwards) madeBox(slot, "record", name); } };
+    }, { attributes: made ? [] : [[pages, [PROVISIONAL]]] });
+    if (!done) return false;
+    copies.fill?.();
+    return true;
+  }
+
+  /**
+   * A copy of the template in record `record`'s blank body (its own, or the one made for it before its first word, which
+   * becomes the file's in that step: `takeSpare`), in the place of what it holds, one step. Whether it was; a refusal on `detail.refused`.
+   */
+  function applyTemplate(host, record, detail) {
+    if (!templatable(host) || typeof record !== "string" || !RECORD_ID.test(record)) return false;
+    const spare = spares.get(host);
+    const slot = bodyOf(host, record) ?? (spare?.record === record && spare.slot.isConnected && spare.slot.hasAttribute(PROVISIONAL) ? spare.slot : null);
+    if (!slot || !holdsNothing(slot)) return false;
+    const copies = templateCopy(host, recordSlot(record));
+    if (copies.refused) {
+      if (copies.refused !== "none") Object.assign(detail, { refused: copies.refused, kind: copies.kind ?? null });
+      return false;
+    }
+    const done = struct([slot], [], () => {
+      slot.replaceChildren(...copies.made);
+      return { touched: [], focus: null };
+    });
+    if (!done) return false;
+    copies.fill?.();
+    return true;
+  }
+
   return {
     keepsKeys: (node, event) => Boolean(ownedBy(node)) && !editable(node) && !pageUndo(node, event),
     realize,
@@ -391,7 +572,7 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
     holding: () => [...held].some((host) => host.isConnected),
     /** Each database writes what its drawing holds back now (doc-flush), its own step first: before undo, redo, a close or a hide. */
     flush: () => { for (const host of document.querySelectorAll(HOST)) host.dispatchEvent(new CustomEvent("doc-flush")); },
-    undoHere: (node) => Boolean(ownedBy(node)) && !node.matches(FIELDS),
+    undoHere: (node) => Boolean(ownedBy(node)) && noField(node),
     create: make,
     /** What of a database its drawing writes, part by part, as the file is to hold it. */
     dataOf: (host) => (isDatabase(host) ? dataOf(host) : null),
@@ -431,7 +612,7 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
     /** Why a database is no copy where it carries too much: its bodies together more than one commit writes (index.mjs bodiesTooLong). */
     copyRefusal(unit) {
       if (!isDatabase(unit)) return null;
-      const names = databasePages(unit).slots.filter((slot) => slot.first && slot.record && slot.node.children.length > 0).map((slot) => slot.name);
+      const names = databasePages(unit).slots.filter((slot) => slot.first && (slot.record || slot.template) && slot.node.children.length > 0).map((slot) => slot.name);
       return names.length > 0 && bodiesTooLong(databaseMarkup(unit, names), Object.fromEntries(databasePages(unit).slots.map((slot) => [slot.name, slot.node.innerHTML]))) ? t("这次的修改太大，一次存不下") : null;
     },
     install() {
@@ -445,6 +626,20 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
       document.addEventListener("doc-component-edit", (event) => { if (isDatabase(event.target) && write(event.detail, event.target)) event.preventDefault(); });
       // What its drawing asks of its records' bodies: a body before its first word made for its details (`provisional`,
       // its slot given back as `slot`) or taken away again (`drop`: the record's id), bodies taken away with records.
+      // What its drawing asks of its record template: made (`make`, its slot given back as `slot`), taken away
+      // (`remove`), a record made with a copy of it (`add`: { record, write }), a blank body given one (`apply`: { record }).
+      document.addEventListener("doc-database-template", (event) => {
+        if (!isDatabase(event.target)) return;
+        const detail = event.detail ?? {};
+        let done = false;
+        if (detail.make === true) {
+          detail.slot = makeTemplate(event.target);
+          done = Boolean(detail.slot);
+        } else if (detail.remove === true) done = removeTemplate(event.target);
+        else if (detail.add && typeof detail.add === "object") done = addWithTemplate(event.target, detail.add, detail);
+        else if (detail.apply && typeof detail.apply === "object") done = applyTemplate(event.target, detail.apply.record, detail);
+        if (done) event.preventDefault();
+      });
       document.addEventListener("doc-database-body", (event) => {
         if (!isDatabase(event.target)) return;
         const detail = event.detail ?? {};
@@ -473,6 +668,14 @@ export function create({ active, sourceStep, struct, madeBox = () => null, look,
             if (iconKind(value)) shown(value).then((node) => { if (node) detail.put(value, node); });
           }
         }
+      });
+      // 复制链接 of a record (its row named already): the page writes the record's address to the clipboard (editor.mjs
+      // copyRecordLink), in the click.
+      document.addEventListener("doc-database-link", (event) => {
+        const record = event.detail?.record;
+        if (!isDatabase(event.target) || !active() || typeof copyRecordLink !== "function" || typeof record !== "string" || !RECORD_ID.test(record)) return;
+        event.preventDefault();
+        copyRecordLink(event.target, record);
       });
       document.addEventListener("doc-holding", (event) => {
         if (!isDatabase(event.target)) return;

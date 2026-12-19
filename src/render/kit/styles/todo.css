@@ -6,10 +6,15 @@
    it filled with the calm control blue (--doc-control-blue, a switch's when on) and a white check, and its
    own text struck through, the line half the text's color, the text at 65%; the lists it holds keep their
    look. The list's spacing is any list's (flow.css). The page editor checks an item with a click on its box
-   (or Ctrl+Enter); a report read elsewhere shows it as it is. */
-ul.doc-todo { list-style: none; }
-ul.doc-todo > li { position: relative; }
-ul.doc-todo > li::before {
+   (or Ctrl+Enter); a report read elsewhere shows it as it is.
+   A task among other items (a local folder's Markdown page: GFM's `- [ ]` among plain items, or in a numbered list,
+   li[data-md-task], src/shared/components/markdown.mjs) is the same box where its bullet or number would be, drawn
+   by the same rules (the bullet's and the number's own looks, flow.css, taken off it), and no marker of the browser's
+   besides (a list in a quote or a callout, whose markers flow.css does not draw: its dot was seen through the box of
+   one not done, S7's review of 2026-12-17). */
+ul.doc-todo, li[data-md-task] { list-style: none; }
+:is(ul.doc-todo > li, li[data-md-task]) { position: relative; }
+:is(ul.doc-todo > li, li[data-md-task])::before {
   content: "";
   content: "" / var(--doc-word-todo-open);
   position: absolute;
@@ -19,18 +24,21 @@ ul.doc-todo > li::before {
   width: 16px;
   height: 16px;
   margin-right: 6px;
+  padding: 0;
   border: 1.25px solid var(--doc-check-line);
   border-radius: 5px;
+  background: none;
+  box-shadow: none;
 }
-ul.doc-todo > li[data-checked]::before {
+:is(ul.doc-todo > li, li[data-md-task])[data-checked]::before {
   content: "" / var(--doc-word-todo-done);
   border-color: var(--doc-control-blue);
   background: var(--doc-control-blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='m3.25 8.4 3.2 3.2 6.3-7.2'/%3E%3C/svg%3E") center / 12px no-repeat;
 }
-ul.doc-todo > li[data-checked] {
+:is(ul.doc-todo > li, li[data-md-task])[data-checked] {
   color: color-mix(in srgb, currentColor 65%, transparent);
   text-decoration: line-through color-mix(in srgb, currentColor 50%, transparent);
 }
 /* The lists a checked item holds: as they are (a decoration reaches every block inside its
    element, but not an inline block). */
-ul.doc-todo > li[data-checked] > :is(ul, ol) { display: inline-block; width: 100%; vertical-align: top; color: var(--doc-text); }
+:is(ul.doc-todo > li, li[data-md-task])[data-checked] > :is(ul, ol) { display: inline-block; width: 100%; vertical-align: top; color: var(--doc-text); }

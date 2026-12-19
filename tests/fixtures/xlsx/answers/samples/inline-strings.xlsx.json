@@ -1,0 +1,8 @@
+{"file":"samples/inline-strings.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:D1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"  spaced  ","t":"string","v":"  spaced  ","nf":"General"},
+  {"a":"B1","text":"run two","t":"string","v":"run two","nf":"General"},
+  {"a":"C1","text":"line\nbreak","t":"string","v":"line\nbreak","nf":"General"},
+  {"a":"D1","text":"a & b < c","t":"string","v":"a & b < c","nf":"General"}
+]}
+]}

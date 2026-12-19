@@ -2,8 +2,7 @@ import { Z } from "../../shared/layers.mjs";
 import { PANEL_STYLE, barPlace, onPanels, panelGone, panelRoom, panelShown, roomAtRight } from "./panel.mjs";
 import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "./ui.mjs";
 import { t } from "../../shared/i18n/index.mjs";
-import { preference } from "../../shared/preferences.mjs";
-import { routine } from "./quiet.mjs";
+import { muted } from "./quiet.mjs";
 
 // What the editor tells the reader: a short notice at the bottom (a toast, as the workbench shows
 // its own), and a panel for what needs more room (texts to copy). There is no toolbar: the page
@@ -27,6 +26,11 @@ import { routine } from "./quiet.mjs";
 // Both toasts are as wide as their words, at most 640px and the window less 32px, in the middle of the
 // window, their words wrapping past that: left: 0 and right: 0 with margins that share what is left,
 // so that the box has the whole window to be as wide as.
+//
+// Nor does a notice cover the preview's note of the checks (render/preview-checks.mjs: 检查未通过 · N 项 at the page's bottom left,
+// the document's own checks; import-pictures' check of 2026-12-17: an import's long toast hid it for its 12 seconds): in a workbench
+// the room told is its room too while it shows (its top, the list it opens to included), so the workbench's toast stands 8px above
+// it; on the page alone the toast stands above it where the two would meet across, as above the bar.
 
 const STYLE = `
   /* In the middle of the page: the page's scrollbar room off its right while a detail card holds the page still (the kit's dialog.css, --doc-page-bar), and the room a database's record details take at its side (the kit's peek.js, --doc-side-room). */
@@ -37,6 +41,16 @@ const STYLE = `
 `;
 
 const HOLD = { note: 3000, hint: 3000, error: 6000, prompt: 15000 };
+// The preview's note of the checks, while it shows: the one <details> of the preview's own (data-doc-dev, render/preview-checks.mjs checkPanel).
+const NOTE = "details[data-doc-dev]";
+const CHECKS = `${NOTE}:not([hidden])`;
+// The room the checks' note takes at the window's bottom (0: none shows).
+function checksRoom() {
+  const rect = document.querySelector(CHECKS)?.getBoundingClientRect();
+  return rect && rect.height > 0 ? Math.round(innerHeight - rect.top) : 0;
+}
+// The room a workbench is told: the bottom panels' or the checks' note's, whichever reaches higher.
+const roomNow = () => Math.max(panelRoom(), checksRoom());
 const ABOVE = 8; // px between a bottom panel (or the bar) and the toast over it
 const embedded = window.parent !== window && !new URLSearchParams(location.search).has("solo"); // ?solo: a page of its own in a frame (session.mjs SOLO)
 
@@ -62,19 +76,22 @@ function node() {
  * server sent (its messages are written in Chinese) is looked up too; one already put in it stays as
  * it is. With 减少通知 on, a routine notice (quiet.mjs: what was just done, how to go on; a prompt's
  * too, a drag's) is not shown, nor a hint (the pointer resting there says it); an error always is.
+ * `download` ({ text, name }): words to offer as a file (the workbench's 下载成文件 on its toast; in a workbench only: a split
+ * window's words typed that the right to write never came for, split-follow.mjs).
  */
-export function say(said, kind = "note", hold = HOLD[kind] ?? HOLD.note) {
+export function say(said, kind = "note", hold = HOLD[kind] ?? HOLD.note, { download = null } = {}) {
   const text = t(said);
-  if (kind !== "error" && preference("quietNotices") && (kind === "hint" || routine(text))) return;
+  if (!download && muted(text, kind)) return;
   clearTimeout(timer);
   message = { kind: kind === "hint" ? "note" : kind };
   const tone = kind === "error" ? "error" : "info";
-  const room = panelRoom();
+  const room = roomNow();
   timer = setTimeout(settle, hold);
   if (embedded) {
     toldRoom = room;
-    if (relay) relay({ text, tone, hold, room });
-    else waiting = { text, tone, hold, room };
+    const notice = { text, tone, hold, room, ...(download && typeof download.text === "string" ? { download: { text: download.text, name: String(download.name ?? "text.txt") } } : {}) };
+    if (relay) relay(notice);
+    else waiting = notice;
     return;
   }
   const shown = node();
@@ -98,8 +115,8 @@ function place(shown) {
   const middle = x ?? (root.clientWidth - room) / 2;
   let bottom = 0;
   for (const rect of blocked) bottom = Math.max(bottom, innerHeight - rect.top + ABOVE);
-  // Above the bar where the two would meet across (it moves aside for the cards as the toast does).
-  for (const rect of rects(".ge-changes:not([hidden])")) {
+  // Above the bar and the checks' note where the two would meet across (the bar moves aside for the cards as the toast does).
+  for (const rect of rects(`.ge-changes:not([hidden]), ${CHECKS}`)) {
     if (rect.left - ABOVE < middle + width / 2 && rect.right + ABOVE > middle - width / 2) bottom = Math.max(bottom, innerHeight - rect.top + ABOVE);
   }
   if (x !== null) {
@@ -112,13 +129,22 @@ function place(shown) {
 // The room the bottom panels take changed (one came, grew, shrank, was hidden or went): the toast
 // stands above them again, or the workbench is told.
 function panelsChanged() {
-  const room = panelRoom();
+  const room = roomNow();
   if (embedded) {
     if (room !== toldRoom) relayRoom?.(room);
     toldRoom = room;
   } else if (toast?.hasAttribute("data-show")) place(toast);
 }
 onPanels(panelsChanged);
+// The checks' note comes and goes (its failures as the page draws: preview-checks.mjs WATCH sets `hidden`), opens and closes.
+function watchChecks() {
+  const note = document.querySelector(NOTE);
+  if (!note) return;
+  new MutationObserver(panelsChanged).observe(note, { attributes: true, attributeFilter: ["hidden", "open"] });
+  if (typeof ResizeObserver === "function") new ResizeObserver(panelsChanged).observe(note);
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchChecks, { once: true });
+else watchChecks();
 
 /** The notice goes. */
 export function settle() {
@@ -136,7 +162,7 @@ export const messageKind = () => message?.kind ?? null;
 export function relayTo(send, sendRoom = null) {
   relay = send;
   relayRoom = sendRoom;
-  toldRoom = panelRoom();
+  toldRoom = roomNow();
   relayRoom?.(toldRoom);
   if (relay && waiting && message) relay({ ...waiting, room: toldRoom });
   waiting = null;

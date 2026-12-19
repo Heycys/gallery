@@ -1,6 +1,6 @@
 import { MEDIA_CLASS } from "../../../shared/components/index.mjs";
 import { IN_LAYER } from "../../../shared/layers.mjs";
-import { SPAN, SPAN_SIZE, UPLOAD_LIMITS, sizeLimit } from "../../../shared/media.mjs";
+import { READING_WIDTH, SPAN, SPAN_SIZE, UPLOAD_LIMITS, sizeLimit } from "../../../shared/media.mjs";
 import { cancelOnEscape, endsGesture, gestureLock } from "../../page/gesture.mjs";
 import { openCrop } from "./crop.mjs";
 import { openViewer } from "./viewer.mjs";
@@ -18,6 +18,8 @@ import { SNAP, columnRoom, readingRoom } from "../media/size.mjs";
 import { mediaBar, toolButton } from "../media/toolbar.mjs";
 import { ALIGN, cropOf, imageOf, newImage, pictureParts } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows, pageProfile } from "../../page/profile.mjs";
+import { PICTURE_RATIO, writtenShare } from "../../../shared/markdown-picture.mjs";
 import { zoomable } from "../../../shared/zoom.mjs";
 
 // 图片 on the page (one of the media blocks, ../media/). A new image (the "/"
@@ -88,8 +90,8 @@ const STYLE = `
   .ge-image-grip[data-corner="se"] svg { transform: scale(-1); }
   .ge-image-grip-line { stroke: var(--ge-grip-line); stroke-width: 3; transition: stroke 120ms ease; }
   .ge-image-grip:hover, .ge-image-grip[data-on] { --ge-grip-line: light-dark(#4f4d49, #d3d1cb); }
-  ${gestureLock('data-ge-image-resize="nwse"', { cursor: "nwse-resize", select: true })}
-  ${gestureLock('data-ge-image-resize="nesw"', { cursor: "nesw-resize", select: true })}
+  ${gestureLock('data-ge-image-resize="nwse"', { cursor: "nwse-resize", select: true, holder: ".ge-image-grip" })}
+  ${gestureLock('data-ge-image-resize="nesw"', { cursor: "nesw-resize", select: true, holder: ".ge-image-grip" })}
 `;
 
 const ALIGNS = [["left", t("左对齐"), "alignLeft"], ["center", t("居中对齐"), "alignCenter"], ["right", t("右对齐"), "alignRight"]];
@@ -146,8 +148,10 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
   // a picture as wide as the width `figure` stands in or wider, or one that would stand taller than
   // 80% of this window (a phone's screenshot), which the kit shows at most that tall on every
   // reader's window (styles/image.css), where a span would hold it at its width however tall.
+  // On a Markdown page none (md-blocks): a picture put in is `![](src)`, as GitHub and Obsidian show one, at its own size;
+  // a width the reader gives it by its corners alone is written (as HTML: docs/folders.md "Pictures").
   function naturalShare(figure, pixels) {
-    if (!pixels?.width) return "";
+    if (!pixels?.width || pageProfile()?.name === "markdown") return "";
     const room = columnRoom(figure);
     const ratio = devicePixelRatio || 1;
     const width = pixels.width / ratio;
@@ -155,8 +159,23 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     return String(Math.max(SPAN_SIZE.min, Math.round((width / readingRoom(figure)) * 1000) / 1000));
   }
 
+  // A picture from the web downloaded into the folder; on a page that keeps web pictures by their address (a local
+  // folder's Markdown: stage P2c), one the server cannot download is that address, as the file writes a remote picture.
   const fetchInto = (figure, url, options = {}) => media.attempt(figure, t("正在下载…"), t("无法下载这张图片"), async () => {
-    place(figure, (await media.uploadUrl(url)).path, null, options);
+    let path;
+    try {
+      path = (await media.uploadUrl(url)).path;
+    } catch (error) {
+      if (allows("offlinePictures") || !/^https?:\/\//i.test(url)) throw error;
+      if (!figure.isConnected) return;
+      const next = newImage(figure.ownerDocument);
+      next.className = figure.className;
+      const [img, caption] = pictureParts(figure.ownerDocument, url, url, captionOf(figure)?.innerHTML ?? "");
+      next.replaceChildren(img, caption);
+      media.place(figure, next, { replacing: Boolean(imageOf(figure)), pasted: options.pasted ?? false });
+      return;
+    }
+    place(figure, path, null, options);
   });
 
   // The picture in: a new image in the place of the placeholder, or of the image that had one
@@ -176,7 +195,8 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     const replacing = Boolean(imageOf(figure));
     const next = newImage(doc);
     next.className = figure.className;
-    const span = figure.style.getPropertyValue(SPAN) || (replacing ? "" : naturalShare(figure, pixels));
+    // (A page whose file keeps no width, a Markdown one's, gives the picture none: what it shows is what the file says.)
+    const span = !allows("imageWidth") ? "" : figure.style.getPropertyValue(SPAN) || (replacing ? "" : naturalShare(figure, pixels));
     if (span) next.style.setProperty(SPAN, span);
     next.replaceChildren(...pictureParts(doc, path, assetUrl(path), captionOf(figure)?.innerHTML ?? "", cropped));
     media.place(figure, next, { replacing, pasted });
@@ -206,7 +226,22 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     grip.innerHTML = lines;
     return [corner, grip];
   }));
-  const nodes = () => [bar, ...Object.values(grips)];
+  // The corners' grips where the page's profile has an image's width (a Markdown document's has since md-blocks, written
+  // as `<img width>`: profile.mjs); an embed of Obsidian's (`![[name]]`, data-md-wiki) too since S8 of the Obsidian alignment
+  // (its width `![[name|200]]`, its side the file's note's: docs/folders.md "Pictures").
+  const nodes = () => [bar, ...(allows("imageWidth") ? Object.values(grips) : [])];
+  // A Markdown picture narrower than the least the page sizes one to (a vault's `![x|50](a.png)`, Obsidian's words: S8) has no
+  // side: at a side it would be HTML (`<p align="right"><img width="50">`), which a picture that narrow is not read back from
+  // (an icon's: src/formats/markdown/pictures.mjs), so it stays centred until it is made wider.
+  // So has one of a height in Obsidian's words (`![200x100](a.png)`, its PICTURE_RATIO): the HTML a side is written as says no
+  // height (pictures.mjs); a width given on the page takes the height off (below), and it has its sides again (S8's check).
+  const tooNarrow = (figure) => pageProfile()?.name === "markdown" && !imageOf(figure)?.hasAttribute("data-md-wiki")
+    && ((Number(figure.style.getPropertyValue(SPAN)) > 0 && Number(figure.style.getPropertyValue(SPAN)) < SPAN_SIZE.min) || Boolean(figure.style.getPropertyValue(PICTURE_RATIO).trim()));
+  // A vault's Markdown page (served so: its <html> data-ge-obsidian="markdown") draws a picture's width as Obsidian does, its
+  // pixels whatever the window (the kit's obsidian.css: the share's pixels at the kit's reading width, READING_WIDTH, at most
+  // the column; S8's check of the Obsidian alignment): its corners and 同步宽度到全局 work in those pixels too, so a picture
+  // dragged to 90 wide is written `|90` in a narrow window as in a wide one, as Obsidian then shows it.
+  const pixelPage = () => document.documentElement.getAttribute("data-ge-obsidian") === "markdown";
 
   // The toolbar and the grips over the picture of `figure`, or away. The toolbar stands at the
   // picture's top right, INSET from its top and from its right edge; on a picture too narrow to hold
@@ -224,11 +259,16 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     for (const node of nodes()) own(node, "image tools", { owner: figure, alive });
     for (const button of Object.values(tools)) button.draw();
     const { rect, layer } = shape;
-    tools.align.style.display = figure.style.getPropertyValue(SPAN).trim() === "1" ? "none" : ""; // a picture as wide as it can be has no side
+    tools.align.style.display = figure.style.getPropertyValue(SPAN).trim() === "1" || !allows("imageAlign") || tooNarrow(figure) ? "none" : ""; // a picture as wide as it can be has no side
+    tools.caption.style.display = allows("imageCaption") ? "" : "none"; // (the page's profile: a Markdown document's pictures have no caption)
     if (bar.parentNode !== layer) layer.append(bar); // in the page before its width is measured
     const fits = rect.right - rect.left >= bar.offsetWidth + 2 * INSET;
     drawAt(bar, layer, fits ? rect.right - INSET - bar.offsetWidth : rect.right - bar.offsetWidth, fits ? rect.top + INSET : rect.top - AT - GAP - bar.offsetHeight);
     for (const [corner, grip] of Object.entries(grips)) {
+      if (!allows("imageWidth")) {
+        grip.remove();
+        continue;
+      }
       const { x, y } = CORNERS[corner];
       drawAt(grip, layer, x === "left" ? rect.left - AT : rect.right - GRIP + AT, y === "top" ? rect.top - AT : rect.bottom - GRIP + AT);
     }
@@ -253,17 +293,23 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
       if (event.button !== 0 || !shown || resizing) return;
       event.preventDefault();
       const figure = shown;
-      resizing = { figure, corner, x: event.clientX, start: imageOf(figure).getBoundingClientRect().width, room: columnRoom(figure), page: readingRoom(figure), before: figure.style.getPropertyValue(SPAN), centered: sideOf(figure) === "center" };
+      resizing = { figure, corner, x: event.clientX, start: imageOf(figure).getBoundingClientRect().width, room: columnRoom(figure), page: pixelPage() ? READING_WIDTH : readingRoom(figure), pixels: pixelPage(), before: figure.style.getPropertyValue(SPAN), shape: figure.style.getPropertyValue(PICTURE_RATIO), centered: sideOf(figure) === "center" };
       grip.setPointerCapture?.(event.pointerId);
       grip.setAttribute("data-on", "");
       document.documentElement.setAttribute("data-ge-image-resize", CORNERS[corner].cursor);
     });
     grip.addEventListener("pointermove", (event) => {
       if (resizing?.corner !== corner) return;
-      const { figure, x, start, room, page, centered } = resizing;
+      const { figure, x, start, room, page, pixels, centered } = resizing;
       const delta = (event.clientX - x) * (CORNERS[corner].x === "right" ? 1 : -1) * (centered ? 2 : 1);
-      const width = Math.max(Math.min(room, page * SPAN_SIZE.min), Math.min(room, start + delta));
-      figure.style.setProperty(SPAN, room - width <= SNAP ? "1" : String(Math.round((width / page) * 1000) / 1000));
+      // (A vault's page: at most the kit's reading width, which snaps to it; a column narrower than it, the width seen there.)
+      const most = pixels ? Math.min(room, page) : room;
+      const width = Math.max(Math.min(most, page * SPAN_SIZE.min), Math.min(most, start + delta));
+      const share = (pixels ? page : room) - width <= SNAP ? "1" : String(Math.round((width / page) * 1000) / 1000);
+      // On a Markdown page the width the file can hold (shared/markdown-picture.mjs: its pixels at the kit's reading width).
+      figure.style.setProperty(SPAN, pageProfile()?.name === "markdown" ? writtenShare(share) ?? share : share);
+      // (A height Obsidian's words gave, `![[a.png|60x40]]`: its shape goes with the width it was given, the picture's own after.)
+      figure.style.removeProperty(PICTURE_RATIO);
       show(figure);
     });
     grip.addEventListener("pointerup", () => endResize(true));
@@ -273,14 +319,15 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
   // The drag over: the width it had back on the page, then (`keep`) the one dragged to as one undo step.
   function endResize(keep) {
     if (!resizing) return;
-    const { figure, before } = resizing;
+    const { figure, before, shape, pixels } = resizing;
     resizing = null;
     for (const grip of Object.values(grips)) grip.removeAttribute("data-on");
     document.documentElement.removeAttribute("data-ge-image-resize");
     const after = figure.style.getPropertyValue(SPAN);
     if (before) figure.style.setProperty(SPAN, before);
     else figure.style.removeProperty(SPAN);
-    if (keep && after !== before && look(figure, { sizes: { [SPAN]: after || null } })) say(t("图片宽度 {0}% · Ctrl+Z 撤销", Math.round(Number(after) * 100)));
+    if (shape) figure.style.setProperty(PICTURE_RATIO, shape);
+    if (keep && after !== before && look(figure, { sizes: { [SPAN]: after || null, [PICTURE_RATIO]: null } })) say(pixels ? t("图片宽度 {0} 像素 · Ctrl+Z 撤销", Math.round(Number(after) * READING_WIDTH)) : t("图片宽度 {0}% · Ctrl+Z 撤销", Math.round(Number(after) * 100)));
     show(figure);
   }
   // Esc gives the drag up and goes no further (the image stays selected); so do the window losing the focus and the page hidden.
@@ -320,11 +367,13 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
   function syncWidths(figure) {
     const img = imageOf(figure);
     if (!img?.isConnected) return;
-    const page = readingRoom(figure);
+    const page = pixelPage() ? READING_WIDTH : readingRoom(figure);
     const width = img.getBoundingClientRect().width;
-    const share = page - width <= SNAP ? "1" : String(Math.max(SPAN_SIZE.min, Math.round((width / page) * 1000) / 1000));
+    const measured = page - width <= SNAP ? "1" : String(Math.max(SPAN_SIZE.min, Math.round((width / page) * 1000) / 1000));
+    // (On a Markdown page the width the file can hold, as a drag's: shared/markdown-picture.mjs.)
+    const share = pageProfile()?.name === "markdown" ? writtenShare(measured) ?? measured : measured;
     const targets = others(figure).filter((each) => each.style.getPropertyValue(SPAN).trim() !== share);
-    if (targets.length === 0 || !look(targets, { sizes: { [SPAN]: share } }, figure)) return say(t("页面上的图片已经都是这个宽度。"));
+    if (targets.length === 0 || !look(targets, { sizes: { [SPAN]: share, [PICTURE_RATIO]: null } }, figure)) return say(t("页面上的图片已经都是这个宽度。"));
     say(t("已将 {0} 张图片设为同一宽度 · Ctrl+Z 撤销", targets.length));
   }
 
@@ -399,11 +448,11 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
   function menuItems(target) {
     if (!target?.matches?.("figure.doc-image") || !imageOf(target)) return [];
     const rows = [];
-    if (others(target).length > 0) rows.push({ label: t("同步宽度到全局"), icon: SYNC_ICON, run: () => syncWidths(target) });
+    if (others(target).length > 0 && allows("imageWidth")) rows.push({ label: t("同步宽度到全局"), icon: SYNC_ICON, run: () => syncWidths(target) });
     rows.push({ label: t("替换图片"), icon: ICONS.swap, run: () => setTimeout(() => pick(target)) });
     rows.push({ label: t("复制图片"), icon: ICONS.copy, run: () => copyPicture(target) });
-    if (target.style.getPropertyValue(SPAN)) rows.push({ label: t("恢复原始大小"), icon: ICONS.reset, run: () => { if (look(target, { sizes: { [SPAN]: null } })) say(t("已恢复原始大小 · Ctrl+Z 撤销")); } });
-    rows.push({ label: t("裁剪图片"), icon: CROP_ICON, run: () => setTimeout(() => crop(target)) });
+    if (target.style.getPropertyValue(SPAN) && allows("imageWidth")) rows.push({ label: t("恢复原始大小"), icon: ICONS.reset, run: () => { if (look(target, { sizes: { [SPAN]: null, [PICTURE_RATIO]: null } })) say(t("已恢复原始大小 · Ctrl+Z 撤销")); } });
+    if (allows("imageCrop")) rows.push({ label: t("裁剪图片"), icon: CROP_ICON, run: () => setTimeout(() => crop(target)) });
     rows.push({ label: t("下载"), icon: TOOL_ICONS.download, run: () => download(imageOf(target)) });
     return rows;
   }

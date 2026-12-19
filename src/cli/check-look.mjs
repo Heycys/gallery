@@ -1,4 +1,4 @@
-// gallery check's look (./check.mjs; docs/render.md "Quality check"): of a document named that passes the quick
+// gallery check's look (./gallery-file.mjs checkGalleryFiles; docs/render.md "Quality check"): of a Gallery document named that passes the quick
 // checks, the blocks of the kinds looked at (registry.mjs LOOKED: the cards and the whole blocks, every kind of
 // those two categories but an icon) added or changed since the last look are opened in the system's Chrome or Edge,
 // headless, at a desktop's width and a phone's (LOOK_WIDTHS), with gallery qa's engine (./qa.mjs lookAt, `only`
@@ -8,14 +8,14 @@
 // 2026-12-04: a new or changed card or whole block is looked at by default, nothing else is). A change of text
 // alone (paragraphs, headings, lists, quotes, formulas, code, tables, Sheets) opens no browser. Nothing of the
 // document is written: its page is made in memory as an export makes it (pipeline.mjs lookPage: natural HTML the
-// kit's, a stand-in id for each block that has none, STAND_IN), written only into the look's own folder,
-// <workspace>/.gallery/qa/<slug>/look/ (its pictures, flagged/ those of the places a check flagged; emptied each
-// look, the page taken away after it), never as an export, and no id goes into doc.html.
-// What was looked at is kept in qa/<slug>/looked.json: each block by its key (its markup and that of the blocks it
+// kit's, a stand-in id for each block that has none, STAND_IN), written only into the look's own folder, look/ in the
+// document's qa folder (its state folder's, documents/<file id>/qa/: ./gallery-file.mjs lookAtFiles; its pictures, flagged/ those
+// of the places a check flagged; emptied each look, the page taken away after it), never as an export, and no id goes into the file.
+// What was looked at is kept in its looked.json: each block by its key (its markup and that of the blocks it
 // stands in, without their ids, lookedBlocks), with what may restyle any of them (the document's own <script> and
 // <style>, the stamps of the custom blocks it holds instances of); a block a look found failing, or could not
 // verify, is not kept, and is looked at again. A block gallery qa's own last look saw as it is now (its baseline,
-// qa/<slug>/blocks.json) counts as looked at too. A first check of a document looks at all its blocks of those kinds.
+// blocks.json beside it) counts as looked at too. A first check of a document looks at all its blocks of those kinds.
 // With no browser on the machine the look is said once (UNVERIFIED, those blocks kept as looked at so that it is not
 // said again for them); a browser that does not start is said and tried again by the next check. Neither fails the
 // check.
@@ -26,9 +26,7 @@ import { addBlockIds, shownSource } from "../editor/source.mjs";
 import { scan } from "../editor/source/blocks.mjs";
 import { lookPage } from "../render/pipeline.mjs";
 import { sha256 } from "../shared/files.mjs";
-import { qaDirectory, reportsDirectory } from "../shared/paths.mjs";
 import { LOOKS } from "../shared/qa-levels.mjs";
-import { documentDirectory, documentFiles } from "../shared/workspace.mjs";
 import { findBrowser, lookingArguments, startBrowser } from "../transfer/browser.mjs";
 import { blocksOf, packageStamps, pageOf, readBaseline } from "./qa-baseline.mjs";
 import { ADVICE, findingLevel, lookAt, placeOf, sourceIndex, startFailure } from "./qa.mjs";
@@ -122,14 +120,16 @@ export function nextLooked(state, pending, done) {
   return { seen, page: state.page, packages: state.packages };
 }
 
-// Where a document's look keeps what it looked at, and its pictures.
-const recordOf = (slug) => path.join(qaDirectory, slug, "looked.json");
-const folderOf = (slug) => path.join(qaDirectory, slug, "look"); // not check/: gallery page check's, and a page may share a document's slug
+// Where a document's look keeps what it looked at, and its pictures: its `qa` folder (a Gallery document that is one .html keeps
+// them in its own state folder, documents/<file id>/qa/, or, with no file id, in the system's temporary folder by its path:
+// ./gallery-file.mjs lookAtFiles).
+const recordOf = (qa) => path.join(qa, "looked.json");
+const folderOf = (qa) => path.join(qa, "look"); // not check/: gallery page check's
 
-async function remember(slug, value) {
+async function remember(value, qa) {
   try {
-    await fs.mkdir(path.dirname(recordOf(slug)), { recursive: true });
-    await fs.writeFile(recordOf(slug), `${JSON.stringify(value)}\n`);
+    await fs.mkdir(path.dirname(recordOf(qa)), { recursive: true });
+    await fs.writeFile(recordOf(qa), `${JSON.stringify(value)}\n`);
   } catch {} // not kept: the next check looks at them again
 }
 
@@ -140,8 +140,9 @@ export function blockSaid(block, index) {
 }
 
 /**
- * The look at the blocks added or changed since the last look of each of `reports` (loadReports', each named and
- * passing the quick checks; `written`: its file's text). Resolves to { failures: slug -> the messages of what the
+ * The look at the blocks added or changed since the last look of each of `reports` (./gallery-file.mjs checkGalleryFiles', each
+ * named and passing the quick checks; `written`: its file's text, `qa` its look's folder, `fileName` its file's name, `documents`
+ * what its page is made with). Resolves to { failures: slug -> the messages of what the
  * look found failing, lines: what it says besides (each document's blocks with their pictures, its warnings as
  * 提示 lines with what to do, what it could not verify), pictures: how many pictures of blocks it lists, unverified:
  * whether something was not looked at }.
@@ -152,11 +153,11 @@ export async function lookAtChanged(reports) {
   for (const report of reports) {
     const state = lookedBlocks(report.written ?? report.html);
     if (!state.looked.length) continue;
-    const memory = readLooked(await fs.readFile(recordOf(report.slug), "utf8").catch(() => null));
-    const baseline = readBaseline(await fs.readFile(path.join(qaDirectory, report.slug, "blocks.json"), "utf8").catch(() => null));
+    const memory = readLooked(await fs.readFile(recordOf(report.qa), "utf8").catch(() => null));
+    const baseline = readBaseline(await fs.readFile(path.join(report.qa, "blocks.json"), "utf8").catch(() => null));
     const pending = blocksToLook(state, memory, baseline);
-    const name = path.basename(documentFiles(documentDirectory(report.slug, reportsDirectory)).html);
-    if (pending.length) plans.push({ slug: report.slug, state, pending, index: sourceIndex(state.text, name) });
+    // Its file's own name, its page made with its own place (`documents`).
+    if (pending.length) plans.push({ slug: report.slug, state, pending, index: sourceIndex(state.text, report.fileName), qa: report.qa, documents: report.documents });
   }
   if (!plans.length) return result;
   const named = (plan) => `${plan.pending.slice(0, 6).map((block) => blockSaid(block, plan.index)).join(", ")}${plan.pending.length > 6 ? ", …" : ""}`;
@@ -169,19 +170,17 @@ export async function lookAtChanged(reports) {
     // Said once: kept as looked at, so that the next check does not say it again for the same blocks.
     for (const plan of plans) {
       unverified(plan, "no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one)");
-      await remember(plan.slug, nextLooked(plan.state, plan.pending, plan.pending.map((block) => block.id)));
+      await remember(nextLooked(plan.state, plan.pending, plan.pending.map((block) => block.id)), plan.qa);
     }
     return result;
   }
   // The pages made while the browser starts.
-  const starting = startBrowser({ executablePath, args: lookingArguments() }).then((browser) => ({ browser }), (error) => ({ error }));
-  const { workspaceSnapshots } = await import("./export.mjs");
-  const workspace = workspaceSnapshots();
+  const starting = startBrowser({ executablePath, args: lookingArguments(), offline: true }).then((browser) => ({ browser }), (error) => ({ error }));
   for (const plan of plans) {
-    plan.folder = folderOf(plan.slug);
+    plan.folder = folderOf(plan.qa);
     plan.file = path.join(plan.folder, "page.html");
     try {
-      const page = await lookPage(plan.slug, plan.state.text, { directory: reportsDirectory, workspace });
+      const page = await lookPage(plan.slug, plan.state.text, { ...plan.documents, workspace: null });
       await fs.rm(plan.folder, { recursive: true, force: true });
       await fs.mkdir(path.join(plan.folder, "flagged"), { recursive: true });
       await fs.writeFile(plan.file, page);
@@ -211,7 +210,7 @@ export async function lookAtChanged(reports) {
 
 // One document's look (lookAtChanged's plan), its lines and failures into `result`, what it looked at kept.
 async function lookAtPlan(plan, browser, result) {
-  const { slug, state, pending, index, folder, file } = plan;
+  const { slug, state, pending, index, folder, file, qa } = plan;
   const ids = pending.map((block) => block.id);
   const out = { flagged: path.join(folder, "flagged"), blocks: folder, tiles: folder, folders: new Map() };
   const ended = await Promise.allSettled(WINDOWS.map((look) => lookAt(browser, file, look, { out, blocks: ids, whole: state.whole, drawn: state.drawn, only: new Set(ids) })));
@@ -282,5 +281,5 @@ async function lookAtPlan(plan, browser, result) {
     }
   }
   const done = none ? [] : ids.filter((id) => !notDone.has(id));
-  if (done.length) await remember(slug, nextLooked(state, pending, done));
+  if (done.length) await remember(nextLooked(state, pending, done), qa);
 }

@@ -106,7 +106,7 @@ export function createExtensions({ edits }) {
     const enabled = (await listCapabilities({ ids: [entry.id] }))[0];
     if (!enabled?.enabled || enabled.manifest.revision !== entry.revision) { entry.stopped = true; entry.log.end(); if (children.get(entry.id) === entry) children.delete(entry.id); return; }
     entry.port = await freePort();
-    // Its settings' file written before it starts, from gallery.json as it is now: its first read finds every key
+    // Its settings' file written before it starts, from settings.json as it is now: its first read finds every key
     // there. A failure to write it (the disk's) goes to its log; the backend starts all the same, given the path.
     const settings = await syncSettingsFile(entry.id, enabled.manifest).catch(error => { entry.log.write(`[${new Date().toISOString()}] settings file: ${error.message}\n`); return settingsFile(entry.id); });
     if (closed || entry.stopped) return;
@@ -202,7 +202,7 @@ export function createExtensions({ edits }) {
         if (old?.message !== (message || undefined)) tell(id);
         sendJson(response, 200, { ok: true }); return true;
       }
-      // An extension's own settings changed (设置 › 拓展列表's controls, gallery extension settings): gallery.json and
+      // An extension's own settings changed (设置 › 拓展列表's controls, gallery extension settings): settings.json and
       // its backend's file written (shared/extension-manifest.mjs setExtensionSettings), the workbench told (the list
       // holds the values: api.settings). No mutation of the extension: no backend stops, no request waits for it.
       if (url.pathname === "/__gallery/extensions/settings" && request.method === "POST") {
@@ -254,6 +254,7 @@ export function createExtensions({ edits }) {
       }
       const icon = /^\/__gallery\/extensions\/([^/]+)\/icon$/.exec(url.pathname);
       if (icon) {
+        if (request.method !== "GET" && request.method !== "HEAD") { sendJson(response, 405, { ok: false, reason: "method" }); return true; }
         const item = (await listCapabilities({ ids: [icon[1]] }))[0];
         const name = item?.manifest?.icon;
         if (!name || !/\.(?:png|jpe?g|webp|gif|svg)$/i.test(name)) { sendJson(response, 404, { ok: false }); return true; }

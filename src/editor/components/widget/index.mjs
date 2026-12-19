@@ -7,6 +7,10 @@ import { boxed, fenced, flowRows, plainRow, withoutNodes } from "../read-rows.mj
 // heading, a paragraph and a table) those blocks in turn, its own words beside them paragraphs, as the page
 // shows them; a declared diff (its lines in the JSON it holds) as a fence of its lines, its title in bold.
 const WORDS = { kind: "words" };
+// A Markdown file's block Gallery shows read only (div.doc-md-raw: an HTML block too deep or not safe to keep as it is, the
+// conversion's), written out as its source (data-md-src) is.
+const RAW = { kind: "source", read: (unit) => unit.getAttribute("data-md-src") };
+const isRaw = (unit) => unit.matches(".doc-md-raw[data-md-src]");
 const HOLDING = { kind: "flatten" };
 const DIFF = {
   kind: "code",
@@ -53,7 +57,7 @@ const READ = {
     return boxed(node, title, [...(said.length ? [plainRow(`文字：${said.join(" · ")}`)] : []), plainRow(`HTML（${lines.length} 行，文件里的原样）：`), ...fenced("html", lines)]);
   },
   words: (node, view) => [view.tools.wordsIn(withoutNodes(node.el, node.children)).join(" · "), ...view.flowWords(node.children)],
-  lost: (node) => (node.children.length ? null : "整体块 {n} 个（只有文字）"), // one holding blocks writes them
+  lost: (node) => (node.children.length || isRaw(node.el) ? null : "整体块 {n} 个（只有文字）"), // one holding blocks writes them; a Markdown source block its source
 };
 
 export default {
@@ -62,7 +66,7 @@ export default {
   readOnly: [{ rank: 30, at: ".doc-diff", says: t("代码对比由数据绘制，整块移动；要改内容，请让 Agent 修改。") }],
   units: {
     // 下载为图片 (a whole block's): a diff's picture named by its title.
-    block: { clipboard: { of: (unit) => (unit.matches(".doc-diff") ? DIFF : unit.querySelector("[data-ge-unit]") ? HOLDING : WORDS) }, picture: { name: (unit) => unit.querySelector(":scope > .doc-code-title")?.textContent ?? "" }, name: t("整体块"), match: WHOLE.map((name, at) => ({ rank: 104 + at, class: name })), boxed: true, icon: svg('<rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="11.25" width="5.5" height="5.5" rx="1.25"/>'), chapter: true, read: READ }, // and whatever no other rule matches (unitKind in source/units.mjs)
+    block: { clipboard: { of: (unit) => (isRaw(unit) ? RAW : unit.matches(".doc-diff") ? DIFF : unit.querySelector("[data-ge-unit]") ? HOLDING : WORDS) }, picture: { name: (unit) => unit.querySelector(":scope > .doc-code-title")?.textContent ?? "" }, name: t("整体块"), match: WHOLE.map((name, at) => ({ rank: 104 + at, class: name })), boxed: true, icon: svg('<rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1.25"/><rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1.25"/><rect x="11.25" y="11.25" width="5.5" height="5.5" rx="1.25"/>'), chapter: true, read: READ }, // and whatever no other rule matches (unitKind in source/units.mjs)
   },
   components: WHOLE, // a diff the kit draws, controls it holds
   hosts: {

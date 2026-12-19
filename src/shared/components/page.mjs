@@ -40,7 +40,8 @@ export default {
   header: "header.doc-header", // the title and the lines under it
   title: ".doc-title", // the document's title, the h1 of the header: its text, mirrored in <title> and report.json
   attrs: {
-    "data-doc-id": "the document's slug: its reading state is kept under it",
+    "data-doc-id": "the document's slug (a Gallery HTML document's Native ID): its reading state is kept under it",
+    "data-doc-file": "a local folder's document's file id, on the page Gallery serves alone (2a): its reading state on this computer is kept under it, over data-doc-id",
     "data-doc-kit": "a kit asset's tag (the render puts in those a report needs; an older source writes them)",
     "data-doc-vendor": "a vendor library's tag",
     "data-doc-placeholder": "the starter's content, which the checks want replaced",

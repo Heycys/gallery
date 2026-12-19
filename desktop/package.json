@@ -1,0 +1,27 @@
+{
+  "name": "gallery-desktop",
+  "productName": "Gallery",
+  "version": "0.5.1",
+  "private": true,
+  "description": "Gallery's desktop app: an Electron window around the local Gallery server (docs/desktop.md).",
+  "author": "Heycys",
+  "license": "MIT",
+  "main": "main/index.cjs",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "electron-builder --dir --publish never"
+  },
+  "galleryDesktop": {
+    "node": "24.24.0",
+    "nodeSha256": {
+      "node-v24.24.0-win-x64.zip": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "node-v24.24.0-darwin-arm64.tar.gz": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+      "node-v24.24.0-darwin-x64.tar.gz": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  }
+}

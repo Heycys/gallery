@@ -5,6 +5,8 @@ import { PICTURE_QUALITY, encodePicture, lighter, pictureCeiling, pictureTask } 
 import { cssReferences, cssWithAddresses } from "../../shared/css-references.mjs";
 import { COPY_DATA, EXPORT_CSP, isolateUmd, scriptText, styleText } from "../../shared/export-wrap.mjs";
 import { fromFile, hosted, pageAddress, workbenchHash } from "../../shared/page-address.mjs";
+import { documentLink } from "../../shared/document-link.mjs";
+import { LINKS, hrefLike, hrefOf, localLink, otherHrefs, withScheme } from "../../shared/local-link.mjs";
 import { LOOK_ATTRIBUTES, lookOf, setLookOn } from "../../shared/document-look.mjs";
 import { READER_WIDE, holdsBodyDatabases, holdsBodyTables } from "../../shared/table-across.mjs";
 import { sayDisplay as say } from "./words.js";
@@ -24,7 +26,11 @@ import { sayDisplay as say } from "./words.js";
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   if (!globalThis.DocState) throw new Error("Report UI requires /kit/state.js to be loaded first.");
   if (!globalThis.DocKit) throw new Error("Report UI requires /kit/runtime.js to be loaded first.");
-  const reportId = page?.dataset.docId || location.pathname || "report";
+  // The document the page is (data-doc-file: a local folder's document's file id, 2a; else its data-doc-id), read on the page's first
+  // HTML main, the element the server writes the file id on (5a-Q: shared/workspace-address.mjs pageDocument), never a .doc-page or
+  // an <svg>'s main before it whose ids the file's author wrote.
+  const own = document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "main")[0];
+  const reportId = own?.dataset.docFile || own?.dataset.docId || location.pathname || "report";
   const displayState = page ? DocState.create({
     id: "display", // this report's (DocState scopes it by data-doc-id)
     version: 1,
@@ -357,6 +363,64 @@ import { sayDisplay as say } from "./words.js";
     clone.querySelector("head")?.prepend(policy);
   }
 
+  // The kit's files of the copy as an export of the document has them (5a-T). The page Gallery serves is its trusted page (1e,
+  // docs/render.md "Charts on the trusted page"): it draws its charts in the chart sandbox's frames (chart-frames.js in place of
+  // charts.js, d3 left off the page) and loads no file of the kit that the document's own code alone names (none of its code runs
+  // there). The copy runs the document's scripts, as gallery export's file does: charts.js and d3 go where chart-frames.js was, and
+  // each file whose global the document's code names (src/render/assets.mjs usedAssets, read broadly here as there: a name in a
+  // comment keeps a file too, which costs the copy its size alone) with those it loads after, each among the kit's tags in the
+  // list's order, as withKitTags puts them; inlined below like the rest. Of a copy of an exported file the kit is in already.
+  // `__VIEW_COPY_KIT__`: the list (assets.mjs viewCopyKit), made in as the kit is built.
+  const COPY_KIT = __VIEW_COPY_KIT__;
+  const JAVASCRIPT = /^(?:|module|(?:text|application)\/(?:x-)?(?:javascript|ecmascript)|text\/javascript1\.[0-5]|text\/(?:jscript|livescript))$/;
+  function withExportKit(clone) {
+    // A page whose kit is in it already (an exported file's, a view copy's): left as it is (no file of the kit to fetch beside it).
+    if (!clone.querySelector("script[src][data-doc-kit], script[src][data-doc-vendor], link[href][data-doc-kit], link[href][data-doc-vendor]")) return;
+    const order = new Map(COPY_KIT.map((asset, index) => [asset.id, index]));
+    const idOf = (node) => (node.getAttribute("data-doc-kit") ?? node.getAttribute("data-doc-vendor") ?? "").replace(/-inline$/, "");
+    const placed = [...clone.querySelectorAll("script[data-doc-kit], script[data-doc-vendor], link[data-doc-kit], link[data-doc-vendor], style[data-doc-kit], style[data-doc-vendor]")]
+      .filter((node) => order.has(idOf(node))).map((node) => ({ node, at: order.get(idOf(node)) }));
+    const present = new Set(placed.map(({ at }) => COPY_KIT[at].id));
+    const needed = new Set();
+    const want = (id) => {
+      if (!order.has(id) || needed.has(id)) return;
+      needed.add(id);
+      COPY_KIT[order.get(id)].after?.forEach(want);
+    };
+    for (const { at } of placed) if (COPY_KIT[at].instead) want(COPY_KIT[at].instead);
+    // The document's own code: its scripts of JavaScript (none of the kit's, a package's or the server's: those load by src or went
+    // with data-doc-dev), its on… attributes and its javascript: addresses.
+    const code = [];
+    for (const script of clone.querySelectorAll("script:not([src]):not([data-doc-kit]):not([data-doc-vendor])")) {
+      if (JAVASCRIPT.test((script.getAttribute("type") ?? "").trim().toLowerCase())) code.push(script.textContent);
+    }
+    for (const node of [clone, ...clone.querySelectorAll("*")]) {
+      for (const { name, value } of node.attributes) if (/^on/i.test(name) || /^[\s\u0000- ]*javascript:/i.test(value)) code.push(value);
+    }
+    const text = code.join("\n");
+    for (const asset of COPY_KIT) if (asset.api && new RegExp(`\\b${asset.api}\\b`).test(text)) want(asset.id);
+    for (const asset of COPY_KIT) {
+      if (!needed.has(asset.id) || present.has(asset.id)) continue;
+      const at = order.get(asset.id);
+      const kind = placed.filter((each) => Boolean(COPY_KIT[each.at].style) === Boolean(asset.style)).sort((a, b) => a.at - b.at);
+      const before = kind.filter((each) => each.at < at).at(-1);
+      const after = kind.find((each) => each.at > at);
+      const node = document.createElement(asset.style ? "link" : "script");
+      if (asset.style) {
+        node.setAttribute("rel", "stylesheet");
+        node.setAttribute("href", asset.path);
+      } else node.setAttribute("src", asset.path);
+      node.setAttribute(asset.mark, asset.id);
+      if (before) before.node.after(node);
+      else if (after) after.node.before(node);
+      else clone.querySelector(asset.style ? "head" : "body")?.append(node);
+      placed.push({ node, at });
+      present.add(asset.id);
+    }
+    // The trusted page's own (chart-frames.js): its frames are the server's, which a file has none of.
+    for (const { node, at } of placed) if (COPY_KIT[at].instead) node.remove();
+  }
+
   async function serializableHtml() {
     // Code blocks still waiting for their colors (code.js colors them once the page is idle) are
     // colored first: the copy holds them as the reader will see them.
@@ -384,27 +448,50 @@ import { sayDisplay as say } from "./words.js";
     });
     // The copy stands alone: a link to another document has nowhere to go, and keeps its words, as an
     // export's to a document it does not hold (render/page-link-rewrite.mjs). A workbench's address needs
-    // the list to say which, and on a disk it is the disk's root in any case.
-    clone.querySelectorAll("a[href]").forEach((link) => {
-      const href = link.getAttribute("href");
-      const address = hosted(href) ? null : fromFile(href, reportId);
-      const place = pageAddress(address);
-      if (place ? place.slug === reportId : workbenchHash(address) === null) return;
+    // the list to say which, and on a disk it is the disk's root in any case. A local folder's document's link to another
+    // document of a folder is a path from its folder (shared/document-link.mjs: ../计划/计划.html, its block after it or not;
+    // 5a-L), by the same rule: it has nowhere to go beside the copy either.
+    // A link to the reader's own computer goes the same way (5a-Q, localLink): on another's it leads nowhere, or to their own.
+    // The rule is ../../shared/local-link.mjs's, the one an export of a folder's document goes by too (5a-O): a file: address,
+    // a disk's or a network share's path, a path from the server's root, Gallery's address on this computer, an href read as a
+    // browser reads it. A link is each the browser follows (LINKS, 5a-Q2's review): an <a>, an SVG one by its xlink:href too, an
+    // image map's <area> (its href taken off: it has no words); by the address it opens (hrefOf: an SVG link's href before its
+    // xlink:href), and an address of this computer's in an attribute it does not open (otherHrefs) taken off as well.
+    clone.querySelectorAll(LINKS).forEach((link) => {
+      for (const attribute of otherHrefs(link)) if (localLink(attribute.value)) link.removeAttributeNode(attribute);
+      let href = hrefOf(link) ?? "";
+      // A link with no scheme of its own (//host/…) read as the page read it (an http address), not as a disk opening the copy
+      // reads it: a share of the network (file://host/…).
+      if (withScheme(href, location.protocol) !== href) link.setAttribute("href", (href = withScheme(href, location.protocol)));
+      if (!localLink(href)) {
+        const address = hosted(href) ? null : fromFile(href, reportId);
+        const place = pageAddress(address);
+        const path = own?.dataset.docFile && !hosted(href) ? documentLink(href, reportId)?.path : null;
+        if (!path && (place ? place.slug === reportId : workbenchHash(address) === null)) return;
+      }
+      if (link.localName === "area") {
+        for (const attribute of [...link.attributes].filter(hrefLike)) link.removeAttributeNode(attribute);
+        return;
+      }
       link.querySelector(`:scope > .${MENTION_ICON}`)?.remove();
       link.replaceWith(...link.childNodes);
     });
+    // The file id a local folder's document is served with (data-doc-file) is this computer's (2a): the copy goes by the
+    // document's own id (data-doc-id), as a state of its kit reads it (5a-Q), and names its edition by it too.
+    clone.querySelectorAll("main[data-doc-file]").forEach((node) => node.removeAttribute("data-doc-file"));
     clone.querySelectorAll('meta[name="doc-export-id"]').forEach((node) => node.remove());
     const version = (displayState.get("exportVersion", 0) || 0) + 1;
     displayState.set("exportVersion", version);
     const exportMeta = document.createElement("meta");
     exportMeta.name = "doc-export-id";
-    exportMeta.content = `${reportId}.v${version}-${crypto.randomUUID()}`;
+    exportMeta.content = `${(own?.dataset.docFile ? own.dataset.docId : reportId) || "doc"}.v${version}-${crypto.randomUUID()}`;
     clone.querySelector("head")?.append(exportMeta);
     const stateScript = document.createElement("script");
     stateScript.type = "application/json";
     stateScript.dataset.docState = "";
     stateScript.textContent = DocState.serializeAll().replaceAll("<", "\\u003c");
     clone.querySelector("head")?.append(stateScript);
+    withExportKit(clone);
     await inlineLinkedAssets(clone);
     return `<!doctype html>\n${clone.outerHTML}`;
   }

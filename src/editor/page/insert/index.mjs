@@ -183,7 +183,7 @@ export function createInsert({ struct, blocks, after }) {
       return x > rect.right;
     };
     for (const unit of main.querySelectorAll(`[data-ge-unit-kind]`)) {
-      if (!caretBeside(unit) || !unit.parentElement?.hasAttribute("data-ge-box") || unit.parentElement.closest("details:not([open])")) continue;
+      if (!caretBeside(unit) || !unit.parentElement?.hasAttribute("data-ge-box") || unit.parentElement.closest("details:not([open]), blockquote[data-md-folded]")) continue;
       if (!right(unit)) continue;
       const row = unit.parentElement.closest('[data-ge-unit-kind="columns"]');
       if (row && main.contains(row) && right(row)) continue;

@@ -1,0 +1,4 @@
+2026-12-10T00:00:00.000Z INFO  [worker-0] handled request id=0 path=/api/orders/0 took=0ms 处理完成
+2026-12-10T00:00:01.007Z WARN  [worker-1] handled request id=1 path=/api/orders/1 took=37ms 处理完成
+2026-12-10T00:00:02.014Z ERROR [worker-2] handled request id=2 path=/api/orders/2 took=74ms 处理完成
+2026-12-10T00:00:03.021Z DEBUG [worker-3] handled request id

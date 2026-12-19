@@ -29,12 +29,20 @@ const STYLE = `
   list-style: none; color: light-dark(#a1352b, #f19c92); background: light-dark(#fce9e7, #3b2321);
   box-shadow: 0 0 0 1px light-dark(rgb(161 53 43 / 18%), rgb(241 156 146 / 22%)); user-select: none; }
 [data-doc-dev].doc-checks > summary::-webkit-details-marker { display: none; }
-[data-doc-dev].doc-checks > div { margin-top: 6px; padding: 8px 12px; max-height: 50vh; overflow: auto; border-radius: 10px;
+[data-doc-dev].doc-checks > div { margin-top: 6px; padding: 8px 12px; max-height: 50vh; overflow: auto; border-radius: var(--ge-r-card, var(--doc-radius-card, 14px));
   background: light-dark(#ffffff, #252525); box-shadow: 0 0 0 1px light-dark(rgb(42 28 0 / 7%), #383836), 0 20px 24px light-dark(rgb(25 25 25 / 5%), rgb(0 0 0 / 20%)); }
 [data-doc-dev].doc-checks ul { margin: 0; padding-left: 18px; }
 [data-doc-dev].doc-checks li { margin: 2px 0; overflow-wrap: anywhere; }
 [data-doc-dev].doc-checks p { margin: 6px 0 0; color: light-dark(#787774, #9b9a97); }
 [data-doc-dev].doc-checks .doc-checks-live:not(:first-child) { margin-top: 8px; }
+[data-doc-dev] [data-check-actions]:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  border-top: 1px solid light-dark(#e9e9e7, #40403e); margin-top: 8px; padding-top: 8px; }
+[data-check-actions] [role="status"] { flex: 1 1 148px; min-width: 0; color: var(--ge-tx2); }
+[data-check-actions] .ge-btn { flex: none; margin-inline-start: auto; }
+[data-check-actions] .ge-btn[hidden] { display: none; }
+[data-check-actions] textarea { box-sizing: border-box; width: 100%; height: min(120px, 25vh); margin: 0; padding: 6px 8px;
+  border: 0; border-radius: var(--ge-r-ctl); resize: none; background: var(--ge-field); color: var(--ge-tx); font: 12px/1.5 var(--doc-mono, monospace); }
+[data-check-actions] textarea:focus-visible { outline: 1px solid var(--ge-outline); outline-offset: 1px; }
 @media print { [data-doc-dev].doc-checks { display: none; } }`;
 
 // In the page: the kit's layout notes that fail, an item each (an element's attribute holds one a
@@ -70,7 +78,9 @@ const WATCH = `(() => {
   };
   // A chart that drew nothing says why in its card (the kit's line, in the same language): that line, else the note in words.
   const said = (host, name, note) => (name === "data-missing" && tidy(host.querySelector(".doc-chart-message"))) || noteInWords(note, { english });
-  let shown = "";
+  // null, not "": the first draw always says the note again, so one with failed checks and no layout notes (its key "") is in the
+  // UI's language too, not the Chinese the server wrote (an English window's 检查未通过 · 1 项, 2026-12-18).
+  let shown = null;
   let frame = 0;
   const draw = () => {
     frame = 0;
@@ -99,15 +109,17 @@ const WATCH = `(() => {
 /**
  * The note of a report's preview: its failing fast checks listed, and a place for the kit's layout
  * notes that fail, which the page fills as they appear (hidden while it has none). `directory`: the
- * document's folder, where its files are (the workspace's <slug>/ by default).
+ * document's folder, where its files are (its place's dir: an error without one, never the workspace's <slug>/).
+ * `failures`: the fast checks' failures found already (a local folder's Gallery document's, as gallery check <file> finds them:
+ * src/server/gallery-checks.mjs; 5a-T), `slug` then what the command names it by (its file's path).
  */
-export function checkPanel(slug, html, metadata = {}, { directory } = {}) {
-  const failures = quickFailures({ slug, html, metadata, ...(directory ? { directory } : {}) });
+export function checkPanel(slug, html, metadata = {}, { directory, base = null, relative = "", failures = quickFailures({ slug, html, metadata, directory }) } = {}) {
   const items = failures.slice(0, LIMIT).map((failure) => `<li>${escapeMarkup(failure)}</li>`).join("");
   // Written in Chinese; the page's script says them again in the UI's language (WATCH).
   const more = failures.length > LIMIT ? `<p data-more="${failures.length - LIMIT}">还有 ${failures.length - LIMIT} 项</p>` : "";
   const listed = failures.length ? `<ul>${items}</ul>${more}<p data-all="${escapeMarkup(slug)}">gallery check ${escapeMarkup(slug)} 跑全部检查（含 TypeScript）。</p>` : "";
-  const live = `<div class="doc-checks-live" hidden><ul></ul></div>`; // a chart's data-missing, as the page draws it
-  return `<details class="doc-checks" data-doc-dev data-failures="${failures.length}"${failures.length ? "" : " hidden"}><summary>${failures.length ? `检查未通过 · ${failures.length} 项` : ""}</summary><div>${listed}${live}</div><style>${STYLE}</style></details>
+  const live = `<div class="doc-checks-live" hidden><ul${base ? " data-live-issues" : ""}></ul></div>`; // a chart's data-missing, as the page draws it
+  const actions = base ? `<div data-check-actions="${escapeMarkup(base)}" data-check-file="${escapeMarkup(relative)}" hidden></div>` : "";
+  return `<details class="doc-checks" data-doc-dev data-failures="${failures.length}"${failures.length ? "" : " hidden"}><summary>${failures.length ? `检查未通过 · ${failures.length} 项` : ""}</summary><div>${listed}${live}${actions}</div><style>${STYLE}</style></details>
   <script data-doc-dev>${WATCH}</script>`;
 }

@@ -3,6 +3,7 @@ import { UNIT, boxKind, textEnd, unitElement, unitsOf } from "../core.mjs";
 import { editable, select } from "../caret.mjs";
 import { ZWSP } from "../../../shared/inline-spacing.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 import { shortcut } from "../tooltip.mjs";
 
 // Ctrl+A (⌘A) widening step by step (docs/editor.md, "Selecting all"). The base rule: the first
@@ -224,8 +225,9 @@ export function createSelectAll({ blocks, say, cells = { table: () => null, clea
     key(event, host) {
       if (!isSelectAllKey(event) || event.isComposing || event.keyCode === 229) return false;
       const target = event.target;
-      // A field of the page's own UI, or the report's own editable element, keeps the browser's.
-      if (target?.closest?.("input, textarea, select") || (target?.isContentEditable && !editable(target))) return false;
+      // A field of the page's own UI, or the report's own editable element, keeps the browser's (a table's own field, its
+      // cells selected, is none: table/cells.mjs).
+      if ((!isTypeCatch(target) && target?.closest?.("input, textarea, select")) || (target?.isContentEditable && !editable(target))) return false;
       event.preventDefault();
       if (host) return fromText(host), true;
       const table = cells.table();

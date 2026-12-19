@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { writeAtomic } from "./files.mjs";
-import { layoutOf } from "./workspace.mjs";
+import { layoutOf } from "./places.mjs";
 
 // What the server's net route kept of the web (src/server/net-route.mjs; docs/render.md, "A block
 // online"): each answer by the address a block asked for (its href, `{key}` as the block wrote it, never
-// the key: ./net-policy.mjs), in memory and in the workspace's .gallery/cache/net/, a file each
+// the key: ./net-policy.mjs), in memory and in the data folder's cache/net/ (./places.mjs layoutOf's netCache), a file each
 // (<hash>.json: { url, at, type, text }), the last FILES of them. Which document's instances asked for
 // which address, and as what, is kept beside them (documents/<slug>.json: { <url>: { at, as } }), the
 // last PER_DOCUMENT of each: what an export of that document embeds (netSnapshot), so that

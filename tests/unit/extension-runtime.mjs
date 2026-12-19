@@ -5,7 +5,6 @@ import path from "node:path";
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ensureWorkspace } from "../../src/shared/workspace.mjs";
 import { installExtension, removeExtension } from "../../src/server/extension-install.mjs";
 import { extensionFile, listCapabilities } from "../../src/shared/extension-manifest.mjs";
 import { createZip } from "../../src/transfer/zip.mjs";
@@ -14,7 +13,9 @@ import { createExtensions, decodeExtensionZip } from "../../src/server/extension
 import { withOutlineLock } from "../../src/shared/outline.mjs";
 
 const root = await fs.mkdtemp(path.join(process.env.GALLERY_DATA_DIR + "-extensions-"));
-const previous = { home: process.env.GALLERY_DEFAULT_WORKSPACE, data: process.env.GALLERY_DATA_DIR };
+const previous = { home: process.env.GALLERY_DEFAULT_WORKSPACE, data: process.env.GALLERY_DATA_DIR, assets: process.env.GALLERY_ASSETS_DIR };
+// The extensions installed go into the asset folder: one of the test's own.
+process.env.GALLERY_ASSETS_DIR = path.join(root, "assets");
 process.env.GALLERY_DEFAULT_WORKSPACE = path.join(root, "home");
 process.env.GALLERY_DATA_DIR = path.join(root, "data");
 let service, pid, blocked;
@@ -23,7 +24,6 @@ try {
   assert.equal(decodeExtensionZip("AQI=", 2).length, 2);
   assert.throws(() => decodeExtensionZip("AQID", 2), /超过/);
   assert.throws(() => decodeExtensionZip("AQIDBA==", 2), /超过/);
-  await ensureWorkspace(process.env.GALLERY_DEFAULT_WORKSPACE);
   const source = path.join(root, "sample"); await fs.mkdir(source);
   const manifest = { id: "sample", name: "Sample", version: "1.0.0", icon: "icon.png", workbench: { script: "workbench.js", style: "workbench.css" }, server: { command: ["node", "server.mjs"], timeout: 90000 }, agent: "AGENT.md" };
   const files = {
@@ -129,9 +129,20 @@ try {
   }
   pid = (await api()).pid;
   const zip = path.join(root, "sample.zip"); await fs.writeFile(zip, createZip(Object.entries(files).map(([name, data]) => ({ name: "sample/" + name, data }))));
-  // The columns its program wrote are the installed extension's: no part of the package, kept by an update.
+  // The columns its program wrote are the installed extension's: no part of the package, kept by an update. Nor are they a
+  // change of the extension: making columns/ is, to Windows' recursive watch, a "change" of the extension's folder itself,
+  // which gave the extension a new revision, so that the backend monitor's next tick restarted its backend (and the unchanged
+  // install's check below failed whenever that tick came before the install). The columns' own news, the workspace told
+  // (forced, debounced twice), comes after the folder's.
   const columnsFile = path.join(installed.folder, "columns", "docs.json"), columnsText = JSON.stringify({ title: "语雀文档", entries: [{ id: "a", title: "甲" }] });
+  const beforeColumns = (await listCapabilities())[0].manifest.revision;
+  const columnsAbort = new AbortController();
+  const columnsStream = (await fetch(origin + "/__gallery/events?workspace", { signal: columnsAbort.signal })).body.getReader();
+  const columnsNews = (async () => { let text = ""; for (;;) { const part = await columnsStream.read(); if (part.done) return text; text += Buffer.from(part.value).toString(); if (text.includes("data: workspace ")) return text; } })();
   await fs.mkdir(path.dirname(columnsFile)); await fs.writeFile(columnsFile, columnsText);
+  await Promise.race([columnsNews, new Promise((_, reject) => setTimeout(() => reject(new Error("the columns' news missing")), 5000))]);
+  columnsAbort.abort();
+  assert.equal((await listCapabilities())[0].manifest.revision, beforeColumns, "columns/ made by the extension's program keeps its revision");
   const unchanged = await installExtension(zip);
   assert.equal(unchanged.did, "unchanged");
   assert.equal(running(pid), true, "unchanged install retains its backend");
@@ -170,13 +181,13 @@ try {
   let unlock, entered;
   const gate = new Promise(resolve => { unlock = resolve; });
   const ready = new Promise(resolve => { entered = resolve; });
-  const held = withOutlineLock(process.env.GALLERY_DEFAULT_WORKSPACE, async () => { entered(); await gate; });
+  const held = withOutlineLock(async () => { entered(); await gate; });
   await ready;
   let installing, listing, listDone = false;
   try {
     const bytes = createZip([{ name: "extension.json", data: JSON.stringify({ id: "queued", workbench: { script: "workbench.js" } }) }, { name: "workbench.js", data: "export function activate() {}" }]);
     installing = postInstall({ zip: bytes.toString("base64"), enable: true });
-    const folder = path.join(process.env.GALLERY_DEFAULT_WORKSPACE, "extensions");
+    const folder = path.dirname(installed.folder); // the extensions' folder (the asset folder's)
     let staged = false;
     for (let attempt = 0; attempt < 200 && !staged; attempt++) {
       staged = (await fs.readdir(folder)).some(name => name.startsWith(".install-"));
@@ -214,7 +225,7 @@ try {
   await fs.writeFile(path.join(installed.folder, "extension.json"), files["extension.json"]);
   await fs.rm(path.join(installed.folder, "sidebar.json"));
   assert.equal((await enable(true)).status, 200);
-  const sidebarOnly = path.join(process.env.GALLERY_DEFAULT_WORKSPACE, "extensions", "sidebar-only");
+  const sidebarOnly = path.join(path.dirname(installed.folder), "sidebar-only");
   await fs.mkdir(sidebarOnly); await fs.writeFile(path.join(sidebarOnly, "sidebar.json"), '{"title":"test","entries":[]}');
   assert.equal((await listCapabilities()).find(item => item.id === "sidebar-only").error, null);
   await fs.rm(sidebarOnly, { recursive: true });
@@ -234,11 +245,20 @@ try {
   blocked.closeAllConnections(); await new Promise(resolve => blocked.close(resolve)); blocked = null;
   await removeExtension("sample"); assert.equal((await listCapabilities()).length, 0);
   assert.deepEqual(JSON.parse((await cli("list", "--json")).stdout), { folder: path.dirname(installed.folder), extensions: [] }, "with none, the folder an installer writes to");
-  console.log("Checked extension install/ZIP replacement, switches, CLI, busy service, events, authenticated proxy, restart, removal and child shutdown.");
+  // What the app host's watcher (src/server/app-routes.mjs changed, extensionNews) tells the workbench of an
+  // extension's folder: its own folder of the test's (GALLERY_DATA_DIR, GALLERY_ASSETS_DIR, GALLERY_DEFAULT_WORKSPACE,
+  // GALLERY_SYSTEM_TRASH all a child process' own), so a running backend's own watcher above never crosses it.
+  const watchRoot = await fs.mkdtemp(path.join(root, "extension-watch-"));
+  const watchEnv = { ...process.env, GALLERY_DATA_DIR: path.join(watchRoot, "data"), GALLERY_ASSETS_DIR: path.join(watchRoot, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(watchRoot, "home"), GALLERY_SYSTEM_TRASH: path.join(watchRoot, "trash") };
+  const watched = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "fixtures", "extension-watch.mjs")], { encoding: "utf8", env: watchEnv });
+  assert.match(watched.stdout, /extension folders watched/);
+  console.log("Checked extension install/ZIP replacement, switches, CLI, busy service, events, authenticated proxy, restart, removal, child shutdown and the watcher's news of an extension's folder.");
 } finally {
   blocked?.closeAllConnections(); blocked?.close();
   await service?.close();
   if (pid && running(pid)) process.kill(pid);
   process.env.GALLERY_DEFAULT_WORKSPACE = previous.home; process.env.GALLERY_DATA_DIR = previous.data;
+  if (previous.assets === undefined) delete process.env.GALLERY_ASSETS_DIR;
+  else process.env.GALLERY_ASSETS_DIR = previous.assets;
   await fs.rm(root, { recursive: true, force: true });
 }

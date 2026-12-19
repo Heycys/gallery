@@ -1,9 +1,12 @@
-import { SPAN, SPAN_SIZE, imageFile } from "../../../shared/media.mjs";
+import { PICTURE_SPAN, SPAN } from "../../../shared/media.mjs";
+import { PICTURE_RATIO } from "../../../shared/markdown-picture.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { PHOTO_ICON } from "../icons.mjs";
 import { captionHolding, captionNode, captionOf, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, shownFile, writtenCaption } from "../media/parts.mjs";
 import { barMarkup } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { boxed, plainRow } from "../read-rows.mjs";
+import { markPicture } from "../../page/served.mjs";
 
 // 图片 (an image block): the kit's figure.doc-image, a picture of the report's folder
 // (assets/<file>) and its caption, a <figcaption> always written (empty while there is none). A
@@ -37,10 +40,16 @@ export default {
       name: t("图片"),
       match: [{ rank: 45, tag: "figure", class: "doc-image" }],
       boxed: true,
+      // On a Markdown page (a local folder's: its file holds no picture of none) one with no picture yet, its placeholder
+      // (上传 under way, a web picture downloading, an upload that failed), is no change until it has one (stage P2c).
+      emptyWaits: (figure) => !figure.querySelector(":scope > img, :scope > a > img"),
       // Selected alone with its picture, its corner grips and toolbar show it: no selection fill (selection/index.mjs).
       unfilled: ":scope > img",
       toggles: ALIGN,
-      sizes: { [SPAN]: SPAN_SIZE },
+      // Its width a share (PICTURE_SPAN: as narrow as a file can write one, an undo given back as the file had it); the shape of a
+      // height Obsidian's words gave a Markdown file's picture (PICTURE_RATIO, "W / H": `![[a.png|60x40]]`), taken off with a width
+      // given on the page and put back by its undo (page.mjs).
+      sizes: { [SPAN]: PICTURE_SPAN, [PICTURE_RATIO]: { ratio: true } },
       // gallery read (../read-rows.mjs): boxed, the picture as Markdown's with its other attributes, its file (size, pixels), its caption.
       read: {
         name: "图片",
@@ -76,13 +85,13 @@ export default {
           const src = image?.getAttribute("src");
           if (!src) return null;
           const name = src.split("/").pop();
-          return { label: plain(unit.querySelector(":scope > figcaption")) || image.getAttribute("alt") || name, src, name, caption: writtenCaption(unit) };
+          return { label: plain(unit.querySelector(":scope > figcaption")) || image.getAttribute("alt") || name, alt: image.getAttribute("alt") ?? "", src, name, title: image.getAttribute("title"), caption: writtenCaption(unit) };
         },
         // None for one whose picture is no file of the folder (an Agent's of a web or data: address, which
         // the page never writes): its data would say an empty image. It is copied within its document as it
         // always was, the file copying its source, and is not cut (clipboard/index.mjs).
         data: (node, { serializeInner }) => (node.querySelector(":scope > img") && !imageOf(node) ? null : { type: "image", ...imageNode(node, serializeInner) }),
-        files: (block) => (carried(block) ? [block.src, block.original].filter(imageFile).map((path) => ({ path, kind: "image" })) : []),
+        files: (block) => (carried(block) ? [block.src, block.original].filter((path) => refs().file(path, "picture")).map((path) => ({ path, kind: "image" })) : []),
         check: (block, { imageSource, string }) => (carried(block) ? validCarried(block, string) : imageSource(block.src) && (block.caption === undefined || string(block.caption, 2000))),
         build: (what) => (carried(what.block) ? madeAgain(what) : what.pending(newImage(what.doc), what.block.src)),
         text: (block) => (carried(block) && block.caption ? [block.caption] : []),
@@ -93,7 +102,7 @@ export default {
           return img ? { img, label: img.getAttribute("alt") || captionOf(unit)?.textContent.replace(/\s+/g, " ").trim() || "" } : null;
         },
         // What a copy of it says to other programs (writers.mjs): its picture where this page serves it, and its words.
-        said: (block, how) => (block.src ? { src: imageFile(block.src) ? how.served("asset", block.src) : block.src, label: block.alt || how.plain(block.caption ?? "") || block.src.split("/").pop() } : null),
+        said: (block, how) => (block.src ? { src: refs().file(block.src, "picture") ? how.served("asset", block.src) : block.src, label: block.alt || how.plain(block.caption ?? "") || block.src.split("/").pop() } : null),
       },
       // What a new one is written with (core.mjs nodeOf): its picture, caption, side and width; an
       // empty figure while it has no picture (its placeholder, kept: file.mjs).
@@ -136,6 +145,7 @@ function imageNode(figure, serializeInner = null) {
     ...(side.length > 0 ? { classes: side } : {}),
     ...(span ? { span: Number(span) } : {}),
     ...(alt ? { alt } : {}),
+    ...(img?.hasAttribute("data-md-wiki") ? { wiki: true } : {}), // an embed of Obsidian's on a Markdown page (file.mjs)
   };
 }
 
@@ -153,20 +163,21 @@ export function pictureParts(doc, path, url, caption = "", cropped = null) {
     img.setAttribute("data-original", cropped.original);
     img.setAttribute("data-crop", cropped.crop);
   }
+  markPicture(img, path);
   return [img, captionNode(doc, caption)];
 }
 
 // Whether a description is an image's own (`data`, what a new one is written with: a file of the folder, or
 // none for one left empty) and not another program's, whose `src` is a web or data: address.
-const carried = (block) => block.src === "" || imageFile(block.src);
+const carried = (block) => block.src === "" || refs().file(block.src, "picture");
 const plainWords = (value, max) => typeof value === "string" && value.length <= max && !/[\u0000-\u001f]/.test(value);
 
 // An image's own description checked as the file's writer would take it (file.mjs: the clipboard is not
 // trusted): its picture, side, width, crop and words; its caption inline HTML, which the paste makes again.
 const validCarried = (block, string) => string(block.caption ?? "", 20000)
   && (block.classes === undefined || (Array.isArray(block.classes) && block.classes.every((name) => ALIGN.includes(name))))
-  && (block.span === undefined || (typeof block.span === "number" && block.span >= SPAN_SIZE.min && block.span <= SPAN_SIZE.max))
-  && (block.original === undefined || (imageFile(block.original) && cropOf(block.crop) !== null))
+  && (block.span === undefined || (typeof block.span === "number" && block.span >= PICTURE_SPAN.min && block.span <= PICTURE_SPAN.max))
+  && (block.original === undefined || (refs().file(block.original, "picture") && cropOf(block.crop) !== null))
   && (block.alt === undefined || plainWords(block.alt, 1000));
 
 // An image made again of its own description (clipboard/own/blocks.mjs build): as `place` (page.mjs) puts
@@ -182,6 +193,7 @@ function madeAgain({ doc, block, inline, fileHere, served }) {
   const original = block.original ? fileHere(block.original) : null;
   const [img] = pictureParts(doc, picture.file, picture.url, "", original ? { original, crop: block.crop } : null);
   if (block.alt) img.alt = block.alt;
+  markPicture(img, picture.file); // what such a picture carries on this page (its alt an embed's name: ../../page/served.mjs)
   figure.replaceChildren(img, captionHolding(doc, inline(block.caption ?? "")));
   return figure;
 }

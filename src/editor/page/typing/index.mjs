@@ -35,6 +35,7 @@ const UNTITLED_TAGS = [...new Set(Object.values(BLOCK_TYPES).filter((spec) => sp
 // Each its own selector, asked apart: a list of them has the browser match every element of the page (a long
 // table's thousands of cells) to each, at every input.
 const RESTING = [...UNTITLED, ...UNTITLED_TAGS.map((tag) => `main ${tag}[contenteditable="true"]`)];
+const RESTING_SELECTOR = RESTING.join(",");
 const restingSays = (host) => {
   if (HOSTS[host.getAttribute("data-ge-kind")]?.untitled) return placeholderOf(host);
   const type = BLOCK_TYPES[textTypeOf(host)];
@@ -335,8 +336,9 @@ export function createTyping({ struct, say, keepText, paragraphBefore, removeBlo
   function updatePlaceholder(host) {
     const own = host ? BLOCK_TYPES[textTypeOf(host)]?.placeholder : undefined;
     const says = Boolean(host) && own !== false;
-    const add = says && isEmpty(host) && adding() === host;
-    const hint = !host || !isEmpty(host) ? null
+    const empty = host && isEmpty(host);
+    const add = says && empty && adding() === host;
+    const hint = !empty ? null
       : (add ? t("输入以筛选…") : null)
           ?? placeholderOf(host)
           ?? (isFirstLine(host) ? firstSaysOf(boxKind(host.parentElement)) : null)
@@ -358,9 +360,41 @@ export function createTyping({ struct, say, keepText, paragraphBefore, removeBlo
   // alone at rest); asked again on every move of the caret and every input, so an undo, a deletion across
   // blocks and the workbench's renaming are followed too. The block under the caret says what
   // updatePlaceholder gave it.
+  // A long page can have hundreds of headings. Check only the ones whose contents or
+  // attributes changed since the last pass (including the placeholder just removed above).
+  // A subtree brought back by undo, a paste or a pull can introduce titles of its own.
+  // Bound the pending set even when the caret stays still during a large replacement.
+  let pending = null; // null asks for a full pass
+  function touched(records) {
+    if (!pending) return;
+    for (const record of records) {
+      const element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      const host = element?.closest(RESTING_SELECTOR);
+      if (host) pending.add(host);
+      for (const added of record.addedNodes) {
+        if (added.nodeType !== 1) continue;
+        if (added.matches(RESTING_SELECTOR) || added.querySelector(RESTING_SELECTOR)) {
+          pending = null;
+          return;
+        }
+      }
+      if (pending.size > 64) {
+        pending = null;
+        return;
+      }
+    }
+  }
+  const titles = RESTING.length && typeof MutationObserver === "function" ? new MutationObserver(touched) : null;
   function untitled() {
     if (RESTING.length === 0) return;
-    for (const host of new Set(RESTING.flatMap((selector) => [...document.querySelectorAll(selector)]))) {
+    if (titles) {
+      if (pending) touched(titles.takeRecords());
+      else titles.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    }
+    const affected = pending ?? new Set(RESTING.flatMap((selector) => [...document.querySelectorAll(selector)]));
+    if (titles) pending = new Set();
+    for (const host of affected) {
+      if (!host.isConnected || !host.matches(RESTING_SELECTOR)) continue;
       if (!isHost(host) || host === placeholder) continue;
       const says = restingSays(host);
       if (says && isEmpty(host)) {

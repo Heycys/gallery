@@ -2,7 +2,7 @@
    .doc-database-app, at its host's end, the menus and the details in its layer there; its table is the
    file's, hidden while it draws (data-doc-database). Its words are the kit's own font, its colors the
    kit's tokens (tokens.css: light and dark through light-dark(), as the document's theme says), an
-   option's the kit's nine (an element's style gives --db-fill, --db-mark and --db-ink: ui/colors.js). */
+   option's the kit's nine (an element's style gives --db-fill, --db-mark and --db-ink: src/shared/grid/colors.mjs). */
 .doc-database[data-doc-database] > table, .doc-database[data-doc-database] > script { display: none; }
 /* Its records' bodies (.doc-database-pages, a slot each) show in a record's details alone, while they are drawn
    (data-doc-peek on the pages, data-doc-shown on the slot shown); with no drawing (Markdown, a page with no kit)
@@ -54,7 +54,7 @@
 .doc-database-app ::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-active); }
 .doc-database-app a { color: inherit; }
 .doc-database-app .popover, .doc-database-app .menu-scroll, .doc-database-app .picker-list, .doc-database-app .peek, .doc-database-app .peek-scroll, .doc-database-app .cal-panel { overscroll-behavior: contain; }
-/* The sideways scrollbar under a table view and a board (ui/rail.js, drawn as every scrollbar of the kit:
+/* The sideways scrollbar under a table view and a board (src/shared/scrollbar/rail.mjs, drawn as every scrollbar of the kit:
    scrollbar.css): a strip along the bottom of what scrolls (sticky, taking no room: its spacer's height where nothing
    scrolls), its rail from the column that stays, shown while the pointer is over the view's frame (or it scrolls, or
    its thumb is dragged), and taking a press only then. What scrolls names its timeline and the frame hoists the name
@@ -70,134 +70,15 @@
 .doc-database-app :is(.tbl-frame, .board-frame) { timeline-scope: --doc-scrollbar-x; }
 .doc-database-app .no-native-scrollbar { scrollbar-width: none; overscroll-behavior-x: none; scroll-timeline: --doc-scrollbar-x x; will-change: scroll-position; }
 .doc-database-app .no-native-scrollbar::-webkit-scrollbar { display: none; }
-.doc-database-app button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-.doc-database-app button:disabled { cursor: default; opacity: .35; }
-.doc-database-app input, .doc-database-app textarea { font: inherit; color: inherit; }
-.doc-database-app .num { font-variant-numeric: tabular-nums; }
-.doc-database-app .muted { color: var(--text-2); }
-.doc-database-app .sm { font-size: 12px; }
-.doc-database-app .grow { flex: 1; min-width: 0; }
-.doc-database-app .row { display: flex; align-items: center; }
-.doc-database-app .gap { gap: 8px; }
-.doc-database-app .row-end { display: flex; justify-content: flex-end; }
-.doc-database-app .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-database-app .ic { flex-shrink: 0; display: block; }
-.doc-database-app [hidden] { display: none !important; }
+@grid-style base .doc-database-app;
 .doc-database-app.is-dragging, .doc-database-app.is-dragging * { user-select: none !important; cursor: grabbing !important; }
 /* The whole page's, not the drawing's alone: the pointer leaving the card or the table on its way keeps the same cursor (drag-cursor.js marks the body). */
 body[data-doc-database-drag="dragging"], body[data-doc-database-drag="dragging"] * { cursor: grabbing !important; }
 body[data-doc-database-drag="resizing"], body[data-doc-database-drag="resizing"] * { cursor: col-resize !important; }
 body[data-doc-database-drag] { user-select: none; }
-/* Keys moving into something that a scrolling box clips: its ring drawn inside it, never cut off. */
-.doc-database-app :focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.doc-database-app :is(input, textarea):focus-visible { outline: none; }
-.doc-database-app .icon-btn { width: 28px; height: 28px; border-radius: var(--doc-radius-control); display: inline-grid; place-items: center; color: var(--doc-menu-icon); flex-shrink: 0; transition: background-color 100ms ease-out; }
-.doc-database-app .icon-btn:hover:not(:disabled), .doc-database-app .icon-btn.active { background: var(--hover); }
-.doc-database-app .icon-btn:active:not(:disabled) { background: var(--press); }
-.doc-database-app .icon-btn.accent { color: var(--blue); }
-.doc-database-app .icon-btn.sm { width: 24px; height: 24px; }
-.doc-database-app .icon-btn.xs { width: 20px; height: 20px; border-radius: 4px; }
-.doc-database-app .icon-btn.round { border-radius: 50%; background: var(--hover); }
-.doc-database-app .icon-btn.dim { color: var(--text-3); }
-.doc-database-app .btn { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--doc-radius-control); font-size: 14px; white-space: nowrap; background: var(--hover); }
-.doc-database-app .btn:hover:not(:disabled) { background: var(--press); }
-.doc-database-app .btn.ghost { background: transparent; color: var(--text-2); }
-.doc-database-app .btn.ghost:hover:not(:disabled) { background: var(--hover); }
-.doc-database-app .btn.ghost.active { background: var(--hover); color: var(--text); }
-.doc-database-app .btn.sm { height: 26px; font-size: 13px; padding: 0 8px; }
-.doc-database-app .btn.primary { background: var(--gallery-accent-soft); color: var(--gallery-accent-ink); font-weight: 500; }
-.doc-database-app .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--gallery-accent) 18%, var(--bg-elev)); }
-.doc-database-app .link-btn { color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; }
-.doc-database-app .link-btn:hover { color: var(--text); background: var(--hover); }
-.doc-database-app .link-btn.sm { font-size: 12px; color: var(--blue-text); }
-.doc-database-app .chip-btn { height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 12px; font-size: 12.5px; color: var(--text-2); background: var(--doc-hover-row); white-space: nowrap; }
-.doc-database-app .chip-btn:hover { background: var(--doc-press); color: var(--text); }
-.doc-database-app .chip-btn.on { background: var(--blue-soft); color: var(--blue-text); box-shadow: none; }
-.doc-database-app .chip-btn.ghost { background: transparent; }
-.doc-database-app .chip-btn.ghost:hover { background: var(--doc-hover-row); }
-.doc-database-app .text-input { width: 100%; height: 28px; border: 0; border-radius: var(--doc-radius-control); padding: 0 8px; outline: 0; background: var(--bg-elev); box-shadow: inset 0 0 0 1px var(--line-2); }
-.doc-database-app .text-input:focus { box-shadow: inset 0 0 0 1px var(--blue); }
-.doc-database-app .text-input.sm { height: 26px; font-size: 13px; margin-bottom: 4px; }
-.doc-database-app .input-error { color: var(--red); font-size: 12px; padding: 2px 10px 6px; }
-.doc-database-app .seg { display: inline-flex; padding: 2px; border-radius: var(--doc-radius-control); background: var(--hover); gap: 2px; }
-.doc-database-app .seg button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 13px; color: var(--text-2); white-space: nowrap; }
-.doc-database-app .seg button.on { background: var(--bg-elev); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)); }
-.doc-database-app .seg.sm button { height: 22px; padding: 0 8px; font-size: 12.5px; }
-.doc-database-app .popover { position: fixed; z-index: 1000; box-sizing: border-box; background: var(--doc-float-fill); color: var(--doc-text); border-radius: var(--doc-radius-card); box-shadow: var(--doc-shadow-card); padding: var(--doc-card-pad) 0; max-width: 250px; max-height: min(80vh, 640px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; font: 14px/1.2 var(--doc-font); transform-origin: top left; animation: db-pop-in 140ms var(--doc-ease-out); }
-/* No card wider than every menu's 250px (ui/menu.js MENU_WIDTH; the user's 2026-11-30, again: a new card kept coming out wide), but the few that say so: a formula's editor, a date's filter (isWide). */
-.doc-database-app .popover.wide { max-width: none; }
-@keyframes db-pop-in { from { opacity: 0; scale: .96; } }
-/* In the top layer (a popover): its own box styles taken off. */
-.doc-database-app .popover[popover] { inset: auto; margin: 0; border: 0; color: var(--doc-text); background: var(--doc-float-fill); padding: var(--doc-card-pad) 0; overflow-x: hidden; overflow-y: auto; }
-.doc-database-app .popover.picker.below[popover] { padding-top: 2px; }
+@grid-style controls .doc-database-app;
 .doc-database-app .cal-pop[popover] { padding: 4px 10px 10px; }
-@media (prefers-reduced-motion: reduce) { .doc-database-app .popover { animation-name: db-fade-in; } }
-.doc-database-app .menu-item { width: calc(100% - 2 * var(--doc-card-pad)); margin: 0 var(--doc-card-pad); min-height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 9px 0 7px; border-radius: var(--doc-radius-row); text-align: left; color: var(--doc-text); }
-.doc-database-app .menu-item:hover:not(.static):not(.disabled), .doc-database-app .menu-item.active { background: var(--doc-hover-row); transition: none; }
-/* In its menus and cards a fill the pointer leaves goes at once, as their rows' (no trail of fading fills). */
-.doc-database-app .popover .icon-btn { transition: none; }
-.doc-database-app .menu-item.static { cursor: default; }
-.doc-database-app .menu-item:active:not(.static):not(.disabled) { background: var(--doc-press); }
-.doc-database-app .menu-item.danger:hover { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
-.doc-database-app .menu-item.danger:hover .menu-icon { color: var(--red); }
-.doc-database-app .menu-item.disabled { opacity: .4; cursor: default; }
-.doc-database-app .menu-icon { width: 20px; height: 20px; display: grid; place-items: center; color: var(--doc-menu-icon); flex-shrink: 0; }
-.doc-database-app .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; flex-direction: column; }
-.doc-database-app .menu-desc { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .menu-right { color: var(--text-3); font-size: 12px; white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .menu-check { color: var(--doc-text); display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
-.doc-database-app .menu-chev { color: var(--text-3); display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
-.doc-database-app .menu-sep { height: 1px; background: var(--line); margin: 5px calc(var(--doc-card-pad) + 9px); }
-.doc-database-app .menu-label-row { display: flex; align-items: center; justify-content: space-between; padding: 8px calc(var(--doc-card-pad) + 9px) 4px; font-size: 12px; font-weight: 500; line-height: 14px; color: var(--doc-muted); }
-.doc-database-app .menu-pad { padding: 5px var(--doc-card-pad); }
-.doc-database-app .menu-pad.stack { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 8px; }
-.doc-database-app .menu-pad.stack .menu-label-row { padding: 6px 0 0; }
-.doc-database-app .menu-search { padding: 5px var(--doc-card-pad); }
-.doc-database-app .menu-search input { width: 100%; height: 28px; border: 0; outline: 0; border-radius: var(--doc-radius-control); padding: 0 8px; background: var(--bg-elev); box-shadow: inset 0 0 0 1px var(--line-2); }
-.doc-database-app .menu-scroll { max-height: 320px; overflow-y: auto; }
-/* Fourteen rows: a database's columns listed (to filter or sort by, to show or hide, to edit). */
-.doc-database-app .menu-scroll.tall { max-height: 400px; }
-.doc-database-app .menu-empty { padding: 7px calc(var(--doc-card-pad) + 9px); color: var(--doc-muted); font-size: 14px; }
-.doc-database-app .page-head { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 calc(var(--doc-card-pad) + 4px) 0 calc(var(--doc-card-pad) + 9px); }
-.doc-database-app .page-head .icon-btn.sm:first-child { margin-left: -5px; }
-.doc-database-app .page-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .name-input { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--doc-radius-control); background: var(--bg-elev); box-shadow: inset 0 0 0 1px var(--line-2); }
-.doc-database-app .name-input:focus-within { box-shadow: inset 0 0 0 1px var(--blue); }
-.doc-database-app .name-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; height: 100%; }
-.doc-database-app .prop-ic { color: var(--text-2); }
-.doc-database-app .pill { background: var(--db-mark); color: var(--text); display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 3px; font-size: 13px; line-height: 20px; white-space: nowrap; max-width: 100%; flex-shrink: 0; }
-.doc-database-app .pill-text { overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .pill.dashed { background: transparent !important; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); border-style: dashed; }
-.doc-database-app .pill-x { margin-left: 2px; margin-right: -3px; width: 16px; height: 16px; border-radius: 3px; display: grid; place-items: center; opacity: .55; }
-.doc-database-app .pill-x:hover { opacity: 1; background: var(--press); }
-.doc-database-app .pills { display: inline-flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
-.doc-database-app .dot { background: var(--db-ink); width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-/* Colors to pick (an option's) as Gallery's color pickers draw theirs (the block menu's 颜色: block-menu/colors.mjs):
-   swatches five to a line, each in its color's ring (ui/colors.js), two pixels under the pointer, the strong ring around
-   the one chosen. */
-.doc-database-app .color-grid { display: grid; grid-template-columns: repeat(5, 30px); gap: 4px; padding: 0 calc(var(--doc-card-pad) + 6px) 4px; }
-.doc-database-app .color-cell { display: block; width: 30px; height: 30px; padding: 2px; border-radius: var(--doc-radius-control); }
-.doc-database-app .color-cell > span { display: block; width: 26px; height: 26px; border-radius: 6px; background: var(--db-mark); box-shadow: inset 0 0 0 1px var(--db-ring); }
-.doc-database-app .color-cell:hover > span { box-shadow: inset 0 0 0 2px var(--db-ring); }
-.doc-database-app .color-cell[aria-current="true"] > span { box-shadow: inset 0 0 0 2px var(--db-ring-strong); }
-.doc-database-app .cbox { display: inline-grid; place-items: center; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--line-2); color: #fff; flex-shrink: 0; vertical-align: middle; }
-.doc-database-app .cbox.on { background: var(--doc-control-blue); box-shadow: none; }
-.doc-database-app .v-title { font-weight: 500; }
-.doc-database-app .v-empty { color: var(--text-3); }
-.doc-database-app .v-error { color: var(--red); }
-.doc-database-app .v-dirty { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
-.doc-database-app .v-date.late { color: var(--red); }
-.doc-database-app .v-date.soon { color: var(--orange); }
-.doc-database-app .v-url { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-database-app .v-url:hover { color: var(--text); }
-.doc-database-app .stars { display: inline-flex; align-items: center; gap: 2px; color: light-dark(#e2a33a, #e8b552); white-space: nowrap; vertical-align: middle; }
-.doc-database-app .stars svg { display: block; flex-shrink: 0; }
-.doc-database-app .stars svg:not(.on) { color: var(--line-2); }
-.doc-database-app .bar { display: inline-flex; align-items: center; gap: 8px; width: 100%; }
-.doc-database-app .bar-track { flex: 1; height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; min-width: 30px; }
-.doc-database-app .bar-fill { display: block; height: 100%; background: var(--doc-accent); border-radius: 2px; }
-.doc-database-app .bar-fill.full { background: var(--doc-success); }
-.doc-database-app .bar-label { font-size: 12.5px; color: var(--text-2); min-width: 34px; text-align: right; }
+@grid-style menus .doc-database-app;
 .doc-database-app .snack { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 14px; background: var(--doc-tip-bg); color: var(--doc-tip-text); padding: 9px 14px; border-radius: 8px; font-size: 13.5px; box-shadow: 0 6px 20px rgba(0, 0, 0, .22); animation: db-snack-in .18s ease-out; max-width: calc(100vw - 32px); }
 @keyframes db-snack-in { from { opacity: 0; transform: translate(-50%, 6px); } }
 .doc-database-app .snack[popover] { inset: auto auto 28px 50%; margin: 0; border: 0; overflow: visible; color: var(--doc-tip-text); background: var(--doc-tip-bg); padding: 9px 14px; }
@@ -216,7 +97,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .tab.on { color: var(--text); background: var(--hover); }
 .doc-database-app .tab.on:hover { background: var(--press); }
 .doc-database-app .tab-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-/* Its name typed where it stands (app.js rename): its own words made editable (ui/words-field.js, .th-input), as wide as
+/* Its name typed where it stands (app.js rename): its own words made editable (src/shared/grid/words-field.mjs, .th-input), as wide as
    they are, so that neither they nor the tab move as it opens. */
 .doc-database-app .tab .th-input-wrap { max-width: 180px; }
 .doc-database-app .tab-add { border-radius: 50%; opacity: 0; transition: opacity .12s; }
@@ -229,8 +110,8 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .filter-bar { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); }
 .doc-database-app .filter-scroll { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 8px; margin: 0 -8px; overflow-x: auto; scrollbar-width: none; }
 .doc-database-app .filter-scroll::-webkit-scrollbar { display: none; }
-.doc-database-app .chip { height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px 0 7px; border-radius: 13px; font-size: 13.5px; color: var(--text-2); background: var(--doc-hover-row); white-space: nowrap; flex-shrink: 0; transition: background-color 100ms ease-out; }
-.doc-database-app .chip:hover, .doc-database-app .chip.open { background: var(--doc-press); transition: none; }
+.doc-database-app .chip { height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px 0 7px; border-radius: 13px; font-size: 13.5px; color: var(--text-2); background: var(--doc-hover-row); white-space: nowrap; flex-shrink: 0; }
+.doc-database-app .chip:hover, .doc-database-app .chip.open { background: var(--doc-press); }
 .doc-database-app .chip.on { background: var(--blue-soft); color: var(--blue-text); box-shadow: none; }
 .doc-database-app .chip.on:hover, .doc-database-app .chip.on.open { background: var(--blue-soft-2); }
 .doc-database-app .chip-text { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
@@ -263,16 +144,27 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .fe-opts { display: flex; flex-direction: column; max-height: 336px; overflow-y: auto; }
 .doc-database-app .fe-opt { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 7px; border-radius: var(--doc-radius-row); text-align: left; }
 .doc-database-app .fe-opt:hover { background: var(--doc-hover-row); }
+/* "我" among a select's options: the row (its box and word, and at its right whose it is: a small button that asks again) in one fill. */
+.doc-database-app .fe-me-row { display: flex; align-items: center; border-radius: var(--doc-radius-row); }
+.doc-database-app .fe-me-row:hover { background: var(--doc-hover-row); }
+.doc-database-app .fe-me-row .fe-opt { flex: 1; min-width: 0; }
+.doc-database-app .fe-me-row .fe-opt:hover { background: transparent; }
+.doc-database-app .fe-me-who { flex: none; max-width: 120px; height: 22px; margin-right: 4px; padding: 0 6px; border-radius: 4px; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-database-app .fe-me-who:hover { background: var(--doc-press); color: var(--text-2); }
+.doc-database-app .fe-opt .fe-opt-check { margin-left: auto; color: var(--text-3); }
 .doc-database-app .fe-note { padding: 2px 12px 8px; }
 .doc-database-app .fe-foot { border-top: 1px solid var(--line); padding: 6px 8px 2px; margin-top: 2px; }
 .doc-database-app .fe-body .date-quick { padding: 0 0 6px; }
+/* A date filter's ranges (this week, last month, the next 7 days): the buttons of the date's, three rows, a row's wrapped where words are long. */
+.doc-database-app .fe-body .range-quick { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }
+.doc-database-app .fe-body .range-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.doc-database-app .fe-body .range-quick + .fe-note { padding: 2px 4px 4px; }
 .doc-database-app .sort-list { padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; }
 .doc-database-app .sort-row { display: flex; align-items: center; gap: 6px; }
 .doc-database-app .sort-row.dragging { opacity: .4; }
 .doc-database-app .select-btn { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: var(--doc-radius-control); background: var(--hover); white-space: nowrap; font-size: 13.5px; min-width: 0; }
 .doc-database-app .select-btn:hover { background: var(--press); }
-.doc-database-app .grip { color: var(--text-3); cursor: grab; display: grid; place-items: center; width: 18px; height: 24px; flex-shrink: 0; border-radius: 4px; }
-.doc-database-app .grip:hover { background: var(--hover); }
+@grid-style grip .doc-database-app;
 .doc-database-app .settings .menu-pad + .menu-item { margin-top: 2px; }
 /* A view's settings in Gallery's menu's look: its titles small gray headings (a page's beside its arrow back), its
    switches Gallery's, its fields' focus a step of gray. */
@@ -282,12 +174,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .settings .page-title { font-size: 12px; font-weight: 500; line-height: 14px; color: var(--doc-muted); }
 .doc-database-app .settings .page-head:not(:has(.icon-btn)) { padding: 8px calc(var(--doc-card-pad) + 9px) 4px; min-height: 0; }
 .doc-database-app .settings :is(.name-input:focus-within, .menu-search input:focus) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gallery-faint) 60%, var(--line-2)); }
-.doc-database-app .switch { position: relative; display: block; flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--doc-switch-track); transition: background-color 160ms var(--doc-ease-sheet); }
-.doc-database-app .switch > span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 7px; background: #ffffff; transition: left 160ms var(--doc-ease-sheet), width 160ms var(--doc-ease-sheet); }
-.doc-database-app .check-item[aria-checked="true"] .switch { background: var(--doc-control-blue); }
-.doc-database-app .check-item[aria-checked="true"] .switch > span { left: 14px; }
-.doc-database-app .check-item:active .switch > span { width: 17px; }
-.doc-database-app .check-item[aria-checked="true"]:active .switch > span { left: 11px; }
+@grid-style switch .doc-database-app;
 .doc-database-app .layout-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 12px 2px; }
 .doc-database-app .add-view-grid { padding-bottom: 8px; }
 /* A chart's colors in a row of its settings: four of the colors it draws in, side by side in a rounded square. */
@@ -302,82 +189,19 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .vis-row:hover { background: var(--doc-hover-row); }
 .doc-database-app .vis-row.locked { padding-left: 30px; color: var(--text-2); }
 .doc-database-app .vis-row.dragging { opacity: .4; }
-.doc-database-app .type-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px 6px 6px; }
-.doc-database-app .type-btn { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 7px; border-radius: var(--doc-radius-row); text-align: left; }
-.doc-database-app .type-btn:hover { background: var(--doc-hover-row); }
-.doc-database-app .type-btn .prop-ic { color: var(--text-2); }
-.doc-database-app .fmt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.doc-database-app .fmt-btn { display: flex; justify-content: space-between; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--doc-radius-control); background: var(--hover); font-size: 13px; }
-.doc-database-app .fmt-btn:hover { background: var(--press); }
-.doc-database-app .fmt-btn.on { background: var(--gallery-accent-soft); color: var(--gallery-accent-ink); }
-.doc-database-app .opt-editor { padding-bottom: 2px; }
-.doc-database-app .opt-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 7px 0 4px; margin: 0 var(--doc-card-pad); border-radius: var(--doc-radius-row); cursor: pointer; }
-.doc-database-app .opt-row:hover { background: var(--doc-hover-row); }
-.doc-database-app .tag-done { font-size: 11px; color: var(--green); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; line-height: 15px; }
-.doc-database-app .formula { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 6px; }
-.doc-database-app .formula .menu-label-row { padding: 6px 0 0; }
-.doc-database-app .formula-input { width: 100%; min-height: 64px; resize: vertical; border: 0; outline: 0; border-radius: 6px; padding: 8px; background: var(--bg-soft); box-shadow: inset 0 0 0 1px var(--line-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
-.doc-database-app .formula-input:focus { box-shadow: inset 0 0 0 1px var(--blue); }
-.doc-database-app .formula-status { font-size: 12px; color: var(--green); }
-.doc-database-app .formula-status.bad { color: var(--red); }
-.doc-database-app .formula-preview { border-radius: 6px; background: var(--bg-soft); padding: 4px 8px; }
-.doc-database-app .fp-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 2px 0; color: var(--text-2); }
-.doc-database-app .fp-row .num { color: var(--text); }
-.doc-database-app .formula-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.doc-database-app .formula-funcs { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; }
-.doc-database-app .fn-row { display: flex; align-items: baseline; gap: 10px; padding: 4px 7px; border-radius: var(--doc-radius-row); text-align: left; }
-.doc-database-app .fn-row:hover { background: var(--doc-hover-row); }
-.doc-database-app .fn-row code { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; }
-.doc-database-app .formula-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
-.doc-database-app .cell-editor { position: absolute; z-index: 6; }
-.doc-database-app .cell-editor.table { top: 0; left: 0; right: 0; min-height: 100%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--blue); }
-.doc-database-app .cell-editor.peek { position: relative; flex: 1; min-width: 0; margin: -7px -8px; }
-.doc-database-app .cell-editor-input { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; padding: 7px 8px; line-height: 20px; min-height: 34px; overflow: hidden; font: inherit; color: inherit; }
-.doc-database-app .cell-editor.table .cell-editor-input { min-height: 33px; }
-.doc-database-app .cell-editor-input.num { font-variant-numeric: tabular-nums; }
-.doc-database-app .cell-editor.table.al-center .cell-editor-input { text-align: center; }
-.doc-database-app .cell-editor.table.al-right .cell-editor-input { text-align: right; }
-.doc-database-app .cell-editor.opt .cell-editor-pills { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 4px; min-height: 34px; padding: 7px 6px; overflow: visible; cursor: text; }
-.doc-database-app .cell-editor.table.opt .cell-editor-pills { min-height: 33px; }
-.doc-database-app .cell-editor.opt .cell-editor-pills { user-select: none; }
-.doc-database-app .tok { display: inline-flex; flex-shrink: 0; max-width: 100%; padding: 1px 2px; margin: -1px 0; }
-.doc-database-app .tok.on { background: var(--sel-bg); }
-.doc-database-app .tok-q { position: relative; display: inline-block; flex: 0 0 auto; width: 0; height: 20px; }
-.doc-database-app .tok-q.has-q { width: auto; margin: 0 2px; }
-.doc-database-app .tok-q-mirror { display: inline-block; height: 20px; visibility: hidden; white-space: pre; }
-.doc-database-app .has-range .cell-editor-q { caret-color: transparent; }
-.doc-database-app .cell-editor-q { position: absolute; top: 0; left: -1px; width: calc(100% + 3px); height: 20px; min-width: 3px; border: 0; outline: 0; background: transparent; padding: 0 0 0 1px; font: inherit; color: inherit; }
-.doc-database-app .cell-editor.date .cell-editor-input { white-space: nowrap; }
-.doc-database-app .cell-editor-input.bad { color: var(--red); }
-.doc-database-app .popover.picker.below { padding-top: 2px; }
-.doc-database-app .date-cal { padding: 0 8px 6px; }
-.doc-database-app .picker.below .date-bad { padding: 8px 12px 0; }
-.doc-database-app .cell-editor-hint { position: absolute; left: 0; top: 100%; margin-top: 4px; font-size: 12px; color: var(--text-2); background: var(--bg-elev); padding: 2px 6px; border-radius: 4px; box-shadow: var(--shadow-card); white-space: nowrap; }
-.doc-database-app .picker { padding-top: 0; }
-.doc-database-app .picker-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 34px; padding: 6px 8px; background: var(--bg-soft); border-bottom: 1px solid var(--line); }
-.doc-database-app .picker-input input { flex: 1; min-width: 60px; border: 0; outline: 0; background: transparent; height: 22px; }
-.doc-database-app .picker-hint { font-size: 12px; color: var(--doc-muted); padding: 8px calc(var(--doc-card-pad) + 9px) 4px; }
-.doc-database-app .picker-list { padding: 2px 0; max-height: 280px; overflow-y: auto; }
-.doc-database-app .picker-row { width: calc(100% - 2 * var(--doc-card-pad)); margin: 0 var(--doc-card-pad); display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 7px; border-radius: var(--doc-radius-row); }
-.doc-database-app .picker-row.hi { background: var(--doc-hover-row); }
-.doc-database-app .picker-check { margin-left: auto; color: var(--text-2); }
-.doc-database-app .picker-empty { padding: 7px calc(var(--doc-card-pad) + 9px); color: var(--doc-muted); font-size: 14px; }
-.doc-database-app .date-panel { padding: 6px 8px 4px; }
-.doc-database-app .date-input { position: relative; display: flex; align-items: center; height: 30px; border-radius: 6px; background: var(--bg-soft); box-shadow: inset 0 0 0 1px var(--line-2); }
-.doc-database-app .date-input:focus-within { box-shadow: inset 0 0 0 1px var(--blue); }
-.doc-database-app .date-input.bad { box-shadow: inset 0 0 0 1px var(--red); }
-.doc-database-app .date-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0 8px; height: 100%; }
-.doc-database-app .date-input-hint { font-size: 12px; color: var(--text-2); padding-right: 8px; white-space: nowrap; }
-.doc-database-app .date-bad { color: var(--red); font-size: 12px; padding: 4px 2px 0; }
-.doc-database-app .date-quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 0 4px; }
-.doc-database-app .cal-mini-head { display: flex; align-items: center; gap: 2px; padding: 4px 2px; font-weight: 500; font-size: 13px; }
-.doc-database-app .cal-mini-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
-.doc-database-app .cal-mini-wd { text-align: center; font-size: 11px; color: var(--text-3); padding: 2px 0; }
-.doc-database-app .cal-mini-day { height: 30px; border-radius: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.doc-database-app .cal-mini-day:hover { background: var(--hover); }
-.doc-database-app .cal-mini-day.out { color: var(--text-3); }
-.doc-database-app .cal-mini-day.today { color: var(--blue); font-weight: 600; }
-.doc-database-app .cal-mini-day.on { background: var(--blue); color: #fff; }
+/* A board's columns in the view's settings (settings.js boardColumnsSection): a row each, its mark in the icon's place, the
+   count in gray and the eye at its right; a hidden column's words fade to 40% and its eye is the closed one. */
+.doc-database-app .board-col-row .menu-right { max-width: none; }
+.doc-database-app .board-col-row .col-right { display: flex; align-items: center; gap: 8px; }
+.doc-database-app .board-col-row .col-eye { display: grid; place-items: center; color: var(--text-2); }
+.doc-database-app .board-col-row.col-hidden .menu-icon, .doc-database-app .board-col-row.col-hidden .menu-label { opacity: .4; }
+.doc-database-app .board-col-row.col-hidden .col-eye { color: var(--text-3); }
+@grid-style column-pages .doc-database-app;
+/* The table's own field (shared/grid/controller.mjs placeCatch, shared/type-catch.mjs): unseen over the framed cell, the focus resting on it
+   while the table edits; as an input method composes there, drawn as a cell of words' editor is (its frame, its words). */
+.doc-database-app .type-catch { position: absolute; left: 0; top: 0; z-index: 8; box-sizing: border-box; width: 0; min-height: 0; margin: 0; border: 0; outline: 0; padding: 7px 8px; resize: none; overflow: hidden; font: inherit; line-height: 20px; color: inherit; background: var(--bg); box-shadow: inset 0 0 0 2px var(--blue); white-space: pre-wrap; opacity: 0; pointer-events: none; caret-color: transparent; }
+.doc-database-app .type-catch.is-shown.is-composing { opacity: 1; caret-color: auto; }
+@grid-style pickers .doc-database-app;
 /* A record's details stand in the top layer (a popover): nothing of the page (an annotation's button, the editor's
    tools beside a block) over them; a popover's own box styles taken off. The panel scrolls itself: the .peek of the
    layer, or its database's pages while they show the record's body (data-doc-peek), its head drawn first in it:
@@ -463,6 +287,12 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .peek-more:hover { background: var(--hover); }
 .doc-database-app .peek-more-ic { display: grid; place-items: center; width: 14px; height: 14px; }
 .doc-database-app .peek-sep { height: 1px; background: var(--line); margin: 14px 0 10px; }
+/* 使用记录模板 over a blank body (peek.js useShown): gray words and icon, no fill at rest, gray as the pointer is on it. */
+.doc-database-app .peek-use-template { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 6px; margin: 2px 0 4px -6px; border-radius: 6px; color: var(--text-2); font-size: 14px; }
+.doc-database-app .peek-use-template[hidden] { display: none; }
+.doc-database-app .peek-use-template:hover { background: var(--hover); }
+/* A record template's details: a gray line over its blocks, where a record's title and values would be. */
+.doc-database-app .peek-template-note { font-size: 13.5px; line-height: 20px; color: var(--text-2); padding: 4px 0 12px; }
 :is(.doc-database-app .peek.center, .doc-database-pages[data-doc-peek="center"]) .peek-sep { margin: 16px 0 6px; }
 .doc-database-app .empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 16px; color: var(--text-2); text-align: center; }
 .doc-database-app .empty-state .ic { color: var(--text-3); }
@@ -476,15 +306,17 @@ body[data-doc-database-drag] { user-select: none; }
 }
 .doc-database-app .reorder-line { position: fixed; z-index: 2000; background: var(--blue); border-radius: 1px; pointer-events: none; transition: opacity .08s; }
 .doc-database-app .reorder-src { opacity: .4; }
-.doc-database-app .reorder-lift { position: relative; z-index: 30; background: var(--bg-elev) !important; box-shadow: 0 0 0 1px var(--line-2), 0 2px 6px rgba(15, 15, 15, .14); cursor: grabbing; }
+@grid-style lift .doc-database-app;
 .doc-database-app .sort-row.reorder-lift { box-shadow: var(--shadow-pop); }
 .doc-database-app .sort-row.reorder-lift { border-radius: 6px; }
 .doc-database-app .icon-btn.danger-hover:hover { color: var(--red); }
 .doc-database-app .fe-head .icon-btn + .icon-btn { margin-left: 2px; }
-.doc-database-app .align-row .seg { margin-left: auto; }
-.doc-database-app .align-row .seg button { padding: 0 6px; display: grid; place-items: center; }
+@grid-style align .doc-database-app;
 .doc-database-app .db-body { position: relative; }
 .doc-database-app .tbl-frame { position: relative; margin-left: -32px; }
+/* What the table scrolls in sits alone in an element of its own: none in a document (display: contents), its clip over the
+   whole page (below). */
+.doc-database-app .tbl-clip { display: contents; }
 /* Its right edge fades over 10px, to nothing at the very edge, while columns lie past it: by the scroll's own progress
    where the browser runs animations so (over the last 10px scrolled it goes), else as table.js says .more-end; the
    fade's width a registered length, so that it comes and goes. */
@@ -509,7 +341,11 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .tr { display: flex; position: relative; }
 .doc-database-app .th, .doc-database-app .td { flex-shrink: 0; display: flex; align-items: center; min-height: 34px; padding: 0 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap; }
 .doc-database-app .gut { position: sticky; left: 0; z-index: 5; width: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+/* The columns that stay as the others scroll sideways (固定列, table.js: the view's `frozen`, the first one unless it says): each
+   sticky at its place (its left set where it is drawn, past the row handles' room and the frozen columns before it), over
+   what scrolls under them; while something has scrolled under them, the last one's edge a darker line. */
 .doc-database-app .th.sticky, .doc-database-app .td.sticky { position: sticky; left: 32px; z-index: 5; background: var(--bg); }
+.doc-database-app .tbl-wrap.is-scrolled :is(.th, .td).frozen-edge { border-right-color: light-dark(rgb(42 28 0 / 14%), rgb(255 255 243 / 14%)); }
 .doc-database-app .th { position: relative; gap: 6px; height: 34px; color: var(--text-2); font-size: 13.5px; cursor: pointer; user-select: none; overflow: visible; --th-solid: var(--bg); }
 .doc-database-app .th .prop-ic { color: var(--text-3); }
 .doc-database-app .th:hover { background: var(--hover); --th-solid: var(--hover-solid); }
@@ -518,30 +354,46 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .th-type { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -3px 0 -4px; border-radius: 4px; flex-shrink: 0; }
 .doc-database-app .th-type:not(.fixed):hover { background: var(--hover); }
 .doc-database-app .th-type:not(.fixed):hover .prop-ic { color: var(--text-2); }
-.doc-database-app .th-sort-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 2; width: 22px; height: 22px; padding: 0; display: none; align-items: center; justify-content: center; border-radius: 5px; color: var(--text-3); background: var(--th-solid); }
-.doc-database-app .th-sort-btn::before { content: ''; position: absolute; right: 100%; top: 0; bottom: 0; width: 14px; background: linear-gradient(to right, transparent, var(--th-solid)); pointer-events: none; }
+/* A header's sort button (src/shared/grid/head.mjs): its arrow as far from the cell's right line as the kind's icon is from its
+   left one (the icon's 15px at 7.5px, the arrow's 16px centered in the 22px button: 4.5px from the right), no fill of its own
+   under the pointer or pressed (the user's of 2026-12-17: only the arrow darkens), the 22px it is pressed in the same. What it
+   stands over, the name's end, is covered by what is under it (::before, under the arrow: the header's own solid color over
+   the button and fading in over 14px before it). */
+.doc-database-app .th-sort-btn { position: absolute; right: 4.5px; top: 50%; transform: translateY(-50%); z-index: 2; width: 22px; height: 22px; padding: 0; display: none; align-items: center; justify-content: center; border-radius: 5px; color: var(--text-3); background: none; }
+.doc-database-app .th-sort-btn::before { content: ''; position: absolute; right: 0; top: 0; bottom: 0; z-index: -1; width: calc(100% + 14px); background: linear-gradient(to right, transparent, var(--th-solid) 14px); pointer-events: none; }
 .doc-database-app .th:hover .th-sort-btn, .doc-database-app .th-sort-btn.on { display: inline-flex; }
-.doc-database-app .th-sort-btn:hover { background: linear-gradient(var(--hover), var(--hover)), var(--th-solid); color: var(--text-2); }
+.doc-database-app .th-sort-btn:hover { color: var(--text-2); }
 .doc-database-app .th-sort-btn.on { color: var(--blue); }
 .doc-database-app .th-sort-btn.on:hover { color: var(--blue); }
 .doc-database-app .th-sort-btn.has-n .ic { transform: translateX(-2px); }
 .doc-database-app .th-sort-n { position: absolute; right: 1px; bottom: 1px; font-size: 9.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-.doc-database-app .th.sorted { padding-right: 31px; }
+/* A header centered or at the right (al-center, al-right: where its cells stand) holds its icon and name between two spacers
+   (::before, ::after, the 6px gap beside each given back): at rest each takes half the room left (centered), or the one before
+   them all of it (at the right). While its sort's button shows (the pointer over it, or sorted) the spacer at its right is 33px
+   at least, so that with the 8px padding nothing of the icon and name is under the button or the 14px it fades in over (40.5px
+   from the line, the review of 2026-12-17: a centered 金额 cut to 金, a 日期 at the right gone under the arrow): a centered one
+   moves left only as far as it must (in a column wide enough not at all), one at the right comes to stand left of the button;
+   a column too narrow for both cuts its name short (an ellipsis). Its name typed where it stands keeps that room (.head-edit: the
+   pointer that pressed it moving off to the menu moves nothing). Sorted at the left, its padding at the right is that room. */
+.doc-database-app .th:is(.al-center, .al-right)::before, .doc-database-app .th:is(.al-center, .al-right)::after { content: ''; flex: 1 1 0; min-width: 0; }
+.doc-database-app .th:is(.al-center, .al-right)::before { margin-right: -6px; }
+.doc-database-app .th:is(.al-center, .al-right)::after { margin-left: -6px; }
+.doc-database-app .th.al-right::after { flex: 0 0 0; }
+.doc-database-app .th:is(.al-center, .al-right):is(:hover, .sorted, .head-edit)::after { min-width: 33px; }
+.doc-database-app .th.sorted:not(.al-center):not(.al-right) { padding-right: 41px; }
 .doc-database-app .th.head-edit .th-sort-btn:not(.on), .doc-database-app .is-dragging .th-sort-btn:not(.on) { display: none; }
-/* A header's name typed where it stands: its own words made editable (props.js headNameInput, ui/words-field.js: a
+/* A header's name typed where it stands: its own words made editable (src/shared/grid/name-field.mjs headNameInput, words-field.mjs: a
    board's column's in its head and a view's in its tab the same), drawn as the name's
    are, on a line as tall as the name's (its selection lit as tall as the words, not the header), so that nothing
    moves as it turns into its field. Left aligned, the field runs on past
    its words to the header's end: a press or a drag there puts the caret in it, or selects its words, never moves
    the column. Its words never run past its frame: the caret is kept in sight as the words scroll. */
-.doc-database-app .th-input-wrap { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
+@grid-style name-wrap .doc-database-app;
 .doc-database-app .th:not(.al-center):not(.al-right) > .th-input-wrap { flex: 1 1 auto; }
 .doc-database-app .th.sticky:hover { background: linear-gradient(var(--hover), var(--hover)), var(--bg); }
 .doc-database-app .th.moving > *, .doc-database-app .td.moving-col > * { opacity: .3; }
 .doc-database-app .th.head-edit { box-shadow: inset 0 0 0 2px var(--blue); cursor: text; }
-.doc-database-app .th-input { display: block; min-width: 1px; outline: 0; white-space: pre; color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
-.doc-database-app .th-input:empty::before { content: attr(aria-placeholder); color: var(--text-3); }
-.doc-database-app .th-input.bad { color: var(--red); }
+@grid-style name-field .doc-database-app;
 .doc-database-app .tghost { position: fixed; z-index: 1500; pointer-events: none; opacity: .72; background: var(--bg); border-radius: 2px; box-shadow: 0 0 0 1px rgba(15, 15, 15, .05), 0 3px 6px rgba(15, 15, 15, .1), 0 9px 24px rgba(15, 15, 15, .2); }
 .doc-database-app .tghost-cells { position: absolute; inset: 0; overflow: hidden; border-radius: 2px; }
 .doc-database-app .tghost-cells > * { box-sizing: border-box; }
@@ -553,7 +405,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .td > .v-text, .doc-database-app .td > .v-title, .doc-database-app .td > .v-url { overflow: hidden; text-overflow: ellipsis; }
 .doc-database-app .td.al-center { justify-content: center; text-align: center; }
 .doc-database-app .td.al-right { justify-content: flex-end; text-align: right; }
-.doc-database-app .td.t-number .bar { width: 100%; }
+.doc-database-app .td:is(.t-number, .t-formula) .bar { width: 100%; }
 .doc-database-app .td.in-sel { background: var(--sel); }
 .doc-database-app .td.sticky.in-sel { background: color-mix(in srgb, var(--blue) 8%, var(--bg)); }
 .doc-database-app .td.cursor { box-shadow: inset 0 0 0 2px var(--blue); }
@@ -561,13 +413,11 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .td.done .v-title { color: var(--text-2); }
 .doc-database-app .wrap-text .td { white-space: normal; align-items: flex-start; word-break: break-word; }
 .doc-database-app .wrap-text .td .pills { flex-wrap: wrap; }
-/* A cell's options (ui/values.js) run on past where its padding begins, to just inside its line, and fade out over
+/* A cell's options (src/shared/grid/values.mjs) run on past where its padding begins, to just inside its line, and fade out over
    that room: a column narrower than them shows them going on, not cut short. Clear of the cursor's 2px ring. Where
    the cells' words wrap, they wrap within the padding as other values do. */
 .doc-database-app .td:is(.t-select, .t-multi) { padding-right: 0; }
-.doc-database-app .cell-tags { display: inline-flex; flex: 1 1 auto; min-width: 0; gap: 4px; overflow: hidden; justify-content: inherit;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent calc(100% - 2px)); mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent calc(100% - 2px)); }
-.doc-database-app .cell-tags > .pill { max-width: none; }
+@grid-style cell-tags .doc-database-app;
 .doc-database-app .wrap-text .td:is(.t-select, .t-multi) { padding-right: 8px; }
 .doc-database-app .wrap-text .cell-tags { -webkit-mask-image: none; mask-image: none; }
 .doc-database-app .wrap-text .cell-tags > .pill { max-width: 100%; }
@@ -619,7 +469,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .card-prop.t-number, .doc-database-app .card-prop.t-text, .doc-database-app .card-prop.t-url, .doc-database-app .card-prop.t-formula, .doc-database-app .card-prop.t-checkbox { flex-basis: 100%; }
 .doc-database-app .card-prop.t-date { color: var(--text-2); }
 .doc-database-app .card-prop .pills { flex-wrap: wrap; }
-.doc-database-app .card-prop.t-number .bar { max-width: 220px; }
+.doc-database-app .card-prop:is(.t-number, .t-formula) .bar { max-width: 220px; }
 .doc-database-app .card-prop-name { color: var(--text-2); }
 /* A card's ···: a flat button (no fill at rest, the gray under the pointer, no shadow). */
 .doc-database-app .card-more { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; color: var(--text-2); background: transparent; opacity: 0; }
@@ -698,7 +548,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .board-icon { width: 16px; height: 16px; display: grid; place-items: center; font-size: 14px; line-height: 1; }
 .doc-database-app .board-icon > :is(img, svg) { display: block; width: 16px; height: 16px; }
 .doc-database-app .board-icon > img[alt=""] { object-fit: cover; border-radius: 3px; }
-.doc-database-app .board-mark-btn { flex: none; display: grid; place-items: center; margin: -3px; padding: 3px; border-radius: 6px; color: inherit; cursor: pointer; transition: background-color 100ms ease-out; }
+.doc-database-app .board-mark-btn { flex: none; display: grid; place-items: center; margin: -3px; padding: 3px; border-radius: 6px; color: inherit; cursor: pointer; }
 .doc-database-app .board-mark-btn:hover { background: var(--hover); }
 .doc-database-app .board-mark-btn:active { background: var(--press); }
 .doc-database-app .board-icon[data-icon$="_gray.svg"] { color: light-dark(#55534E, #D3D3D3); }
@@ -714,7 +564,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .board-name, .doc-database-app .board-head .group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
 .doc-database-app .board-name { cursor: pointer; }
 .doc-database-app .board-head .group-n { flex: none; height: 18px; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--text-2); font-size: 12px; line-height: 18px; }
-/* Its name typed where it stands (views/board.js nameInput): its own words made editable (ui/words-field.js, .th-input:
+/* Its name typed where it stands (views/board.js nameInput): its own words made editable (src/shared/grid/words-field.mjs, .th-input:
    no frame, no fill), in the name's font, so that nothing moves as it opens (the user's 2026-11-29: 点一下文字不能偏移一下，
    也不要出现那种默认的难看的输入框样式). */
 .doc-database-app .board-head .th-input-wrap { font-size: 13.5px; font-weight: 600; }
@@ -762,11 +612,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .card-meta-item.soon, .doc-database-app .card-meta-item.soon .v-date { color: var(--orange); }
 .doc-database-app .card-meta-item .card-prop-name { color: inherit; }
 .doc-database-app .card-meta-item.is-ring:not(.is-ring ~ .is-ring) { margin-left: auto; }
-.doc-database-app .ring { display: inline-flex; align-items: center; gap: 4px; }
-.doc-database-app .ring svg { display: block; flex: none; }
-.doc-database-app .ring-track { stroke: var(--line); }
-.doc-database-app .ring-fill { stroke: var(--doc-accent); }
-.doc-database-app .ring.full .ring-fill { stroke: var(--doc-success); }
+@grid-style ring .doc-database-app;
 .doc-database-app :is(.board, .board-lift) .ring-fill, .doc-database-app :is(.board, .board-lift) .ring.full .ring-fill { stroke: var(--k); }
 .doc-database-app .hover-only { opacity: 0; transition: opacity .1s; }
 .doc-database-app .cal-day:hover .hover-only { opacity: 1; }
@@ -783,7 +629,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .list-title.done { color: var(--text-2); }
 .doc-database-app .list-props { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--text-2); flex-shrink: 0; max-width: 60%; overflow: hidden; }
 .doc-database-app .list-prop { display: inline-flex; align-items: center; white-space: nowrap; }
-.doc-database-app .list-prop.t-number .bar { width: 120px; }
+.doc-database-app .list-prop:is(.t-number, .t-formula) .bar { width: 120px; }
 .doc-database-app .calendar { padding: 6px 0 24px; }
 .doc-database-app .cal-head { display: flex; align-items: center; gap: 4px; height: 44px; }
 .doc-database-app .cal-title { font-size: 16px; font-weight: 600; }
@@ -807,7 +653,7 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .cal-item-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-database-app .cal-item.done .cal-item-title { color: var(--text-3); text-decoration: line-through; }
 .doc-database-app .cal-item-prop { display: flex; overflow: hidden; }
-.doc-database-app .cal-pop { padding: 4px 10px 10px; max-height: min(70vh, 520px); transition: opacity .12s; }
+.doc-database-app .cal-pop { padding: 4px 10px 10px; max-height: min(70vh, 520px, var(--pop-room, 100vh)); transition: opacity .12s; }
 .doc-database-app .cal-pop.dragging-out { opacity: 0; pointer-events: none; }
 .doc-database-app .cal-panel-head { display: flex; align-items: center; gap: 4px; font-weight: 600; height: 30px; font-size: 14px; }
 .doc-database-app .cal-panel-tip { margin: -2px 0 8px; }
@@ -848,10 +694,91 @@ body[data-doc-database-drag] { user-select: none; }
 .doc-database-app .tip-v b { color: var(--text); }
 .doc-database-app .end-zone { display: flex; align-items: center; justify-content: center; height: 40px; }
 .doc-database-app .end-plus { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-elev); color: var(--text-2); box-shadow: 0 0 0 1px var(--line-2), var(--shadow-card);
-  opacity: 0; transform: translateY(-6px) scale(.8); pointer-events: none; transition: opacity .15s, transform .15s cubic-bezier(.2, 0, 0, 1), background .1s, color .1s; }
+  opacity: 0; transform: translateY(-6px) scale(.8); pointer-events: none; transition: opacity .15s, transform .15s cubic-bezier(.2, 0, 0, 1); }
 .doc-database-app .end-plus:hover { background: var(--blue); color: #fff; box-shadow: 0 0 0 2px var(--bg), 0 2px 6px color-mix(in srgb, var(--blue) 35%, transparent); }
 .doc-database-app .end-zone:hover .end-plus, .doc-database-app .col-add-zone:hover .end-plus, .doc-database-app .gallery > .card:nth-last-child(2):hover + .end-zone .end-plus, .doc-database-app .list-row:nth-last-child(2):hover + .end-zone .end-plus, .doc-database-app .end-plus:focus-visible { opacity: 1; transform: none; pointer-events: auto; }
 .doc-database-app.is-dragging .end-plus { opacity: 0 !important; }
 .doc-database-app .gallery > .end-zone { height: auto; min-height: 80px; }
 .doc-database-app .list > .end-zone { justify-content: flex-start; padding-left: 4px; }
 .doc-database-app .chart-svg .fill, .doc-database-app .donut-svg .fill { fill: var(--db-ink); }
+/* 整页打开 (full.js; docs/render.md "A database over the whole page"): its view (.db-view) fixed over the whole window, the
+   page's color under it, its z-index written by full.js (the editor's level `full`), the drawing keeping its room in the
+   page meanwhile. Its head is the bar at the window's top (the user's 2026-12-13: 直接把多维表格的顶栏，替换掉编辑区的顶栏，
+   然后也是全宽): 44px high as the workbench's top bar is, across the whole window, its line under it edge to edge, 12px in
+   from the right as that bar's are, the views' tabs first at its left, the first 48px in, where its note, its filter bar
+   and its view start, its icon over their first words (the user's 2026-12-14, 全部任务图标和状态文字进行垂直线左对齐; 16px in
+   on a window narrower than 720px, as they are), the tools at its right, 退出整页 among them the one way back (the arrow
+   that stood at the head's left went on 2026-12-17: 和右边的退出整页重复); further in on the left by what the workbench keeps
+   over the frame's top left (--doc-database-full-left, its sidebar's button while the sidebar is shut: editor/page/database-full.mjs
+   sets it as the workbench says) and on the right by what it keeps over the frame's top right (--doc-database-full-right, the
+   desktop app's window buttons), sliding there as that button does once it is shown (.is-settled: not as it comes). Its
+   note and filter bar under it 48px in from either side (16px on a window narrower than 720px), its view filling the rest
+   and scrolling in it (its sideways scrollbar along the window's bottom). A table view scrolls both ways in its own frame,
+   its header row standing at the top as it scrolls (sticky, over its rows and the columns that stay), its scrollbar the
+   window's right edge; the others scroll in the body. The page under it does not scroll, its scrollbar out of sight and
+   its room kept (full.js, in the sheet it adopts: nothing here sets the page's root, as a record's details at the side
+   have it). */
+@media screen {
+  .doc-database-app.is-full > .db-view { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .doc-database-app.is-full .db { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .doc-database-app.is-full .db-head { flex: none; height: 44px; padding: 0 max(12px, var(--doc-database-full-right, 0px)) 0 max(48px, var(--doc-database-full-left, 0px)); }
+  .doc-database-app.is-full.is-settled .db-head { transition: padding-left .28s cubic-bezier(.32, .72, 0, 1); }
+  .doc-database-app.is-full :is(.db-note, .filter-bar) { flex: none; margin-left: 48px; margin-right: 48px; }
+  /* What scrolls over the whole page never bounces past its ends, down or across (a table's, a board's and the other views'
+     body: the user's 2026-12-17, 表格类的都不能出现这种橡皮筋过度滚动; `contain` would leave the scroller's own rubber band). */
+  .doc-database-app.is-full .db-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 0 48px 48px; }
+  .doc-database-app.is-full .db-body.is-table { display: flex; flex-direction: column; overflow: visible; padding: 0 0 0 48px; }
+  .doc-database-app.is-full .db-body.is-table > .tbl-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .doc-database-app.is-full .tbl-clip { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: clip; }
+  .doc-database-app.is-full .tbl-wrap { overflow: auto; overscroll-behavior: none; scroll-padding-top: 34px; scrollbar-width: auto; -webkit-mask-image: none; mask-image: none; }
+  /* Scrolled to its right end, the end's + is the last thing (the user's 2026-12-14: 划动到最右边，最后一列是+号的空白列，但是右侧仍然有
+     间距空间，这个空间不要): no room past it; a table narrower than the window still stops 48px short of its right edge, as its
+     note and filter bar do. */
+  .doc-database-app.is-full .tbl { min-width: calc(100% - 48px); }
+  .doc-database-app.is-full .th-row { position: sticky; top: 0; z-index: 8; background: var(--bg); }
+  /* Its scrollbar down the right the Gallery document's (the user's 2026-12-18 item 87: the system's own bar, its thumb the
+     page's gray on no track; until then the 12px one of a 6px round thumb the ::-webkit-scrollbar rules at the app's top
+     draw, which a scrollbar color set here turns off), a table's and the other views' body's alike; sideways under a table
+     its rail alone, the system's bar across kept out of sight under .tbl-clip (src/shared/scrollbar/sideways.mjs: what scrolls
+     as much taller as that bar is thick, the clip cutting it off), as a data file's table has it (src/shared/scrollbar/style.mjs
+     railOverStyle). Where the system's bars lie over what scrolls and take no room (macOS's: [data-sideways="overlay"]) the
+     one down the table's right is the rules' (12px, no buttons, its thumb never shorter than the rail's 28px of ink, its box
+     34px with the 3px of clear border at either end) and none across. */
+  .doc-database-app.is-full :is(.db-body, .tbl-wrap) { scrollbar-color: @page-thumb transparent; }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="under"] { overflow-x: scroll; margin-bottom: calc(-1 * var(--doc-sideways-bar, 0px)); }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="overlay"] { scrollbar-color: auto; }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="overlay"]::-webkit-scrollbar { display: block; }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="overlay"]::-webkit-scrollbar:horizontal { height: 0; }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="overlay"]::-webkit-scrollbar-button { display: none; }
+  .doc-database-app.is-full .tbl-wrap[data-sideways="overlay"]::-webkit-scrollbar-thumb:vertical { min-height: 34px; }
+  /* The band of the window's bottom under a table its rail's while it stands (the table wider than the window: the last row
+     and the calculation row stop over it), none while it does not (no spacer: what scrolls goes down to the window's
+     bottom), as a data file's table keeps it (rail.mjs over, onShow). */
+  .doc-database-app.is-full .tbl-frame .scroll-rail-spacer { display: none; }
+  /* A board's rail along the window's bottom too, as under a document's board (its check, 2026-12-17: the body's room under
+     the board, 48px, held the sticky rail as far up, over the cards and cards showing under it): the body keeps none under a
+     board (app.js marks it), the board the same room under its columns instead, so that scrolled to its end the cards stop
+     as far over the rail, and while it scrolls the rail lies over the cards at the window's bottom. */
+  .doc-database-app.is-full .db-body.is-board { padding-bottom: 0; }
+  .doc-database-app.is-full .db-body.is-board .board { margin-bottom: 48px; }
+}
+/* Where the browser has no ::-webkit-scrollbar (Firefox) what scrolls over the whole page keeps both of its own bars (the
+   page's look, above) and a table draws no rail (one sideways bar, not two), as a data file's table does. */
+@supports not selector(::-webkit-scrollbar) {
+  @media screen {
+    .doc-database-app.is-full .tbl-frame .scroll-rail { display: none; }
+  }
+}
+@media screen and (max-width: 719px) {
+  .doc-database-app.is-full .db-head { padding-left: max(16px, var(--doc-database-full-left, 0px)); }
+  .doc-database-app.is-full :is(.db-note, .filter-bar) { margin-left: 16px; margin-right: 16px; }
+  .doc-database-app.is-full .db-body { padding: 0 16px 32px; }
+  .doc-database-app.is-full .db-body.is-board .board { margin-bottom: 32px; }
+  .doc-database-app.is-full .db-body.is-table { padding: 0 0 0 16px; }
+  .doc-database-app.is-full .db-body.is-table > .tbl-frame { margin-left: -16px; }
+  .doc-database-app.is-full .tbl { min-width: calc(100% - 16px); }
+}
+@media screen and (max-width: 640px) {
+  .doc-database-app.is-full .db-head { height: auto; min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+}
+

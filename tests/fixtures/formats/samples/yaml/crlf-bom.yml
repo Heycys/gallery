@@ -1,0 +1,6 @@
+﻿# settings
+name: 示例
+enabled: true
+items:
+  - one   # trailing comment
+  - two

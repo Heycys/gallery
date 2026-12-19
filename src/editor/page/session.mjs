@@ -1,6 +1,7 @@
 import { OLD_PROTOCOL, PROTOCOL, PROTOCOLS, VERSION, keyCombo } from "../../shared/session.mjs";
 import { lookOf, lookOfElement } from "../../shared/document-look.mjs";
 import { still } from "./ui.mjs";
+import { muted } from "./quiet.mjs";
 
 // The report page inside a workbench (an iframe of the same origin): it answers a few commands and
 // tells the workbench its state, never the report's content. Nothing happens when the page is not
@@ -19,6 +20,13 @@ import { still } from "./ui.mjs";
 // is sent as `consent`. The bar of a database's record details at the side is handed to the workbench's top
 // bar (doc-record-band, below), a press on its tools coming back as `record-tool`, the pointer on its edge there as `record-edge`.
 
+/**
+ * Whether the document has what Gallery does not run on its page (a script that is no chart's, an inline handler, a javascript: link): the
+ * server's judgement (src/server/trusted-page.mjs trustView), which it marks the page with (<meta name="gallery-unrun">). The workbench's 隔离预览
+ * is offered only then (`unrun` of the state it is told).
+ */
+export const unrunPage = () => [...document.getElementsByTagName("meta")].some((meta) => meta.matches('meta[name="gallery-unrun"]'));
+
 /** A page opened in a frame on its own (?solo), not as the workbench's report: no session, its own notices. */
 export const SOLO = new URLSearchParams(location.search).has("solo");
 /**
@@ -34,8 +42,9 @@ export const SOLO = new URLSearchParams(location.search).has("solo");
  * the workbench says so and offers them back), open({ target, block } or { hash }) (the workbench
  * goes to another document), jump({ block, place }) (a link goes to a block of this page: the
  * workbench adds a history entry, `place` where the reader was, for the way back: `show-place`),
- * workspace() (a page was made under this one: the sidebar reads the list
- * again and opens this page's row) }, or null when not embedded, or opened on its own in a frame of the
+ * subpage({ doc, dir }) (a subpage was made under this one, a page block's box or a Markdown page's "/" 子页面: `doc` its file id,
+ * `dir` its folder, this page's subpages'; the sidebar opens this page's row and reads that folder again) }, or null when not
+ * embedded, or opened on its own in a frame of the
  * workbench (?solo: the 写作偏好 dialog's page, which talks to no session).
  */
 export function connectWorkbench({ slug, snapshot, commands, modals }) {
@@ -80,6 +89,9 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
   // A key combination the workbench asked for goes to it when nothing on the page took it (the
   // editor's own keys, Ctrl+K for a link among them, are handled and prevented before this).
   let keys = new Set();
+  // The workbench's window opens documents in tabs of its own (the desktop app's: keys's `tabs`): a link clicked with Ctrl or ⌘,
+  // or the middle button, asks it for a tab (open's `tab`) rather than the page opening a window (links/index.mjs follow).
+  let tabs = false;
   addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || keys.size === 0) return;
     const key = keyCombo(event);
@@ -128,9 +140,10 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
       if (kinds.length > 0) dispatchEvent(new CustomEvent("doc-wide-follow", { detail: { kinds } }));
       return { ok: true, look: lookOfElement(document.documentElement) };
     },
-    async keys({ keys: list }) {
+    async keys({ keys: list, tabs: inTabs = false }) {
       if (!Array.isArray(list) || !list.every((key) => typeof key === "string")) return { ok: false, reason: "keys" };
       keys = new Set(list);
+      tabs = inTabs === true;
       return { ok: true };
     },
     // Scrolled down (10px or more), the page glides back to its top: the top bar's current page, clicked.
@@ -183,17 +196,37 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
   send("ready", { commands: Object.keys(all), ...first });
   return {
     update,
-    notice: (fields) => send("notice", fields),
+    notice: (fields) => {
+      // Text, source and table views can notify the workbench without going through say().
+      if (!fields.download && muted(fields.text, fields.tone)) return;
+      send("notice", fields);
+    },
     noticeRoom: (room) => send("noticeRoom", { room }),
     // Show the report again (the file changed): the workbench loads it out of sight and puts it in
     // this page's place once drawn; this page does nothing more meanwhile.
-    reload: () => send("reload", {}),
+    // `live`: the page stays usable meanwhile (a split window's page that follows: its field takes the keys, carried to the next page;
+    // split-follow.mjs going), the workbench not making it inert.
+    reload: ({ live = false } = {}) => send("reload", live ? { live: true } : {}),
     annotationsRemoved: (items) => send("annotations-removed", { items }),
     // Where the reader is, for gallery status (focus.mjs): { caret, selection }, told when it changed.
     focus: (where) => send("focus", where),
-    open: (place) => send("open", place),
+    // `tab`: the reader asked for a tab of its own (Ctrl, ⌘, the middle button), sent only to a workbench that said tabs.
+    open: (place, tab = false) => send("open", tab && tabs ? { ...place, tab: true } : place),
+    // The workbench opens a document in a tab of its own (its keys said so): a link's Ctrl, ⌘ or middle click is its.
+    tabs: () => tabs,
     jump: (fields) => send("jump", fields),
-    workspace: () => send("workspace", {}),
+    subpage: ({ doc, dir }) => send("subpage", { doc, dir }),
+    // The bar of a plain page that wants the network (web-page.mjs): its 文件夹设置 pressed, the workbench opens that folder's card: { focus: "allow-net", at: { x, y } (where it was pressed, in this frame) }.
+    folderSettings: (fields) => send("folder-settings", fields),
+    // A thing for this file the page asks the workbench to do (an Excel workbook's page that does not open: its three buttons):
+    // "copy-path", "reveal" (在文件夹中显示), "external" (在外部编辑器中打开), as the top bar's 更多 does them.
+    fileAction: (action) => send("file-action", { action }),
+    // Another view of this file asked for (B2): "source", "raw", or null for the document view; the workbench hands the file over first.
+    face: (face) => send("face", { face: face ?? null }),
+    // The edit right of this file asked for this page (split-live: a page that follows its file's other view beside it in a split
+    // window, the reader pressing, typing or focusing here: ./split-follow.mjs); the workbench hands it over (the other pane's page
+    // handing in what waits there, then following) and tells this page to write (split-role), or says why not.
+    editHere: () => send("edit-here", {}),
   };
 }
 

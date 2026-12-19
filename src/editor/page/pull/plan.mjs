@@ -72,15 +72,18 @@ function common(a, b, same) {
  * kind, source, open? }] (the text blocks it knows, `source` what it knows the file has of each; `open`, of one
  * outside any unit, its place among those of the version the page names its blocks by) }.
  * file: { version, frame, units: [{ id, kind, parent, hash, shell, blockId? }], boxes: [{ id, unit, kind, key? }],
- * orders: Map(box id -> [unit id]), blocks: [{ id, unit, self?, path?, kind, caps, inner, atoms }] } (the map of the
- * page served now: source/instrument.mjs, with the orders read off that page).
+ * orders: Map(box id -> [unit id]), blocks: [{ id, unit, self?, path?, kind, caps, inner, atoms }], guessed? } (the map
+ * of the page served now: source/instrument.mjs, with the orders read off that page; `guessed`, the block ids the
+ * server matched to the version before by their words alone: a local folder's Markdown written outside, its shadow ids,
+ * editor/formats.mjs).
  * patchable(pageBlock, fileBlock): whether the page can show that block with the file's words in place.
  * Returns { ok: false, reason } or { ok: true, units: Map(page unit -> file unit), back: Map(file unit -> page unit),
  * boxes: Map(file box -> page box) (those paired), removed: Set(page unit), inserted: Set(file unit), moved: Set(page
  * unit), blocks: Map(page block -> file block), changes: [{ id (a page block), theirs (the file's block) }] (the words to
  * show), ids: Map(page unit -> the id the file gives it, which the page knew none for), structural (units put in,
  * taken out or moved), guessed: Set(page unit) (those paired by where they stand alone, never one the page knows by
- * an id), same (nothing differs at all) }; or { ok: false, reason: "large" } where pairing would cost more than a load.
+ * an id, and those paired by an id the file's map names guessed), same (nothing differs at all) }; or { ok: false,
+ * reason: "large" } where pairing would cost more than a load.
  */
 export function planPull(page, file, options = {}) {
   try {
@@ -151,6 +154,9 @@ function planned(page, file, { patchable = () => false, replace = false } = {}) 
   };
   const [pageIds, fileIds] = [counted(page.units), counted(file.units)];
   const fileById = new Map(file.units.filter((unit) => unit.blockId && fileIds.get(unit.blockId) === 1).map((unit) => [unit.blockId, unit]));
+  // An id the server gave the file's unit by its words alone (a block changed outside, matched to the page's: `guessed`).
+  const guessedIds = new Set(Array.isArray(file.guessed) ? file.guessed : []);
+  const byGuess = [];
   for (const unit of page.units) {
     if (!unit.blockId) continue;
     if (pageIds.get(unit.blockId) !== 1 || (fileIds.get(unit.blockId) ?? 0) > 1) return no("id");
@@ -162,6 +168,7 @@ function planned(page, file, { patchable = () => false, replace = false } = {}) 
       continue;
     }
     pair(unit.id, theirs.id);
+    if (guessedIds.has(unit.blockId)) byGuess.push(unit.id);
   }
   const free = (unit) => !units.has(unit);
   const freeFile = (unit) => !back.has(unit);
@@ -176,7 +183,7 @@ function planned(page, file, { patchable = () => false, replace = false } = {}) 
   // knows by an id the file no longer has (its id lost, or the unit gone and another put where it stood: the
   // reader's words would land in the other, its words theirs and its undo steps on them; taken out instead, and the
   // file's put in, as a page shown anew does, its unsaved words a card). What is so paired is `guessed`.
-  const guessed = new Set();
+  const guessed = new Set(byGuess);
   const guess = (mine, theirs) => {
     if (!pairable(mine, theirs) || pageUnits.get(mine).blockId) return false;
     pair(mine, theirs);

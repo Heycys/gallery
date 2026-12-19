@@ -1,4 +1,5 @@
 import { ALIGN_PLACES } from "../align.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { BLOCK_COLORS } from "../colors.mjs";
 import { svg } from "../icons.mjs";
 import { SPAN } from "../../../shared/media.mjs";
@@ -11,7 +12,7 @@ import { t } from "../../../shared/i18n/index.mjs";
 import { labeled, plainRow } from "../read-rows.mjs";
 import { escapeAttribute, escapeText } from "../../../shared/escape.mjs";
 import { servedFile } from "../../page/served.mjs";
-import { currentProjectBase } from "../../../shared/workspace-address.mjs";
+import { currentProjectBase, pageDocument } from "../../../shared/workspace-address.mjs";
 
 const ICON = svg('<rect x="3.25" y="3.75" width="13.5" height="12.5" rx="2"/><path d="M3.25 8h13.5M3.25 12.1h13.5M8.25 3.75v12.5"/>');
 
@@ -59,6 +60,9 @@ export default {
       boxed: true,
       toggles: ALIGN_PLACES, // the table placed on the page, at the left (the kit's own), centred or at the right: 对齐 ›, a text block's classes (align.mjs)
       resizable: ".doc-table-wrap[data-ge-unit]", // its right and bottom edges, once it is in the file
+      // Its frame's place and size asked of the page's profile by their own names (src/shared/profiles.mjs): a Markdown page
+      // has a table's (kept in the file's note of its tables' looks) and no other block's.
+      features: { align: "tableAlign", sizes: "tableSize" },
       copy: "itself", // within the report a copy keeps all of its markup (its scope line, its frame's size); another report's gets the table's data (tableData) made anew
       // 识别数字列 off, and the key a chart or a view reads it by (src/shared/table-chart.mjs), which a view
       // made from a menu puts on a table that has none (page/table/binding.mjs) in the step that makes the view;
@@ -330,13 +334,13 @@ export const MAX_CELL_HTML = 20000;
 export const CELLS_MIME = "application/x-gallery-cells";
 /**
  * What cells copied (`cells`: their inline HTML row by row) are on the clipboard as (CELLS_MIME): { v: 1,
- * cells, report, project }, naming the document of `doc` they were copied in and its workspace where it is
- * not the first (its address's /~ws-… base), as the page's own copy of blocks does (page/clipboard/
- * payloadOf): two workspaces may each have a document of that name, and their pictures are that one's files.
+ * cells, report, project }, naming the document of `doc` they were copied in and its project where it has one
+ * (its address's /~fp-… base), as the page's own copy of blocks does (page/clipboard/
+ * payloadOf): two folders may each have a document of that id, and their pictures are that one's files.
  */
 export function cellsPayload(cells, doc = globalThis.document) {
   const project = currentProjectBase();
-  return JSON.stringify({ v: 1, cells, report: doc.querySelector(".doc-page")?.dataset.docId ?? null, ...(project ? { project } : {}) });
+  return JSON.stringify({ v: 1, cells, report: pageDocument(doc), ...(project ? { project } : {}) });
 }
 // ---------- gallery read (../read-rows.mjs) ----------
 
@@ -506,13 +510,16 @@ export function tableData(element, serializeInner) {
 // the folder, is no part of the text.
 
 const PICTURE_FILE = /^assets\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+// A picture's file by the document's rule (shared/document-refs.mjs, 2a): the old layout's a flat name of assets/ (its type not asked,
+// as before), a folder's a picture's path from the document (../figures/x.png).
+const pictureRef = (file) => (refs().name === "assets" ? PICTURE_FILE.test(file) : refs().file(file, "picture"));
 const PICTURE_WIDTH = /^[1-9]\d{0,3}$/;
 const isPicture = (node) => node?.nodeType === 1 && node.localName === "img";
 
 /** The file of a picture in a cell (assets/<file>), or null: none the page writes. */
 export const pictureFile = (img) => {
   const file = img.getAttribute("data-ge-src") || img.getAttribute("src") || "";
-  return PICTURE_FILE.test(file) ? file : null;
+  return pictureRef(file) ? file : null;
 };
 
 /**
@@ -533,7 +540,7 @@ export function cellPicture(doc, path, { alt = "", width = null } = {}) {
 function showPictures(root) {
   for (const img of root.querySelectorAll("img")) {
     const file = img.getAttribute("src") ?? "";
-    if (!PICTURE_FILE.test(file)) continue;
+    if (!pictureRef(file)) continue;
     img.setAttribute("data-ge-src", file);
     img.setAttribute("src", servedFile(file));
     img.draggable = false;

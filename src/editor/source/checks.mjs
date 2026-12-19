@@ -1,5 +1,5 @@
 import { parseFragment } from "parse5";
-import { attributeValue, BLOCK_TYPES, HOSTS, TOGGLES } from "../components/registry.mjs";
+import { attributeValue, BLOCK_TYPES, HOSTS, MADE_ATOMS, TOGGLES } from "../components/registry.mjs";
 import { FILES } from "../components/files.mjs";
 import { inlineMode, inlineProblem, NEW_SIBLING } from "./blocks.mjs";
 import { attributesText } from "./text.mjs";
@@ -35,8 +35,12 @@ export const validAttributes = (attributes, kind) => attributes === undefined
 export const emptyLeaf = (spec) => spec?.empty === true;
 
 // The inline elements of the report's own a commit may write (page/own.mjs): those the file has,
-// `file` the text it applies to (`written`: what was parsed, holding the element); none given, any.
-const knownIn = (file, written) => (file === undefined ? null : (at) => file.includes(written.slice(at.startOffset, at.endOffset)));
+// `file` the text it applies to (`written`: what was parsed, holding the element), and those a component's page makes
+// anew (registry.mjs MADE_ATOMS: a Markdown footnote's reference, a vault's #tag); none given, any.
+const knownIn = (file, written) => (file === undefined ? null : (at) => {
+  const html = written.slice(at.startOffset, at.endOffset);
+  return file.includes(html) || MADE_ATOMS.some((pattern) => pattern.test(html));
+});
 
 // Some text (none at all where `empty`), and only allowlisted inline content (none in code) that
 // cannot close its element; inline elements of the report's own only as `file` has them.
@@ -54,7 +58,7 @@ export function validLeaf(spec, html, { empty = false, file } = {}) {
 const CLASSED_LEAVES = new Set(Object.values(BLOCK_TYPES).filter((spec) => spec.text && spec.className).map((spec) => spec.kind));
 
 // What the reader may turn a unit into: "text" for a text block that is a unit of its own (a p,
-// h1–h4, li or classed leaf; the conversion drops its class, which tells the type, and carries its
+// h1–h6, li or classed leaf; the conversion drops its class, which tells the type, and carries its
 // other attributes, an id among them); "list" for a list of the kit's (class-less); "written" for a unit
 // as its component writes it (FILES `written`: a code block as a conversion writes it), which only
 // becomes text again (the page converts no such unit: undo of a conversion into it turns it back,
@@ -67,7 +71,7 @@ export function convertible(unit, boxes) {
   const own = FILES[unit.kind];
   if (own?.written) return own.written(unit) ? "written" : null;
   if (unit.text === undefined || unit.nested) return null;
-  return ["p", "h1", "h2", "h3", "h4", "li"].includes(unit.tag) || CLASSED_LEAVES.has(unit.kind) ? "text" : null;
+  return ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li"].includes(unit.tag) || CLASSED_LEAVES.has(unit.kind) ? "text" : null;
 }
 
 export function checkParts(target, parts, file) {
@@ -95,7 +99,7 @@ export function validCell(tag, html, file) {
 }
 
 // The class switches a new part may carry, by its tag (a paragraph's color, a heading's).
-const PART_KINDS = { p: "paragraph", h1: "heading", h2: "heading", h3: "heading", h4: "heading", li: "item" };
+const PART_KINDS = { p: "paragraph", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading", li: "item" };
 const validPartClasses = (part, tag) => part.classes === undefined
   || (!part.keep && Array.isArray(part.classes) && new Set(part.classes).size === part.classes.length && part.classes.every((name) => (TOGGLES[PART_KINDS[tag]] ?? []).includes(name)));
 

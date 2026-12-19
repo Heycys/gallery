@@ -1,0 +1,244 @@
+import { parseDocument } from "yaml";
+import { frontLines } from "./front-matter.mjs";
+import { frontMatterOf } from "./properties.mjs";
+import { MARKDOWN_DEEPEST } from "./deep.mjs";
+import { delimiterCan } from "./escape.mjs";
+import { hashText } from "./parse.mjs";
+
+// gallery check of a Markdown file (docs/folders.md "The commands"): what a file holds that Gallery or GitHub reads otherwise than it was
+// written to be read, found in the file and in its view (render.mjs), never by rules of its own: a block the view
+// leaves read-only (div.doc-md-raw with no words the page edits: since stage P2e an HTML block that shows nothing or
+// stands in a quote or a list; whatever the view of the day cannot
+// make editable) and an atom it shows as its source or as a preview the reader cannot type in (an inline element of no
+// format the view knows: <span title>, an unknown tag);
+// a front matter the reading does not understand (front-matter.mjs, the yaml package's own message) or a --- at the
+// file's start that opens none; a run of * or _ beside Chinese punctuation that the reading leaves as it is, and a format
+// the CJK-friendly reading makes that CommonMark's rule alone does not (GitHub shows the stars, where put.mjs writes
+// <strong>); a file of two kinds of line ending. The
+// links and pictures it names are listed (references) for the caller to look for on the disk (the CLI:
+// src/cli/markdown-check.mjs): this module reads no other file. Pure.
+// A finding: { level ("fail": the file is wrong; "fix": almost surely a mistake; "note": worth knowing), start, end
+// (offsets of the text without its BOM, as the view's), message (Chinese: the CLI says these to the Agent) }.
+
+/** The kinds of block of a class of their own (div.doc-md-raw: the view's data-md-kind) as a reader calls them. */
+const RAW_NAMES = { html: "HTML 块", comment: "HTML 注释", footnoteDefinition: "脚注的定义", containerDirective: "指令块", leafDirective: "指令块", deep: "嵌套太深的块" };
+const NAMES = { p: "文本", figure: "图片", ul: "列表", ol: "编号列表", li: "列表项", blockquote: "引用", hr: "分割线", details: "折叠块", section: "脚注区" };
+const OWN_CLASSES = { "doc-code": "代码块", "doc-math-block": "公式块", "doc-table-wrap": "表格", "doc-panel": "高亮块", "doc-icon": "高亮块的图标" };
+// The items of a text block that are no atom (render.mjs item()): line breaks and formulas.
+const NOT_ATOMS = new Set(["soft", "break", "html-break", "math"]);
+
+const UNIT = /<([a-z][a-z0-9]*)((?:\s[^<>]*?)?)\sdata-block-id="([a-z][a-z0-9]{7})"([^<>]*)>/g;
+const ATOM = /<span class="doc-md-atom" data-md-kind="([^"]+)" data-md="([0-9a-f]{8})"( data-md-raw="")?/g;
+const attribute = (attributes, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(attributes)?.[1] ?? null;
+
+/**
+ * Each unit of a view (render.mjs's text) by its block id: { tag, classes, kind (the data-md-kind of a block of a class
+ * of its own, div.doc-md-raw), raw (such a block), readOnly (such a block whose words the page cannot change: since stage
+ * P2e an HTML block's words are edited where they show, span.doc-md-words, so only one with none of them: a closing tag
+ * alone, one in a quote or a list, one past the sanitizer's bounds), shown ("source": its source as
+ * it is, "preview": a safe preview, "limit": the grey line of a block past the bounds; such a block's), todo (a to-do list, or an item of one), name (as a reader calls it:
+ * 文本, 标题 2, 列表项, 引用, GitHub 提示（note）, Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）…) }.
+ */
+export function unitTags(text) {
+  const units = new Map();
+  const matches = [...text.matchAll(UNIT)];
+  let todo = false;
+  matches.forEach((match, index) => {
+    const [whole, tag, before, id, after] = match;
+    const attributes = `${before} ${after}`;
+    const classes = (attribute(attributes, "class") ?? "").split(/\s+/).filter(Boolean);
+    const raw = classes.includes("doc-md-raw");
+    const kind = raw ? attribute(attributes, "data-md-kind") : null;
+    // What the unit holds up to the next unit (a block of a class of its own holds none).
+    const held = text.slice(match.index + whole.length, matches[index + 1]?.index ?? text.length);
+    const readOnly = raw && !held.includes('class="doc-md-words"');
+    if (tag === "ul" || tag === "ol") todo = tag === "ul" && classes.includes("doc-todo");
+    const own = classes.map((name) => OWN_CLASSES[name]).find(Boolean);
+    const alert = attribute(attributes, "data-md-alert");
+    const callout = attribute(attributes, "data-md-callout");
+    const name = raw ? `${RAW_NAMES[kind] ?? kind}${readOnly ? "（只读）" : ""}`
+      : /^h[1-6]$/.test(tag) ? `标题 ${tag[1]}`
+        : alert ? `GitHub 提示（${alert}）`
+          : callout !== null ? `Obsidian 标注（${callout}）`
+            : attribute(attributes, "data-md-footnote") !== null ? "脚注的定义"
+              : own ?? (tag === "ul" && todo ? "待办列表" : tag === "li" && todo ? "待办项" : NAMES[tag] ?? tag);
+    units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), name });
+  });
+  return units;
+}
+
+const isChinesePunctuation = (ch) => Boolean(ch) && ch.charCodeAt(0) > 0x7f && /\p{P}/u.test(ch);
+const shortly = (text, most = 30) => {
+  const plain = String(text).replace(/\s+/g, " ").trim();
+  return [...plain].length > most ? `${[...plain].slice(0, most).join("")}…` : plain;
+};
+const FORMAT_OF = { "*": ["斜体", "<em>…</em>"], "**": ["粗体", "<strong>…</strong>"], "***": ["粗斜体", "<strong><em>…</em></strong>"], "__": ["粗体", "<strong>…</strong>"], "___": ["粗斜体", "<strong><em>…</em></strong>"] };
+
+// The runs of * and _ a text node's source holds that CommonMark left as words (they made no format), beside Chinese
+// punctuation: each { marker, start, end } (md offsets). A run escaped (\*) is no run; a lone _ (snake_case) is none.
+function strandedRuns(md, node) {
+  const start = node.position.start.offset;
+  const source = md.slice(start, node.position.end.offset);
+  const runs = [];
+  for (let at = 0; at < source.length; at++) {
+    const ch = source[at];
+    if (ch === "\\") {
+      at++;
+      continue;
+    }
+    if (ch !== "*" && ch !== "_") continue;
+    let end = at;
+    while (source[end] === ch) end++;
+    const marker = source.slice(at, end);
+    const [before, after] = [md[start + at - 1], md[start + end]];
+    if (FORMAT_OF[marker] && (isChinesePunctuation(before) || isChinesePunctuation(after))) runs.push({ marker, start: start + at, end: start + end });
+    at = end - 1;
+  }
+  return runs;
+}
+
+// Every node of the tree the walk reaches, a text node's code and HTML left out (no Markdown in them).
+function walk(node, visit) {
+  visit(node);
+  if (["code", "inlineCode", "html", "math", "inlineMath", "yaml", "toml"].includes(node.type)) return;
+  for (const child of node.children ?? []) walk(child, visit);
+}
+
+// A wikilink or an embed among a text node's words (render.mjs's WIKILINK), on one line.
+const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
+
+/**
+ * The links and pictures Markdown file `parsed` (parse.mjs parseMarkdown) names, for the caller to look for: [{ kind
+ * ("link", "image", "definition" (a reference's address: a picture's too), "wikilink", "embed"), target (the address
+ * as written, or what stands between [[ and ]]), start, end }]. `dialect.wikilinks`: Obsidian's [[…]] read too. `html`: each
+ * piece of HTML too, a block's or one among a paragraph's words (`kind: "html"`, `target` ""): its attributes are the caller's to
+ * read (a move across columns takes along the pictures an <img> of it shows: src/server/folder-relink.mjs referencesTo).
+ */
+export function referencesOf(parsed, { dialect = {}, html = false } = {}) {
+  const { md, tree } = parsed;
+  const found = [];
+  walk(tree, (node) => {
+    if (!node.position) return;
+    const [start, end] = [node.position.start.offset, node.position.end.offset];
+    if (node.type === "link" || node.type === "image" || node.type === "definition") found.push({ kind: node.type, target: node.url ?? "", start, end });
+    if (node.type === "html" && html) found.push({ kind: "html", target: "", start, end });
+    if (node.type === "text" && dialect.wikilinks) {
+      const source = md.slice(start, end);
+      for (const match of source.matchAll(WIKILINK)) {
+        if (source[match.index - 1] === "\\" || !match[2].split("|")[0].trim()) continue; // ([[ ]]: words, render.mjs noTarget)
+        found.push({ kind: match[1] ? "embed" : "wikilink", target: match[2], start: start + match.index, end: start + match.index + match[0].length });
+      }
+    }
+  });
+  return found;
+}
+
+/**
+ * What Markdown file `parsed` holds that reads otherwise than it was written to (above): [{ level, start, end, message }],
+ * in the order of the file. `view`: its view (render.mjs renderView(parsed, …)), which says what is read-only.
+ */
+export function markdownFindings(parsed, view) {
+  const { md, tree } = parsed;
+  const findings = [];
+  const add = (level, start, end, message) => findings.push({ level, start, end, message });
+
+  // The front matter: understood, or one that opens and never closes.
+  const front = tree.children[0]?.type === "yaml" || tree.children[0]?.type === "toml" ? tree.children[0] : null;
+  if (front) {
+    const model = frontMatterOf(parsed.bom ? `﻿${md}` : md);
+    if (model?.locked) {
+      const source = md.slice(front.position.start.offset, front.position.end.offset);
+      const fence = /^[^\r\n]*(?:\r\n|\n|\r)/.exec(source)?.[0] ?? "";
+      const inner = frontLines(source).innerText();
+      const error = front.type === "yaml" ? parseDocument(inner, { prettyErrors: false }).errors[0] ?? null : null;
+      if (error) {
+        const at = front.position.start.offset + fence.length + Math.max(0, Math.min(inner.length, error.pos?.[0] ?? 0));
+        add("fail", at, at + 1, `front matter 的 YAML 读不懂（${shortly(String(error.message).split("\n")[0], 80)}）：GitHub 上会报错，Gallery 只能整块显示它，属性表不能改`);
+      } else add("note", front.position.start.offset, front.position.end.offset, `front matter 不是一组「键: 值」${front.type === "toml" ? "（TOML 只认简单的 键 = 值）" : ""}：Gallery 只能整块显示它，属性表不能改`);
+    }
+  } else if (/^(?:---|\+\+\+)[ \t]*(?:\r\n|\n|\r)/.test(md) && !/^(?:---|\+\+\+)[ \t]*(?:\r\n|\n|\r)[ \t]*(?:\r\n|\n|\r|$)/.test(md)) {
+    add("fail", 0, 3, "文件开头的 --- 没有配对的结束行（单独一行 ---），不算 front matter：它会显示成分割线和正文");
+  }
+
+  // What the view makes read-only: a block whose words the page cannot change (unitTags' readOnly: an HTML block that
+  // shows nothing or stands in a quote or a list), and an atom shown
+  // as its source or as a preview.
+  const tags = unitTags(view.text);
+  for (const unit of view.units ?? []) {
+    const tag = tags.get(unit.id);
+    if (!tag?.readOnly || tag.kind === "comment") continue; // (a vault's comment shown as its source: nothing to say, as of one amid words)
+    const name = tag.name.replace(/（只读）$/, "");
+    const why = tag.kind === "deep" ? `超过 ${MARKDOWN_DEEPEST} 层，页面上只显示一行灰色的提示，原文不动`
+      : tag.shown === "source" ? "画不出来，显示成原文" : tag.shown === "limit" ? "嵌套太深或太复杂，页面上只显示一行灰色的提示，原文不动" : tag.kind === "html" ? "在引用或列表里，只显示预览" : "只显示预览";
+    add("note", unit.start, unit.end, `${name}在 Gallery 里改不了（${why}）：读者只能整块移动或删除`);
+  }
+  const atoms = [...view.text.matchAll(ATOM)].map(([, kind, hash, raw]) => ({ kind, hash, raw: Boolean(raw) }));
+  let next = 0;
+  for (const block of view.blocks ?? []) {
+    for (const item of block.atomAt ?? []) {
+      if (NOT_ATOMS.has(item.kind)) continue;
+      const atom = atoms[next++];
+      if (!atom || atom.kind !== item.kind || item.start < 0) continue;
+      const source = md.slice(item.start, item.end);
+      if (hashText(source).slice(0, 8) !== atom.hash) continue;
+      if (atom.raw && atom.kind !== "comment") add("note", item.start, item.end, `「${shortly(source)}」在 Gallery 里画不出来，显示成原文：读者只能整个删除`);
+      else if (!atom.raw && atom.kind === "html") add("note", item.start, item.end, `行内 HTML「${shortly(source)}」在 Gallery 里显示成预览：读者只能整个删除，改不了里面的字`);
+    }
+  }
+
+  // * and _ beside Chinese punctuation that made no format: a pair of them in one text node almost surely meant one.
+  walk(tree, (node) => {
+    if (node.type !== "text" || !node.position) return;
+    const runs = strandedRuns(md, node);
+    const done = new Set();
+    for (const run of runs) {
+      if (done.has(run)) continue;
+      const [format, tag] = FORMAT_OF[run.marker];
+      // The next run of the same marker closes what this one opened: the two said once, with the words between them.
+      const close = runs.find((other) => other !== run && !done.has(other) && other.start > run.start && other.marker === run.marker);
+      if (close) {
+        done.add(run).add(close);
+        add("fix", run.start, close.end, `「${shortly(md.slice(run.start, close.end), 30)}」的 ${run.marker} 挨着中文标点，成不了${format}（GitHub 上也不是${format}，显示成 ${run.marker}）：要${format}就写成 ${tag}`);
+        continue;
+      }
+      const lineStart = md.lastIndexOf("\n", run.start - 1) + 1;
+      const around = md.slice(Math.max(lineStart, run.start - 12), Math.min(md.length, run.end + 12)).split(/\r|\n/)[0];
+      add("note", run.start, run.end, `「${shortly(around, 30)}」里的 ${run.marker} 挨着中文标点，成不了${format}（GitHub 上也不是）：要${format}就写 ${tag}`);
+    }
+  });
+  // A format the CJK-friendly reading makes (cjk-emphasis.mjs: `我说**“好”**了`) that CommonMark's rule alone does not: bold
+  // here, its stars on GitHub. A note: the file reads as meant in Gallery (and where the amendment is read).
+  walk(tree, (node) => {
+    if ((node.type !== "strong" && node.type !== "emphasis") || !node.position) return;
+    const [start, end] = [node.position.start.offset, node.position.end.offset];
+    const marker = md.slice(start, start + (node.type === "strong" ? 2 : 1));
+    if (!/^(?:\*+|_+)$/.test(marker) || md.slice(end - marker.length, end) !== marker) return;
+    const ch = marker[0];
+    let [from, to] = [start, start + marker.length];
+    while (md[from - 1] === ch) from--;
+    while (md[to] === ch) to++;
+    let [closeFrom, closeTo] = [end - marker.length, end];
+    while (md[closeFrom - 1] === ch) closeFrom--;
+    while (md[closeTo] === ch) closeTo++;
+    if (delimiterCan(ch, md[from - 1], md[to]).open && delimiterCan(ch, md[closeFrom - 1], md[closeTo]).close) return;
+    const [format, tag] = FORMAT_OF[marker] ?? FORMAT_OF["*"]; // (a lone _ italic as a lone *)
+    add("note", start, end, `「${shortly(md.slice(start, end), 30)}」在 Gallery 里是${format}，GitHub 上不是（${marker} 挨着中文标点，GitHub 显示成 ${marker}）：要 GitHub 上也是${format}就写成 ${tag}`);
+  });
+
+  // Two kinds of line ending in one file: each line of the fewer kind.
+  const kinds = { "\r\n": [], "\n": [], "\r": [] };
+  let line = 1;
+  for (const match of md.matchAll(/\r\n|\n|\r/g)) {
+    kinds[match[0]].push({ line, at: match.index });
+    line++;
+  }
+  const used = Object.entries(kinds).filter(([, each]) => each.length);
+  if (used.length > 1) {
+    const [main] = used.sort((a, b) => b[1].length - a[1].length);
+    const named = { "\r\n": "CRLF", "\n": "LF", "\r": "CR" };
+    const others = used.slice(1).flatMap(([, each]) => each).sort((a, b) => a.at - b.at);
+    const lines = others.map((each) => each.line);
+    add("fix", others[0].at, others[0].at + 1, `文件里混着两种行尾：${used.map(([ending, each]) => `${named[ending]} ${each.length} 行`).join("，")}；第 ${lines.slice(0, 12).join("、")}${lines.length > 12 ? ` 等 ${lines.length}` : ""} 行的行尾和别的行不一样，改成 ${named[main[0]]}`);
+  }
+  return findings.sort((a, b) => a.start - b.start || a.end - b.end);
+}

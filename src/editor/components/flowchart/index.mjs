@@ -137,7 +137,7 @@ export default {
     // A node: a container as a highlight block is, its icon first in it (its lead, in its number's
     // place), its first block showing its handle, an empty paragraph put back in it once emptied, and
     // that first block always a paragraph, its title.
-    node: { role: "flow", name: t("节点"), also: ["icon"], lead: "icon", firstLineActs: true, holdsOne: true, firstBlock: "paragraph", firstSays: t("节点标题") },
+    node: { role: "flow", name: t("节点"), also: ["icon"], lead: "icon", firstLineActs: true, holdsOne: true, firstBlock: "paragraph", firstBold: true, firstSays: t("节点标题") },
   },
   types: {
     // 流程图: the list kinds' last in the menus (no Markdown makes one). A flowchart made on the page

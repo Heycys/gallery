@@ -1,4 +1,4 @@
-import { assetFile, referencedFile } from "../shared/media.mjs";
+import { PURPOSE, fileReference, resolveResource, resourcesIn } from "../core/resources.mjs";
 import { pageAssetAddress } from "../shared/pages.mjs";
 import { addressEdits, referencesWhere, withEdits } from "./asset-references.mjs";
 import { withShownTags } from "./report-html.mjs";
@@ -20,22 +20,28 @@ import { withShownTags } from "./report-html.mjs";
  * an element's src, href, poster, srcset, a style's url(): ./asset-references.mjs referencesWhere),
  * addressed where the server serves it, /pages/<slug>/assets/<file> (its query and fragment kept): the
  * page is served at /pages/<slug>, where assets/ would name /pages/assets/. What names no file the
- * route serves (in a folder of assets/, of a name it takes none by: shared/media.mjs assetFile) stays as
- * written, which gallery page check says. The file is not changed; the page service writes a block's
- * part back with the folder's own addresses (src/editor/page-service.mjs).
+ * route serves (in a folder of assets/, of a name it takes none by: the old layout's rule of a folder's own
+ * files, src/core/resources.mjs, the page's folder `folder` its scope) stays as written, which gallery page
+ * check says. The file is not changed; the page service writes a block's part back with the folder's own
+ * addresses (src/editor/page-service.mjs).
  */
-export function withPageAssets(html, slug) {
+export function withPageAssets(html, slug, folder) {
   if (!/assets\//i.test(html)) return html;
-  const references = referencesWhere(html, (value) => referencedFile(value) !== null);
+  const scope = resourcesIn(folder);
+  const references = referencesWhere(html, (value) => fileReference(scope, value) !== null);
   return withEdits(html, addressEdits(references, (reference) => {
-    const file = referencedFile(reference.value);
-    if (!assetFile(file)) return null;
+    const file = fileReference(scope, reference.value);
+    if (!resolveResource(scope, file, PURPOSE.file).allowed) return null;
     return `${pageAssetAddress(slug, file)}${/[?#].*$/.exec(reference.value.trim())?.[0] ?? ""}`;
   }));
 }
 
-/** Custom page `html` (page `slug`'s) with the tags it is shown with: { html, packages }. */
-export function renderPageHtml(html, { reportsDirectory, kit, slug = null } = {}) {
-  const { html: tagged, packages } = withShownTags(slug ? withPageAssets(html, slug) : html, { reportsDirectory, kit, page: true });
+/**
+ * Custom page `html` (page `slug`'s) with the tags it is shown with: { html, packages }. `nonce`: the trusted page's, which
+ * each script tag of Gallery's carries (withShownTags); `frames`: its charts drawn in the chart sandbox's frames (a page whose
+ * own scripts do not run), false for a page of the Gallery's pages folder, whose own scripts run with the nonce.
+ */
+export function renderPageHtml(html, { kit, slug = null, folder = null, nonce = null, frames = Boolean(nonce) } = {}) {
+  const { html: tagged, packages } = withShownTags(slug ? withPageAssets(html, slug, folder) : html, { kit, page: true, nonce, frames });
   return { html: tagged, packages };
 }

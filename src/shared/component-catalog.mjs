@@ -1,3 +1,4 @@
+import { scriptJson } from "./escape.mjs";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
@@ -11,11 +12,12 @@ import { attr, walk } from "./html-tree.mjs";
 import { HOST, NET, netHostsOf } from "./net-policy.mjs";
 import { inLanguage, refusal, said, saying, told } from "./i18n/index.mjs";
 import { DEFAULT_PACK, OWN_SCOPE, PACK_FILE, PACK_ID, readPackManifest } from "./pack-manifest.mjs";
-import { DEVICE_NAMES, PACKAGE_MANIFEST, WORKSPACE_MARK, defaultWorkspace, layoutOf, markerOf, packageFolders } from "./workspace.mjs";
+import { internalWorkspace } from "./gallery-paths.mjs";
+import { DEVICE_NAMES, PACKAGE_MANIFEST, globalFolderFor, layoutOf, packageFolders, settingsMark, settingsTextOf } from "./places.mjs";
 
-// 组件包, custom blocks (自定义块) as the UI and the Agent's documents call them: what the workspace's
-// component packages say of themselves to Gallery, read from
-// <workspace>/components/<scope>/<name>/component.json, plain data, whose code no system runs here. A
+// 组件包, custom blocks (自定义块) as the UI and the Agent's documents call them: what the user's
+// component packages say of themselves to Gallery, read from the asset folder's
+// components/<scope>/<name>/component.json (~/.gallery: ./places.mjs layoutOf; a scratch folder's own), plain data, whose code no system runs here. A
 // package is a description as a kit component's is (src/shared/components/): its id, where its
 // instances are, its parts and what it leaves on a page, so that what reads a built-in's reads a
 // package's: the scan and the checks here, the kit on the page by DocKit.describe, the same object.
@@ -27,7 +29,7 @@ import { DEVICE_NAMES, PACKAGE_MANIFEST, WORKSPACE_MARK, defaultWorkspace, layou
 // does not run, which counts as disabled, or one the settings turned off) stands in `problems`, by its
 // id in lowercase, as an instance names it, with why (`problem`, said()'s, in either language by
 // problemIn), and touches nothing else: its instances show as those of a package that is not there,
-// and whoever reads them says why. `settings` is what gallery.json says of the components (设置 › 组件列表,
+// and whoever reads them says why. `settings` is what the settings' file says of the components (设置 › 组件列表,
 // componentSettings): `hidden`, `disabled`, `shown`, `unlisted` and `listed` (turned on, of a package whose
 // manifest's `listed` is false: unlistedBy), by the id of a package (`hidden` the name of a
 // built-in component too), `packs` and `packsOff`, the packs' switches (a pack off: none of its blocks offered,
@@ -38,14 +40,16 @@ import { DEVICE_NAMES, PACKAGE_MANIFEST, WORKSPACE_MARK, defaultWorkspace, layou
 // shown) runs as any other and is left out of those menus, which read its state (menuOf, packageStates); one disabled is one that does not load, so that nothing that loads a
 // package has a case for it. A stamp is a hash of what files hold: `stamp`, of a package, over what
 // reaches a page of it (STAMPED and the files `assets` names), of one that does not load over those
-// and why, and of the catalog, over its packages', what is hidden, shown and unlisted and whether gallery.json reads;
+// and why, and of the catalog, over its packages', what is hidden, shown and unlisted and whether the settings' file reads;
 // `definition`, over the manifest alone, is what a page's commit is to be held to.
 //
 // readCatalog reads the disk; what reads a catalog for use (the scan, the checks, a page) asks
 // currentCatalog, which reads it once a process and keeps it: a command's or a job's life is short,
 // and the server's watcher (src/server/catalog-watch.mjs) puts a new one in its place. This file runs
-// on the server alone (no page imports it): the workspace it reads is the one GALLERY_WORKSPACE names
-// at each read, as the gallery command and the tests set it.
+// on the server alone (no page imports it). The settings' file is layoutOf's `settings` (./places.mjs: settings.json of
+// the data folder; a scratch folder's gallery.json). A root names where the blocks and the settings are (layoutOf): any
+// root but a scratch folder names the asset folder's and the data folder's (catalogRoot, the one the catalog in use is kept
+// for), read at each read where the environment names them (GALLERY_ASSETS_DIR, GALLERY_DATA_DIR: the tests set them).
 
 /** The apiVersion this Gallery runs. */
 export const API_VERSION = 1;
@@ -489,7 +493,8 @@ function readPackage(id, folder) {
   }
 }
 
-const workspaceRoot = () => defaultWorkspace();
+// The root the global blocks are named by where none is given (./gallery-paths.mjs internalWorkspace: a path never made).
+const catalogRoot = () => internalWorkspace();
 
 // A file edited by hand holds what it holds: of its lists, what can be an id is read, once each, and
 // the rest is passed over, one that names nothing there doing nothing. An id may be of a package that
@@ -508,39 +513,41 @@ const settingsIn = (file) => {
   return { hidden: idsIn(file?.components?.hidden, NAMED), disabled: idsIn(file?.components?.disabled, PACKAGE_ID), shown: idsIn(file?.components?.shown, PACKAGE_ID), unlisted: idsIn(file?.components?.unlisted, PACKAGE_ID), listed: idsIn(file?.components?.listed, PACKAGE_ID), net: consentsIn(file?.components?.net), packs, packsOff: Object.keys(packs).filter((id) => packs[id] === false).sort() };
 };
 
-// gallery.json's text (null: no file) as what it holds, `value`, or `problem`, why it cannot be taken
-// for a workspace's: what the catalog goes on through (settingsNow) and no writer writes over.
-const UNREAD = said("gallery.json 读不出来：改好这个文件后再试");
-const NOT_OURS = said("gallery.json 不是 Gallery 的文件");
-function fileOf(text) {
+// The settings' file's text (null: no file) as what it holds, `value`, or `problem`, why it cannot be taken as Gallery's
+// (./places.mjs settingsTextOf), the file named by its path: what the catalog goes on through (settingsNow) and no writer
+// writes over.
+const unread = (file) => said("{0} 读不出来：改好这个文件后再试", file);
+const notOurs = (file) => said("{0} 不是 Gallery 的文件", file);
+function fileOf(text, root) {
   if (text === null) return { value: null };
-  const { value, ours, reads } = markerOf(text);
-  return ours ? { value } : { problem: reads ? NOT_OURS : UNREAD };
+  const { value, ours, reads } = settingsTextOf(text, root);
+  return ours ? { value } : { problem: (reads ? notOurs : unread)(layoutOf(root).settings) };
 }
 
 function fileAt(root) {
+  const file = layoutOf(root).settings;
   try {
-    return fileOf(readFileSync(layoutOf(root).marker, "utf8"));
+    return fileOf(readFileSync(file, "utf8"), root);
   } catch (error) {
-    return error.code === "ENOENT" ? fileOf(null) : { problem: UNREAD };
+    return error.code === "ENOENT" ? fileOf(null) : { problem: unread(file) };
   }
 }
 
 /**
- * What gallery.json says of the components: { hidden, disabled, shown, unlisted, net, packs, packsOff }, ids of packages and, in
+ * What the settings' file says of the components: { hidden, disabled, shown, unlisted, net, packs, packsOff }, ids of packages and, in
  * `hidden`, names of built-in components (inDocumentMenus reads `hidden`, `shown` and `unlisted`; a block
  * unlisted, 设置 › 组件列表's master switch off, is offered by no menu and no library); `net` the hosts
  * each package was allowed to reach, by its id (consentsIn); `packs` each pack's switch named there, by its id (true on,
  * false off), `packsOff` the ids of those off. One that is not there says nothing, and neither does one that does not
  * read or is another program's: what goes on using a workspace goes by the catalog (readCatalog).
  */
-export const componentSettings = (root = workspaceRoot()) => settingsIn(fileAt(root).value);
+export const componentSettings = (root = catalogRoot()) => settingsIn(fileAt(root).value);
 
 // What a system says of a file it will not let be written, after writeAtomic's own tries.
 const NOT_WRITABLE = ["EPERM", "EACCES", "EBUSY", "EROFS"];
 
 /**
- * gallery.json with the pack `pack` on or off, as `enabled` says (components.packs, its entry's other fields
+ * The settings' file (layoutOf's settings) with the pack `pack` on or off, as `enabled` says (components.packs, its entry's other fields
  * kept), or with `id` hidden or not, shown or not, disabled or not and unlisted or not, as `hidden`,
  * `shown`, `disabled` and `unlisted` say (true, false, or left out for as it is), and in `listed` or not
  * (the master switch turned on of a block whose manifest's `listed` is false: unlistedBy), written at once and with
@@ -552,12 +559,12 @@ const NOT_WRITABLE = ["EPERM", "EACCES", "EBUSY", "EROFS"];
  * as it is: it is not this write's to mend.
  */
 export async function writeComponentSettings(root, { id, hidden, shown, disabled, unlisted, listed, net, pack, enabled }) {
-  const file = layoutOf(root).marker;
+  const file = layoutOf(root).settings;
   const text = await fs.readFile(file, "utf8").catch((error) => {
     if (error.code === "ENOENT") return null;
-    fail(UNREAD);
+    fail(unread(file));
   });
-  const { value, problem } = fileOf(text);
+  const { value, problem } = fileOf(text, root);
   if (problem) fail(problem);
   const named = (list, on) => (on === undefined ? list : on ? [...new Set([...list, id])] : list.filter((other) => other !== id));
   const { hidden: wasHidden, disabled: wasDisabled, shown: wasShown, unlisted: wasUnlisted, listed: wasListed } = settingsIn(value);
@@ -582,11 +589,12 @@ export async function writeComponentSettings(root, { id, hidden, shown, disabled
     if (Object.keys(consents).length > 0) components.net = consents;
     else delete components.net;
   }
-  const written = await writeAtomic(file, `${JSON.stringify({ ...(value ?? WORKSPACE_MARK), components }, null, 2)}\n`, { expect: text }).catch((error) => {
-    if (NOT_WRITABLE.includes(error.code)) fail(said("gallery.json 写不进去：可能是只读的，或被别的程序占着"));
+  await globalFolderFor(file);
+  const written = await writeAtomic(file, `${JSON.stringify({ ...(value ?? settingsMark(root)), components }, null, 2)}\n`, { expect: text }).catch((error) => {
+    if (NOT_WRITABLE.includes(error.code)) fail(said("{0} 写不进去：可能是只读的，或被别的程序占着", file));
     throw error;
   });
-  if (!written) fail(said("gallery.json 刚刚被改过：再试一次"));
+  if (!written) fail(said("{0} 刚刚被改过：再试一次", file));
 }
 
 // A package the settings turned off: to all that loads one, one that does not load, what its manifest
@@ -595,7 +603,7 @@ const turnedOff = (found) => ({ ...found, off: true, disabled: true, problem: sa
 
 const NO_SETTINGS = settingsIn(null);
 
-/** The stamp of a catalog: of what its packages are, those that do not load and why too, of what is hidden, shown and unlisted, the packs off and their names, and of why gallery.json does not read, none of which changes a package. */
+/** The stamp of a catalog: of what its packages are, those that do not load and why too, of what is hidden, shown and unlisted, the packs off and their names, and of why the settings' file does not read, none of which changes a package. */
 export const catalogStamp = ({ packages, problems, settings = NO_SETTINGS, packs = new Map() }) => hashOf((hash) => {
   for (const { id, stamp } of [...packages.values(), ...problems.values()].sort(byId)) hash.update(`${id} ${stamp}\n`);
   hash.update(`hidden ${[...settings.hidden].sort().join(" ")}\n`);
@@ -611,7 +619,7 @@ export const catalogStamp = ({ packages, problems, settings = NO_SETTINGS, packs
 // The consents of `settings` as "<id>@<host>", sorted: what the stamp and the settings line say of them.
 const consentPairs = ({ net = {} }) => Object.entries(net).flatMap(([id, hosts]) => hosts.map((host) => `${id}@${host}`)).sort();
 
-// The settings a catalog goes by: what gallery.json says or, while it cannot be read as saying
+// The settings a catalog goes by: what the settings' file says or, while it cannot be read as saying
 // anything, what was in use (`held`, a broken manifest's hold, for a slip by hand), with why (`problem`).
 function settingsNow(root, held) {
   const { value, problem } = fileAt(root);
@@ -632,13 +640,13 @@ export const beforeCatalogRead = (run, scopes = ["gallery"]) => {
 };
 
 /**
- * The workspace's packages as they are on disk now: the catalog, whatever a package or gallery.json
- * holds. `held`: the settings of the catalog in use, for a file that does not read; a process with
- * none has nothing to go by. `on`: a package read as its files say whatever gallery.json says of it,
+ * The packages as they are on disk now (`root`'s: the asset folder's, a scratch folder's own): the catalog, whatever a
+ * package or the settings' file holds. `held`: the settings of the catalog in use, for a file that does not read; a process
+ * with none has nothing to go by. `on`: a package read as its files say whatever the settings say of it,
  * for what holds it to them (gallery block check). In a server, Gallery's own blocks as they were
  * added are brought up to Gallery's first (beforeCatalogRead).
  */
-export function readCatalog(root = workspaceRoot(), held = NO_SETTINGS, { on = null } = {}) {
+export function readCatalog(root = catalogRoot(), held = NO_SETTINGS, { on = null } = {}) {
   const settings = settingsNow(root, held);
   const packages = new Map();
   const problems = new Map();
@@ -686,20 +694,23 @@ export function packNames(root, scopes = []) {
   return names;
 }
 
-const kept = new Map(); // a workspace's root -> the catalog in use
+// The catalogs in use, by the folder of the blocks they read (layoutOf's components: the asset folder's for any root but a
+// scratch folder, which has its own), so that every root naming the asset folder shares one catalog and forgets it at once.
+const kept = new Map();
+const keyOf = (root) => path.resolve(layoutOf(root).components);
 
 /** The catalog in use: the one kept, read the first time it is asked for. */
-export function currentCatalog(root = workspaceRoot()) {
-  const key = path.resolve(root);
-  if (!kept.has(key)) kept.set(key, readCatalog(key));
+export function currentCatalog(root = catalogRoot()) {
+  const key = keyOf(root);
+  if (!kept.has(key)) kept.set(key, readCatalog(root));
   return kept.get(key);
 }
 
 /** `catalog` in use from now on (the server's watcher). */
-export const keepCatalog = (root, catalog) => void kept.set(path.resolve(root), catalog);
+export const keepCatalog = (root, catalog) => void kept.set(keyOf(root), catalog);
 
 /** The next ask reads the disk (a job of the worker, which hears no watcher; a test that wrote a package). */
-export const forgetCatalog = (root = workspaceRoot()) => void kept.delete(path.resolve(root));
+export const forgetCatalog = (root = catalogRoot()) => void kept.delete(keyOf(root));
 
 /** Why a package does not load, in `language` ("zh" or "en"), whatever the language in use. */
 export const problemIn = (language, problem) => inLanguage(language, () => told(problem));
@@ -707,7 +718,7 @@ export const problemIn = (language, problem) => inLanguage(language, () => told(
 // Why a package does not load, in both languages, as a page and a list say it.
 const bothProblems = (problem) => ({ zh: problemIn("zh", problem), en: problemIn("en", problem) });
 
-/** Why gallery.json cannot be read, in both languages, as 设置 › 组件列表 says it, or null. */
+/** Why the settings' file cannot be read, in both languages, as 设置 › 组件列表 says it, or null. */
 export const settingsProblem = ({ settings }) => (settings.problem ? bothProblems(settings.problem) : null);
 
 // What a package is now: "normal" (the document's menus offer it: inDocumentMenus), "hidden" (they do
@@ -734,7 +745,7 @@ export const descriptionsOf = ({ packages, problems }) => [
 ];
 
 /** The line that tells the kit of `description`, safe in a script of a page. */
-export const describeLine = (description) => `DocKit.describe(${JSON.stringify(description)});`.replace(/</g, "\\u003c");
+export const describeLine = (description) => `DocKit.describe(${scriptJson(description)});`;
 
 /** Where a page has a file of a package from, by the stamp that keeps it for good (src/server/component-route.mjs). */
 export const packageAddress = ({ id, stamp }, file) => `/__gallery/components/${id}/${file}?v=${stamp}`;
@@ -833,7 +844,7 @@ export const templateOf = (found) => readTemplate(found).markup ?? null;
  * no route and no dynamic import. One entry for each package that loads, by id: { id, version, name:
  * { zh, en }, description: { zh, en }, words, definition, stamp, template (the markup "/" puts in: one
  * instance of it, or null), picture (pictureOf: { light, dark } the addresses of its PICTURES, with { light, dark } under a language of LANGUAGE_PICTURES it has too, or null where it has not its own two), state ("normal", or "hidden": a menu offers what is "normal" and reads no setting), places and listed (its manifest's, which the page's
- * settingState reads with gallery.json's lists as its event stream says them), needs, settings (the fields of its 设置 form, a
+ * settingState reads with the settings' lists as its event stream says them), needs, settings (the fields of its 设置 form, a
  * manifest's `settings`, [] where it has none), markdown, assets (the kit's files it asks for,
  * by id), tags (packageTags: what loads it in a page that was served without it, the line that tells the
  * kit of its parts among them), pack ({ id, name }: the pack it counts in, packOf, and what its pack.json names
@@ -867,10 +878,10 @@ export const menuOf = ({ packages, settings = NO_SETTINGS, packs = new Map() }) 
  * a manifest says, null where it does not read), state ("normal", "hidden", "disabled" or "broken":
  * stateOf), reason ({ zh, en }, why it does not load of itself, or null), template (whether it has one
  * a menu can put in: with none, none can), places and needs (what its manifest says, null where it does
- * not read), hidden, shown and disabled (what gallery.json says of it), unlisted (its master switch off:
- * unlistedBy, by gallery.json's unlisted and listed and its manifest's `listed`), listedByDefault (its manifest's
+ * not read), hidden, shown and disabled (what the settings say of it), unlisted (its master switch off:
+ * unlistedBy, by the settings' unlisted and listed and its manifest's `listed`), listedByDefault (its manifest's
  * `listed`: false, off until the user turns it on), allowed (the hosts of its needs
- * the reader allowed it to reach, gallery.json's components.net: its switch 允许联网 is on while it holds
+ * the reader allowed it to reach, the settings' components.net: its switch 允许联网 is on while it holds
  * every host its needs name) and menu (whether its switch
  * 在文档菜单里显示 is on: inDocumentMenus, whatever `disabled` and `unlisted` say, which are switches of their
  * own: the row's master switch is on while it is not unlisted, nor its pack's) and pack (the pack it counts in: packOf, its scope

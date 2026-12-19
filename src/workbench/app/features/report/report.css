@@ -40,9 +40,10 @@ body:not(.dragging) .report-blank-copy:active { background: var(--fillStrong); }
    淡完之前 body.card-open 还在，报告区一直在它上面 */
 .card-underlay { position: fixed; inset: 0; z-index: 900; background: var(--overlay); animation: card-underlay-fade 0.18s cubic-bezier(.23, 1, .32, 1); }
 /* iframe 自己的底色（页面没画出来之前垫着的白底）这时去掉：缩放屏上 iframe 的边落在半个像素上，那一列里它的底色
-   没有哪一层盖着，看着就是侧栏边上的一条亮线；去掉后那里是下面的 underlay */
-body.card-open .report-view { z-index: 901; }
-body.card-open .report-frame { background: transparent; }
+   没有哪一层盖着，看着就是侧栏边上的一条亮线；去掉后那里是下面的 underlay。
+   只抬开着卡片的那一栏（cards.ts 给它 data-card；分屏时另一栏和侧栏、顶栏一起被盖住，单栏时就是那一栏） */
+body.card-open .report-view[data-card] { z-index: 901; }
+body.card-open .report-view[data-card] .report-frame { background: transparent; }
 /* 伸进报告区的侧栏拉宽条、收起时左边的浮出条：卡片开着时那里是卡片的背景 */
 body.card-open .sb-resizer, body.card-open .sb-edge { pointer-events: none; }
 @keyframes card-underlay-fade { from { opacity: 0; } }
@@ -55,7 +56,7 @@ body.card-open .sb-resizer, body.card-open .sb-edge { pointer-events: none; }
    在顶栏（z-index 5）上面、详情卡片的遮罩（900）下面 */
 .record-band { position: fixed; z-index: 50; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 14px; border-left: 1px solid transparent; clip-path: inset(0 0 0 -64px); font-size: 14px; }
 .record-band[hidden] { display: none; }
-.record-band-btn { flex: none; width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--icoPri); transition: background-color 100ms ease-out; }
+.record-band-btn { flex: none; width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--icoPri); }
 .record-band-btn:hover:not(:disabled) { background: var(--bacIntTra); }
 body:not(.dragging) .record-band-btn:active:not(:disabled) { background: var(--bacPre); }
 .record-band-btn:focus-visible { background: var(--bacTerTra); }
@@ -71,3 +72,27 @@ body:not(.dragging) .record-band-btn:active:not(:disabled) { background: var(--b
 .record-band-edge { position: absolute; top: 0; bottom: 0; right: calc(var(--record-band-w, 0px) - 2px); width: 4px; cursor: col-resize; z-index: 1; }
 .record-band-edge::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: linear-gradient(var(--borStrTra), var(--borStrTra)), var(--sidBac); opacity: 0; transition: opacity .15s; }
 .record-band-edge:hover::after, .record-band-edge.on::after, .record-band-edge.lit::after { opacity: 1; }
+
+/* 合集里缺失的引用（3b，CollectionMissing.tsx，照设计稿第 17 张）：盖住文档区和顶栏，顶栏是它的名字和右边淡黄的「缺失」；
+   中间一栏 540 宽：大图标、找不到「X」、上次在哪、候选（浅底的一块，一行一个，「指向它」第一个是主按钮）、「从合集移出」 */
+.coll-missing-view { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bacPri); }
+.coll-missing-icon { display: inline-flex; color: var(--yel-tx); }
+.coll-missing-icon svg { width: 16px; height: 16px; }
+.coll-missing-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--yel-bg); color: var(--yel-tx); font-size: 12px; }
+.coll-missing-page { flex: 1; min-height: 0; overflow-y: auto; width: min(540px, calc(100% - 48px)); margin: 0 auto; padding: 120px 0 48px; }
+.coll-missing-big { color: var(--yel-tx); margin-bottom: 16px; }
+.coll-missing-big svg { width: 40px; height: 40px; stroke-width: 1.2; }
+.coll-missing-page h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; color: var(--texPri); }
+.coll-missing-page p { margin: 0 0 22px; font-size: 14px; line-height: 1.7; color: var(--texSec); overflow-wrap: anywhere; }
+.coll-missing-label { margin: 0 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--texSec); }
+.coll-cands { margin-bottom: 18px; padding: 4px 12px; border-radius: 10px; background: var(--bacSec); }
+.coll-cand { display: grid; grid-template-columns: 18px 1fr auto; column-gap: 10px; align-items: center; padding: 10px 0; }
+.coll-cand + .coll-cand { border-top: 1px solid var(--borSec); }
+.coll-cand > svg { width: 16px; height: 16px; color: var(--texSec); }
+.coll-cand-text { min-width: 0; }
+.coll-cand-name { font-size: 13.5px; color: var(--texPri); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coll-cand-meta { font-size: 12px; color: var(--texTer); overflow-wrap: anywhere; }
+.coll-cand .dialog-btn { height: 26px; padding: 0 9px; font-size: 12.5px; }
+.coll-missing-acts { display: flex; gap: 8px; }
+/* 热页（ReportView.tsx WARM_MOST）：后台标签留着的那一页，和后台载入的一样叠在原位置、透明、不接点击，另外整个不可见（不进无障碍树、不画） */
+.report-frame[data-warm] { visibility: hidden; }

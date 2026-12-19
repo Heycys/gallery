@@ -56,8 +56,8 @@ const WORDS = {
     less: "少",
     more: "多",
     offline: "在 Gallery 里打开时显示",
-    offlineHow: "导出的文件读不到工作区的编辑记录",
-    failed: "读不到工作区的编辑记录",
+    offlineHow: "导出的文件读不到编辑记录",
+    failed: "读不到编辑记录",
     locale: "zh-CN",
   },
   en: {
@@ -90,8 +90,8 @@ const WORDS = {
     less: "Less",
     more: "More",
     offline: "Shown when opened in Gallery",
-    offlineHow: "An exported file can't read the workspace's record of edits",
-    failed: "The workspace's record of edits could not be read",
+    offlineHow: "An exported file can't read the record of edits",
+    failed: "The record of edits could not be read",
     locale: "en",
   },
 };

@@ -6,6 +6,7 @@ import { addStyle, appear, element, fadeIn, fadeOut, mount } from "../ui.mjs";
 import { alignItems } from "./aligns.mjs";
 import { TABLE_ICONS } from "./icons.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../profile.mjs";
 
 // The bar over selected cells of a table (cells.mjs), in the format bar's look (format-bar/bar.mjs:
 // its card, buttons, "A" and color picker, its list): one row of the "A" (the cells' color, one of
@@ -129,7 +130,10 @@ export function createCellBar(run) {
       tools.bold.setAttribute("aria-pressed", String(now.bold));
       tools.align.innerHTML = (now.aligns.find((align) => align.current && !align.vertical) ?? now.aligns[0]).icon;
       // 合并单元格 or 拆分单元格, or none (one plain cell).
-      tools.merge.hidden = !now.merge;
+      tools.merge.hidden = !now.merge || !allows("tableMerge");
+      // The page's profile (profile.mjs): a Markdown document's cells have no color, no look of their own, no merging.
+      tools.color.hidden = !allows("tableColor");
+      tools.align.hidden = !allows("tableCellLooks");
       tools.merge.innerHTML = TABLE_ICONS[now.merge ?? "merge"];
       tools.merge.setAttribute("aria-label", now.merge === "split" ? t("拆分单元格") : t("合并单元格"));
       if (node.hidden) fadeIn(node, APPEAR);

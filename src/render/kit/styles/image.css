@@ -20,7 +20,10 @@
 .doc-image--left { margin-inline: 0 auto; }
 .doc-image--right { margin-inline: auto 0; }
 
-.doc-image > img {
+/* A Markdown file's picture in a link (`[![alt](src)](href)`, a README's badge-sized logo): the link holds it as the
+   block would, the picture sized the same. */
+.doc-image > a { display: block; }
+:is(.doc-image > img, .doc-image > a > img) {
   display: block;
   width: var(--doc-image-fill, auto);
   max-width: 100%;
@@ -32,7 +35,15 @@
      without its shape changing: the picture is drawn whole inside the box, never stretched. */
   object-fit: contain;
   border-radius: 2px;
+  /* A Markdown file's picture of a height given in Obsidian's words (`![[a.png|60x40]]`, `![200x100](a.png)`: its figure's
+     --doc-image-ratio, "W / H"): its box that shape at the width it shows at (below: the picture fills it). */
+  aspect-ratio: var(--doc-image-ratio, auto);
 }
+/* ... the picture stretched to fill that box, as Obsidian draws it (its <img> given that width and height, its object-fit the
+   browser's fill: S8's check of the Obsidian alignment), never the bands at its sides a whole picture in another shape leaves.
+   Only a width and a height written both give a box its own shape; every other picture's box is its own shape, which a fill and
+   a contain draw alike. */
+:is(.doc-image[style*="--doc-image-ratio"] > img, .doc-image[style*="--doc-image-ratio"] > a > img) { object-fit: fill; }
 
 /* Centered under the picture, the rest of its caption the media blocks' (media.css). */
 .doc-image > figcaption {

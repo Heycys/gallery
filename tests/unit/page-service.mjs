@@ -5,7 +5,7 @@ import http from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createEditService } from "../../src/editor/service.mjs";
+import { createRequestCheck } from "../../src/server/request-check.mjs";
 import { KEEP, WRITES_FILE, createPageService } from "../../src/editor/page-service.mjs";
 import { withPageAssets } from "../../src/render/page-html.mjs";
 import { readCatalog } from "../../src/shared/component-catalog.mjs";
@@ -14,10 +14,11 @@ import { freeSpot } from "../../src/shared/board-places.mjs";
 import { baseOf, cardsOf, readPage, servedPage, withCardIds } from "../../src/shared/page-cards.mjs";
 import { HOME_CARDS, createPage, homeCardsTold, pageFiles, pageHintClosed, pageVersion } from "../../src/shared/pages.mjs";
 import { packsDirectory, projectRoot } from "../../src/shared/paths.mjs";
-import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
+import { internalWorkspace } from "../../src/shared/gallery-paths.mjs";
+import { layoutOf, settingsMark } from "../../src/shared/places.mjs";
 
 // The page service (src/editor/page-service.mjs): POST /__gallery/pages/<slug>/cards over a
-// server of its own, in a workspace of its own, with the edit service's checks (Host, Origin, the token,
+// server of its own, with the app host's request checks (Host, Origin, the token,
 // JSON) and its queue: each op by card id against that card's base (refused changed, refused gone), a
 // write of someone else's elsewhere in the page leaving it working, ids filled on the first write, add by
 // the first free spot and the block's default size (Gallery's own put in first), remove and the add that
@@ -25,16 +26,35 @@ import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
 // move's undo), the versions kept (KEEP), restore-defaults (a page's whose page.json says defaultCards, the default home's: its default cards it
 // misses put in at free spots, Gallery's own put in first, one turned off skipped, nothing else written);
 // POST hint (a page's first-open note closed, that page's alone); and GET library.
+//
+// The places one folder's (placesOf: the asset folder the test's folder, so that its components/ and pages/ are the blocks' and the
+// custom pages'; the data folder its .gallery/, with hints.json). The service runs on the root the app host gives it, the internal
+// workspace of the data folder (src/server/app-routes.mjs appRoot: never made), and the settings are the data folder's
+// settings.json (layoutOf(root).settings). The second set of places (restore-defaults with Gallery's own blocks) is named by
+// placesOf in its turn. Put back at the end.
 
-const root = mkdtempSync(path.join(tmpdir(), "page-service-"));
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+const placesOf = (folder) => {
+  process.env.GALLERY_ASSETS_DIR = folder;
+  process.env.GALLERY_DATA_DIR = path.join(folder, ".gallery");
+  return internalWorkspace();
+};
+// The places made: the data folder made for the files the test writes into it.
+const prepared = (folder) => fs.mkdirSync(path.join(folder, ".gallery"), { recursive: true });
+// The settings file written with the components' switches it is given (settings.json, with its mark).
+const writeSettings = (root, components) => fs.writeFileSync(layoutOf(root).settings, `${JSON.stringify({ ...settingsMark(root), components }, null, 2)}\n`);
+const folder = mkdtempSync(path.join(tmpdir(), "page-service-"));
+const root = placesOf(folder);
 const state = mkdtempSync(path.join(tmpdir(), "page-service-state-"));
 const shipped = mkdtempSync(path.join(tmpdir(), "page-service-shipped-"));
-await ensureWorkspace(root);
+prepared(folder);
+const components = path.join(folder, "components");
+assert.equal(layoutOf(root).components, components);
 const fixtures = path.join(projectRoot, "tests", "fixtures", "page-blocks");
-fs.cpSync(path.join(fixtures, "local"), path.join(root, "components", "local"), { recursive: true });
-fs.cpSync(path.join(projectRoot, "tests", "fixtures", "components", "local", "tally"), path.join(root, "components", "local", "tally"), { recursive: true });
+fs.cpSync(path.join(fixtures, "local"), path.join(components, "local"), { recursive: true });
+fs.cpSync(path.join(projectRoot, "tests", "fixtures", "components", "local", "tally"), path.join(components, "local", "tally"), { recursive: true });
 fs.cpSync(path.join(fixtures, "shipped"), shipped, { recursive: true });
-fs.writeFileSync(layoutOf(root).marker, `${JSON.stringify({ gallery: "workspace", version: 1, components: { disabled: ["local/span"] } }, null, 2)}\n`);
+writeSettings(root, { disabled: ["local/span"] });
 
 await createPage("home", "首页", { root, defaultCards: true });
 const files = pageFiles("home", root);
@@ -47,9 +67,9 @@ const first = fs.readFileSync(files.html, "utf8").replace('<div class="gallery-b
   + card("low", 0, 2, 4, 2, "local/tally", "<h3>计数</h3>"));
 fs.writeFileSync(files.html, first);
 
-const edits = createEditService({ stateDirectory: state, finish: (text) => text });
+const edits = createRequestCheck({ token: "page-service-test-token" });
 let taken = 0;
-// As the server makes it (src/server/routes.mjs): the parts its edits answer with as the page shows them.
+// As the app host makes it (src/server/app-routes.mjs): the parts its edits answer with as the page shows them.
 const service = createPageService({ root, edits, stateDirectory: state, catalog: () => readCatalog(root), catalogTaken: () => { taken += 1; }, shipped, shown: withPageAssets });
 const server = http.createServer((request, response) => {
   const [, slug, what] = request.url.match(/^\/__gallery\/pages\/([a-z0-9-]+)\/(cards|library|hint|picture)/) ?? [];
@@ -77,7 +97,7 @@ try {
   assert.equal((await post("op=remove", { type: "text/plain" })).status, 415, "no JSON");
   assert.equal((await post({ op: "nothing" })).reason, "op");
   assert.equal((await post({ op: "remove", card: "keep", base: "x" }, { slug: "none" })).status, 404, "no such page");
-  assert.equal((await post({ op: "remove", card: "keep", base: "x", workspace: tmpdir() })).reason, "elsewhere", "a command of another workspace");
+  assert.equal((await post({ op: "remove", card: "keep", base: "x", workspace: tmpdir() })).reason, "elsewhere", "a command naming another directory");
   assert.equal(read(), first, "nothing written by any of them");
 
   // The page as served: each card with the id its first write will give it, and its base.
@@ -148,15 +168,15 @@ try {
   assert.equal((await post({ op: "add", block: "local/tally" })).reason, "places", "a block of documents alone");
   assert.equal((await post({ op: "add", block: "local/span" })).reason, "disabled", "a block turned off");
   assert.equal((await post({ op: "add", block: "local/none" })).reason, "missing");
-  // Gallery's own, not yet in the workspace: put in, then the card.
-  assert.equal(fs.existsSync(path.join(root, "components", "gallery", "tile")), false);
+  // Gallery's own, not yet in components/: put in, then the card.
+  assert.equal(fs.existsSync(path.join(components, "gallery", "tile")), false);
   const tile = await post({ op: "add", block: "gallery/tile" });
   assert.equal(tile.ok, true, JSON.stringify(tile));
-  assert.ok(fs.existsSync(path.join(root, "components", "gallery", "tile", "component.json")) && taken === 1, "gallery/tile copied into components/, the catalog taken at once");
+  assert.ok(fs.existsSync(path.join(components, "gallery", "tile", "component.json")) && taken === 1, "gallery/tile copied into components/, the catalog taken at once");
   assert.deepEqual(tile.cards.find((one) => one.id === tile.card).w, 2, "at its own size");
 
   // A block that says no height (no card): added 4 x 2 with `measure`, and placed at the height the page measured though it does not resize; its width stays its own.
-  const plain = path.join(root, "components", "local", "plain");
+  const plain = path.join(components, "local", "plain");
   fs.mkdirSync(plain, { recursive: true });
   fs.writeFileSync(path.join(plain, "component.json"), JSON.stringify({ id: "local/plain", apiVersion: 1, version: "1.0.0", name: { zh: "无高", en: "Plain" }, description: { zh: "不写高度", en: "No height" }, words: "plain", parts: { text: { at: ":scope > p", edit: "none" } }, places: ["page"] }));
   fs.writeFileSync(path.join(plain, "template.html"), '<div data-doc-component="local/plain"><p>字</p></div>\n');
@@ -223,7 +243,7 @@ try {
   // the file holds assets/…, and the answer's parts are as the page shows them, so that its undo puts
   // back a picture that loads, and sending one back writes the file's form again. Put on by an add that
   // says agent: true, as gallery page add's does.
-  const pic = path.join(root, "components", "local", "pic");
+  const pic = path.join(components, "local", "pic");
   fs.mkdirSync(pic, { recursive: true });
   fs.writeFileSync(path.join(pic, "component.json"), JSON.stringify({ id: "local/pic", apiVersion: 1, version: "1.0.0", name: { zh: "图", en: "Picture" }, description: { zh: "一张图", en: "A picture" }, words: "pic", parts: { body: { at: ":scope > div.pic-body", edit: "data" } }, places: ["page"], card: { w: 4, h: 2 } }));
   fs.writeFileSync(path.join(pic, "template.html"), '<div data-doc-component="local/pic"><div class="pic-body"><img src="assets/cover.png" alt=""></div></div>\n');
@@ -350,7 +370,7 @@ try {
   }
 
   // restore-defaults: a page's with the default cards alone (page.json's defaultCards, no slug); here Gallery's own today and note are none of the test's
-  // folder of them, nor in the workspace: both skipped as missing, nothing written.
+  // folder of them, nor in components/: both skipped as missing, nothing written.
   await createPage("other", "别的", { root });
   const notHome = await post({ op: "restore-defaults" }, { slug: "other" });
   assert.deepEqual([notHome.status, notHome.reason], [409, "defaults"], "restore-defaults on a page without the default cards: refused");
@@ -359,7 +379,7 @@ try {
   const none = await post({ op: "restore-defaults" });
   assert.ok(none.ok && none.added.length === 0 && JSON.stringify(none.skipped.map(({ block, reason }) => [block, reason])) === JSON.stringify(HOME_CARDS.map((block) => [block, "missing"])), JSON.stringify(none));
   assert.ok(read() === unrestored && kept().length === keptBefore, "nothing written, no version kept");
-  // POST hint: a page's note closed for the workspace, that page's alone; a page not there refused.
+  // POST hint: a page's note closed, that page's alone; a page not there refused.
   const hint = (slug) => fetch(`http://${host}/__gallery/pages/${slug}/hint`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": edits.token }, body: "{}" }).then(async (response) => ({ status: response.status, ...(await response.json()) }));
   assert.equal((await hint("nowhere")).reason, "missing", "no page there");
   assert.equal(pageHintClosed(root, "home"), false);
@@ -368,7 +388,7 @@ try {
   assert.equal(forged.status, 403, "checked as every write: another token refused");
 
   // The library: the blocks whose places hold page and that load, and Gallery's own not yet in.
-  fs.rmSync(path.join(root, "components", "gallery"), { recursive: true });
+  fs.rmSync(path.join(components, "gallery"), { recursive: true });
   const library = await (await fetch(`http://${host}/__gallery/pages/home/library`)).json();
   const ids = library.blocks.map(({ id }) => id);
   assert.ok(["local/memo", "local/prefs", "local/grow", "local/hello", "gallery/tile"].every((id) => ids.includes(id)), JSON.stringify(ids));
@@ -390,35 +410,69 @@ try {
   assert.ok(route("light").test(english.light) && route("light", "en").test(english.en?.light) && route("dark", "en").test(english.en?.dark), `its English pair beside its own: ${JSON.stringify(english)}`);
   assert.ok(Buffer.from(await (await fetch(`http://${host}${english.en.dark}`)).arrayBuffer()).equals(tilePicture("preview-dark.en.webp")), "the route gives the English one's bytes");
   for (const file of ["preview-light.en.webp", "preview-dark.en.webp"]) fs.rmSync(path.join(shipped, "gallery", "tile", file));
-  assert.equal(library.blocks.find(({ id }) => id === "local/memo").picture, null, "a block of the workspace's with no pictures: none");
+  assert.equal(library.blocks.find(({ id }) => id === "local/memo").picture, null, "a block of components/ with no pictures: none");
   assert.ok(library.blocks.find(({ id }) => id === "local/prefs").settings, "says which have settings");
-  // Gallery's own, not in the workspace and turned off by gallery.json (which the catalog says only of one there): not listed, and an add of it refused before anything is put in.
-  const marker = fs.readFileSync(layoutOf(root).marker, "utf8");
-  fs.writeFileSync(layoutOf(root).marker, `${JSON.stringify({ gallery: "workspace", version: 1, components: { disabled: ["local/span", "gallery/tile"] } }, null, 2)}\n`);
+  // Gallery's own, not in components/ and turned off by settings.json (which the catalog says only of one there): not listed, and an add of it refused before anything is put in.
+  const marker = fs.readFileSync(layoutOf(root).settings, "utf8");
+  writeSettings(root, { disabled: ["local/span", "gallery/tile"] });
   const offList = (await (await fetch(`http://${host}/__gallery/pages/home/library`)).json()).blocks.map(({ id }) => id);
   assert.ok(!offList.includes("gallery/tile") && offList.includes("local/memo"), `turned off: not in the library: ${JSON.stringify(offList)}`);
   const takenBefore = taken;
   const unchanged = read();
   assert.equal((await post({ op: "add", block: "gallery/tile" })).reason, "disabled", "an add of it: refused as turned off");
-  assert.ok(!fs.existsSync(path.join(root, "components", "gallery", "tile")) && taken === takenBefore && read() === unchanged, "nothing put into components/, nothing written");
-  fs.writeFileSync(layoutOf(root).marker, marker);
+  assert.ok(!fs.existsSync(path.join(components, "gallery", "tile")) && taken === takenBefore && read() === unchanged, "nothing put into components/, nothing written");
+  fs.writeFileSync(layoutOf(root).settings, marker);
 
-  // restore-defaults with Gallery's own blocks as the package has them, on a home page of a workspace of
+  // The master switch of 设置 › 组件列表 off, and a pack's (2026-12-12): an add of the block is refused as `unlisted`, a reader's and an
+  // Agent's alike, one of Gallery's own before anything is put into components/ for it; the library offers neither; a card of it that
+  // is put back as it was taken away (an add of its html) is no add of the block; the switch on again, the add is as ever.
+  for (const [what, switches] of [
+    ["the master switch", { disabled: ["local/span"], unlisted: ["gallery/tile", "local/memo"] }],
+    ["the pack's switch", { disabled: ["local/span"], packs: { gallery: { enabled: false }, local: { enabled: false } } }],
+  ]) {
+    writeSettings(root, switches);
+    const offLibrary = (await (await fetch(`http://${host}/__gallery/pages/home/library`)).json()).blocks.map(({ id }) => id);
+    assert.ok(!offLibrary.includes("gallery/tile") && !offLibrary.includes("local/memo"), `${what}: neither in the library: ${JSON.stringify(offLibrary)}`);
+    const stays = read();
+    const takenWas = taken;
+    for (const block of ["gallery/tile", "local/memo"]) {
+      const refused = await post({ op: "add", block });
+      assert.deepEqual([refused.ok, refused.status, refused.reason], [false, 409, "unlisted"], `${what}: ${block} refused as unlisted`);
+    }
+    assert.ok(!fs.existsSync(path.join(components, "gallery", "tile")) && taken === takenWas && read() === stays, `${what}: nothing put into components/, nothing written`);
+    const brought = readPage(stays).cards.find(({ id }) => id === "keep");
+    const back = await post({ op: "add", html: stays.slice(brought.start, brought.end) });
+    assert.equal(back.ok, true, `${what}: a card put back as it was is no add of a block: ${JSON.stringify(back)}`);
+    fs.writeFileSync(files.html, stays);
+    // What the other refusals say stays: one turned off by 停用 says so, one of documents alone says its places.
+    assert.equal((await post({ op: "add", block: "local/span" })).reason, "disabled", `${what}: a block turned off by 停用 says so`);
+    assert.equal((await post({ op: "add", block: "local/tally" })).reason, "places", `${what}: a block of documents alone`);
+  }
+  writeSettings(root, { disabled: ["local/span"] });
+  const beforeOn = read();
+  const onAgain = await post({ op: "add", block: "gallery/tile" });
+  assert.equal(onAgain.ok, true, `the switch on again: the block is added as ever: ${JSON.stringify(onAgain)}`);
+  fs.writeFileSync(files.html, beforeOn);
+  fs.rmSync(path.join(components, "gallery", "tile"), { recursive: true, force: true });
+  fs.writeFileSync(layoutOf(root).settings, marker);
+
+  // restore-defaults with Gallery's own blocks as the package has them, on a home page in places of
   // its own whose note an Agent wrote and whose today was taken out (the others of HOME_CARDS never put
   // on): today and the rest put back in HOME_CARDS' order, each at the first free spot the ones before
   // it left, by its default size, added to components/ first; the note and every other byte as they
   // were; every default card told of (hints.json's homeCards); again, nothing missing, nothing written;
-  // today turned off in gallery.json: skipped as such.
-  const home = mkdtempSync(path.join(tmpdir(), "page-service-home-"));
+  // today turned off in settings.json: skipped as such.
+  const homeFolder = mkdtempSync(path.join(tmpdir(), "page-service-home-"));
+  const home = placesOf(homeFolder); // (the places are this one's from here on: the service above is done with)
   try {
-    await ensureWorkspace(home);
+    prepared(homeFolder);
     await createPage("home", "首页", { root: home, defaultCards: true });
     const homeFile = pageFiles("home", home).html;
     const note = '<div data-doc-component="gallery/note">\n          <script type="application/json">{ "text": "我写的" }</script>\n        </div>';
     const written = fs.readFileSync(homeFile, "utf8").replace('<div class="gallery-board" data-board-id="main">\n', (board) => `${board}      <section class="gallery-card" data-card-id="mine" data-x="0" data-y="0" data-w="4" data-h="2">\n        ${note}\n      </section>\n`);
     fs.writeFileSync(homeFile, written);
-    fs.cpSync(path.join(packsDirectory, "gallery", "note"), path.join(home, "components", "gallery", "note"), { recursive: true });
-    const own = createPageService({ root: home, edits: null, stateDirectory: path.join(home, ".gallery", "state"), catalog: () => readCatalog(home) });
+    fs.cpSync(path.join(packsDirectory, "gallery", "note"), path.join(homeFolder, "components", "gallery", "note"), { recursive: true });
+    const own = createPageService({ root: home, edits: null, stateDirectory: layoutOf(home).pageState, catalog: () => readCatalog(home) });
     assert.deepEqual(homeCardsTold(home), ["gallery/today", "gallery/note"], "a home whose hints say nothing of its cards was told of the first two");
     const [status, restored] = await own.apply("home", { op: "restore-defaults" });
     const now = fs.readFileSync(homeFile, "utf8");
@@ -428,7 +482,7 @@ try {
     assert.deepEqual(restored.added[0].name, { zh: "问候与日期", en: "Greeting and date" }, "named by its manifest, in both languages");
     assert.deepEqual({ x: today.x, y: today.y, w: today.w, h: today.h }, { ...freeSpot([{ id: "mine", x: 0, y: 0, w: 4, h: 2 }], { w: 4, h: 2 }), w: 4, h: 2 }, "at the first free spot, by its default size");
     assert.deepEqual(readPage(now).cards.map(({ block, x, y, w, h }) => [block, x, y, w, h]), [["gallery/note", 0, 0, 4, 2], ["gallery/today", 4, 0, 4, 2], ["gallery/weather", 8, 0, 4, 2], ["gallery/countdown", 0, 2, 2, 2], ["gallery/habit", 2, 2, 2, 2], ["gallery/stats", 4, 2, 8, 2], ["gallery/todos", 0, 4, 4, 6], ["gallery/heatmap", 4, 4, 8, 4], ["gallery/recent", 4, 8, 4, 4], ["gallery/static", 8, 8, 4, 4]], "each after the one before it, at the first free spot by its size on the home (HOME_SIZES: the habit 2 x 2, the to-dos 4 x 6), the Agent's note where it stood");
-    for (const id of put) assert.ok(fs.existsSync(path.join(home, "components", ...id.split("/"), "component.json")), `Gallery's own ${id} put into the workspace first`);
+    for (const id of put) assert.ok(fs.existsSync(path.join(homeFolder, "components", ...id.split("/"), "component.json")), `Gallery's own ${id} put into components/ first`);
     const cut = (text) => readPage(text).cards.filter(({ id }) => id !== "mine").reduceRight((rest, card) => rest.slice(0, card.start) + rest.slice(card.end), text);
     assert.equal(cut(now).replace(/\n\s*\n/g, "\n"), written.replace(/\n\s*\n/g, "\n"), "every other byte as it was: the Agent's note untouched");
     assert.equal(restored.added[0].html, now.slice(today.start, today.end), "the card as written, for the page's undo");
@@ -439,7 +493,7 @@ try {
     // Who wrote it, as writes.jsonl tells it: a restore-defaults that comes as a request is a reader's
     // gesture (a body that says `by` or `agent: false` changes nothing of it), only Gallery's own call of the
     // service (makeDefaultHome, apply's `by` option) is told as Gallery's.
-    const journal = () => fs.readFileSync(path.join(home, ".gallery", "state", "pages", "home", WRITES_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const journal = () => fs.readFileSync(path.join(layoutOf(home).pageState, "pages", "home", WRITES_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     fs.writeFileSync(homeFile, written);
     await own.apply("home", { op: "restore-defaults", by: "gallery" });
     fs.writeFileSync(homeFile, written);
@@ -447,17 +501,30 @@ try {
     assert.deepEqual(journal().map(({ op, by }) => [op, by]), [["restore-defaults", "page"], ["restore-defaults", "page"], ["restore-defaults", "gallery"]], "a request's own `by` is no writer: Gallery's call alone is told as Gallery's");
     assert.deepEqual(Object.values(journal().at(-1).cards), put.map(() => ["added"]), "and what it changed (each card it put in) told as any write's");
     fs.writeFileSync(homeFile, lacking);
-    fs.writeFileSync(layoutOf(home).marker, `${JSON.stringify({ gallery: "workspace", version: 1, components: { disabled: ["gallery/today"] } }, null, 2)}\n`);
+    writeSettings(home, { disabled: ["gallery/today"] });
     const [, off] = await own.apply("home", { op: "restore-defaults" });
     assert.ok(off.added.length === 0 && off.skipped.length === 1 && off.skipped[0].block === "gallery/today" && off.skipped[0].reason === "disabled" && fs.readFileSync(homeFile, "utf8") === lacking, JSON.stringify(off));
+    // Today's master switch off, or its pack's (2026-12-12): skipped as `unlisted`, nothing written; the switch on again, it is put back.
+    for (const [what, switches] of [["its master switch", { unlisted: ["gallery/today"] }], ["its pack's switch", { packs: { gallery: { enabled: false } } }]]) {
+      writeSettings(home, switches);
+      const [, unlisted] = await own.apply("home", { op: "restore-defaults" });
+      assert.ok(unlisted.added.length === 0 && unlisted.skipped.length === 1 && unlisted.skipped[0].block === "gallery/today" && unlisted.skipped[0].reason === "unlisted" && fs.readFileSync(homeFile, "utf8") === lacking, `${what}: ${JSON.stringify(unlisted)}`);
+    }
+    writeSettings(home, {});
+    const [, turnedOn] = await own.apply("home", { op: "restore-defaults" });
+    assert.deepEqual(turnedOn.added.map(({ block }) => block), ["gallery/today"], "the switches on again: today put back");
   } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(homeFolder, { recursive: true, force: true });
   }
 } finally {
   server.close();
-  fs.rmSync(root, { recursive: true, force: true });
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  fs.rmSync(folder, { recursive: true, force: true });
   fs.rmSync(state, { recursive: true, force: true });
   fs.rmSync(shipped, { recursive: true, force: true });
 }
 
-console.log("Checked the page service: its writes checked as the server's (token, origin, JSON, workspace), each op by card id against that card's base (changed or gone refused, another card's change or the head's no matter, the answer saying the page was written meanwhile), ids filled on the first write as the page was served them, place pushing down and resizing to the block's sizes (none for one that does not resize), a drop's place with swap exchanging two cards where that is clean on the file as it is (undone and done again by arrange, both ways the same board, a swap no longer clean written as a place, the narrow view's own), arrange putting cards back, add at the first free spot or where told (Gallery's own put in first; a block of documents, one turned off or missing refused), remove and its add putting the file back byte for byte, nothing that would run, edit and settings through the editor's rewrite, several ops one at a time, the last 20 versions kept, restore-defaults (a page's with the default cards alone: its default cards it misses at free spots, Gallery's own put in first, every other byte kept, nothing written when none is missing, one turned off or not there skipped), a page's note closed by POST hint, the library.");
+console.log("Checked the page service: its writes checked as the server's (token, origin, JSON, a command naming another directory), each op by card id against that card's base (changed or gone refused, another card's change or the head's no matter, the answer saying the page was written meanwhile), ids filled on the first write as the page was served them, place pushing down and resizing to the block's sizes (none for one that does not resize), a drop's place with swap exchanging two cards where that is clean on the file as it is (undone and done again by arrange, both ways the same board, a swap no longer clean written as a place, the narrow view's own), arrange putting cards back, add at the first free spot or where told (Gallery's own put in first; a block of documents, one turned off or missing refused, one the user turned off in 设置 › 组件列表 by its master switch or its pack's refused as unlisted before anything is put in, a card put back as it was no add of the block), remove and its add putting the file back byte for byte, nothing that would run, edit and settings through the editor's rewrite, several ops one at a time, the last 20 versions kept, restore-defaults (a page's with the default cards alone: its default cards it misses at free spots, Gallery's own put in first, every other byte kept, nothing written when none is missing, one turned off, unlisted or not there skipped), a page's note closed by POST hint, the library.");

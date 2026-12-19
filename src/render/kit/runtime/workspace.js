@@ -11,9 +11,11 @@ import { workspaceAddress } from "../../../shared/workspace-address.mjs";
 // "unsupported" (which no server of this version says), "offline" (an exported file whose snapshot holds
 // no answer of that kind; or a server that does not answer), "failed" (the server answered and could not:
 // a read that failed, 500 "read"; a request it refused, 403 "host"; an answer that is no JSON; any reason
-// it gives that is none of the query's own). A query of a table from a document says which document asked
-// (&doc=<slug>: its export embeds that table). Each kind an instance asked for is one it hears `data` of
-// from then on (the kernel's doc-workspace-change). In an exported file (place "export") nothing is asked of
+// it gives that is none of the query's own). A query from a document, answered, is told the page (ASKED_EVENT: { doc,
+// kind, table }), whose editor keeps it for its export with the token (src/editor/page/cards-asked.mjs: the tables it asked for,
+// a local folder's the kinds it queried alone); the query itself is a read and keeps nothing. Each kind an
+// instance asked for is one it hears `data` of from then on (the kernel's doc-workspace-change). In an
+// exported file (place "export") nothing is asked of
 // any server: the export embedded each kind's whole answer to its most (script[data-doc-snapshot],
 // SNAPSHOT_LIMITS), which a query reads as the server would answer it, its options applied, `at`
 // the export's time. open(target) asks whoever shows the page to open a document (`{ slug, block? }`) or a
@@ -26,18 +28,72 @@ import { workspaceAddress } from "../../../shared/workspace-address.mjs";
 // TODO_CODES; a page nothing answers on (the 演示视图, a page on its own without a token) is "offline". An
 // exported file has none: setTodo is not there, so that a block draws its items read-only.
 
-import { OPEN_EVENT, QUERY_KINDS, TODO_CODES, TODO_EVENT, WORKSPACE_GLOBAL, queryOptions, todoRef } from "../../../shared/workspace-query.mjs";
+import { ASKED_EVENT, ASKED_GLOBAL, ASKED_MOST, OPEN_EVENT, QUERY_KINDS, TODO_CODES, TODO_EVENT, WORKSPACE_GLOBAL, queryOptions, todoRef } from "../../../shared/workspace-query.mjs";
+
+/**
+ * The page's own document as the server knows it (3e): a local folder's Gallery document's file id (its main's data-doc-file,
+ * which the page Gallery serves it with: its facts, its tables, its cache, its notes go by it), else the document's own id
+ * (data-doc-id: a workspace's slug; in a Gallery single file its Native ID, which names no document to a server, and is
+ * what an exported file keeps); null for a page of none (a custom page). One rule for the kit's three that ask it:
+ * context.workspace (here), its tables (kernel.js) and the net (net.js); read on the page's first HTML main, the element the
+ * server writes the file id on (5a-Q: shared/workspace-address.mjs pageDocument), never a .doc-page or an <svg>'s main before it.
+ */
+export const ownDocument = () => {
+  const page = document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "main")[0];
+  return page?.dataset.docFile || page?.dataset.docId || null;
+};
+
+// A query of a document's block answered: told the page (ASKED_EVENT), and kept on the window for an editor that starts after
+// (ASKED_GLOBAL: each detail once, the oldest let go past ASKED_MOST).
+const tellAsked = (detail) => {
+  const kept = Array.isArray(globalThis[ASKED_GLOBAL]) ? globalThis[ASKED_GLOBAL] : (globalThis[ASKED_GLOBAL] = []);
+  const at = kept.findIndex((each) => each.doc === detail.doc && each.kind === detail.kind && each.table === detail.table);
+  if (at >= 0) kept.splice(at, 1);
+  kept.push(detail);
+  if (kept.length > ASKED_MOST) kept.splice(0, kept.length - ASKED_MOST);
+  globalThis.dispatchEvent(new CustomEvent(ASKED_EVENT, { detail }));
+};
+
+// The documents the answers named with a folder (3e: a registered folder's, `folder` its project id), so that open()
+// takes the workbench there: slug -> folder.
+const folders = new Map();
+const learn = (data) => {
+  for (const item of Array.isArray(data) ? data : data && typeof data === "object" ? [data] : []) {
+    if (item && typeof item.slug === "string" && typeof item.folder === "string") folders.set(item.slug, item.folder);
+  }
+};
 
 // The server's refusals of a query itself, passed on as it says them; any other reason it gives is "failed".
 const ASKED = new Set(["kind", "options", "unsupported", "missing"]);
+
+// The home page can ask for stats twice, to-dos and recent documents together. All
+// four wait for the same library scan. With two event streams that uses every HTTP
+// connection to the server and even a click on an unrelated file has to wait.
+// Share two places across the cards of this page, without caching any answer.
+const waiting = [];
+let reading = 0;
+async function readLibrary(address) {
+  if (reading < 2) reading++;
+  else await new Promise((start) => waiting.push(start));
+  try {
+    return await fetch(address, { cache: "no-store", credentials: "same-origin" });
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else reading--;
+  }
+}
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const BLOCK = /^[A-Za-z0-9_-]{1,64}$/;
 
 // What the export embedded (script[data-doc-snapshot]), read once; null for none.
 let embedded;
+// A page Gallery serves (its nonce kept: src/server/trusted-page.mjs nonceKeeper) asks the server, and holds no snapshot of
+// its own: one there is a document's (the server's view renames it besides), never read.
 const snapshotOf = () => {
   if (embedded !== undefined) return embedded;
+  if (typeof globalThis.__galleryNonce === "string") return (embedded = null);
   const tag = document.querySelector("script[data-doc-snapshot]");
   try {
     const value = JSON.parse(tag?.textContent ?? "null");
@@ -76,7 +132,7 @@ function fromSnapshot(kind, used) {
  */
 export function workspaceOf({ id, place, kinds }) {
   const refused = (message, code) => Promise.reject(Object.assign(new Error(`${id}: ${message}`), { code }));
-  const own = () => document.querySelector(".doc-page")?.dataset.docId || null;
+  const own = ownDocument;
   const member = {
     query(kind, options = {}) {
       if (!QUERY_KINDS.includes(kind)) return refused(`workspace.query knows no kind "${kind}": todos, recent, stats, activity, table or document`, "kind");
@@ -98,11 +154,20 @@ export function workspaceOf({ id, place, kinds }) {
       } catch {
         return refused("its options are no JSON", "options");
       }
-      const doc = kind === "table" && place === "document" ? own() : null;
-      const address = `${route}?kind=${encodeURIComponent(kind)}&options=${encodeURIComponent(given)}${doc ? `&doc=${encodeURIComponent(doc)}` : ""}`;
-      return fetch(address, { cache: "no-store", credentials: "same-origin" }).then(
+      const doc = place === "document" ? own() : null;
+      const address = `${route}?kind=${encodeURIComponent(kind)}&options=${encodeURIComponent(given)}`;
+      const library = place === "page" && (kind === "stats" || kind === "todos" || kind === "recent");
+      const request = library ? readLibrary(address) : fetch(address, { cache: "no-store", credentials: "same-origin" });
+      return request.then(
         (response) => response.json().then((answer) => {
-          if (answer?.ok) return { data: answer.data, at: answer.at };
+          if (answer?.ok) {
+            learn(answer.data);
+            if (doc) {
+              const table = kind === "table" && options && typeof options.slug === "string" && typeof options.key === "string" ? `${options.slug}#${options.key}` : null;
+              tellAsked({ doc, kind, table });
+            }
+            return { data: answer.data, at: answer.at };
+          }
           const message = typeof answer?.message === "string" ? answer.message : `the server answered ${response.status}`;
           return ASKED.has(answer?.reason) ? refused(message, answer.reason) : refused(`the workspace could not be read: ${message}`, "failed");
         }, () => refused(`the workspace could not be read: the server answered ${response.status}`, "failed")),
@@ -115,10 +180,13 @@ export function workspaceOf({ id, place, kinds }) {
       const slug = typeof target?.slug === "string" ? target.slug : null;
       const block = typeof target?.block === "string" && target.block ? target.block : null;
       if (!(page ? SLUG.test(page) : slug && SLUG.test(slug)) || (block !== null && !BLOCK.test(block))) throw new Error(`${id}: workspace.open is given { slug, block? } of a document or { page } of a custom page`);
-      const detail = page ? { page } : { slug, block };
+      // A registered folder's document (3e): its folder's project id with it, which an answer named.
+      const folder = page ? undefined : folders.get(slug);
+      const detail = page ? { page } : { slug, block, ...(folder !== undefined ? { folder } : {}) };
       const asked = new CustomEvent(OPEN_EVENT, { cancelable: true, detail });
       if (!globalThis.dispatchEvent(asked)) return;
-      globalThis.location.assign(workspaceAddress(page ? `/pages/${page}` : `/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}`));
+      const address = `/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}`;
+      globalThis.location.assign(page ? workspaceAddress(`/pages/${page}`) : folder ? `/~${folder}${address}` : workspaceAddress(address));
     },
   };
   if (place !== "export") {

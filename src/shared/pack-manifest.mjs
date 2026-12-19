@@ -1,6 +1,6 @@
 import { OWN_SCOPE } from "./components/installed.mjs";
 import { refusal, said } from "./i18n/index.mjs";
-import { DEVICE_NAMES } from "./workspace.mjs";
+import { DEVICE_NAMES } from "./places.mjs";
 
 export { OWN_SCOPE };
 
@@ -74,7 +74,7 @@ export function readPackManifest(text) {
   const { id, name, description, version, author, homepage, icon } = value;
   if (id === undefined) fail(said("pack.json 缺少 {0}", "id"));
   if (typeof id !== "string" || !PACK_ID.test(id) || DEVICE_NAMES.has(id)) fail(said("pack.json 的 id 只用小写字母、数字和连字符，如 my-cards"));
-  if (id === OWN_SCOPE) fail(said("{0} 留给工作区自己的块，块包换一个 id", OWN_SCOPE));
+  if (id === OWN_SCOPE) fail(said("{0} 留给自己写的块，块包换一个 id", OWN_SCOPE));
   if (name === undefined) fail(said("pack.json 缺少 {0}", "name"));
   if (version === undefined) fail(said("pack.json 缺少 {0}", "version"));
   if (typeof version !== "string" || !VERSION.test(version)) fail(said("pack.json 的 version 要写成 1.0.0 这样的三段数字"));

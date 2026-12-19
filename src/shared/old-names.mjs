@@ -60,6 +60,9 @@ export const OLD_GLOBALS = [
   "Tokens", "TokensApi", "TokenSnapshot", "ValueFormat",
 ];
 
+/** A kit global's old name (Charts: ReportCharts), for a reader that must know an old file's script by it (src/render/chart-scripts.mjs). */
+export const oldGlobal = (name) => `Report${name}`;
+
 // A name of the old set where it stands as a whole (a class, a selector's, a keyframe's, an event's,
 // an id's, a string's), never inside another word (html-report-studio, x-report-studio-*, x-gallery-*) and never
 // a file's name (assets/report-chart.png, report-chart.png: a path stays as the folder has it).
@@ -112,6 +115,25 @@ export const newAttributeValue = (name, value, tag) => (name === "class" || (nam
   ? newClassNames(value)
   : name === "style" ? newStyleNames(value)
     : newProperties(value).replace(ID_REFERENCE, (whole, old) => (OLD_NAMES.has(old) ? `#doc-${old}` : whole)));
+
+// An id named in its new spelling where newAttributeValue names one: a token of an id list (NAME's shape), a reference in
+// another attribute (ID_REFERENCE's).
+const NEW_ID = /(?<![\w$/-])doc-([a-z0-9]+(?:-{1,2}[a-z0-9]+)*-{0,2})(?![\w-])/g;
+const NEW_ID_REFERENCE = /(?<=^|[\s(,'"=])#doc-([a-z0-9]+(?:-{1,2}[a-z0-9]+)*)(?![\w-])/g;
+
+/**
+ * An attribute's value (as newAttributeValue takes it) with the ids of `ids` (the <name>s of the ids a file spells
+ * report-<name>) spelled the old way again where it names them: a token of an id list (id, for, aria-labelledby …) and a
+ * reference #doc-<name> in any other attribute but a class, a style and code; newAttributeValue makes it what it was given.
+ * For a write of a part of a file in the old names (2a's in-place write: src/editor/source/in-place/put.mjs keptIds), so
+ * that an id it writes and what names it in the rest of the file, as written, still meet.
+ */
+export function oldIdValue(name, value, ids, tag) {
+  if (!ids?.size || name === "class" || name === "style" || (name === "name" && tag === "meta") || /^on/i.test(name)) return value;
+  if (ID_LISTS.test(name)) return value.replace(NEW_ID, (whole, id) => (ids.has(id) ? `report-${id}` : whole));
+  if (/^\s*=?\s*["']?\s*javascript:/i.test(value)) return value;
+  return value.replace(NEW_ID_REFERENCE, (whole, id) => (ids.has(id) ? `#report-${id}` : whole));
+}
 
 const names = newClassNames;
 const properties = newProperties;

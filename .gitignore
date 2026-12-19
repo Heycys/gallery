@@ -3,8 +3,13 @@
 /public/vendor/
 /public/kit/
 /release/
+# The desktop app's own: its dependencies, what it stages for the installer, what electron-builder makes (desktop/)
+/desktop/node_modules/
+/desktop/stage/
+/desktop/dist/
 .DS_Store
 *.log
+!tests/fixtures/formats/samples/**/*.log
 .env*
 # A checkout's own dev workspace, if one is made there (a file already tracked under it stays tracked)
 /reports/

@@ -10,13 +10,15 @@
 // that what is said here is what the page does with them; and so is what `databaseReading` says each view
 // shows (its records filtered and sorted, a board's columns, a calendar's days, a chart's numbers), which
 // gallery check prints for every database, so that an Agent sees what it wrote without a browser.
-import { COLUMN_ATTRIBUTE, COLUMN_TYPES, DATABASE_CLASS, LAYOUTS, OPTION_COLORS, PAGES_CLASS, RECORD_ATTRIBUTE, RECORD_ID, databasePages, databaseParts, isDate, isJsonType, optionNames, readDatabase, slotRecord } from "../shared/database.mjs";
+import { COLUMN_ATTRIBUTE, COLUMN_TYPES, DATABASE_CLASS, LAYOUTS, OPTION_COLORS, PAGES_CLASS, RECORD_ATTRIBUTE, RECORD_ID, TEMPLATE_SLOT, databasePages, databaseParts, isDate, isJsonType, optionName, optionNames, readDatabase, slotRecord, templateOf } from "../shared/database.mjs";
 import { DATA_MOST } from "../shared/components/installed.mjs";
 import { iconKind } from "../shared/emoji/icon-value.mjs";
+import { kitNamespace } from "../shared/old-names.mjs";
 import { chartData, valueWords } from "./kit/database/data/chart.js";
-import { FUNCS, compile, todayStr } from "./kit/database/data/formula.js";
-import { getValue, isEmpty, isError } from "./kit/database/data/values.js";
-import { applyView, calc, calcKinds, canGroupBy, groupRows, isActive, opsOf } from "./kit/database/data/query.js";
+import { FUNCS, compile, todayStr } from "../shared/grid/formula.mjs";
+import { formulaNumber, getValue, isEmpty, isError } from "../shared/grid/types.mjs";
+import { RANGES, calc, calcKinds, dateRange, isActive, opsOf } from "../shared/grid/query.mjs";
+import { applyView, canGroupBy, groupRows } from "./kit/database/data/query.js";
 import { boardColumns, recordsByDay } from "./kit/database/views/model.js";
 
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -34,7 +36,7 @@ export const FIELDS = {
   column: ["id", "name", "type", "options", "numberFormat", "formula", "width", "align", "notes"],
   option: ["id", "name", "color", "done", "icon"],
   numberFormat: ["format", "decimals", "display"],
-  view: ["id", "name", "layout", "hidden", "filters", "sorts", "groupBy", "calc", "showCalc", "boardBy", "boardHidden", "dateBy", "cardSize", "open", "wrap", "clickEdit", "chart"],
+  view: ["id", "name", "layout", "hidden", "filters", "sorts", "groupBy", "calc", "showCalc", "boardBy", "boardHidden", "dateBy", "cardSize", "open", "wrap", "clickEdit", "frozen", "chart"],
   filter: ["id", "prop", "op", "value", "segments"],
   sort: ["prop", "dir"],
   chart: ["kind", "x", "agg", "y", "color"],
@@ -77,6 +79,19 @@ function unknownFields(given, kind, where, say) {
  * bodies together more than one commit writes (what a copy of the database carries); its rows' ids (data-record)
  * that are none or another row's.
  */
+// What of a record template the page makes no copy of into a record made with it (新建, 使用记录模板: the clipboard's
+// copiesOf refuses the whole template then, and the drawing says so), each of its blocks: [block, "checkbox"], a list
+// holding checkboxes (<input type="checkbox">: one the kit did not take in as a to-do list, as in a document whose own
+// style or script uses them: natural.mjs, shown as written, read-only) or a block with one in its words; [block,
+// "whole"], a block of the document's own (a whole block, natural.mjs wholeBlock: a class of its own and none of the
+// kit's, no text block, no figure).
+const TEXT_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "dt", "dd", "blockquote", "figcaption", "caption", "summary", "pre", "figure"]);
+const isCheckbox = (node) => node.tagName === "input" && (attrOf(node, "type") ?? "").trim().toLowerCase() === "checkbox";
+const holdsCheckbox = (node) => isCheckbox(node) || elements(node).some(holdsCheckbox);
+const classesOf = (node) => (attrOf(node, "class") ?? "").split(/\s+/).filter(Boolean);
+const ownBlock = (node) => !TEXT_TAGS.has(node.tagName) && classesOf(node).length > 0 && !classesOf(node).some(kitNamespace);
+const uncopied = (slot) => elements(slot).flatMap((block) => (holdsCheckbox(block) ? [[block, "checkbox"]] : ownBlock(block) ? [[block, "whole"]] : []));
+
 function bodyWarnings(host, pages, say) {
   const rows = [];
   const walkRows = (node) => elements(node).forEach((child) => (child.tagName === "tr" ? rows.push(child) : ["table", "thead", "tbody"].includes(child.tagName) && walkRows(child)));
@@ -92,19 +107,25 @@ function bodyWarnings(host, pages, say) {
   if (pages.length > 1) say(`it holds more than one div.${PAGES_CLASS}: the first alone holds its records' bodies`, pages[1]);
   if (pages.length === 0) return;
   const { slots } = databasePages(host);
-  for (const child of elements(pages[0])) if (!(child.tagName === "div" && attrOf(child, "data-doc-slot") !== null)) say(`the <${child.tagName}> in its div.${PAGES_CLASS} is no record's body (a body is a <div data-doc-slot="record:<id>"> straight in it): it is not shown`, child);
+  for (const child of elements(pages[0])) if (!(child.tagName === "div" && attrOf(child, "data-doc-slot") !== null)) say(`the <${child.tagName}> in its div.${PAGES_CLASS} is no record's body (a body is a <div data-doc-slot="record:<id>"> straight in it, its record template a <div data-doc-slot="${TEMPLATE_SLOT}">): it is not shown`, child);
   let bytes = 0;
-  for (const { name, record, first, node } of slots) {
+  for (const { name, record, template, first, node } of slots) {
     const end = node.sourceCodeLocation?.endOffset ?? 0;
     bytes += end - (node.sourceCodeLocation?.startOffset ?? end);
-    if (!record) continue; // gallery check fails it (a slot of a database's pages is a record's body)
-    if (!first) say(`a second body of record ${record} (data-doc-slot="${name}") is not shown: a record has one body`, node);
-    else if (!ids.has(record)) say(`the body ${name} is no record's: no row of its table says ${RECORD_ATTRIBUTE}="${record}", so no record's details show it; give its record's <tr> that attribute`, node);
-    if ((node.childNodes ?? []).some((child) => child.nodeName === "#text" && child.value.trim()) || elements(node).some((child) => ["a", "b", "strong", "em", "i", "span", "code", "br"].includes(child.tagName))) say(`the body ${name} holds words straight in it: write them in blocks (<p>, <h2>, <ul>…), as in any flow; until then they show but are not edited`, node);
+    if (!record && !template) continue; // gallery check fails it (a slot of a database's pages is a record's body or its template)
+    // Its record template: none of a record's (no row names it), one a database.
+    const said = template ? `its record template (data-doc-slot="${TEMPLATE_SLOT}")` : `the body ${name}`;
+    if (template && !first) say(`a second record template (data-doc-slot="${TEMPLATE_SLOT}") is not read: a database has one, the first; take this one out or merge it into the first`, node);
+    else if (!template && !first) say(`a second body of record ${record} (data-doc-slot="${name}") is not shown: a record has one body`, node);
+    else if (!template && !ids.has(record)) say(`the body ${name} is no record's: no row of its table says ${RECORD_ATTRIBUTE}="${record}", so no record's details show it; give its record's <tr> that attribute`, node);
+    if ((node.childNodes ?? []).some((child) => child.nodeName === "#text" && child.value.trim()) || elements(node).some((child) => ["a", "b", "strong", "em", "i", "span", "code", "br"].includes(child.tagName))) say(`${said} holds words straight in it: write them in blocks (<p>, <h2>, <ul>…), as in any flow; until then they show but are not edited`, node);
     const inner = [];
     const look = (each) => elements(each).forEach((child) => ((attrOf(child, "class") ?? "").split(/\s+/).includes(DATABASE_CLASS) ? inner.push(child) : look(child)));
     look(node);
-    for (const database of inner) say(`a database in the body ${name}: a record's body holds no database (the page offers and takes none there); put it in the document's flow`, database);
+    for (const database of inner) say(template ? `a database in its record template: a template holds no database, as a record's body holds none (the page offers and takes none there, and copies none into a record); put it in the document's flow` : `a database in the body ${name}: a record's body holds no database (the page offers and takes none there); put it in the document's flow`, database);
+    if (template && first) for (const [block, kind] of uncopied(node)) say(kind === "checkbox"
+      ? `its record template holds checkboxes (<input type="checkbox">): the page shows that list as written, read-only, and copies none of the template into a record made on the page (新建 and 使用记录模板 say so); write a to-do list as ul.doc-todo › li, li[data-checked] for a checked item`
+      : `its record template holds <${block.tagName} class="${attrOf(block, "class").trim()}">, a block of the document's own (a whole block): the page copies none of the template into a record made on the page (新建 and 使用记录模板 say so); write the template of the kit's blocks`, block);
   }
   if (bytes > DATA_MOST) say(`its records' bodies together hold more than the ${DATA_MOST} bytes one commit writes: a copy of the database cannot carry them (a copy of it is refused); each body is edited as ever`, pages[0]);
 }
@@ -212,7 +233,7 @@ export function databaseWarnings(host) {
       }
     }
     if (raw.numberFormat !== undefined) {
-      if (kind !== "number") say(`${where}: "numberFormat" is read for a number column alone`, here);
+      if (kind !== "number" && kind !== "formula") say(`${where}: "numberFormat" is read for a number or formula column alone`, here);
       else if (!isObject(raw.numberFormat)) say(`${where}: "numberFormat" is no object: write { "format": "percent", "decimals": 0 }`, here);
       else {
         const format = raw.numberFormat;
@@ -446,8 +467,16 @@ function viewWarnings(view, where, columns, say) {
   if (view.boardBy !== undefined) {
     const found = column(view.boardBy, "boardBy");
     if (found && found.type !== "select" && found.type !== "checkbox") say(`${where}: "boardBy" ${quoted(found.id)} is a ${found.type} column: a board's columns are the options of a select column`);
-    // The board draws a column for every option: boardHidden is kept in the file and hides none of them.
-    if (Array.isArray(view.boardHidden) ? view.boardHidden.length > 0 : view.boardHidden !== undefined) say(`${where}: "boardHidden" is kept but the board hides no column: it shows a column for every option of ${found?.name ?? "its column"}; to leave some records out, filter the view ("op": "isnot", "value": [${listed((Array.isArray(view.boardHidden) ? view.boardHidden : []).map((key) => quoted(found?.options?.find((option) => option.id === key)?.name ?? key)))}])`);
+  }
+  // The columns a board hides: options of its select by id or name ("__none" the column of no value), not drawn.
+  if (view.boardHidden !== undefined) {
+    const found = view.boardBy === undefined ? null : byId.get(view.boardBy);
+    if (!Array.isArray(view.boardHidden)) say(`${where}: "boardHidden" is a list of the options whose columns the board hides: "boardHidden": ["已完成"] ("__none" the column of no value); as written it hides no column`);
+    else if (view.boardHidden.length > 0 && view.boardBy === undefined) say(`${where}: "boardHidden" hides columns of a board, and a board goes by "boardBy", the id of a select column: without it "boardHidden" is not read`);
+    else if (found?.type === "select") {
+      const missing = view.boardHidden.filter((each) => each !== "__none" && !(found.options ?? []).some((option) => option.id === each || (typeof each === "string" && option.name === optionName(each))));
+      if (missing.length > 0) say(`${where}: "boardHidden" ${listed(missing.map(quoted))} ${missing.length === 1 ? "is" : "are"} no option of ${found.name} (${listed((found.options ?? []).filter((option) => !option.added).map((option) => option.name))}), left out: the board hides no column for ${missing.length === 1 ? "it" : "them"}`);
+    }
   }
   if (shows === "board" && view.boardBy === undefined) say(`${where}: a board needs "boardBy", the id of a select column (its options are the board's columns): until then it asks the reader to choose one`);
   if (view.dateBy !== undefined) {
@@ -463,6 +492,8 @@ function viewWarnings(view, where, columns, say) {
   if (view.cardSize !== undefined && !["s", "m", "l"].includes(view.cardSize)) say(`${where}: "cardSize" is s, m or l`);
   if (view.open !== undefined && !["side", "center"].includes(view.open)) say(`${where}: "open" is side or center`);
   for (const flag of ["wrap", "clickEdit", "showCalc"]) if (view[flag] !== undefined && typeof view[flag] !== "boolean") say(`${where}: ${quoted(flag)} is true or false (${quoted(view[flag])} is read as false)`);
+  // 固定列: how many of a table's first columns stay as it scrolls sideways.
+  if (view.frozen !== undefined && !(Number.isInteger(view.frozen) && view.frozen >= 0)) say(`${where}: "frozen" is how many of the table's first columns stay as it scrolls sideways, a whole number (0 none): ${quoted(view.frozen)} is read as 1, the first column`);
   if (view.name !== undefined && typeof view.name !== "string") say(`${where}: "name" is words`);
 }
 
@@ -482,15 +513,20 @@ function filterWarnings(filter, where, column, say) {
   if (!op.needs) return;
   const none = value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
   if (none) return; // no value chosen yet: it filters nothing, as a filter the reader just added
+  // "__me" (the option of the reader's own name) is read on a select's or a multi's filter alone.
+  if (found.type !== "select" && found.type !== "multi" && (value === "__me" || (Array.isArray(value) && value.includes("__me")))) say(`${at}: "__me" is read on a select's or a multi's filter alone (on a ${found.type} column it is the words __me)`);
   if (op.needs === "option") {
     if (!Array.isArray(value)) return say(`${at}: the value of ${quoted(filter.op)} is a list of option names, ${quoted([String(value)])}: as written it ${filter.op === "is" || filter.op === "has" ? "hides every record" : "filters nothing"}`);
-    const missing = value.filter((each) => each !== "__none" && !(found.options ?? []).some((option) => option.id === each || option.name === each));
+    const missing = value.filter((each) => each !== "__none" && each !== "__me" && !(found.options ?? []).some((option) => option.id === each || option.name === each));
     if (missing.length > 0) say(`${at}: ${listed(missing.map(quoted))} ${missing.length === 1 ? "is" : "are"} no option of ${found.name} (${listed((found.options ?? []).filter((option) => !option.added).map((option) => option.name))}), left out of the filter`);
   } else if (op.needs === "number") {
     if (!(typeof value === "number" || (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))))) say(`${at}: the value of ${quoted(filter.op)} is a number, not ${quoted(value)}`);
     else if (found.numberFormat?.format === "percent" && Math.abs(Number(value)) > 0 && Math.abs(Number(value)) <= 1) say(`${at}: a percent column's filter takes the percent as it shows (60 for 60%): ${value} is ${value}%`);
+  } else if (op.needs === "range") {
+    if (!RANGES.includes(value)) say(`${at}: the value of "within" is one of ${listed(RANGES)}: not ${quoted(value)}; it filters nothing`);
   } else if (op.needs === "date") {
-    if (!(typeof value === "string" && (isDate(value) || RELATIVE.includes(value)))) say(`${at}: the value of ${quoted(filter.op)} is a date, 2026-11-12, or one of ${listed(RELATIVE)}: not ${quoted(value)}`);
+    if (RANGES.includes(value)) say(`${at}: ${quoted(value)} is a range of days that moves with today: it goes with "op": "within", not ${quoted(filter.op)} (a date's other conditions take a day, 2026-11-12, or one of ${listed(RELATIVE)})`);
+    else if (!(typeof value === "string" && (isDate(value) || RELATIVE.includes(value)))) say(`${at}: the value of ${quoted(filter.op)} is a date, 2026-11-12, or one of ${listed(RELATIVE)}: not ${quoted(value)}`);
   } else if (op.needs === "bool") {
     if (typeof value !== "boolean") say(`${at}: the value of "is" for a checkbox column is true or false, not ${quoted(value)}`);
   } else if (typeof value !== "string" && typeof value !== "number") say(`${at}: the value of ${quoted(filter.op)} is words, not ${quoted(value)}`);
@@ -593,8 +629,11 @@ export function databaseReading(host, { wideLook = false } = {}) {
   const filterSaid = (filter) => {
     const column = byId[filter.prop];
     if (!isActive(filter, column)) return `${column?.name ?? filter.prop} ${filter.segments ? "as buttons, none chosen" : `${filter.op} (no value: it filters nothing)`}`;
-    const value = Array.isArray(filter.value) ? filter.value.map((id) => (id === "__none" ? "(none)" : column?.options?.find((option) => option.id === id)?.name ?? id)).join(", ") : filter.value;
-    return `${column?.name ?? filter.prop} ${filter.op}${value === undefined || value === "" ? "" : ` ${value}`}`;
+    const value = Array.isArray(filter.value) ? filter.value.map((id) => (id === "__none" ? "(none)" : id === "__me" ? "我" : column?.options?.find((option) => option.id === id)?.name ?? id)).join(", ") : filter.value;
+    // A range of days as today stands (the day of this check), "me" as no one: each reader picks their own in their browser.
+    const span = filter.op === "within" && dateRange(filter.value) ? ` (${dateRange(filter.value).join(" to ")} as of today)` : "";
+    const me = Array.isArray(filter.value) && filter.value.includes("__me") ? " (each reader's own name, set in their browser; the check counts it as no one)" : "";
+    return `${column?.name ?? filter.prop} ${filter.op}${value === undefined || value === "" ? "" : ` ${value}`}${span}${me}`;
   };
   // What a card (a line, a calendar's item) of `view` shows: its title always, then the columns it does not hide, no notes, not `but`; its size where the view says one.
   // A board's card shows its text columns, the notes and a record's body's words under its title (views/cards.js
@@ -624,11 +663,12 @@ export function databaseReading(host, { wideLook = false } = {}) {
     if (view.layout === "board") {
       const by = view.boardBy && byId[view.boardBy];
       if (!by) return `${name} (board by no column: it asks the reader to choose one)`;
-      // Every column, as the page draws them (it hides none of `boardHidden`: viewWarnings says so).
-      const { shown: groups } = boardColumns(shown, by, byId);
+      // The columns the page draws, and those `boardHidden` hides (their records are no less there).
+      const { shown: groups, hidden } = boardColumns(shown, by, byId, view.boardHidden);
+      const apart = hidden.length ? `; hidden: ${hidden.map((group) => `${group.label} ${group.rows.length}`).join(" · ")}` : "";
       // The columns whose option has an icon of its own, drawn in its head in the default mark's stead.
       const icons = (by.options ?? []).filter((option) => groups.some((group) => group.key === option.id) && iconKind(option.icon)).map((option) => `${option.name} ${option.icon}`);
-      return `${name} (board by ${by.name}: ${groups.map((group) => `${group.label} ${group.rows.length}`).join(" · ")}${icons.length ? `; icons ${icons.join(" · ")}` : ""}${sorted}${cards(view, [])})`;
+      return `${name} (board by ${by.name}: ${groups.length ? groups.map((group) => `${group.label} ${group.rows.length}`).join(" · ") : hidden.length ? "no column shown" : ""}${apart}${icons.length ? `; icons ${icons.join(" · ")}` : ""}${sorted}${cards(view, [])})`;
     }
     if (view.layout === "calendar") {
       const by = view.dateBy && byId[view.dateBy];
@@ -656,8 +696,8 @@ export function databaseReading(host, { wideLook = false } = {}) {
   // How wide it is drawn: its own data-doc-wide over the document's look (宽多维表格), said where either makes it wide or it says so itself.
   const own = attrOf(host, "data-doc-wide");
   const width = own === "on" ? `, wide (its own data-doc-wide="on")` : own === "off" ? `, as wide as the text (its own data-doc-wide="off"${wideLook ? ", over the document's wide look" : ""})` : wideLook ? ", wide (the document's look)" : "";
-  // Its number columns drawn otherwise than as numbers (numberFormat's display).
-  const drawn = columns.filter((column) => column.type === "number" && ["bar", "stars"].includes(column.numberFormat?.display)).map((column) => (column.numberFormat.display === "stars" ? `${column.name} as stars (0 to 5)` : `${column.name} as a bar ${column.numberFormat.format === "percent" ? "of its percent" : "against its largest"}`));
+  // Its number and formula columns drawn otherwise than as numbers (numberFormat's display).
+  const drawn = columns.filter((column) => (column.type === "number" || column.type === "formula") && ["bar", "stars"].includes(column.numberFormat?.display)).map((column) => (column.numberFormat.display === "stars" ? `${column.name} as stars (0 to 5)` : `${column.name} as a bar ${column.numberFormat.format === "percent" ? "of its percent" : "against its largest"}`));
   // The records that have a body (a slot of its pages its row's data-record names), and of those the ones whose notes are kept beside it.
   const notes = columns.find((column) => column.notes);
   const bodied = new Set(databasePages(host).slots.filter((slot) => slot.first && slot.record).map((slot) => slot.record));
@@ -665,18 +705,22 @@ export function databaseReading(host, { wideLook = false } = {}) {
   const withBody = rows.filter((row) => bodied.has(row.id) && named.has(row.id));
   const noted = notes ? withBody.filter((row) => words(row.values[notes.id])) : [];
   const bodies = withBody.length ? `; bodies: ${withBody.length} record${withBody.length === 1 ? "" : "s"} (${withBody.length <= 12 ? listed(titles(withBody)) : `${listed(titles(withBody.slice(0, 12)))} …`})${noted.length ? `, ${listed(titles(noted))} keeping ${notes.name} too (its details show them among its values, over the body)` : ""}` : "";
+  // Its record template: the blocks a record made on the page starts its body with.
+  const template = templateOf(host);
+  const blocks = template ? elements(template).length : 0;
+  const templateSaid = template ? `; a record template (${blocks} block${blocks === 1 ? "" : "s"}${blocks ? "" : ": records made on the page get no body of it"})` : "";
   // Each formula's values as the page works them out (TODAY() today here): its records', how many are empty, and its failures or none.
   const worked = formulas.map((column) => {
     const values = rows.map((row) => getValue(row, column, byId));
     const failed = values.filter(isError);
-    const said = (value) => (typeof value === "number" ? String(Math.round(value * 100) / 100) : typeof value === "boolean" ? (value ? "✓" : "✗") : Array.isArray(value) ? value.join(", ") : String(value));
+    const said = (value) => (typeof value === "number" ? formulaNumber(value, column.numberFormat) : typeof value === "boolean" ? (value ? "✓" : "✗") : Array.isArray(value) ? value.join(", ") : String(value));
     // Every record's value where there are 20 or fewer, else the first 8.
     const shown = rows.map((row, at) => [titles([row])[0], values[at]]).filter(([, value]) => !isEmpty(value)).slice(0, rows.length <= 20 ? 20 : 8).map(([name, value]) => `${name} ${said(value)}`);
     const empty = values.filter((value) => isEmpty(value) && !isError(value)).length;
     return `${column.name}: ${shown.join(" · ") || "none"}${shown.length < values.length - empty - failed.length ? " …" : ""}${empty ? `, ${empty} empty` : ""}${failed.length ? `, ${failed.length} failing (${failed[0].error})` : ", none failing"}`;
   });
   const today = formulas.some((column) => /TODAY\s*\(/i.test(column.formula ?? "")) ? ` (TODAY() is ${todayStr()} here: the page works it out on the reader's day)` : "";
-  return `${rows.length} record${rows.length === 1 ? "" : "s"}, ${columns.length} column${columns.length === 1 ? "" : "s"}, ${state}${width}; views: ${views.map(viewSaid).join("; ")}${drawn.length ? `; numbers drawn: ${drawn.join(", ")}` : ""}${bodies}${worked.length ? `; formulas${today}: ${worked.join("; ")}` : ""}`;
+  return `${rows.length} record${rows.length === 1 ? "" : "s"}, ${columns.length} column${columns.length === 1 ? "" : "s"}, ${state}${width}; views: ${views.map(viewSaid).join("; ")}${drawn.length ? `; numbers drawn: ${drawn.join(", ")}` : ""}${bodies}${templateSaid}${worked.length ? `; formulas${today}: ${worked.join("; ")}` : ""}`;
 }
 
 /**

@@ -3,7 +3,7 @@ import { isColumnSource } from "./outline-shape.mjs";
 import { linkAddress, linkIcon } from "./web-links.mjs";
 
 // The sidebar column an extension provides (docs/workbench.md "Extension columns", references/extensions.md
-// for the Agent that writes one): <workspace>/extensions/<id>/sidebar.json,
+// for the Agent that writes one): extensions/<id>/sidebar.json of the asset folder (~/.gallery),
 //   { "title": "语雀", "icon": "📗", "entries": [
 //     { "id": "team", "title": "团队知识库", "url": "https://www.yuque.com/team",
 //       "children": [ { "id": "weekly", "title": "周报", "url": "https://www.yuque.com/team/weekly" } ] },

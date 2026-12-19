@@ -3,21 +3,16 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { escapeMarkup } from "../shared/escape.mjs";
 import { browserSaid, openBrowser } from "./browser-open.mjs";
-import { packageRoot, projectRoot, release, reportsDirectory, viteConfigFile } from "../shared/paths.mjs";
-import { workspaceId, registerQuietly } from "../shared/workspace-registry.mjs";
-import { serviceLocation, workspaceBase } from "../shared/service-location.mjs";
-import { fullAddress } from "../shared/page-address.mjs";
+import { distribution, packageRoot, projectRoot, release, viteConfigFile } from "../shared/paths.mjs";
+import { serviceLocation } from "../shared/service-location.mjs";
 import { findPreviewServer, galleryVersion, portIsFree, previewServerFor, readAnnouncement } from "../shared/preview-server.mjs";
-import { documentLinks } from "../shared/reports.mjs";
-import { defaultWorkspace, documentDirectory, documentFiles } from "../shared/workspace.mjs";
 
 // Commands reuse the sole service announced in <data>/server.json. When none answers, start
 // it detached at the data directory's last port, or the first free port from GALLERY_PORT/8080.
-// The process serves the default home; document addresses retain their registered owner's prefix.
-// Logs live at <data>/logs/server.log. Older CLI versions are replaced; a live dev service is reused.
-// new/import/duplicate print the user's workbench address immediately after creating a document
+// The process serves the workbench and every folder in the sidebar (no workspace: 0.5.0); a document's addresses are its folder's
+// (~fp-<id>/…). Logs live at <data>/logs/server.log. Older CLI versions are replaced; a live dev service is reused.
+// new, import and duplicate print the user's workbench address immediately after creating a document
 // (and open no browser unless --open asks: arguments.mjs openAsked).
 // --no-preview or GALLERY_NO_PREVIEW=1 leaves the service alone.
 
@@ -26,7 +21,7 @@ export const USER_LINE = "交给用户（现在就把这个地址给用户；用
 export const AGENT_LINE = "Agent 自用（只有文档页，不交给用户）：";
 /**
  * What gallery new's and gallery import's 下一步 line says first when their last line gives the address
- * (`preview`: previewOfNew's lines), `then` after it: to send the user that address, written out in
+ * (`preview`: their lines), `then` after it: to send the user that address, written out in
  * the line, now, in a message of its own, so that the user can open the document while the Agent works.
  * A sentence to forward "as it is"
  * in its place (a second full-width colon in the line, the Agent's own words in the first person) was
@@ -47,8 +42,7 @@ export function nextLine(preview, then) {
   return `下一步：${last.startsWith(USER_LINE) ? sendFirst(last.slice(USER_LINE.length)) : ""}${then}`;
 }
 /**
- * The default browser opened at the address a command's last line gives (`preview`: previewLines' or
- * previewOfNew's lines): gallery open's and gallery page open's (a person runs them to open a page),
+ * The default browser opened at the address a command's last line gives (`preview`: the command's lines): gallery open's and gallery page open's (a person runs them to open a page),
  * `--no-browser` (or GALLERY_NO_BROWSER=1) opening none; gallery new's, import's and duplicate's only
  * when --open asks (arguments.mjs openAsked). The line saying it, or null with no address.
  */
@@ -56,7 +50,66 @@ export async function browserLine(preview, options) {
   const last = preview.at(-1) ?? "";
   if (!last.startsWith(USER_LINE)) return null;
   if (options.has("--no-browser")) return "Not opened in a browser (--no-browser).";
-  return browserSaid(await openBrowser(last.slice(USER_LINE.length)));
+  return browserSaid(await openBrowser(await browserAddress(last.slice(USER_LINE.length))));
+}
+/**
+ * gallery open --json's browser field (open.mjs, ./gallery-file.mjs openGalleryFile): { opened: true }, or { opened: false, why }
+ * (--no-browser, GALLERY_NO_BROWSER, or the browser did not start), the default browser opened at `address` as browserLine opens it.
+ */
+export async function browserOpened(address, options) {
+  if (options.has("--no-browser")) return { opened: false, why: "--no-browser" };
+  return openBrowser(await browserAddress(address));
+}
+
+// A tab opened by npm/npx can be served by the desktop app. Keep printed/shareable
+// addresses unchanged. Only pass a fixed distribution name, never a local path.
+export async function browserAddress(address, source = distribution, read = readAnnouncement) {
+  if (source !== "npm" && source !== "npx") return address;
+  const url = new URL(address);
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.pathname !== "/") return address;
+  const server = await read({ ask: false });
+  if (server?.port !== Number(url.port) || server.distribution === source) return address;
+  if (url.searchParams.has("galleryFrom")) url.searchParams.delete("galleryFrom");
+  url.search += (url.search ? "&" : "?") + "galleryFrom=" + source;
+  return url.href;
+}
+/**
+ * gallery open --json (open.mjs, ./gallery-file.mjs openGalleryFile; what the desktop app's main process reads: the plan's 1.1,
+ * docs/internals.md "gallery open --json"): the server serverFor found or started (`result`, ok) as it says itself. GET
+ * /__gallery/workspace/info gives its Gallery's version, its process and its data folder; GET /__gallery/about its distribution
+ * (null from a Gallery before 0.5.0's desktop work, which has no such route); the announcement (<data>/server.json, read alone) its
+ * keeper (the process a gallery command started, its parent: null for npm run dev's). `address` the workbench's.
+ */
+export async function openFacts(result) {
+  const ask = async (route) => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${result.port}${route}`, { redirect: "error", signal: AbortSignal.timeout(5000) });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const [info, about, announced] = await Promise.all([ask("/__gallery/workspace/info"), ask("/__gallery/about"), readAnnouncement({ ask: false }).catch(() => null)]);
+  const pid = info?.server?.pid ?? result.pid ?? null;
+  return {
+    ok: true,
+    address: addressOf(result.port),
+    port: result.port,
+    pid,
+    keeper: announced?.pid === pid && Number.isInteger(announced?.keeper) ? announced.keeper : null,
+    version: info?.gallery ?? info?.server?.version ?? null,
+    distribution: about?.distribution ?? null,
+    kind: info?.server?.kind ?? result.kind ?? "cli",
+    started: Boolean(result.started),
+    replaced: result.replaced ?? null,
+    movedFrom: result.movedFrom ?? null,
+    data: info?.server?.data ?? layout.data,
+  };
+}
+/** gallery open --json's line when it fails: { ok: false, reason, message }, exit 1. */
+export function openFailed(reason, message) {
+  console.log(JSON.stringify({ ok: false, reason, message }));
+  process.exitCode = 1;
 }
 /** The environment variable that keeps gallery new and gallery import from starting the server. */
 export const NO_PREVIEW = "GALLERY_NO_PREVIEW";
@@ -77,27 +130,10 @@ const viteBin = path.join(projectRoot, "node_modules", "vite", "bin", "vite.js")
 /** The release's server (src/server/start.mjs bundled): node:http, no Vite. */
 export const serverEntry = path.join(packageRoot, "dist", "server.mjs");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const serviceRoot = defaultWorkspace();
 const layout = serviceLocation();
 const previewLogFile = layout.serverLog;
-export const ownerBase = () => workspaceBase(reportsDirectory);
-/** A document's page (shown as a reader sees it with ?present: no editor, nothing kept). */
-export const pageOf = (port, slug) => `http://127.0.0.1:${port}${ownerBase()}/generated/${slug}.html`;
-/**
- * The same page as the Agent's own (?agent: the Agent 自用 line's, gallery block try's): what it
- * saves is no reader's edit but the Agent's, in the recent versions and the record of edits
- * (src/editor/page/autosave.mjs).
- */
-export const agentPageOf = (port, slug) => `${pageOf(port, slug)}?agent`;
 /** The address to give the user: the workbench. */
 export const addressOf = (port) => `http://127.0.0.1:${port}/`;
-// The same with document `slug`, and block `block` of it, open: by its link, or its page id, which opens it all the same, when the workspace cannot be read for it.
-export const placeAddress = async (port, place) => {
-  const links = await documentLinks(reportsDirectory).then(result => result.links, () => null);
-  const address = fullAddress(`http://127.0.0.1:${port}`, place, links);
-  return ownerBase() ? address.replace("/#", `/#~${workspaceId(reportsDirectory)}/`) : address;
-};
-
 /** The ports a server is tried on, in order: the data directory’s last one, then `count` from `first`. */
 export async function portsToTry({ first = firstPort(), count = PORTS } = {}) {
   const last = Number((await fsp.readFile(layout.lastPortFile, "utf8").catch(() => "")).trim());
@@ -118,21 +154,20 @@ async function openLog() {
 // own (dist/server.mjs: src/server/production.mjs), in its home folder (never the caller's, which
 // Windows would then keep from being deleted, nor the package's, which npm could not replace); in a
 // source checkout Vite with the dev server's config, after the shared kit files it serves are written
-// (their files are replaced in place, so a server running meanwhile never misses one). GALLERY_WORKSPACE
-// names the default home to it.
+// (their files are replaced in place, so a server running meanwhile never misses one).
 async function start(port, command) {
   if (!release) {
     const { writeSharedAssets } = await import("../render/pipeline.mjs"); // the render's build: loaded only to start a server
     await writeSharedAssets();
   }
   const log = await openLog();
-  fs.writeSync(log, `\n[${new Date().toISOString()}] ${command}: Gallery ${galleryVersion} on 127.0.0.1:${port} for ${reportsDirectory}\n`);
+  fs.writeSync(log, `\n[${new Date().toISOString()}] ${command}: Gallery ${galleryVersion} on 127.0.0.1:${port} for ${layout.data}\n`);
   const [args, cwd] = release
     ? [[serverEntry, "--port", String(port)], os.homedir()]
     : [[viteBin, "--config", viteConfigFile, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], projectRoot];
   const child = spawn(process.execPath, args, {
     cwd,
-    env: { ...process.env, GALLERY_WORKSPACE: serviceRoot, GALLERY_SERVER_KIND: "cli" },
+    env: { ...process.env, GALLERY_SERVER_KIND: "cli" },
     detached: true,
     stdio: ["ignore", log, log],
     windowsHide: true,
@@ -143,35 +178,20 @@ async function start(port, command) {
 }
 
 /**
- * The shared Gallery server, found or started, answering: for document `slug`, its page with the
- * document's title; with none, the workbench's info. `command`: what the log says started a server.
+ * The shared Gallery server, found or started, answering (its workbench's info). `command`: what the log says started a server.
  * Resolves to { ok: true, port, pid, kind, started (a server started here), replaced ({ pid, version }
  * of an older one stopped, or null), passed (the ports passed over, as "4317 (in use)"), movedFrom (the
  * port the data directory's server was on when the last command found it, when that is another, else
  * null) } or { ok:
- * false, reason, message }: "missing" (no such document), "busy" (the shared Gallery server took the
+ * false, reason, message }: "busy" (the shared Gallery server took the
  * request and gave no answer: never a second started beside it), "newer" (a newer Gallery's server,
  * busy), "stuck" (an older one would not stop), "ports" (none free), "timeout" (no answer in
  * `starting` ms), "stopped" (the server started here stopped; its last words in the message).
- * `baseline`: gallery open's, writing gallery qa's baseline first when there is none
- * (src/cli/qa-baseline.mjs previewBaseline: of the document before the round of changes the page is
- * opened for); never new's or import's, whose document is new (its first look pictures its cards).
  * `ports`: those to try (portsToTry: the tests name theirs).
+ * GALLERY_NO_START=1 (the desktop app's commands once Electron runs: docs/desktop.md "Opening a file"): the server that answers
+ * is used, whatever its version, and none is started or replaced ("ports": none runs), as in the sandbox.
  */
-export async function serverFor({ slug = null, command = `gallery open${slug ? ` ${slug}` : ""}`, ports = null, starting = STARTING, baseline = false } = {}) {
-  await registerQuietly(reportsDirectory);
-  let titled = () => true;
-  if (slug) {
-    const files = documentFiles(documentDirectory(slug, reportsDirectory));
-    const source = await fsp.readFile(files.html, "utf8").catch(() => null);
-    if (source === null) return { ok: false, reason: "missing", message: `No document "${slug}": ${files.html} does not exist (gallery new ${slug} "<标题>" makes one; gallery list lists those there are).` };
-    // Silent, and never fails; loaded only for it (it reads documents with the render's parser).
-    if (baseline) await import("./qa-baseline.mjs").then(({ previewBaseline }) => previewBaseline(slug, source));
-    // The titles the page may show: the file's own (the page's <title>, as written) and its metadata's.
-    const metadata = await fsp.readFile(files.json, "utf8").then(JSON.parse).catch(() => ({}));
-    const titles = [/<title>([^<]*)<\/title>/i.exec(source)?.[1]?.trim(), typeof metadata.title === "string" ? metadata.title.trim() : ""].filter(Boolean);
-    titled = (body) => titles.length === 0 || titles.some((title) => body.includes(title) || body.includes(escapeMarkup(title)));
-  }
+export async function serverFor({ command = "gallery open", ports = null, starting = STARTING } = {}) {
   // The port the last command found the server on (lastPortFile): a server on another now is a changed address, which serverLine says.
   const wasOn = Number((await fsp.readFile(layout.lastPortFile, "utf8").catch(() => "")).trim());
   const candidates = ports ?? (await portsToTry());
@@ -180,18 +200,22 @@ export async function serverFor({ slug = null, command = `gallery open${slug ? `
   // person runs them, to open a page; their `command` keeps an Agent's --no-browser: open.mjs, page.mjs);
   // after any other command, an Agent's, gallery open with --no-browser (no tab of the user's opened by an
   // Agent's step: the user, 2026-11-13).
-  const again = /^gallery (?:page )?open\b/.test(command) ? command : `gallery open${slug ? ` ${slug}` : ""} --no-browser`;
+  const again = /^gallery (?:page )?open\b/.test(command) ? command : "gallery open --no-browser";
 
   // The shared Gallery server, looked for on the candidates from index `from` on (the ports passed
   // before it in `passed`): the one announced, or one started on the first free port.
   const serverFrom = async (from, passed = []) => {
     const sandbox = Boolean(process.env.GALLERY_SANDBOX);
-    const found = await previewServerFor({ ports: sandbox ? [] : candidates.slice(from), start: (port) => start(port, command),
-      ...(sandbox ? { version: "0.0.0" } : {}) });
-    if (found.busy?.newer) return { failed: { ok: false, reason: "newer", message: `A newer Gallery (${found.busy.version}) serves this Gallery data directory (port ${found.busy.port}, pid ${found.busy.pid}) and gave no answer in 10s; this is Gallery ${galleryVersion}. Update this one (npm i -g @heycys/gallery@latest), or run ${again} again in a while.` } };
+    const findOnly = sandbox || process.env.GALLERY_NO_START === "1";
+    const found = await previewServerFor({ ports: findOnly ? [] : candidates.slice(from), start: (port) => start(port, command),
+      ...(findOnly ? { version: "0.0.0" } : {}) });
+    // How this one is updated: the desktop app's by its 设置 › 检查更新… (a new installer), the npm package's by npm.
+    const update = distribution === "desktop" ? "the desktop app: 设置 › 检查更新…" : "npm i -g @heycys/gallery@latest";
+    if (found.busy?.newer) return { failed: { ok: false, reason: "newer", message: `A newer Gallery (${found.busy.version}) serves this Gallery data directory (port ${found.busy.port}, pid ${found.busy.pid}) and gave no answer in 10s; this is Gallery ${galleryVersion}. Update this one (${update}), or run ${again} again in a while.` } };
     if (found.busy) return { failed: { ok: false, reason: "busy", message: `The shared Gallery server (port ${found.busy.port}, pid ${found.busy.pid}) took the request and gave no answer in 10s: it is busy or stuck. Run ${again} again in a while, or stop that process first (gallery stop): a second server for this data directory is not started beside it.` } };
+    if (found.incompatible) return { failed: { ok: false, reason: "protocol", message: found.incompatible } };
     if (found.stuck) return { failed: { ok: false, reason: "stuck", message: `An older Gallery's server serves this Gallery data directory and did not stop: ${found.stuck.message}` } };
-    if (found.port === null) return { failed: { ok: false, reason: "ports", message: sandbox ? "The sandbox service is stopped. Run gallery sandbox to start a new instance." : `No server for this data directory runs, and no port from ${range} is free to start one on: stop a server on one of them (or name another first port: GALLERY_PORT=<n>), then run ${again}.` } };
+    if (found.port === null) return { failed: { ok: false, reason: "ports", message: sandbox ? "The sandbox service is stopped. Run gallery sandbox to start a new instance." : findOnly ? "No server for this data directory runs (GALLERY_NO_START: none is started here)." : `No server for this data directory runs, and no port from ${range} is free to start one on: stop a server on one of them (or name another first port: GALLERY_PORT=<n>), then run ${again}.` } };
     return { ...found, passed: [...passed, ...found.passed] };
   };
 
@@ -203,19 +227,13 @@ export async function serverFor({ slug = null, command = `gallery open${slug ? `
   let answer = "";
   let serving = null; // the pid the server started here announced (its keeper's child in the release)
   const ready = async () => {
-    if (slug) {
-      const response = await fetch(`${pageOf(port, slug)}?present`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-      const body = response?.ok ? await response.text() : "";
-      answer = !response ? "no answer" : !body ? `HTTP ${response.status}` : `HTTP ${response.status} without the title`;
-      return Boolean(body && titled(body));
-    }
     const response = await fetch(`http://127.0.0.1:${port}/__gallery/workspace/info`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
     answer = !response ? "no answer" : `HTTP ${response.status}`;
     return Boolean(response?.ok);
   };
   for (;; await sleep(300)) {
     if (Date.now() > until) {
-      return { ok: false, reason: "timeout", message: `${slug ? pageOf(port, slug) : addressOf(port)} did not answer${slug ? " with the document's title" : ""} in ${starting / 1000}s (${answer})${started ? `; the server's output is in ${previewLogFile}` : ""}.` };
+      return { ok: false, reason: "timeout", message: `${addressOf(port)} did not answer in ${starting / 1000}s (${answer})${started ? `; the server's output is in ${previewLogFile}` : ""}.` };
     }
     if (started) {
       // A server started here owns the data directory once its announcement names its process (it writes
@@ -297,31 +315,3 @@ export const serverLines = (result) => {
   const line = serverLine(result);
   return line ? [line] : [];
 };
-
-/**
- * The lines that end a command that gives the server's address (serverFor's `result`, ok): the
- * server's, when it is news (serverLine); the document's page alone, the Agent's (with a slug); and last the address to give the
- * user now, the workbench (with the document open, by its link, at `block` when one is named: where
- * the user reads and edits it beside the others), after USER_LINE alone.
- */
-export async function previewLines(slug, result, block = null) {
-  const news = serverLine(result); // only when there is news: a server started, replaced, or on another port
-  return [
-    ...(news ? [news] : []),
-    ...(slug ? [`${AGENT_LINE}${agentPageOf(result.port, slug)}`] : []),
-    `${USER_LINE}${slug ? await placeAddress(result.port, { slug, block }) : addressOf(result.port)}`,
-  ];
-}
-
-/**
- * What gallery new and gallery import say last of the document they made: previewLines once the
- * server answers, or, when it was left alone (`skipped`) or could not be started (`result` not ok),
- * how to start it (never a failure of the command: the document is made). `ports`: serverFor's (the tests').
- */
-export async function previewOfNew(slug, { skipped, command, ports = null }) {
-  const later = `gallery open ${slug} --no-browser starts it and prints the address to give the user`;
-  if (skipped) return [`提示：The server was not started (--no-preview or ${NO_PREVIEW}): ${later}.`];
-  const result = await serverFor({ slug, command, ports });
-  if (result.ok) return previewLines(slug, result);
-  return [`问题：The server was not started: ${result.message}`, `  When that is fixed, ${later}.`];
-}

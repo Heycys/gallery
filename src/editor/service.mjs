@@ -1,45 +1,46 @@
 import { documentKey } from "../shared/workspace-address.mjs";
 import { serviceLocation } from "../shared/service-location.mjs";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { FILE as NOTES_FILE } from "../shared/annotations.mjs";
 import { currentCatalog, menuOf } from "../shared/component-catalog.mjs";
-import { escapeTyped } from "../shared/escape.mjs";
+import { COMPONENTS } from "../shared/components/index.mjs";
+import { escapeTyped, scriptJson } from "../shared/escape.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { sendJson } from "../shared/http.mjs";
-import { newNames } from "../shared/new-names.mjs";
 import { REQUEST_ID } from "../shared/ids.mjs";
 import { earlyMoveScript } from "../shared/reading-place.mjs";
 import { UPLOAD_REQUEST_LIMIT } from "../shared/media.mjs";
-import { reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
-import { sameDirectory } from "../shared/preview-server.mjs";
-import { slugPattern } from "../shared/reports.mjs";
+import { slugPattern } from "../shared/places.mjs";
 import { TODO_MOST } from "../shared/workspace-query.mjs";
-import { documentDirectory, documentFiles, isDocumentSource } from "../shared/workspace.mjs";
 import { createAnnotations } from "./annotations.mjs";
 import { createChanges } from "./changes.mjs";
-import { historyDirectory, keepSummariesIn, keepVersionIn, listVersionsIn, readSummariesIn, readVersionIn, versionNamed } from "./history.mjs";
-import { droppedLines, droppedOf, keepDropped } from "./dropped-annotations.mjs";
+import { historyNotes, keepSummariesIn, keepVersionIn, listVersionsIn, readSummariesIn, readVersionIn, versionNamed } from "./history.mjs";
 import { createMediaStore } from "./media-store.mjs";
+import { makePlace } from "../core/documents/place.mjs";
+import { bytesWithUnits, textBaseline } from "../core/formats.mjs";
 import { keepRewrite, takeRewrites } from "./rewrites.mjs";
 import { createSettle, WAIT } from "./settle.mjs";
 import { locateTodos, todoCommit } from "./todos.mjs";
-import { applyEdits, blockChanges, changeLines, changedBlocks, commitEdits, findBlocks, frameOf, handedInSource, hashOf, headerChanged, inStep, instrument, markedBefore, markedVersion, randomBlockId, rebaseOnto, retitledBase, revertCheck, shownSource, textRows } from "./source.mjs";
+import { applyEdits, blockChanges, changeLines, changedBlocks, commitEdits, exportedSource, findBlocks, hashOf, headerChanged, instrument, markedBefore, markedVersion, randomBlockId, rebaseOnto, retitledBase, revertCheck, textRows } from "./source.mjs";
+import { forgetLastScan, forgetLastScans, keepLastScan, narrowScope, scan, scanScope, withScans } from "./source/blocks.mjs";
+import { fileFacts } from "./source/lines.mjs";
+import { withRefs } from "../shared/document-refs.mjs";
+import { packMap } from "../shared/edit-map.mjs";
 import { EMPTY_STYLE, emptyWordsScript, showEmpty } from "./components/placeholder.mjs";
 import { HOST_NAMES, KIND_NAMES } from "./components/registry.mjs";
 import { TOKENS } from "./page/look.mjs";
 import { MARGIN_STYLE, earlyMarginScript } from "./page/margin.mjs";
 
 // Local endpoints behind in-place editing in `npm run dev:local`: the page's commits (autosave)
-// and an export's write of a report's file (the hand-in, which gallery export asks for while this
+// and an export's hand-in of a report (what the export is made of, in memory: nothing written since 2a), which gallery export asks for while this
 // server runs, so that it goes through the queue commits run in).
 // Listening on 127.0.0.1 does not stop other sites open in the same browser from posting to it
 // (or DNS rebinding), so every request needs the exact Host/Origin, a JSON body and the token
-// embedded in the preview page. It only ever writes a document's doc.html (and the title in doc.json;
-// report.html and report.json in a document made before Gallery 0.1: shared/workspace.mjs
-// documentFiles), and the reader's 批注 beside it (annotations.json: annotations.mjs).
+// embedded in the preview page. It only ever writes a document's file (through its mount: src/server/document-service.mjs),
+// and the reader's 批注 in its state (annotations.json: annotations.mjs).
 //
 // With a state directory, the token and the source versions pages were opened on (what their
 // commits name blocks by until they have ids) are kept on disk, so a page opened before the preview
@@ -47,9 +48,9 @@ import { MARGIN_STYLE, earlyMarginScript } from "./page/margin.mjs";
 // each of its writes, and as each write of anyone else's left it, with who made it (history/<slug>/,
 // the recent versions, history.mjs: the workbench's 历史版本, gallery history), the answer
 // to each commit of the last while (receipts/<slug>/), for a commit sent again, and what a reader's
-// edit wrote of an Agent's natural HTML as the kit's markup (rewrites/, rewrites.mjs) and the 批注 a
-// check deleted, their words gone (dropped-annotations/, dropped-annotations.mjs), for the Agent's
-// next check or export to say; and what an Agent (anyone but this service) wrote since the reader last
+// edit wrote of an Agent's natural HTML as the kit's markup (rewrites/, rewrites.mjs), for the Agent's
+// next check or export to say (and, of before 0.5.0's W7, the 批注 a check deleted, their words gone: dropped-annotations/,
+// dropped-annotations.mjs, said once more and taken away; a check deletes none now); and what an Agent (anyone but this service) wrote since the reader last
 // kept or reverted it, under review (changes/<slug>/, changes.mjs: docs/editor.md "Agent's changes").
 //
 // A report's file half written (an Agent between two edits of one change: source/whole.mjs) is
@@ -63,28 +64,93 @@ const maxBody = 2 * 1024 * 1024;
 const maxUpload = UPLOAD_REQUEST_LIMIT; // the biggest upload, as base64
 const maxSnapshots = 50;
 const maxMerges = 3; // a commit is applied again to a file changed meanwhile at most this often
-const maxReceipts = 200; // answers kept of each report's commits
+const REMOVED_KEPT = 200; // units a Markdown document's commits deleted kept for an undo of each (put.mjs `removed`)
+const REMOVED_FOR = 30 * 60 * 1000; // and for how long (ms)
 const BUSY = "文件一再被修改（例如 Agent 正在写入），稍后再同步"; // a commit not applied: the file kept changing, or stayed half written
+// A document's file whose bytes read as no UTF-8: never written (the reviews' F1 mid 2, low 4).
+const NOT_UTF8 = "这份文件不是 UTF-8 编码的文字，Gallery 不改写它";
+// A whole write refused for a file no longer of its format (a Gallery document whose declaration went: the write port's check).
+const NOT_GALLERY = "这份文件已经不是 Gallery 文档了（它的格式声明变了），没有写入";
 const TOO_LARGE = "这次的修改太大，一次存不下"; // a body past what a request may carry
 const POLL = 250; // how often a request waiting for a held file looks at it again
 const AGAIN = Symbol("again"); // a request that found its file held in the queue: it waits outside it again
 const EDITOR_ENTRY = "/__gallery/edit/src/editor/page/editor.mjs"; // the editor, as the preview serves its modules (src/server/routes.mjs)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let engines = 0; // the engines made in this process (each one's key of the scans it keeps: createEditEngine scanKey)
 
-// A body past `limit` is read to its end and let go, which is what gets a page its answer: a request
-// cut off while it sends is one that never reached the server, to the page.
+// A body past `limit` (its Content-Length, or what it sent) is answered at once and the rest of it read and let go, which is what
+// gets a page its answer: a request cut off while it sends is one that never reached the server, to the page.
 function readBody(request, limit = maxBody) {
+  // One that says it is larger (Content-Length) is answered at once, what it sends read and let go; one that sends more than it
+  // may, as soon as it does (nothing more of it kept). Astra's security review of 2026-12-12, its lows.
+  const declared = Number(request.headers?.["content-length"]);
+  if (Number.isFinite(declared) && declared > limit) {
+    request.resume();
+    return Promise.reject(new Error("too-large"));
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let over = false;
     request.on("data", (chunk) => {
+      if (over) return;
       size += chunk.length;
-      if (size > limit) chunks.length = 0;
-      else chunks.push(chunk);
+      if (size <= limit) return void chunks.push(chunk);
+      over = true;
+      chunks.length = 0;
+      reject(new Error("too-large"));
     });
-    request.on("end", () => (size > limit ? reject(new Error("too-large")) : resolve(Buffer.concat(chunks).toString("utf8"))));
+    request.on("end", () => over || resolve(Buffer.concat(chunks).toString("utf8")));
     request.on("error", reject);
   });
+}
+
+// The review of the Agent's changes of a format that has none (./formats.mjs `reviews` false): nothing is ever under
+// review, its read says the version of the file (`versionOf(slug, source)`).
+const noReviews = (versionOf) => ({
+  look: async () => false,
+  wrote: async () => false,
+  read: async (slug, source) => ({ pending: false, version: versionOf(slug, source) }),
+  stamp: async () => null,
+  known: async () => false,
+  seen: async () => null,
+  snapshot: async () => null,
+  baseText: () => null,
+  lines: async () => null,
+  clear: async () => {},
+  restore: async () => {},
+  forget: async () => {},
+  idle: async () => {},
+});
+
+/**
+ * A commit's request (`request`: { texts, units, touch }) without the changes of the blocks a format's put refused
+ * (`refused`: [{ block, unit }], `block` the index of a text block among the view `base`'s, `unit` the id of the unit it
+ * stands in, or of a block the commit made): { request, texts (the keys of the texts left out), units (of the units'
+ * changes left out) }. A change names a unit by its id or the id the page proposes for a block it makes; a refused
+ * block outside any unit is the title's (its texts left out), any other refusal naming no unit leaves everything out.
+ */
+function withoutRefused(request, refused, base) {
+  const scanned = scan(base);
+  const named = new Set();
+  let title = false;
+  let all = false;
+  for (const { block, unit } of refused) {
+    if (typeof unit === "string") named.add(unit);
+    else if (Number.isInteger(block) && scanned.blocks[block]?.kind === "title") title = true;
+    else all = true;
+  }
+  const names = (ref) => Boolean(ref) && typeof ref === "object" && (named.has(ref.id) || named.has(ref.blockId));
+  const holds = (node) => Boolean(node) && typeof node === "object" && (named.has(node.blockId) || names(node.unit) || names(node.copy) || (Array.isArray(node.children) && node.children.some(holds)));
+  const textOut = (entry) => all || (entry?.block?.title ? title : names(entry?.block?.unit) || (Array.isArray(entry?.parts) && entry.parts.some((part) => named.has(part?.blockId))));
+  const unitOut = (op) => all || names(op?.unit) || holds(op?.insert);
+  const texts = request.texts.filter(textOut).map((entry) => entry?.key);
+  const units = request.units.filter(unitOut).map((op) => op?.key);
+  return {
+    request: { texts: request.texts.filter((entry) => !textOut(entry)), units: request.units.filter((op) => !unitOut(op)), touch: all ? [] : request.touch.filter((ref) => !names(ref)) },
+    texts,
+    units,
+  };
 }
 
 // The token pages send with each request: the one in the state directory, made on first use.
@@ -103,46 +169,141 @@ export function loadToken(directory) {
   return token;
 }
 
-// `reportsDirectory`: the workspace whose documents it edits (shared/workspace.mjs: a document's folder
-// by documentDirectory, its files by documentFiles). `stateDirectory` (optional) keeps the token,
-// snapshots and recent versions. `write` writes a document's files (writeAtomic; tests pass their own). `ids`: how a save
+// Where a state folder of the engine's own keeps each document's state (`stateDirectory`, an engine given no `states`: the
+// tests'): <kind>/<slug>, its snapshots one folder for all.
+const layoutStates = (stateDirectory) => Object.freeze({
+  for: (slug) => Object.freeze({
+    history: path.join(stateDirectory, "history", slug),
+    changes: path.join(stateDirectory, "changes", slug),
+    receipts: path.join(stateDirectory, "receipts", slug),
+    snapshots: path.join(stateDirectory, "snapshots"),
+    rewrites: path.join(stateDirectory, "rewrites", slug),
+    droppedAnnotations: path.join(stateDirectory, "dropped-annotations", slug),
+  }),
+});
+
+// An engine is a mount's (src/server/document-service.mjs: mount(...).engine(options)), a folder runtime's
+// (src/server/folder-runtime.mjs: its Markdown documents and its Gallery HTML ones, each an engine of its own), which never
+// reads a doc.json (0.5.0: a Gallery document is one .html, 5a-G). `stateDirectory` (optional) keeps
+// snapshots and recent versions where no `states` are given (a folder's engine: its folder's data, <data>/folders/<id>/, its
+// documents' state the DocumentStateStore's `states`). `emojiLibrary`: the folder of custom emojis its media store offers
+// (none: the asset folder's, src/shared/gallery-paths.mjs globalPlaces). `isPage(slug)`: a document never reviewed (none:
+// every one is; 写作偏好 is its own runtime with no review, ./preferences-runtime.mjs). `ids`: how a save
 // names the blocks it touches for the first time and the blocks made on the page (applyEdits: true
 // for random ids, or a function returning the next one). `finish`: what the server adds to what a
 // commit, a naturalized page or an export writes (the kit tags its blocks need: withNeededKitTags).
 // `log`: where what the Agent should know of a write is said (the dev server's log): the natural HTML
-// a reader's first edit wrote as the kit's markup (changeLines), as gallery export says what it wrote,
-// and the 批注 a check deleted because their words are gone (dropped-annotations.mjs).
+// a reader's first edit wrote as the kit's markup (changeLines), as gallery export says what it wrote.
 // `settling`: createSettle's options (`now`, `hold`, `quiet`) and `wait` (WAIT), for tests.
 // `onChanges(slug)`: a review of the Agent's changes to a report started, grew, ended, was kept or
 // reverted (its pages read it again: the preview's event stream says "changes"). `listBudget`: how long one answer of
-// 历史版本's list works out what versions changed (LIST_BUDGET ms; tests give their own).
-export function createEditService({ base = "", token: serviceToken = null, reportsDirectory = defaultReportsDirectory, stateDirectory = null, write: writeFile = writeAtomic, ids = true, finish = (text) => text, log = null, settling = {}, onChanges = () => {}, listBudget = LIST_BUDGET } = {}) {
+// 历史版本's list works out what versions changed (LIST_BUDGET ms; tests give their own). `removedLimits`: { kept, for, now }
+// of what a Markdown document's deleted units are kept for an undo (REMOVED_KEPT, REMOVED_FOR, Date.now; tests give their own).
+// `format` and `store` (./formats.mjs, docs/editor.md "Formats"; both needed): what its documents are written in and where
+// their files are, a folder's (src/server/folder-runtime.mjs: htmlFormat and markdownFormat, its folder store). `states`: where
+// each document's state is (`for(slug)`: history, changes, receipts, snapshots, rewrites, droppedAnnotations), the
+// DocumentStateStore's for a folder's; else <kind>/<slug> in `stateDirectory`. `notesWhy(slug, { cheap })`: why a document's file is
+// shown as its text (a Markdown file's: the folder runtime's markdownRaw, { reason } or null, a promise of it; `cheap` by its bytes
+// alone), its 批注 then listed as kept, none made (./annotations.mjs rawOf; md-notes-server).
+export function createEditEngine({ mount, base = "", token: serviceToken = null, stateDirectory = null, emojiLibrary = null, isPage = null, ids = true, finish = (text) => text, log = null, settling = {}, onChanges = () => {}, listBudget = LIST_BUDGET, removedLimits = {}, format = null, store: givenStore = null, states: given = null, places = null, notesWhy = null } = {}) {
+  // The DocumentService's mount of the folder it edits (src/server/document-service.mjs): its queues, its receipts, its one
+  // write. No engine writes a document's file, queues a request or keeps a receipt of its own (1c).
+  if (!mount || typeof mount.queue !== "function" || typeof mount.write !== "function") throw new Error("an edit engine is made by the DocumentService (src/server/document-service.mjs: a mount's engine): it writes through its mount");
+  // What its documents are written in and where their files are: a folder runtime's (src/server/folder-runtime.mjs), never a default.
+  if (!format || !givenStore) throw new Error("an edit engine needs its format and its store (./formats.mjs, src/server/folder-store.mjs): none was given");
+  const documents = givenStore;
+  const engineKey = `e${++engines}`; // what its documents' scans kept across requests are keyed under (scanKey)
   const token = serviceToken ?? loadToken(serviceLocation().data);
-  const settle = createSettle(settling);
+  // Where each document's state is (src/core/documents/state.mjs's kinds, by its slug: `states.for(slug)`): a folder's
+  // runtime gives the DocumentStateStore's (documents/<file id>/, src/server/document-states.mjs); with none, `stateDirectory`'s
+  // <kind>/<slug> (layoutStates); neither: nothing kept on disk. A slug the store refuses keeps nothing (null).
+  const states = given ?? (stateDirectory ? layoutStates(stateDirectory) : null);
+  const stateOf = (slug) => {
+    try {
+      return states?.for(slug) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const settle = createSettle({ ...settling, halfWritten: format.halfWritten });
+  // A document's 批注 (annotations.json): its state's (a folder's document: documents/<file id>/annotations.json, the
+  // DocumentStateStore's), else beside its source (states with no such kind: the tests').
+  const notesFileOf = (slug) => stateOf(slug)?.annotations ?? path.join(folderOf(slug), NOTES_FILE);
   const waitFor = settling.wait ?? WAIT;
   // Every write of the service: a report's file it wrote is its own (settle: whole, and told its pages at
   // once), and whose it was (`by`: "reader", the reader's edit, or "agent", a commit of a page of the
-  // Agent's own or the Agent's hand-in), which the workspace's record of edits counts it as (writerOf).
+  // Agent's own or the Agent's hand-in), which the record of edits counts it as (writerOf).
+  // The store writes it (a folder's through its fence) and says whose file it is.
   const writers = new Map(); // slug -> { hash, by }: the service's last write of its file
+  const toldEarly = new Set(); // slugs whose pages were told a run of writes early, until its announcement once quiet (noteTaken's `run`)
+  // A document's own file goes through the mount (the DocumentService's write: its queue's, its place and grant checked, the
+  // registry told); what else a document keeps (its annotations.json) through its store.
   const write = async (file, text, options, by = "reader") => {
-    const done = await writeFile(file, text, options);
-    if (done !== false && isDocumentSource(path.basename(file))) {
-      const slug = path.basename(path.dirname(file));
+    const own = documents.isSource(file) ? documents.idOf(file) : null;
+    const done = own ? await mount.write(own, text, { ...(options ?? {}), file, by }) : await documents.write(file, text, options);
+    const slug = done !== false ? own : null;
+    if (slug) {
       settle.wrote(slug, text);
       writers.set(slug, { hash: hashOf(text), by });
     }
     return done;
   };
-  // A document's folder and its files (doc.html and doc.json, or an old one's report.html and report.json).
-  const folderOf = (slug) => documentDirectory(slug, reportsDirectory);
-  const sourceOf = (slug) => documentFiles(folderOf(slug)).html;
+  // A commit written in place (2a): its splices of `current` (the text read, whose digest is the plan's base: the DocumentService
+  // writes them only into that very text), the format's interpretation of it carried (a Gallery HTML file's declaration: the
+  // service refuses the plan when the file says another), the file then `out.file`. As write() for the rest.
+  const writeUnits = async (file, current, out, by, opening = null, landed = null) => {
+    const own = documents.isSource(file) ? documents.idOf(file) : null;
+    if (!own) return write(file, out.file, { expect: current, landed }, by);
+    // Its edits held to the text read as the save's baseline (src/core/formats.mjs textBaseline, bytesWithUnits: in order, apart,
+    // none cutting a pair of a character beyond the BMP): a plan that is not is never handed on (a fault of the write's, said).
+    try {
+      bytesWithUnits(textBaseline(current), out.splices);
+    } catch (error) {
+      log?.(`${own}: a write in place not taken (${error.message})`);
+      return false;
+    }
+    // Its interpretation the page's (the version it opened on: a file that is no longer of it is refused at the write, F2 L2).
+    const plan = { kind: "units", base: createHash("sha256").update(current).digest("hex").slice(0, 16), edits: out.splices, ...(format.interpretation ? { interpretation: format.interpretation(opening ?? current) } : {}) };
+    const done = await mount.writePlan(own, plan, { file, by, landed });
+    if (done !== false) {
+      settle.wrote(own, out.file);
+      writers.set(own, { hash: hashOf(out.file), by });
+    }
+    return done;
+  };
+  // A write of `text` (`run(landed)`: write's or writeUnits', `landed` handed on to the DocumentService) whose ids its format
+  // kept before the file was written (a Markdown document's shadow ids: put, properties, resplice): the format told whether
+  // it was made (formats.mjs `written`), so that a text its expect refused, never the file's, is never what the file's next
+  // text is matched to. Made: told the moment the file is in place (`landed`, called by the disk write right after its rename,
+  // nothing awaited between: the --markdown fuzz's seed 6, someone else's write read as the file between the rename and the
+  // answer matched to the version before it), and made whatever follows (a stat, the lock let go: one that throws leaves the
+  // file written all the same). Not made (refused, failed before its rename): told so as `run()` ends. As `run()` resolves.
+  const writeKept = async (slug, text, run) => {
+    let told = false;
+    const tell = (done) => {
+      if (told) return;
+      told = true;
+      format.written?.(slug, text, done);
+    };
+    let done = false;
+    try {
+      done = await run(() => tell(true));
+      return done;
+    } finally {
+      tell(Boolean(done));
+    }
+  };
+  // A document's folder (where its own files are) and its file.
+  const folderOf = (slug) => documents.folderOf(slug);
+  const sourceOf = (slug) => documents.fileOf(slug);
+  // A document's file read as the store reads it (a local folder's: strictly UTF-8, 2 MB at most), null for none.
+  const readSource = (file) => (file ? documents.read(file) : Promise.resolve(null));
   // Source versions served to preview pages: the merge base when the file changes before a save.
   // The last 50 are kept in memory and, with a state directory, as <version>.html files there
   // (the ones used last are kept).
   const snapshots = new Map();
-  const snapshotDirectory = stateDirectory && path.join(stateDirectory, "snapshots");
+  const snapshotDirectory = (slug) => stateOf(slug)?.snapshots ?? null;
   let disk = Promise.resolve(); // snapshot writes, one at a time
-  let queue = Promise.resolve();
 
   // Keeps the newest `max` files of a state directory whose names match `belong`, and deletes the rest:
   // the oldest by modification time (the ones used last stay) or, `by: "name"`, by name. Run on the
@@ -155,18 +316,19 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     await Promise.all(oldest.slice(0, oldest.length - max).map((name) => fs.rm(path.join(directory, name), { force: true })));
   };
 
-  const store = (version, source) => {
-    if (!snapshotDirectory) return;
+  const store = (version, source, slug) => {
+    const directory = snapshotDirectory(slug);
+    if (!directory) return;
     disk = disk.then(async () => {
-      const file = path.join(snapshotDirectory, `${version}.html`);
+      const file = path.join(directory, `${version}.html`);
       const now = new Date();
       try {
         await fs.utimes(file, now, now); // already there: now the one used last
         return;
       } catch {}
-      await fs.mkdir(snapshotDirectory, { recursive: true });
+      await fs.mkdir(directory, { recursive: true });
       await writeAtomic(file, source);
-      await keepRecent(snapshotDirectory, /^[a-f0-9]{16}\.html$/, maxSnapshots);
+      await keepRecent(directory, /^[a-f0-9]{16}\.html$/, maxSnapshots);
     }).catch(() => {}); // not writable: the snapshot lasts as long as the server
   };
 
@@ -175,13 +337,19 @@ export function createEditService({ base = "", token: serviceToken = null, repor
   // outside the service: the Agent's, or not known for the first one kept): before and after each write
   // of the service's own, and as the service takes a write of anyone else's (keepTaken). On the disk
   // chain, in the order asked. Resolves to the id of the version that holds it (null: not kept, with no
-  // state directory or one not writable: no safety net, nothing else changes).
-  const keepVersion = (slug, source, meta = {}) => {
-    if (!stateDirectory || typeof source !== "string" || !slugPattern.test(slug)) return Promise.resolve(null);
-    const run = disk.then(() => keepVersionIn(historyDirectory(stateDirectory, slug), source, meta)).catch(() => null);
+  // state directory or one not writable: no safety net, nothing else changes). keepVersionTold: the same, resolving to { id }
+  // or { id: null, error } (not kept), what a write of the service's own says in its answer's notes (history.mjs historyNote:
+  // Astra's review of 2026-12-12, Medium 1, the write done all the same); null with no history to keep in.
+  const keepVersionTold = (slug, source, meta = {}) => {
+    const history = typeof source === "string" && slugPattern.test(slug) ? stateOf(slug)?.history : null;
+    if (!history) return Promise.resolve(null);
+    const run = disk.then(() => keepVersionIn(history, source, meta, { extension: format.extension })).then((id) => ({ id }), (error) => ({ id: null, error }));
     disk = run;
     return run;
   };
+  const keepVersion = (slug, source, meta = {}) => keepVersionTold(slug, source, meta).then((told) => told?.id ?? null);
+  // An answer's `notes` of a version not kept, none when every one was (the answers as they were).
+  const told = (notes) => (notes.length ? { notes } : {});
   // A take of the report's file (a page served, a write announced, a commit's or a request's read of
   // it, the look as the server starts): the file kept as a version when it is not the service's own last
   // write, a write of anyone else's (an Agent's Write or Edit, a hand edit, a write while no server ran).
@@ -189,70 +357,52 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (typeof source !== "string" || writers.get(slug)?.hash === hashOf(source)) return Promise.resolve(null);
     return keepVersion(slug, source, { kind: "write" });
   };
+  // A take of its pages': the same, but none while a run of writes told them early goes on (noteTaken's `run`): a page served as
+  // it takes an early telling in, the review its bar reads then (the `changes` that telling sent), a command's.
+  const keepSeen = (slug, source) => (toldEarly.has(slug) ? Promise.resolve(null) : keepTaken(slug, source));
 
-  // The answers to commits, by the id the page gave each (`request`): in memory, and with a state
-  // directory as receipts/<slug>/<id>.json (the last maxReceipts of each report), so that one sent
-  // again after a restart gets its answer too. Each with a digest of what the commit carried.
-  const receipts = new Map(); // "<slug> <id>" -> { digest, answer }
-  const receiptDirectory = (slug) => stateDirectory && path.join(stateDirectory, "receipts", slug);
-  const keepReceipt = (slug, id, digest, answer) => {
-    receipts.set(`${slug} ${id}`, { digest, answer });
-    while (receipts.size > maxReceipts * 4) receipts.delete(receipts.keys().next().value);
-    const directory = receiptDirectory(slug);
-    if (!directory) return;
-    disk = disk.then(async () => {
-      await fs.mkdir(directory, { recursive: true });
-      await writeAtomic(path.join(directory, `${id}.json`), JSON.stringify({ digest, answer }));
-      await keepRecent(directory, { test: (name) => name.endsWith(".json") && REQUEST_ID.test(name.slice(0, -".json".length)) }, maxReceipts);
-    }).catch(() => {}); // not writable: the answer is kept as long as the server runs
-  };
-  const findReceipt = async (slug, id) => {
-    const known = receipts.get(`${slug} ${id}`);
-    if (known) return known;
-    const directory = receiptDirectory(slug);
-    if (!directory) return null;
-    await disk;
-    try {
-      const kept = JSON.parse(await fs.readFile(path.join(directory, `${id}.json`), "utf8"));
-      return typeof kept?.digest === "string" && kept.answer?.ok ? kept : null;
-    } catch {
-      return null;
-    }
-  };
+  // The answers to commits, by the id the page gave each (`request`): the DocumentService's receipts (its mount's answered and
+  // keep), in memory and, with a state directory, as receipts/<slug>/<id>.json (the last 200 of each document), so that one
+  // sent again after a restart gets its answer too. Each with a digest of what the commit carried.
+  const receiptDirectory = (slug) => stateOf(slug)?.receipts ?? null;
+  const keepReceipt = (slug, id, digest, answer) => mount.keep(slug, id, digest, answer, receiptDirectory(slug));
 
   // What a commit or the reader's hand-in wrote of the Agent's natural HTML as the kit's markup (rewrites.mjs): in memory, and
   // with a state directory there, where gallery check and gallery export take it.
   const rewritten = new Map(); // slug -> [{ time, changes }]
   const keptRewrite = (slug, changes) => {
     const time = new Date().toISOString();
-    if (!stateDirectory) return void rewritten.set(slug, [...(rewritten.get(slug) ?? []), { time, changes }].slice(-20));
-    disk = disk.then(() => keepRewrite({ stateDirectory, reportsDirectory, slug, time, changes })).catch(() => {}); // not writable: the log says it still
+    const folder = stateOf(slug)?.rewrites;
+    if (!folder) return void rewritten.set(slug, [...(rewritten.get(slug) ?? []), { time, changes }].slice(-20));
+    disk = disk.then(() => keepRewrite({ folder, slug, time, changes })).catch(() => {}); // not writable: the log says it still
   };
   const takeRewritten = async (slug) => {
-    if (!stateDirectory) {
+    const folder = stateOf(slug)?.rewrites;
+    if (!folder) {
       const entries = rewritten.get(slug) ?? [];
       rewritten.delete(slug);
       return entries;
     }
     await disk;
-    return takeRewrites({ stateDirectory, reportsDirectory, slug });
+    return takeRewrites({ folder, slug });
   };
 
-  const remember = (version, source) => {
+  const remember = (version, source, slug) => {
     snapshots.delete(version);
     snapshots.set(version, source);
     while (snapshots.size > maxSnapshots) snapshots.delete(snapshots.keys().next().value);
-    store(version, source);
+    store(version, source, slug);
   };
 
   // A snapshot from memory, or from disk after a restart (checked against its version).
-  const recall = async (version) => {
+  const recall = async (version, slug) => {
     if (snapshots.has(version)) return snapshots.get(version);
-    if (!snapshotDirectory || !versionPattern.test(version)) return null;
+    const directory = snapshotDirectory(slug);
+    if (!directory || !versionPattern.test(version)) return null;
     await disk;
-    const source = await fs.readFile(path.join(snapshotDirectory, `${version}.html`), "utf8").catch(() => null);
+    const source = await fs.readFile(path.join(directory, `${version}.html`), "utf8").catch(() => null);
     if (source === null || hashOf(source) !== version) return null;
-    remember(version, source);
+    remember(version, source, slug);
     return source;
   };
 
@@ -263,39 +413,72 @@ export function createEditService({ base = "", token: serviceToken = null, repor
   // live reload's, a commit's, the revert check's), so an Agent's natural file is no one else's write
   // to a page that shows it. Nothing is written: the file changes with the reader's first edit (a
   // commit is applied to this text) or the Agent's export (handIn).
-  // What it made of the texts read lately is kept (the last few, by the whole text): shownSource reads
-  // nothing but the text, so the same text is shown the same, and a report read again (a page loaded
-  // again, the workbench's twin of it, the announce of a write, a commit) is not parsed again for it
-  // (2.5 ms on a big report). Its `changes` are only ever read.
-  const shownTexts = new Map(); // source -> { text, changes }
-  const shown = (source) => {
-    const known = shownTexts.get(source);
-    if (known) return known;
-    const made = shownSource(source, { finish });
-    shownTexts.set(source, made);
-    while (shownTexts.size > 8) shownTexts.delete(shownTexts.keys().next().value);
-    return made;
+  // The format's view (./formats.mjs: the last few kept by their text, a report read again not parsed again for it, 2.5
+  // ms on a big one; a local folder's Markdown file its view, made the format's way). Its `changes` are only ever read.
+  // What a document's references may name (../shared/document-refs.mjs: its place's rule, the format's `refsOf(slug)`; none: not
+  // tested), around each synchronous step taken of it: its view, its page's map, its commit and its put.
+  const refsOf = (slug) => format.refsOf?.(slug) ?? null;
+  const shown = (source, slug, options) => withRefs(refsOf(slug), () => format.view(source, slug, options));
+  // The scan of the text a document's pages see, kept across requests (source/blocks.mjs keepLastScan, N1 of 2026-12-12): of
+  // its page made (preview) and of each commit (the text its pages see after it), which the next commit's scope takes as its
+  // base's. Of a document whose references are tested by the text alone (`refsOf` none: a local folder's Markdown, the one a
+  // save of which parses a view of megabytes); a Gallery document's tests are its place's, made anew each request, under which
+  // no scan is ever taken again. Its key this engine's own; forgotten when a read finds the pages see another text (a write
+  // of someone else's), and when its pages are gone a while (forgetScan, the folder's runtime: its last page's events closed).
+  const scanKey = (slug) => `${engineKey} ${slug}`;
+  const keepScanOf = (slug, scope, text) => {
+    if (refsOf(slug) === null) withRefs(null, () => keepLastScan(scanKey(slug), scope, text));
+  };
+  // The same, only when scope `scope` scanned `text` (a request that took someone else's write: its review's look scanned the
+  // view its pages see now, which the next commit takes as its base, md-agent-save); else what is kept stays (read() forgets
+  // one of a text its pages no longer see).
+  const keepHeldScan = (slug, scope, text) => {
+    if (scope instanceof Map && typeof text === "string" && scope.has(text)) keepScanOf(slug, scope, text);
+  };
+  // A version's text as its pages see it, or as it is where that does not read (a version's words are shown as written).
+  const viewText = (slug, source) => {
+    try {
+      return shown(source, slug).text;
+    } catch {
+      return source;
+    }
   };
   // The Agent's changes under review (changes.mjs): every take of a report's file is looked at
   // (`look`), every write of the service's own is told it (`wrote`), a commit's with the same commit
   // applied to the baseline (rebaseOnto), so that the reader's own edits never count as the Agent's;
-  // all in their own queue, after the answer. Not the 写作偏好 page's (in .gallery/pages/).
-  const pagesDirectory = path.join(path.resolve(reportsDirectory), ".gallery", "pages");
-  const reviews = createChanges({
-    stateDirectory, shown: (source) => shown(source).text, folderOf, log,
-    isPage: (slug) => path.resolve(folderOf(slug)).startsWith(pagesDirectory + path.sep),
-  });
+  // all in their own queue, after the answer. Not a document `isPage` says (none given: every one is reviewed; 写作偏好 is its
+  // own Markdown runtime since 5a, ./preferences-runtime.mjs, with no review). A format whose file is not
+  // its view (a local folder's Markdown, stage P3b: format.review) keeps the baseline as the file's own text, its view
+  // compared, a commit replayed on its view and put back into it, 撤回 writing it (changes.mjs `source`).
+  const pageOf = isPage ?? (() => false);
+  const reviews = format.reviews ? createChanges({
+    directoryOf: states ? (slug) => stateOf(slug)?.changes ?? null : null, shown: (source, slug) => shown(source, slug).text, bornOf: documents.bornOf, log, valid: documents.valid,
+    isPage: pageOf,
+    source: format.review ?? null,
+  }) : noReviews((slug, source) => hashOf(shown(source, slug).text));
   const noted = (slug, job) => job.then((moved) => { if (moved) onChanges(slug); }, (error) => log?.(`${slug}: the Agent's changes not kept (${error.message})`));
   /**
    * A report as its pages see it: { file, source (the file's text), text, version (the hash of
    * text), changes (what naturalize made the kit's in it) }, or null when it has no file.
    */
-  async function read(slug, given = undefined) {
-    if (typeof slug !== "string" || !slugPattern.test(slug)) return null;
+  async function read(slug, given = undefined, { scope = null, seen = true, file: asFile = true } = {}) {
+    if (!documents.valid(slug)) return null;
     const file = sourceOf(slug);
-    const source = given !== undefined ? given : await fs.readFile(file, "utf8").catch(() => null);
+    if (!file) return null;
+    const source = given !== undefined ? given : await readSource(file);
     if (source === null) return null;
-    const { text, changes } = shown(source);
+    // The file's text as read: its view the newest, what it needs kept kept (a Markdown document's shadow ids, matched to the
+    // version before: formats.mjs) before anyone is told its version. `file: false`: a text that is not the file now (what the
+    // preview last took of a file held, readTaken: the file before the service's own write, which takes nothing), its view
+    // made as any other text's, the newest left as it is (the written-window review: that older text settled the newest, the
+    // file written back after the hold was matched to it, a paragraph the reader's commit had written given a new id). Its scans
+    // (a Markdown file written outside: its units matched to the version before, rematch.mjs, which scans both views) in
+    // `scope`, the request's (scanScope's: a command's take of a file, whose review's look reads them again), else its own: the
+    // version before's taken from what is kept of what its pages saw (keepScanOf), not scanned again. `seen: false`: a text
+    // its pages do not see (an older version's words counted, the folder runtime's activity), what is kept of theirs left.
+    const { text, changes } = withScans(() => shown(source, slug, { file: asFile }), scope ?? scanScope());
+    if (seen) forgetLastScan(scanKey(slug), text); // a scan kept of what its pages saw before: no longer theirs
+    await format.kept?.(slug);
     return { file, source, text, version: hashOf(text), changes };
   }
 
@@ -305,12 +488,14 @@ export function createEditService({ base = "", token: serviceToken = null, repor
    * it), wait (ms until it may be taken, or its pages told of it), own (this service wrote it) }.
    */
   async function settled(slug) {
-    if (typeof slug !== "string" || !slugPattern.test(slug)) return { source: null, held: false, signs: [], wait: 0, own: false };
-    const file = sourceOf(slug);
-    // Read before its time: a write between the two makes the file look newer than what was read, never older.
-    const source = await fs.readFile(file, "utf8").catch(() => null);
+    const file = documents.valid(slug) ? sourceOf(slug) : null;
+    if (!file) return { source: null, held: false, signs: [], wait: 0, own: false };
+    // Read before its time: a write between the two makes the file look newer than what was read, never older. Asked before
+    // both (`at`): its quiet is the time since its last write as it was read, however long the server took to come back to it.
+    const at = settle.now();
+    const source = await readSource(file);
     const mtime = (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0;
-    return { source, ...settle.judge(slug, { source, mtime }) };
+    return { source, ...settle.judge(slug, { source, mtime, at }) };
   }
 
   /** settled(slug) once the file is not held, or as it stands at `until` (a time) when it still is. */
@@ -325,13 +510,36 @@ export function createEditService({ base = "", token: serviceToken = null, repor
   /**
    * A report as a page is served it (read): its file once taken, `wait` ms at most for one held
    * (whenTaken), and, while it is held still, the text the preview last took of it, which its pages
-   * show (the file as it is when the preview has taken none: a server started since); `held` says the
-   * file was held still (the workspace's facts read such a one again when next asked).
+   * show (the file as it is when the preview has taken none: a server started since), its view no read of the file (read's
+   * `file: false`: never the newest); `held` says the file was held still (the workspace's facts read such a one again when
+   * next asked).
    */
-  async function readTaken(slug, { wait = waitFor } = {}) {
+  async function readTaken(slug, { wait = waitFor, scope = null } = {}) {
     const state = await whenTaken(slug, Date.now() + wait);
-    const report = await read(slug, state.held && state.taken !== undefined ? state.taken : state.source);
+    const taken = state.held && state.taken !== undefined;
+    const report = await read(slug, taken ? state.taken : state.source, { scope, file: !taken });
     return report && { ...report, held: state.held === true };
+  }
+
+  /**
+   * A report as readTaken(slug, { wait: 0 }) gives it ({ file, source, text, version, held }), nothing of the service
+   * changed: its file judged without a hold started or a write taken (settle.peek), its view made without being kept the
+   * newest (a Markdown document's shadow ids neither matched for good nor written). What a reader that is no page reads it
+   * by (the data cards across folders, 3e's review: a card's query in the middle of an edit leaves the page's takes, the
+   * file's state and its shadow ids as they were); null when it has no file.
+   */
+  async function peekTaken(slug) {
+    const file = documents.valid(slug) ? sourceOf(slug) : null;
+    if (!file) return null;
+    const at = settle.now();
+    const read = await readSource(file);
+    if (read === null) return null;
+    const mtime = (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0;
+    const state = settle.peek(slug, { source: read, mtime, at });
+    const source = state.held && state.taken !== undefined ? state.taken : read;
+    const peek = format.peekText?.(source, slug);
+    const text = peek ? await peek : shown(source, slug).text;
+    return { file, source, text, version: hashOf(text), held: state.held === true };
   }
 
   /**
@@ -351,18 +559,43 @@ export function createEditService({ base = "", token: serviceToken = null, repor
    * only until they move it themselves, and the editor is imported only once the page has loaded.
    * The page's map carries what its menus show of the workspace's component packages (`components`:
    * menuOf), each with the tags of the kit's files it asks for (`kit`, by `kitTags(ids)`, the render's),
+   * the same tags for each of the kit's own components that asks for files (`kit`: blockKit, page/kit.mjs),
    * and what the reader hid of the built-in blocks (`hidden`: page/offered.mjs).
    * `editor`: where the page imports the editor from (the preview server names its modules by their
    * stamp, which a browser keeps them under: src/server/stamps.mjs).
    */
+  // What a page's menus show of the workspace's component packages (the map's `components`, and POST /__gallery/edit/menu's:
+  // the page reads it again there as the catalog changes), each with the tags of the kit's files it asks for (`kitTags`).
+  function componentsMenu({ kitTags = () => [], catalog = currentCatalog() } = {}) {
+    return format.components ? menuOf(catalog).map(({ assets, ...entry }) => ({ ...entry, kit: kitTags(assets) })) : [];
+  }
+
+  // What a page loads for each of the kit's components that asks for files of the kit (the map's `kit`, by the component's id:
+  // `kitTags(its assets)`, the tags the render puts on a page that holds one, as a package's `kit`): what comes onto the page
+  // and uses one (shared/components/index.mjs usedComponents, the render's rule) brings them, where the page was served
+  // without them (page/kit.mjs), so that the page has every file a load of it would (5a-Y: the pull, kitMissing).
+  const blockKit = (kitTags) => Object.fromEntries(COMPONENTS.filter((component) => (component.assets ?? []).length > 0).map((component) => [component.id, kitTags(component.assets)]).filter(([, tags]) => tags.length > 0));
+
   function preview(slug, source, { editor = EDITOR_ENTRY, kitTags = () => [] } = {}) {
-    const { html, map } = instrument(source);
-    remember(map.version, source);
+    const tests = refsOf(slug);
+    // Its scan, the one kept of this text when there is one, kept for its first commit (keepScanOf).
+    const scope = scanScope();
+    const { html, map } = withRefs(tests, () => withScans(() => instrument(source), scope));
+    keepScanOf(slug, scope, source);
+    remember(map.version, source, slug);
     const catalog = currentCatalog();
-    const components = menuOf(catalog).map(({ assets, ...entry }) => ({ ...entry, kit: kitTags(assets) }));
-    const payload = JSON.stringify({ slug, token, ...map, components, hidden: catalog.settings.hidden }).replace(/</g, "\\u003c");
+    // A format whose documents hold no package's block (a local folder's Markdown) offers none; its page's map says its
+    // profile (`profile`: "markdown", what its page offers, stage P2b's).
+    const components = componentsMenu({ kitTags, catalog });
+    // The ids of the text's units matched by their words alone to the version before (a Markdown document written
+    // outside: formats.mjs guessed), which its pull takes for guesses (pull/plan.mjs `guessed`).
+    const guessed = format.guessed?.(slug, source) ?? null;
+    // Its dialect (`dialect`: { obsidian }, a local folder's, stage P2e): an Obsidian vault's page offers Obsidian's callout.
+    const dialect = format.dialectOf?.(slug) ?? null;
+    // `outside`: someone else's write is 外部修改 to the page (a local folder's: an Agent, Obsidian, an editor alike).
+    const payload = scriptJson({ slug, token, ...packMap(map), components, kit: blockKit(kitTags), hidden: catalog.settings.hidden, ...(format.profile ? { profile: format.profile } : {}), ...(tests ? { rule: tests.name } : {}), ...(dialect ? { dialect } : {}), ...(format.outside ? { outside: true } : {}), ...(guessed?.length ? { guessed } : {}) });
     const snippet = `<script type="application/json" id="doc-edit-map" data-doc-dev>${payload}</script>
-  <script data-doc-dev>document.currentScript.remove(); import(${JSON.stringify(editor)});</script>`;
+  <script data-doc-dev>document.currentScript.remove(); import(${scriptJson(editor)});</script>`;
     const head = `<style data-doc-dev>.doc-display { display: none; }</style>
   <style data-doc-dev data-ge-palette>${TOKENS}</style>
   <style data-doc-dev>${EMPTY_STYLE}</style>
@@ -370,19 +603,22 @@ export function createEditService({ base = "", token: serviceToken = null, repor
   <script data-doc-dev>document.currentScript.remove(); document.documentElement.setAttribute("data-ge-order", "file");</script>
   <script data-doc-dev>document.currentScript.remove(); ${earlyMoveScript}</script>
   <style data-doc-dev data-ge-margin-style>${MARGIN_STYLE}</style>
-  <script data-doc-dev>document.currentScript.remove(); ${earlyMarginScript(documentKey(slug, base), { notes: existsSync(path.join(folderOf(slug), NOTES_FILE)) })}</script>`;
-    return { html: showEmpty(html), snippet, head };
+  <script data-doc-dev>document.currentScript.remove(); ${earlyMarginScript(documentKey(slug, base), { notes: format.notes && existsSync(notesFileOf(slug)) })}</script>`;
+    // How many scripts each snippet holds, said to the server, which gives each the nonce and refuses one that holds another
+    // number (src/server/trusted-page.mjs nonced): the map and the entry; the empty blocks' words, the tables' order, the
+    // early move and the margin.
+    return { html: showEmpty(html), snippet, head, scripts: { snippet: 2, head: 4 } };
   }
 
   /**
-   * A page opened on this text without preview() making it again (the preview server served the
-   * page it kept: src/server/page-cache.mjs): its version is kept as preview() keeps it, the merge
-   * base of the page's commits.
+   * A page opened on this text without preview() making it again (a page the server served that preview() did not make
+   * here: a Markdown page the folder runtime kept, src/server/page-cache.mjs): its version is kept as preview() keeps it, the
+   * merge base of the page's commits.
    */
-  const opened = (source) => remember(hashOf(source), source);
+  const opened = (source, slug = null) => remember(hashOf(source), source, slug);
 
   // A request from a page of this server: a POST with the exact Host and Origin, the token and a
-  // JSON body. Returns { error } or { body }. (The workspace service checks its requests with it too.)
+  // JSON body. Returns { error } or { body }. (A folder runtime's routes check theirs with it: src/server/folder-runtime.mjs.)
   // Its checks before the body: a POST with the exact Host and Origin and the token. null, or the refusal [status, body].
   function checkHeaders(request) {
     if (request.method !== "POST") return [405, { ok: false, reason: "method" }];
@@ -436,7 +672,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
       return [200, body];
     };
     const file = sourceOf(slug);
-    const openingSource = typeof opening === "string" && versionPattern.test(opening) ? await recall(opening) : null;
+    const openingSource = typeof opening === "string" && versionPattern.test(opening) ? await recall(opening, slug) : null;
     // A deleted unit comes back (undo) only as this server took it out of this report.
     const seal = (source) => createHmac("sha256", token).update(`${slug}\n${source}`).digest("hex").slice(0, 32);
     for (let attempt = 1; ; attempt++) {
@@ -444,10 +680,18 @@ export function createEditService({ base = "", token: serviceToken = null, repor
       if (current === null) return [404, { ok: false, reason: "missing" }];
       // Half written (written again while the commit waited its turn): it waits outside the queue again.
       if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
+      // A file no longer of the format its page edits (a Gallery HTML file whose declaration went: a plain page now, 6.3): the
+      // operations of the format it was are not replayed into it.
+      if (format.accepts && !format.accepts(current)) return [409, { ok: false, reason: "format", message: "这份文件已经不是 Gallery 文档了（它的格式声明变了），这次的修改没有保存" }];
       // An Agent's write the announcement has not told yet is the Agent's still: kept as its version, under review.
       keepTaken(slug, current);
       noted(slug, reviews.look(slug, current));
-      const { text: base, changes } = shown(current); // the file as the page sees it
+      // The request's scans (source/blocks.mjs withScans), from its view of the file on: a Markdown file an Agent wrote that no
+      // take has matched yet, its units matched to its pages' (rematch.mjs: their view's scan, kept by the last commit, not made
+      // again; md-agent-save), then the commit and its put (below).
+      const scope = scanScope();
+      const before = withScans(() => shown(current, slug, { file: true }), scope); // the file as the page sees it (its format's view)
+      const { text: base, changes } = before;
       // The ids it gives, in order: given again where the same commit is applied to a review's baseline.
       const given = [];
       const giving = () => {
@@ -455,44 +699,177 @@ export function createEditService({ base = "", token: serviceToken = null, repor
         given.push(id);
         return id;
       };
-      const result = commitEdits({ current: base, opening: openingSource, texts, units, touch, ids: ids ? giving : false, seal, pageIds });
-      // `finish`: what the server adds to what a commit wrote (the kit tags its blocks now need).
-      const { title, icon, ...rest } = result;
-      const text = result.text === base ? base : finish(result.text);
-      if (text !== result.text) Object.assign(rest, { version: hashOf(text), frame: frameOf(text) }); // the page takes the file as written, the tags too (and what it is besides its units: the pull's)
+      // The commit on the view, then what of it the format writes into the file (./formats.mjs put: HTML's the text
+      // `finish`ed, the kit tags its blocks now need; Markdown's spliced into the .md where it was made).
+      let request = { texts, units, touch };
+      // Its references' tests (refsOf), one for the commit and its put: the scans they share are those made under the same tests.
+      const tests = refsOf(slug);
+      const commitOf = (asked) => {
+        given.length = 0;
+        return withScans(() => withRefs(tests, () => commitEdits({ current: base, markdown: format.id === "markdown", opening: openingSource, ...asked, ids: ids ? giving : false, seal, pageIds, pictures: format.pictures ?? null, alike: format.alikeWords ?? null })));
+      };
+      const putOf = async (made) => {
+        if (made.text === base) return { file: current, view: { text: base }, same: true };
+        // What the commit changes stamped with what the format writes of the file itself at its first real edit (Gallery
+        // HTML: its Native ID when it has none, main's data-doc-id the head's: 9.5's 6), the page's text the stamped one.
+        if (format.stamp) {
+          const stamped = format.stamp(made.text, slug);
+          if (stamped !== made.text) Object.assign(made, { text: stamped, stamped: true }); // its version and frame then the receipt's (below)
+        }
+        // The big title renamed: its properties' title the same where it was the old one (a Gallery document's: docs/folders.md
+        // "The properties"), in the same write as <title>; its version then the receipt's too.
+        if (format.retitled && made.title) {
+          const retitled = format.retitled(made.text, made.title);
+          if (retitled !== made.text) Object.assign(made, { text: retitled, stamped: true });
+        }
+        const out = await withRefs(tests, () => format.put(current, before, made.text, slug, { removed: removedOf(slug), step: (run) => stepped(() => withRefs(tests, run)) }));
+        pruneRemoved(slug);
+        return out;
+      };
+      // A commit and its put share the request's scans (source/blocks.mjs withScans, `scope`): the base, the result and the file
+      // written each scanned once, not three times each. The commit and the put up to the first thing it awaits are one step; a
+      // Markdown file's put is answered by its worker after that (bounded.mjs putLater: the server's thread serving the rest
+      // meanwhile, md-async-put, 2026-12-16), and what the format makes of the answer (its shown text's scans, the ids it keeps)
+      // is a step of the same scope again (format.put's `step`). Once the put is done the scope holds the result's alone
+      // (narrowScope: its base and what the put compared let go while the file is written, the review of N1's low): its receipt
+      // learnt in it, the scan of the text its pages see after it kept for the next commit (keepScanOf), whose base it is, and
+      // the review's replay of the commit given it (reviews.wrote: its rows of the file written read from it, md-agent-save).
+      const stepped = (run) => withScans(run, scope);
+      const commitAndPut = (asked) => {
+        const [result, putting] = stepped(() => {
+          const result = commitOf(asked);
+          return [result, putOf(result)];
+        });
+        return [result, putting.finally(() => narrowScope(scope, result.text))];
+      };
+      let [result, putting] = commitAndPut(request);
+      let out = await putting;
+      // What the format cannot write exactly (a change Markdown cannot say: put.mjs's refusal; a Gallery HTML commit not written
+      // back in place, src/editor/source/in-place/put.mjs: nothing written): the commit again without the changes of the blocks
+      // it names, each of those a conflict of its own (`markdown`, `html`: format.refusedReason; its card's 撤销这处改动 the
+      // file's words back); refused again, nothing of it.
+      let unwritten = null;
+      if (out.refused) {
+        unwritten = withoutRefused(request, out.refused, base);
+        request = unwritten.request;
+        [result, putting] = commitAndPut(request);
+        out = await putting;
+        if (out.refused) {
+          unwritten = withoutRefused({ texts, units, touch }, [{ block: null, unit: null }], base);
+          request = unwritten.request;
+          result = stepped(() => commitOf(request));
+          out = { file: current, view: { text: base }, same: true };
+        }
+      }
+      // The answer follows the view of what is written (the format's receipt: HTML's the version and frame of the text
+      // finished; Markdown's learnt again of its view where it is not the engine's).
+      // (Its answer not worked out: the ids its put kept for a text never written dropped, `written`, before the error goes on.)
+      const learnt = () => {
+        try {
+          return withScans(() => format.receipt(result, out.view.text), scope);
+        } catch (error) {
+          if (!out.same) format.written?.(slug, out.file, false);
+          throw error;
+        }
+      };
+      // Not its `text` either (the whole text its pages see after it, which no page reads of an answer: its version says it): a
+      // Markdown file of 1 MB a text of 3.9 MB in each answer, sent, and kept among the DocumentService's receipts in memory
+      // (2,000 of them) and on disk (200 a file), a server holding 2.7 MB more for each save it answered (md-save-memory, 2026-12-16).
+      const { title, icon, stamped: _, text: _whole, ...rest } = out.view.text === result.text && !result.stamped ? result : learnt();
+      narrowScope(scope, out.view.text); // what its pages see of the file written: the next commit's base, and the review's rows of it
+      if (unwritten) {
+        const reason = format.refusedReason ?? "markdown";
+        rest.texts = [...rest.texts, ...unwritten.texts.map((key) => ({ key, status: "conflict", reason }))];
+        rest.units = [...rest.units, ...unwritten.units.map((key) => ({ key, status: "conflict", reason }))];
+        log?.(`${slug}: ${unwritten.units.length + unwritten.texts.length} change(s) the file could not take exactly, held on cards (${reason})`);
+      }
       // Someone else wrote the file since the page last knew it (`known`: the version its last
       // commit left, or the one it opened on): the page shows their changes once it has nothing
       // left to commit.
       const receipt = { ...rest, foreign: typeof known === "string" && hashOf(base) !== known };
       // `wrote`: whether this commit changed the file (one that changed nothing, all of it already
       // there or refused, wrote no version of its own: the page does not take the file's for one).
-      // A natural file it changes nothing in stays as the Agent wrote it.
-      if (text === base) return answer({ ok: true, ...receipt, wrote: false, notes: [] });
-      keepVersion(slug, current, { kind: "write" }); // as it was: the last one kept, or a write of someone else's no take kept yet
-      if (!(await write(file, text, { expect: current }, agent === true ? "agent" : "reader"))) {
+      // A natural file it changes nothing in stays as the Agent wrote it. The text the page holds of it is what its
+      // pages see of the file from now on (a Markdown file's words the page writes and the file keeps none of).
+      if (out.same) {
+        format.shows(slug, current, out.view.text);
+        keepScanOf(slug, scope, out.view.text);
+        return answer({ ok: true, ...receipt, wrote: false, notes: [] });
+      }
+      const keptBefore = keepVersionTold(slug, current, { kind: "write" }); // as it was: the last one kept, or a write of someone else's no take kept yet
+      format.shows(slug, out.file, out.view.text); // what its pages see of the file being written, before its announcement reads it
+      // (Its expect refused: someone else wrote the file since it was read, the commit applied again to theirs, its put's ids
+      // of a text never written dropped first: writeKept.)
+      if (!(await writeKept(slug, out.file, (landed) => (out.splices ? writeUnits(file, current, out, agent === true ? "agent" : "reader", openingSource, landed) : write(file, out.file, { expect: current, landed }, agent === true ? "agent" : "reader"))))) {
+        if ((await strictlyRead(file)).encoding) return [422, { ok: false, reason: "encoding", message: NOT_UTF8 }];
         if (attempt === maxMerges) return [409, { ok: false, reason: "busy", message: BUSY }];
         continue;
       }
-      // As the commit left it: an Agent writing over it right away loses nothing for good.
-      keepVersion(slug, text, { by: agent === true ? "agent" : "reader", kind: "commit" });
+      keepScanOf(slug, scope, out.view.text); // the text its pages see of the file written (format.shows): the next commit's base
+      // As the commit left it: an Agent writing over it right away loses nothing for good. Either not kept, said in the answer's
+      // notes (Medium 1 of Astra's review), awaited before it (its receipt holds them: a request sent again written once).
+      const keptAfter = keepVersionTold(slug, out.file, { by: agent === true ? "agent" : "reader", kind: "commit" });
       // A review of the Agent's changes: the same commit applied to its baseline, after the answer (their queue),
       // what the file refused left out (`result`: a conflict held on a card stays the reader's to decide).
-      noted(slug, reviews.wrote(slug, text, (baseline) => {
+      // In the request's scope: the file written's view scanned once, by the commit (the job's rows of it), its own scans let go
+      // with the job. Queued now (before the announcement of this write takes it: a look after it sees the service's own
+      // write), done once the answer is sent (`after`: the turn of the event loop after this returns, its answer on its way):
+      // a Markdown baseline's replay is a put of the whole file in the worker and its rows again, some four seconds of 1 MB
+      // that the reader waited for before their save was answered (md-agent-save, 2026-12-12). What it ends (the review's
+      // state, its pages told) is the same, a moment later; a request that reads the review waits for it in the queue.
+      let sent;
+      const answered = new Promise((resolve) => (sent = resolve)).then(() => new Promise((resolve) => setImmediate(resolve)));
+      noted(slug, reviews.wrote(slug, out.file, (baseline) => {
         let next = 0;
-        return rebaseOnto(baseline, { opening: openingSource, texts, units, touch, pageIds, seal, ids: ids ? () => given[next++] ?? (typeof ids === "function" ? ids() : randomBlockId()) : false }, result);
-      }));
-      if (changes.length) {
-        // The Agent's natural HTML, now the kit's markup.
-        if (log) log(changeLines(file, changes).join("\n"));
-        keptRewrite(slug, changes);
+        const rebased = withScans(() => withRefs(refsOf(slug), () => rebaseOnto(baseline, { opening: openingSource, ...request, pageIds, seal, alike: format.alikeWords ?? null, ids: ids ? () => given[next++] ?? (typeof ids === "function" ? ids() : randomBlockId()) : false }, result)));
+        return format.retitled && result.title ? format.retitled(rebased, result.title) : rebased; // its properties' title as the file's took it
+      }, { scope, after: answered }));
+      try {
+        // The Agent's natural HTML, now the kit's markup: what the write rewrote of it (a write in place, out.rewrote: the rules
+        // of the hunks it spliced; the whole view, every rule).
+        const rewrote = out.rewrote ?? changes;
+        if (rewrote.length) {
+          if (log) log(changeLines(file, rewrote).join("\n"));
+          keptRewrite(slug, rewrote);
+        }
+        // A format of a header (a Gallery document; a Markdown file's title is its own): the title updated said, and <title> not
+        // following it where it was another (titleNotes; 5a-I: it said nothing, the D-unit's TITLE_NOTES).
+        const notes = [...historyNotes(await keptBefore, await keptAfter), ...(title && format.header ? titleNotes(title) : [])];
+        return answer({ ok: true, ...receipt, wrote: true, notes });
+      } finally {
+        sent();
       }
-      const notes = [...(title ? await retitle(path.dirname(file), title) : []), ...(icon !== undefined ? await reicon(path.dirname(file), icon) : [])];
-      return answer({ ok: true, ...receipt, wrote: true, notes });
     }
   }
 
-  // To-dos of report `slug` checked from another page (workspace.setTodo: POST
-  // /__gallery/workspace/todo, src/workbench/service.mjs; docs/editor.md "To-dos checked from another
+  // What each document's Markdown put keeps of the units a commit deleted, their source as the file held it, for an
+  // undo that puts one back (put.mjs `removed`, stage P2a-2's): one Map a document, each entry kept REMOVED_FOR at most
+  // from when a commit's put made it and REMOVED_KEPT of a document at most, the oldest going first (pruned after each
+  // put: a delete undone later than that is written from the page's words, as any block made).
+  const removedUnits = new Map(); // slug -> { units: Map (put's), made: Map(id -> { entry, at }) }
+  const removedOf = (slug) => {
+    if (!removedUnits.has(slug)) removedUnits.set(slug, { units: new Map(), made: new Map() });
+    return removedUnits.get(slug).units;
+  };
+  const { kept: removedKept = REMOVED_KEPT, for: removedFor = REMOVED_FOR, now: removedNow = Date.now } = removedLimits;
+  const pruneRemoved = (slug, now = removedNow()) => {
+    const held = removedUnits.get(slug);
+    if (!held) return;
+    for (const [id, entry] of held.units) if (held.made.get(id)?.entry !== entry) held.made.set(id, { entry, at: now });
+    for (const [id, { at }] of held.made) {
+      if (held.units.has(id) && now - at <= removedFor) continue;
+      held.made.delete(id);
+      held.units.delete(id);
+    }
+    const oldest = [...held.made].sort((a, b) => a[1].at - b[1].at).map(([id]) => id);
+    for (const id of oldest.slice(0, Math.max(0, held.units.size - removedKept))) {
+      held.made.delete(id);
+      held.units.delete(id);
+    }
+  };
+
+  // To-dos of report `slug` checked from another page (a card's check, through its folder's runtime:
+  // src/server/folder-runtime.mjs setTodos; docs/editor.md "To-dos checked from another
   // page"): `items` ([{ ref, done }], what the page merged of the checks waiting for this document) found in
   // the file as its pages see it (./todos.mjs locateTodos), and those that change it written as one commit
   // through handleCommit, the reader's, as a page's own check is (an attribute op each, the item given an id
@@ -509,13 +886,13 @@ export function createEditService({ base = "", token: serviceToken = null, repor
       const { source, held } = await settled(slug);
       if (source === null) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
       if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
-      const { text } = shown(source);
+      const { text } = shown(source, slug, { file: true });
       const spots = locateTodos(slug, source, text, items);
       const { commit, changed } = todoCommit(text, spots);
       const results = spots.map((spot, index) => (spot.reason ? { ok: false, reason: spot.reason } : { ok: true, changed: changed[index], block: spot.unit.blockId ?? null }));
       if (!commit) return [200, { ok: true, results, wrote: false }];
       const version = hashOf(text);
-      remember(version, text); // the opening version an item without an id is named in
+      remember(version, text, slug); // the opening version an item without an id is named in
       const answered = await handleCommit({ slug, opening: version, units: commit.units, touch: commit.touch }, until);
       if (answered === AGAIN) return AGAIN;
       const [status, answer] = answered;
@@ -536,40 +913,158 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     });
   }
 
+  // A change of the front matter's property table (POST /__gallery/md/properties of a local folder, stage P2d:
+  // docs/folders.md "The properties"), no commit of blocks: the format's `properties` on the file as it is now (one
+  // whose front matter is not the one the page saw: refused, 409 changed, its card the page's), written as a commit's
+  // write is (the file as it was and as it is now kept among its versions, the store's expect, tried again when the
+  // file changed meanwhile), the service's own write (its pages told at once). A format with none answers 400.
+  async function handleProperties(body, until) {
+    const { slug } = body;
+    if (typeof slug !== "string" || !slugPattern.test(slug) || typeof format.properties !== "function") return [400, { ok: false, reason: "body" }];
+    for (let attempt = 1; ; attempt++) {
+      const { source: current, held } = await settled(slug);
+      if (current === null) return [404, { ok: false, reason: "missing" }];
+      if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
+      keepTaken(slug, current);
+      const out = await format.properties(current, slug, body);
+      if (out.refused) return [409, { ok: false, reason: out.refused }];
+      if (out.same) return [200, { ok: true, wrote: false, version: hashOf(shown(current, slug).text), ...out.answer }];
+      const keptBefore = keepVersionTold(slug, current, { kind: "write" });
+      if (!(await writeKept(slug, out.file, (landed) => write(sourceOf(slug), out.file, { expect: current, landed }, "reader")))) {
+        if (attempt === maxMerges) return [409, { ok: false, reason: "busy", message: BUSY }];
+        continue;
+      }
+      const keptAfter = keepVersionTold(slug, out.file, { by: "reader", kind: "commit" });
+      // The reader's property is no change of someone else's: the review's baseline takes the same change of its front
+      // matter, three ways (stage P2f: what the change changed of the file's front matter put on the baseline's, which
+      // someone else may have changed elsewhere; their lines touched, the baseline as it was). Awaited, so that a page
+      // under review is answered the baseline's front matter as it is now (`baseline`: its model, null for none), which
+      // its property table marks what someone else changed by, never the reader's own change.
+      let baseline;
+      const job = reviews.wrote(slug, out.file, { file: (base) => format.review?.properties?.(base, out.front ? { from: out.front.before, to: out.front.after } : null) ?? null, seen: (base, ids) => { baseline = format.review?.frontOf?.(base, ids, slug) ?? null; } });
+      noted(slug, job);
+      await job.catch(() => {});
+      const notes = historyNotes(await keptBefore, await keptAfter);
+      return [200, { ok: true, wrote: true, version: hashOf(shown(out.file, slug).text), ...out.answer, ...(baseline !== undefined ? { baseline } : {}), ...(notes.length ? { notes } : {}) }];
+    }
+  }
+
+  // A change of the reader's that is no commit of a page, made by the server for them (stage P4b: a local folder's links
+  // written again as the file they name was renamed, docs/folders.md "Files and folders"), for a caller already in the
+  // queue: `change(text)` gives { file, splices } (the new text and the splices that made it of `text`: put.mjs keeps its
+  // blocks' ids by them, formats.mjs resplice) or null for none. The file not held (waited for a while, else "busy"), its
+  // versions before and after kept (the reader's, `kind`), written through `expect`, its review's baseline taking the same
+  // change (the reader's words never someone else's), its pages told as for any write of the service's own. Resolves to
+  // { ok, wrote, before, after } (written: the text it changed and the text it wrote, which stage P6's 撤销 of a move puts
+  // back byte for byte) or { ok: false, reason }. `review(baseline)`: the change its review's baseline takes, when that is
+  // not `change` (stage P6's 撤销: the file put back as it was, the baseline by the links alone). `by`: whose it is, the
+  // reader's but for a command's (gallery set: "agent", 5a-I), which its version and the record of edits say (writerOf).
+  // `base` (B3: a Markdown's source view, kind "source"): the hash of the text the change was made of (the first 16 hex of the
+  // SHA-256 of its UTF-8, the source page's `sse`): another text read as the file refused, "changed" (its page's conflict card),
+  // nothing written. A write of kind "source" leaves no scan kept of the text its pages saw before (N1's: none of theirs now), and
+  // its pages are told it was one (wroteAs: their undo forgotten, Q13).
+  async function rewriteFile(slug, change, { kind = "links", review = change, by = "reader", base = null } = {}) {
+    if (!documents.valid(slug)) return { ok: false, reason: "missing" };
+    for (let attempt = 1; ; attempt++) {
+      const { source: current, held } = await whenTaken(slug, Date.now() + 3000);
+      if (current === null) return { ok: false, reason: "missing" };
+      if (held) return { ok: false, reason: "busy" };
+      keepTaken(slug, current);
+      noted(slug, reviews.look(slug, current)); // a write no announcement told yet (a command with no server): the Agent's still, under review (5a-I), as renameReport takes it
+      if (base !== null && createHash("sha256").update(current).digest("hex").slice(0, 16) !== base) return { ok: false, reason: "changed" };
+      const out = change(current);
+      if (!out || out.file === current) return { ok: true, wrote: false };
+      await format.resplice?.(current, out.file, out.splices ?? [], slug);
+      const keptBefore = keepVersionTold(slug, current, { kind: "write" });
+      if (!(await writeKept(slug, out.file, (landed) => write(sourceOf(slug), out.file, { expect: current, landed }, by)))) {
+        if (attempt >= maxMerges) return { ok: false, reason: "busy" };
+        continue;
+      }
+      const writer = writers.get(slug);
+      if (writer?.hash === hashOf(out.file)) writer.kind = kind;
+      if (kind === "source") forgetLastScan(scanKey(slug));
+      const keptAfter = keepVersionTold(slug, out.file, { by, kind });
+      noted(slug, reviews.wrote(slug, out.file, { file: (baseline) => review(baseline) }));
+      const notes = historyNotes(await keptBefore, await keptAfter);
+      return { ok: true, wrote: true, before: current, after: out.file, ...(notes.length ? { notes } : {}) };
+    }
+  }
+
   // A commit sent again (its `request`, the id the page gave it) whose answer is kept: that answer
   // (`again`), or a refusal when it carries other contents; null when none is kept. Asked before the
   // commit waits for a held file too: the answer is the file's no more.
   async function keptAnswer({ slug, opening, texts = [], units = [], touch = [], request: id = null }) {
     if (typeof slug !== "string" || !slugPattern.test(slug) || typeof id !== "string" || !REQUEST_ID.test(id) || ![texts, units, touch].every(Array.isArray)) return null;
-    const kept = await findReceipt(slug, id);
+    const kept = await mount.answered(slug, id, hashOf(JSON.stringify([opening ?? null, texts, units, touch])), receiptDirectory(slug));
     if (!kept) return null;
-    return kept.digest === hashOf(JSON.stringify([opening ?? null, texts, units, touch])) ? [200, { ...kept.answer, again: true }] : [409, { ok: false, reason: "request", message: "同一次保存的内容不一致" }];
+    return kept.again ? [200, kept.again] : [409, kept.refused];
   }
+
+  // The reader's saved blocks a write took out with no card raised (the revert check's `replaced`: taken for the writer's
+  // replacement; and its `seen`: taken out by a write that saw them), by document, with the review they came in (its
+  // `since`): what the bar of the Agent's changes says of what it deleted, 删掉的里有 N 块是你刚写的 (the review's read,
+  // `mine`: docs/editor.md "Agent's changes"; the feedback of 2026-11-17, 4b of the UI backlog).
+  // Only said: which write raises a card is the revert check's, as before. In memory: a restart forgets them, and the bar
+  // does not say it then. Gone with 确认 and 撤回 (kept with its 撤销), and with their review: a new one is another.
+  const mine = new Map(); // slug -> { since, ids: Set }
+  async function markMine(slug, source, ids) {
+    // The write asked of under review first (its announcement may not have told it yet), as a commit takes it. No page is
+    // told here (noted): the one asking reads the review as it takes the write in. (Told, agentReplacesNewBlock's third case
+    // was shown anew only after 15 s: the burst that write was one of, not the telling; docs/editor.md "Agent's changes".)
+    keepTaken(slug, source);
+    await reviews.look(slug, source);
+    const stamp = await reviews.stamp(slug);
+    if (!stamp) return; // nothing under review (a new document's starter filled): no bar to say it
+    const since = stamp.slice(0, stamp.lastIndexOf("|"));
+    const kept = mine.get(slug);
+    const marked = kept?.since === since ? kept.ids : new Set();
+    for (const id of ids) marked.add(id);
+    mine.set(slug, { since, ids: marked });
+  }
+  // Those of `slug` taken away (确认, 撤回, the reader's restore of a version): what was kept, for 撤销 to put back.
+  const mineGone = (slug) => {
+    const kept = mine.get(slug) ?? null;
+    mine.delete(slug);
+    return kept;
+  };
 
   // Before the page shows someone else's write: which of the texts it committed that write put
   // back as they were (revertedTexts), which blocks it made or moved (revertedUnits: one it replaced is
   // its own change, where it put back nothing else) and which parts its components wrote (revertedParts),
   // answered together (revertCheck), for the reader to decide. Never asked of a file half written
   // (a block of the change not written yet is no block taken out): the question waits for it as a
-  // commit does, and is answered busy after that.
+  // commit does, and is answered busy after that. The reader's blocks it took out with no card raised
+  // (`replaced`, `seen`) are kept for the review's bar (markMine).
   async function handleReverted(body, until) {
     const { slug, opening, texts = [], units = [], instances = [], pageIds = null, taken = [] } = body;
     if (typeof slug !== "string" || !slugPattern.test(slug) || !Array.isArray(texts) || !Array.isArray(units) || !Array.isArray(instances)) return [400, { ok: false, reason: "body" }];
     const { source, held } = await settled(slug);
     if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
-    const report = await read(slug, source); // as the page sees it
+    // One scope of scans for the request (source/blocks.mjs withScans): the check commits on the file's view and asks it again
+    // part by part, five scans of one text (md-agent-save, 2026-12-12), taken from what is kept of the view its pages see.
+    const scope = scanScope();
+    const report = await read(slug, source, { scope }); // as the page sees it
     if (report === null) return [404, { ok: false, reason: "missing" }];
     const { text: current, version } = report;
-    const openingSource = typeof opening === "string" && versionPattern.test(opening) ? await recall(opening) : null;
-    return [200, { ok: true, version, ...revertCheck({ current, opening: openingSource, texts, units, instances, pageIds, taken: Array.isArray(taken) ? taken : [] }) }];
+    const openingSource = typeof opening === "string" && versionPattern.test(opening) ? await recall(opening, slug) : null;
+    // A format whose block ids no one else writing the file sees (a Markdown document's shadow ids, matched again to every
+    // write: formats.mjs) says nothing by an id being there of what that writer saw (revertedUnits `externalSeesIds`); and a
+    // text the page committed is the same as one the file holds as the format holds texts (`alikeWords`: Markdown keeps no
+    // space at a text block's edges), so that one put back is found though the page wrote it with such a space.
+    const check = withScans(() => revertCheck({ current, opening: openingSource, texts, units, instances, pageIds, taken: Array.isArray(taken) ? taken : [], externalSeesIds: format.externalSeesIds !== false, alike: format.alikeWords }), scope);
+    const seen = new Set(check.units.filter((entry) => entry.seen).map((entry) => entry.key));
+    const ids = [...check.replaced, ...units.filter((entry) => seen.has(entry?.key) && typeof entry.id === "string" && entry.from === undefined).map((entry) => entry.id)];
+    // The review not kept (its folder unwritable, the disk full): the bar's line not said, the check answered all the same,
+    // as every other caller of the review does (`noted`); a 500 here held the page's pulls back for as long as it lasted.
+    if (ids.length > 0) await markMine(slug, source, ids).catch((error) => log?.(`${slug}: the blocks you wrote among those removed not kept (${error.message})`));
+    return [200, { ok: true, version, ...check }];
   }
 
   // The Agent's changes under review (POST /__gallery/edit/changes, docs/editor.md "Agent's changes"),
-  // what the page asks besides `read` (changesRequest), in the queue commits run in, never of a file
+  // what the page asks besides `read` (changesAction), in the queue commits run in, never of a file
   // half written: `accept` (确认) ends the review its `stamp` names, refused when a write of the
   // Agent's grew it since; `revert` (撤回) writes its baseline as the file (the Agent's changes gone,
-  // the reader's own commits kept, as they were applied to it), report.json's title and icon following
-  // the page's, and keeps what it wrote over for UNDO_FOR (`undo`: an id); `undo` (撤销) writes that
+  // the reader's own commits kept, as they were applied to it), and keeps what it wrote over for UNDO_FOR (`undo`: an id); `undo` (撤销) writes that
   // back and the review with it, while the file is still what the revert wrote. Each tells the report's
   // pages (onChanges). `agent`: gallery revert's (src/cli/revert.mjs), the version it leaves the Agent's,
   // and the revert answers the blocks it took back too (`blocks`: changedBlocks of the baseline and the
@@ -577,6 +1072,10 @@ export function createEditService({ base = "", token: serviceToken = null, repor
   const UNDO_FOR = 10 * 60 * 1000;
   const undos = new Map(); // id -> { slug, before, after, saved, at, kind ("revert" | "restore") }
   const pruneUndos = () => { for (const [id, entry] of undos) if (Date.now() - entry.at > UNDO_FOR) undos.delete(id); };
+  // The version a page is told of `text` written as the file (read()'s: the format's view of the file, the ids it needs kept
+  // kept), which the answer of a write of the service's own says, so that the page that asked for it takes the announcement
+  // for that write (a Markdown document's view of a text as the file differs from its view as any text: the ids it was given).
+  const fileVersion = async (slug, text) => (await read(slug, text).catch(() => null))?.version ?? hashOf(shown(text, slug).text);
   // 撤销 of a revert or a restore (`id`, what it answered), while the file is `current`, still what that
   // wrote: what it wrote over written back, and the review of the Agent's changes as it was then.
   async function undoWrite(slug, id, current, by) {
@@ -584,29 +1083,23 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const entry = typeof id === "string" ? undos.get(id) : null;
     if (!entry || entry.slug !== slug) return [404, { ok: false, reason: "gone", message: "撤销已经过期" }];
     if (current !== entry.after) return [409, { ok: false, reason: "moved-on", message: entry.kind === "restore" ? "恢复之后文档又改过了，没法撤销" : "撤回之后文档又改过了，没法撤销" }];
-    keepVersion(slug, current, { kind: "write" });
+    const keptBefore = keepVersionTold(slug, current, { kind: "write" });
     if (!(await write(sourceOf(slug), entry.before, { expect: current }, by))) return [409, { ok: false, reason: "busy", message: BUSY }];
-    keepVersion(slug, entry.before, { by, kind: "undo" });
+    const keptAfter = keepVersionTold(slug, entry.before, { by, kind: "undo" });
     undos.delete(id);
-    await inStepWith(slug, entry.before);
     await reviews.restore(slug, entry.saved);
     await reviews.wrote(slug, entry.before);
+    if (entry.mine) mine.set(slug, entry.mine);
     onChanges(slug);
-    return [200, { ok: true, version: hashOf(shown(entry.before).text) }];
-  }
-  // report.json's title and icon as the page's `text` has them (the hand-in's way: inStep).
-  async function inStepWith(slug, text) {
-    const directory = folderOf(slug);
-    let metadata = null;
-    try { metadata = JSON.parse(await fs.readFile(documentFiles(directory).json, "utf8")); } catch {}
-    const { title, icon } = inStep(text, metadata);
-    if (title && typeof metadata?.title === "string" && metadata.title !== title.to) await retitle(directory, { from: metadata.title, to: title.to, synced: true });
-    if (icon && !icon.missing) await reicon(directory, icon.to);
+    return [200, { ok: true, version: await fileVersion(slug, entry.before), ...told(historyNotes(await keptBefore, await keptAfter)) }];
   }
   async function handleChanges(body, until) {
     const { slug, action, stamp = null, undo = null, agent = false } = body;
     if (typeof slug !== "string" || !slugPattern.test(slug) || !["accept", "revert", "undo"].includes(action)) return [400, { ok: false, reason: "body" }];
     const by = agent === true ? "agent" : "reader";
+    // A format with no review of its own reverts nothing (a local folder's Markdown has one since stage P3b: its baseline the
+    // .md's own text, which a revert writes).
+    if (!format.revert && action !== "accept") return [409, { ok: false, reason: "format", message: "这种文档还不能撤回外部修改" }];
     const file = sourceOf(slug);
     const { source: current, held } = await settled(slug);
     if (current === null) return [404, { ok: false, reason: "missing" }];
@@ -617,37 +1110,46 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const kept = await reviews.snapshot(slug);
     const now = kept?.state?.base ? `${kept.state.since}|${kept.state.writes}` : null;
     if (now === null) return [200, { ok: true, none: true }]; // nothing under review (kept or reverted elsewhere)
-    if (now !== stamp) return [409, { ok: false, reason: "changed", message: "Agent 刚刚又改了文档，再看一眼" }];
+    if (now !== stamp) return [409, { ok: false, reason: "changed", message: format.outside ? "文件刚刚又在外部改过，再看一眼" : "Agent 刚刚又改了文档，再看一眼" }];
     if (action === "accept") {
       await reviews.clear(slug);
+      mineGone(slug);
       onChanges(slug);
       return [200, { ok: true }];
     }
-    const base = kept.base;
-    const before = keepVersion(slug, current, { kind: "write" });
-    if (!(await write(file, base, { expect: current }, by))) return [409, { ok: false, reason: "busy", message: BUSY }];
-    keepVersion(slug, base, { by, kind: "revert" });
-    await inStepWith(slug, base);
+    // A reader's edit the baseline did not take (changes.mjs `untaken`): writing it would take that edit out too, never done
+    // without a word (the first review's mid 2: refused, the reader to undo the Agent's change by hand or keep it).
+    if (kept.state.untaken) return [409, { ok: false, reason: "untaken", message: "没法只撤回外部修改：这期间你的修改没能合进用来比较的原稿，撤回会把你的修改也一起拿掉。请保留，或在页面上手动改回" }];
+    // Its own identity kept (a Gallery document's Native ID and declaration a baseline of before them lacks: format.carry).
+    const base = format.carry ? format.carry(current, kept.base) : kept.base;
+    const keptBefore = keepVersionTold(slug, current, { kind: "write" });
+    const before = keptBefore.then((told) => told?.id ?? null);
+    if (!(await write(file, base, { expect: current }, by))) return [409, refusedAs(current) ?? { ok: false, reason: "busy", message: BUSY }];
+    const keptAfter = keepVersionTold(slug, base, { by, kind: "revert" });
     const id = randomBytes(8).toString("hex");
-    undos.set(id, { slug, before: current, after: base, saved: kept, at: Date.now(), kind: "revert" });
+    undos.set(id, { slug, before: current, after: base, saved: kept, at: Date.now(), kind: "revert", mine: mineGone(slug) });
     await reviews.clear(slug);
     await reviews.wrote(slug, base);
     onChanges(slug);
-    const taken = agent === true ? blocksOf(base, current, TAKEN_MOST) : null;
-    return [200, { ok: true, version: hashOf(shown(base).text), undo: id, ...(agent === true ? { kept: await before, ...taken } : {}) }];
+    const taken = agent === true ? blocksOf(slug, base, current, TAKEN_MOST) : null;
+    return [200, { ok: true, version: await fileVersion(slug, base), undo: id, ...told(historyNotes(await keptBefore, await keptAfter)), ...(agent === true ? { kept: await before, ...taken } : {}) }];
   }
   // What `now` changed of `then` (two texts of a report's file), as pages see them, a block each
   // (changedBlocks): { counts, blocks } (blocks MOST at most, `more` saying how many more), or no
-  // change of a block ({ counts: 0 each, blocks: [] }: ids, white space, the kit's writing).
+  // change of a block ({ counts: 0 each, blocks: [] }: ids, white space, the kit's writing); `file` beside them
+  // (editor/source/lines.mjs fileFacts: the byte order mark, the line endings, the newline at the end), only where it
+  // changed, so a version whose blocks did not (an external write of only CRLF or a BOM) is never said no different
+  // (历史版本, MF-6 of the multi-format stages): cheap beside changedBlocks' own read of both
+  // texts, one more pass over each, no line-by-line diff.
   const SUMMARY_MOST = 8; // the blocks a version of the list names (the workbench and gallery history say how many more)
   const TAKEN_MOST = 40; // and a revert or a restore of the Agent's says
   const summaries = new Map(); // "<hash> <hash>" -> what blocksOf said, the last few
-  function blocksOf(then, now, most = Infinity) {
-    const key = `${hashOf(then)} ${hashOf(now)} ${most}`;
+  function blocksOf(slug, then, now, most = Infinity) {
+    const key = `${slug} ${hashOf(then)} ${hashOf(now)} ${most}`;
     if (summaries.has(key)) return summaries.get(key);
     let found = null;
     try {
-      found = changedBlocks(shownSource(then, { finish }).text, shownSource(now, { finish }).text);
+      found = changedBlocks(shown(then, slug).text, shown(now, slug).text);
     } catch (error) {
       log?.(`history: a version not compared (${error.message})`);
     }
@@ -656,6 +1158,8 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const said = found
       ? { counts: found.counts, blocks: found.blocks.slice(0, most).map(named), ...(found.blocks.length > most ? { more: found.blocks.length - most } : {}) }
       : { counts: { added: 0, changed: 0, removed: 0 }, blocks: [] };
+    const file = fileFacts(then, now);
+    if (file.bom || file.eol || file.finalNewline) said.file = file;
     summaries.set(key, said);
     while (summaries.size > 200) summaries.delete(summaries.keys().next().value);
     return said;
@@ -668,12 +1172,14 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const { source } = await settled(slug);
     if (source !== null) keepTaken(slug, source);
     await disk;
-    return { source, versions: stateDirectory ? await listVersionsIn(historyDirectory(stateDirectory, slug), { text: true }) : [] };
+    const history = stateOf(slug)?.history;
+    return { source, versions: history ? await listVersionsIn(history, { text: true }) : [] };
   }
   // `versions`: { ok, current (the file's version now), versions: [{ id, time, version, by, kind, from?,
   // current (the newest, when the file holds it now: an older one of the same text is not), counts,
   // blocks, more? (what it changed of the one before it, its blocks each with `name`, what the
-  // editor calls its kind; null for the first), view (the address of its page: viewAddress) }], later }, the
+  // editor calls its kind; null for the first), file? (blocksOf's: the byte order mark, the line endings, the newline
+  // at the end, only where it changed — never no different when only this changed), view (the address of its page: viewAddress) }], later }, the
   // newest first. What each changed is worked out once (blocksOf) and kept beside the versions
   // (history.mjs summaries.json), the newest first, for LIST_BUDGET at most unless `all` (gallery history):
   // the rest have no counts (`later`: how many), which the list asked again works out next (历史版本 asks
@@ -685,7 +1191,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (source === null) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
     keepTaken(slug, source);
     await disk;
-    const directory = stateDirectory ? historyDirectory(stateDirectory, slug) : null;
+    const directory = stateOf(slug)?.history ?? null;
     const versions = directory ? await listVersionsIn(directory) : [];
     const current = hashOf(source);
     const kept = directory ? await readSummariesIn(directory) : new Map();
@@ -707,7 +1213,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
       else {
         const [then, now] = [await textOf(versions[at - 1]), await textOf(versions[at])];
         if (then === null || now === null) continue; // a file that does not read: no counts, nothing kept
-        said[at] = blocksOf(then, now, SUMMARY_MOST);
+        said[at] = blocksOf(slug, then, now, SUMMARY_MOST);
         kept.set(pair, said[at]);
         worked = true;
       }
@@ -736,16 +1242,14 @@ export function createEditService({ base = "", token: serviceToken = null, repor
    * Nothing is read but that version's file and the one before it.
    */
   async function versionShown(slug, id, key) {
-    if (!stateDirectory || typeof slug !== "string" || !slugPattern.test(slug) || typeof id !== "string" || typeof key !== "string") return null;
+    if (!states || typeof slug !== "string" || !slugPattern.test(slug) || typeof id !== "string" || typeof key !== "string" || !stateOf(slug)) return null;
     const wanted = Buffer.from(viewKey(slug, id));
     const given = Buffer.from(key);
     if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
-    const directory = historyDirectory(stateDirectory, slug);
+    const directory = stateOf(slug).history;
     const source = await readVersionIn(directory, id);
     if (source === null) return null;
-    const view = (text) => {
-      try { return shownSource(text, { finish }).text; } catch { return text; } // shown as written, as a version's words are
-    };
+    const view = (text) => viewText(slug, text); // shown as written where that does not read, as a version's words are
     const text = view(source);
     let marked = null;
     const listed = await listVersionsIn(directory);
@@ -767,7 +1271,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (named.refused) return [404, { ok: false, reason: named.refused === "ambiguous" ? "ambiguous" : "version", message: "找不到这个版本", ...(named.candidates ? { candidates: named.candidates } : {}) }];
     const { text, ...version } = named.version;
     let rows = { rows: [], more: 0 };
-    try { rows = textRows(shownSource(text, { finish }).text); } catch {}
+    try { rows = textRows(shown(text, slug).text); } catch {}
     return [200, { ok: true, ...version, current: version.version === hashOf(source), ...rows }];
   }
   // `changes` (gallery history --changes: what 历史版本 marks on a version's page): what the version `version`
@@ -779,7 +1283,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (source === null) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
     keepTaken(slug, source);
     await disk;
-    const directory = stateDirectory ? historyDirectory(stateDirectory, slug) : null;
+    const directory = stateOf(slug)?.history ?? null;
     const versions = directory ? await listVersionsIn(directory) : [];
     const named = versionNamed(versions, ref);
     if (named.refused) return [404, { ok: false, reason: named.refused === "ambiguous" ? "ambiguous" : "version", message: "找不到这个版本", ...(named.candidates ? { candidates: named.candidates } : {}) }];
@@ -788,9 +1292,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (at === 0) return [200, { ...said, counts: null, blocks: [] }];
     const [then, now] = await Promise.all([readVersionIn(directory, versions[at - 1].id), readVersionIn(directory, named.version.id)]);
     if (then === null || now === null) return [404, { ok: false, reason: "version", message: "找不到这个版本" }];
-    const view = (text) => {
-      try { return shownSource(text, { finish }).text; } catch { return text; }
-    };
+    const view = (text) => viewText(slug, text);
     let found = null;
     try {
       found = blockChanges(view(then), view(now));
@@ -800,8 +1302,7 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     return [200, { ...said, ...(found ?? { counts: { added: 0, changed: 0, removed: 0 }, blocks: [] }) }];
   }
   // `restore` (in the queue, never of a file half written): the version `version` names written as the
-  // file (the file as it was kept among the versions first, `expect`ing it), doc.json's title and icon
-  // following the page's, as a revert's; answered { ok, version (as pages see it), undo (an id, for
+  // file (the file as it was kept among the versions first, `expect`ing it), as a revert's; answered { ok, version (as pages see it), undo (an id, for
   // UNDO_FOR), kept (the version that holds what it wrote over), restored (the version restored),
   // made (the version it made) }, or { ok, same: true } when the file says it already. The reader's (the
   // workbench's 历史版本) ends the review of the Agent's changes, the reader having said what the
@@ -818,26 +1319,30 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (action === "undo") return undoWrite(slug, undo, current, by);
     keepTaken(slug, current);
     await disk;
-    const versions = stateDirectory ? await listVersionsIn(historyDirectory(stateDirectory, slug), { text: true }) : [];
+    const history = stateOf(slug)?.history;
+    const versions = history ? await listVersionsIn(history, { text: true }) : [];
     const named = versionNamed(versions, ref);
     if (named.refused) return [404, { ok: false, reason: named.refused === "ambiguous" ? "ambiguous" : "version", message: "找不到这个版本", ...(named.candidates ? { candidates: named.candidates } : {}) }];
-    const { text, id: restored, time: restoredAt } = named.version;
+    const { id: restored, time: restoredAt } = named.version;
+    // Its own identity kept (a version from before its Native ID was given: format.carry, the reviews' identity group).
+    const text = format.carry ? format.carry(current, named.version.text) : named.version.text;
     if (text === current) return [200, { ok: true, same: true, restored, restoredAt }];
     await reviews.look(slug, current); // a write the announcement has not told yet is the Agent's still
     const saved = await reviews.snapshot(slug);
-    const kept = keepVersion(slug, current, { kind: "write" });
-    if (!(await write(file, text, { expect: current }, by))) return [409, { ok: false, reason: "busy", message: BUSY }];
-    const made = keepVersion(slug, text, { by, kind: "restore", from: restored });
-    await inStepWith(slug, text);
+    const keptBefore = keepVersionTold(slug, current, { kind: "write" });
+    if (!(await write(file, text, { expect: current }, by))) return [409, refusedAs(current) ?? { ok: false, reason: "busy", message: BUSY }];
+    const keptAfter = keepVersionTold(slug, text, { by, kind: "restore", from: restored });
+    const kept = keptBefore.then((told) => told?.id ?? null);
+    const made = keptAfter.then((told) => told?.id ?? null);
     const id = randomBytes(8).toString("hex");
-    undos.set(id, { slug, before: current, after: text, saved, at: Date.now(), kind: "restore" });
+    undos.set(id, { slug, before: current, after: text, saved, at: Date.now(), kind: "restore", mine: by === "reader" ? mineGone(slug) : null });
     if (by === "reader") {
       await reviews.clear(slug);
       await reviews.wrote(slug, text);
     } else await reviews.look(slug, text);
     onChanges(slug);
     // The Agent's: what of the file it took back, block by block, as gallery revert's (the blocks the file had that the version has not: added).
-    return [200, { ok: true, version: hashOf(shown(text).text), undo: id, kept: await kept, restored, restoredAt, made: await made, ...(by === "agent" ? blocksOf(text, current, TAKEN_MOST) : {}) }];
+    return [200, { ok: true, version: await fileVersion(slug, text), undo: id, kept: await kept, restored, restoredAt, made: await made, ...told(historyNotes(await keptBefore, await keptAfter)), ...(by === "agent" ? blocksOf(slug, text, current, TAKEN_MOST) : {}) }];
   }
   /**
    * What the history asks (POST /__gallery/edit/history, and gallery history without a server): { slug,
@@ -849,29 +1354,41 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (action === "versions") return listHistory(slug, { all: body.all === true });
     if (action === "show") return showVersion(slug, body.version);
     if (action === "changes") return versionChanges(slug, body.version);
-    return settledRun(body, handleHistory);
-  }
-  // POST /__gallery/edit/history: the workbench's 历史版本 and gallery history while this server runs
-  // (`workspace`, a command's: this server's own, else refused as elsewhere).
-  async function historyRequest(request, response) {
-    const checked = await check(request);
-    if (checked.error) return sendJson(response, ...checked.error);
-    const body = checked.body ?? {};
-    if (body.workspace !== undefined && (typeof body.workspace !== "string" || !sameDirectory(body.workspace, reportsDirectory))) return sendJson(response, 409, { ok: false, reason: "elsewhere", message: "这个预览服务器管的是另一个目录的文档" });
-    try {
-      return sendJson(response, ...(await historyAction(body)));
-    } catch (error) {
-      return sendJson(response, 500, { ok: false, reason: "write", message: error.message });
-    }
+    // A restore or its undo sent with an id (`request`): answered from its receipt when sent again (the DocumentService's,
+    // 1c), refused with other contents; in the file's queue, as the restore.
+    const id = typeof body.request === "string" && REQUEST_ID.test(body.request) ? body.request : null;
+    if (!id) return settledRun(body, handleHistory);
+    const digest = hashOf(JSON.stringify([action, body.version ?? null, body.undo ?? null, body.agent === true]));
+    return settledRun(body, async (asked, until) => {
+      const kept = await mount.answered(slug, id, digest, receiptDirectory(slug));
+      if (kept) return kept.again ? [200, kept.again] : [409, kept.refused];
+      const result = await handleHistory(asked, until);
+      if (result !== AGAIN && result[0] === 200 && result[1]?.ok) keepReceipt(slug, id, digest, result[1]);
+      return result;
+    });
   }
   /** What the review of the Agent's changes is asked (POST /__gallery/edit/changes's body, and gallery revert without a server): [status, answer]. */
   async function changesAction(body) {
+    // `lines`: the file's lines of the baseline and of the file now (a format whose file is not its view: what changed
+    // that shows nowhere on the page, the bar's 查看), outside the queue, as `read`.
+    if (body?.action === "lines") {
+      if (typeof body.slug !== "string" || !slugPattern.test(body.slug)) return [400, { ok: false, reason: "body" }];
+      const report = await readTaken(body.slug, { wait: 0 });
+      if (report === null) return [404, { ok: false, reason: "missing" }];
+      const lines = await reviews.lines(body.slug, report.source);
+      return [200, lines ? { ok: true, ...lines } : { ok: true, none: true }];
+    }
     if (body?.action !== "read") return settledRun(body ?? {}, handleChanges);
     if (typeof body.slug !== "string" || !slugPattern.test(body.slug)) return [400, { ok: false, reason: "body" }];
-    const report = await readTaken(body.slug, { wait: 0 });
+    // One scope of scans for the read and its review (changes.mjs read: the baseline's rows and the file's, its hidden changes'
+    // facts and rows of the same two views, md-agent-save).
+    const scope = scanScope();
+    const report = await readTaken(body.slug, { wait: 0, scope });
     if (report === null) return [404, { ok: false, reason: "missing" }];
-    keepTaken(body.slug, report.source);
-    const review = await reviews.read(body.slug, report.source);
+    keepSeen(body.slug, report.source);
+    const marked = mine.get(body.slug) ?? null;
+    const review = await reviews.read(body.slug, report.source, marked, { scope });
+    if (marked && (!review.pending || review.since !== marked.since) && mine.get(body.slug) === marked) mine.delete(body.slug); // their review over
     return [200, { ok: true, ...review, ...(review.pending ? { before: beforeAddress(body.slug, review) } : {}) }];
   }
   // The page of a document under review as it was before the Agent's changes (its +N switch off: editor/page/changes/
@@ -895,133 +1412,120 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (report === null) return null;
     const kept = await reviews.snapshot(slug);
     if (!kept?.state?.base || typeof kept.base !== "string") return null;
+    // As its pages saw it (a format whose file is not its view: the baseline's file drawn with its own ids).
+    let base = kept.base;
     try {
-      return markedBefore(kept.base, report.text);
+      base = reviews.baseText(slug, kept) ?? kept.base;
+      return markedBefore(base, report.text);
     } catch (error) {
       log?.(`changes: ${slug}: the baseline not marked (${error.message})`);
-      return { text: kept.base };
+      return { text: base };
     }
   }
-  // POST /__gallery/edit/changes: `read` (what the page marks: changes.mjs read, of the file as the
-  // preview takes it, with no wait for one half written) outside the queue, the rest in it (handleChanges).
-  async function changesRequest(request, response) {
-    const checked = await check(request);
-    if (checked.error) return sendJson(response, ...checked.error);
-    const body = checked.body ?? {};
-    // A command's (gallery revert, `workspace`): this server's own workspace, else refused as elsewhere.
-    if (body.workspace !== undefined && (typeof body.workspace !== "string" || !sameDirectory(body.workspace, reportsDirectory))) return sendJson(response, 409, { ok: false, reason: "elsewhere", message: "这个预览服务器管的是另一个目录的文档" });
+  // The title changed on its page: the notes are the reader's (the page shows them joined, each in the UI's language,
+  // editor.mjs committed): the title updated, and <title> (the page's name when it is opened on its own or exported) not
+  // following it (`synced` false: it was another before).
+  function titleNotes({ synced }) {
+    return ["标题已更新", ...(synced ? [] : ["单独打开或导出时的页面名称原本就和标题不同，没有跟着改"])];
+  }
+  // Rename a report as the page's title edit does (a save of its title block): the h1, and <title> where it holds the old
+  // title. For a caller already in the queue.
+  // Why a whole write of `text`'s file was refused, where it was for its format (the recheck's low 8: a file no longer a Gallery
+  // document, said so, never "the file keeps changing"), or null.
+  const refusedAs = (text) => (format.accepts && typeof text === "string" && !format.accepts(text) ? { ok: false, reason: "format", message: NOT_GALLERY } : null);
+  // A document's file read as no other than UTF-8 (the reviews' F1 mid 2): { text } or { missing } or { encoding } (bytes that
+  // read as none: never written, a lossy reading would write U+FFFD over them).
+  async function strictlyRead(file) {
+    const bytes = await fs.readFile(file).catch(() => null);
+    if (bytes === null) return { missing: true };
     try {
-      return sendJson(response, ...(await changesAction(body)));
-    } catch (error) {
-      return sendJson(response, 500, { ok: false, reason: "write", message: error.message });
+      return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+    } catch {
+      return { encoding: true };
     }
+  }
+  // `text` (an edit made on the view `before` of `written`) as the file: written back in place by the format (its put), the
+  // rest of the file as it is; null where it cannot be (refused).
+  async function putBack(written, before, text, slug) {
+    if (text === before.text) return written;
+    const tests = refsOf(slug);
+    const out = await withRefs(tests, () => format.put(written, before, text, slug, { removed: removedOf(slug), step: (run) => withRefs(tests, run) }));
+    return out.refused ? null : out.file;
   }
 
-  // The report title changed: report.json carries it too (the index page and exports read it, the
-  // workbench's tree names the report by it). report.html is already saved at this point, so a
-  // failure here is reported, not thrown. The notes are the reader's (the page shows them joined,
-  // each in the UI's language, editor.mjs committed): the title updated, then what did not follow it,
-  // in the reader's words, named where the reader sees them: <title> is the page's name when it is
-  // opened on its own or exported (in the workbench the tab and the sidebar show the page's own title
-  // while it is open), report.json's title the name search and the sidebar show while it is not
-  // open; what failed and why goes to the dev server's log.
-  async function retitle(directory, { from, to, synced }) {
-    const notes = ["标题已更新", ...(synced ? [] : ["单独打开或导出时的页面名称原本就和标题不同，没有跟着改"])];
-    const file = documentFiles(directory).json;
-    const text = await fs.readFile(file, "utf8").catch(() => "");
-    let metadata = null;
-    try { metadata = JSON.parse(text); } catch {}
-    if (metadata?.title !== from) return [...notes, "搜索和侧栏里（没打开这份文档时）的文档名原本就和标题不同，没有跟着改"];
-    const field = new RegExp(`("title"\\s*:\\s*)${JSON.stringify(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
-    const next = field.test(text)
-      ? text.replace(field, (_, key) => key + JSON.stringify(to))
-      : `${JSON.stringify({ ...metadata, title: to }, null, 2)}\n`;
-    try {
-      await write(file, next);
-    } catch (error) {
-      log?.(`${path.basename(file)}'s title was not written (${error.code ?? error.message}): ${file}`);
-      return [...notes, "搜索和侧栏里（没打开这份文档时）的文档名没能跟着改"];
-    }
-    return notes;
-  }
-
-  // The page's icon changed (made, changed or taken away): report.json carries it too (`icon`), for
-  // the workbench's tree and search. report.html is already saved, so a failure is reported, not thrown:
-  // to the reader as the icon there not following, why to the dev server's log.
-  async function reicon(directory, icon) {
-    const file = documentFiles(directory).json;
-    let metadata = null;
-    try { metadata = JSON.parse(await fs.readFile(file, "utf8")); } catch {}
-    if (!metadata || typeof metadata !== "object") {
-      log?.(`${path.basename(file)} could not be read, so its icon was not written: ${file}`);
-      return ["页面图标已更换，但搜索和侧栏里（没打开这份文档时）的图标没能跟着换"];
-    }
-    if ((metadata.icon ?? null) === icon) return [];
-    const { icon: _, ...rest } = metadata;
-    const next = icon === null ? rest : { ...rest, icon };
-    try {
-      await write(file, `${JSON.stringify(next, null, 2)}\n`);
-    } catch (error) {
-      log?.(`${path.basename(file)}'s icon was not written (${error.code ?? error.message}): ${file}`);
-      return ["页面图标已更换，但搜索和侧栏里（没打开这份文档时）的图标没能跟着换"];
-    }
-    return [];
-  }
-
-  // Rename a report as the page's title edit does (a save of its title block): the h1, <title> where
-  // it holds the old title, and report.json. For a caller already in the queue (the workspace).
-  async function renameReport(slug, title) {
+  // `by`: whose renaming it is, the reader's but for a command's (gallery set --title: "agent", 5a-I): its version says so,
+  // and the record of edits counts it so (writerOf); either way no change of the Agent's to review (the baseline takes it).
+  async function renameReport(slug, title, { by = "reader" } = {}) {
     const name = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
     if (!name) return { ok: false, reason: "title", message: "标题不能为空" };
+    if (!format.header) return { ok: false, reason: "format", message: "这种文档还不能在这里改名" }; // a local folder's Markdown: its file's name
     const file = sourceOf(slug);
-    const written = await fs.readFile(file, "utf8").catch(() => null);
-    if (written === null) return { ok: false, reason: "missing" };
+    const read = await strictlyRead(file);
+    if (read.missing) return { ok: false, reason: "missing" };
+    if (read.encoding) return { ok: false, reason: "encoding", message: NOT_UTF8 };
+    const written = read.text;
     keepTaken(slug, written);
     noted(slug, reviews.look(slug, written));
-    const source = newNames(written); // a file in the format's old names written in the new ones (shared/old-names.mjs)
-    const block = findBlocks(source).find((candidate) => candidate.kind === "title");
+    // On its view, then written back in place: its title alone, never the file's old names made new everywhere (F1 low 1).
+    const before = shown(written, slug, { file: true });
+    const block = findBlocks(before.text).find((candidate) => candidate.kind === "title");
     if (!block) return { ok: false, reason: "no-title", message: "这份文档没有标题" };
     const html = escapeTyped(name);
-    const result = applyEdits({ current: source, edits: [{ id: block.id, parts: [{ keep: true, html }] }], ids });
+    const result = applyEdits({ current: before.text, edits: [{ id: block.id, parts: [{ keep: true, html }] }], ids });
     if (!result.ok) return { ok: false, reason: "conflict" };
-    if (result.text !== written && !(await write(file, result.text, { expect: written }))) return { ok: false, reason: "changed-again" };
-    if (result.text !== written) {
-      keepVersion(slug, result.text, { by: "reader", kind: "rename" });
-      noted(slug, reviews.wrote(slug, result.text, (baseline) => retitledBase(baseline, html))); // the reader's renaming is no change of the Agent's
+    // Its properties' title following the big title where it said the old one (a Gallery document's), in the same write.
+    const retitle = (text) => (format.retitled && result.title ? format.retitled(text, result.title) : text);
+    const next = await putBack(written, before, retitle(result.text), slug);
+    if (next === null) return { ok: false, reason: "html", message: "这份文档的标题没法只改那一处，没有改名" };
+    if (next !== written && !(await write(file, next, { expect: written }, by))) return refusedAs(written) ?? { ok: false, reason: "changed-again" };
+    if (next !== written) {
+      keepVersion(slug, next, { by, kind: "rename" });
+      noted(slug, reviews.wrote(slug, next, (baseline) => retitle(retitledBase(baseline, html)))); // the reader's renaming is no change of the Agent's
     }
-    return { ok: true, title: name, notes: result.title ? await retitle(path.dirname(file), result.title) : [] };
+    return { ok: true, title: name, notes: [] };
   }
 
   // Set a report's page icon from outside its page (the workbench's sidebar, for a document not open there:
   // POST icon), `icon` an icon value (the caller holds it to one) or null for none: the header's div.doc-icon
   // made, changed or taken away as gallery set --icon writes it (natural.mjs headerChanged: the rest of the
-  // file as it is), kept among the versions as the reader's, and doc.json's icon (reicon). For a caller
-  // already in the queue (the workspace).
-  async function reiconReport(slug, icon) {
+  // file as it is), kept among the versions as the reader's. For a caller already in the queue. `by`: as renameReport's
+  // (gallery set --icon of a folder's document: "agent").
+  async function reiconReport(slug, icon, { by = "reader" } = {}) {
+    if (!format.header) return { ok: false, reason: "format", message: "这种文档还不能在这里换图标" }; // a local folder's Markdown: its meta.json
     const file = sourceOf(slug);
-    const written = await fs.readFile(file, "utf8").catch(() => null);
-    if (written === null) return { ok: false, reason: "missing" };
+    const read = await strictlyRead(file);
+    if (read.missing) return { ok: false, reason: "missing" };
+    if (read.encoding) return { ok: false, reason: "encoding", message: NOT_UTF8 };
+    const written = read.text;
     keepTaken(slug, written);
     noted(slug, reviews.look(slug, written));
-    const source = newNames(written); // a file in the format's old names written in the new ones (shared/old-names.mjs)
-    const changed = headerChanged(source, { icon });
+    // On its view, then written back in place: its header alone (F1 low 1: the old names elsewhere as written).
+    const before = shown(written, slug, { file: true });
+    const changed = headerChanged(before.text, { icon });
     if (changed.missing) return { ok: false, reason: "no-title", message: "这份文档没有标题" };
-    if (changed.text !== written && !(await write(file, changed.text, { expect: written }))) return { ok: false, reason: "changed-again" };
-    if (changed.text !== written) {
-      keepVersion(slug, changed.text, { by: "reader", kind: "page-icon" });
+    const next = await putBack(written, before, changed.text, slug);
+    if (next === null) return { ok: false, reason: "html", message: "这份文档的页眉没法只改那一处，没有换图标" };
+    if (next !== written && !(await write(file, next, { expect: written }, by))) return refusedAs(written) ?? { ok: false, reason: "changed-again" };
+    if (next !== written) {
+      keepVersion(slug, next, { by, kind: "page-icon" });
       // the reader's icon is no change of the Agent's: the review's baseline takes it too
-      noted(slug, reviews.wrote(slug, changed.text, (baseline) => {
+      noted(slug, reviews.wrote(slug, next, (baseline) => {
         const based = headerChanged(baseline, { icon });
         return based.missing ? baseline : based.text;
       }));
     }
-    return { ok: true, icon, notes: await reicon(path.dirname(file), icon) };
+    return { ok: true, icon, notes: [] };
   }
 
   // Requests run one at a time so two tabs cannot interleave reading and writing the file.
-  const respond = (handler) => (request, response) => {
-    const run = queue.then(() => handler(request));
-    queue = run.catch(() => {});
+  // A request whose files are not named (an upload, a bookmark, an emoji added): the whole mount held for it (every
+  // file of it waits; no other folder's).
+  // `handler(body)` with the request checked and its body read (`limit` bytes at most) before it holds the mount: a page sending
+  // slowly, or more than it may, holds no file of it (Astra's security review of 2026-12-12, its lows).
+  const respond = (handler, limit = maxBody) => async (request, response) => {
+    const result = await check(request, limit);
+    if (result.error) return sendJson(response, ...result.error);
+    const run = mount.whole(() => handler(result.body));
     return run.then(
       ([status, body]) => sendJson(response, status, body),
       (error) => sendJson(response, 500, { ok: false, reason: "write", message: error.message }),
@@ -1051,122 +1555,80 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     const until = Date.now() + waitFor;
     for (;;) {
       await whenTaken(body.slug, until);
-      const run = queue.then(() => handler(body, until));
-      queue = run.catch(() => {});
-      const result = await run;
+      // In the file's queue (the DocumentService's: files apart in parallel); a request naming no document's slug is the
+      // handler's to refuse, in no queue.
+      const result = typeof body.slug === "string" && slugPattern.test(body.slug) ? await mount.queue(body.slug, () => handler(body, until)) : await handler(body, until);
       if (result !== AGAIN) return result;
     }
   }
 
-  // The hand-in: when the Agent exports a report (gallery export, the workbench's 导出), its file is
-  // written as its pages see it with an id for every block that has none (handedInSource; a report
-  // whose ids repeat stays as it is: the export's check names them), its
-  // <title> in step with its title (the h1) as the reader's renaming keeps it; and report.json's
-  // title and icon then are the page's (retitle, reicon: what the page's own edits write). An open
-  // page goes on as before: the ids change no unit's hash and the text is the one it shows (the new
-  // version is someone else's write to it, which it shows once nothing waits). The file is read again
-  // right before it is replaced, as for a commit. For a caller already in the queue (the workspace's
-  // export); handIn runs in it. Returns { ok: true, changes, added, given, repeated, written, title,
-  // icon } (`given`: each block given an id, { id, tag, line }, at its line in the file written;
-  // `title`: { from, to, page } when report.json's title or <title> became the h1's, `page` whether
-  // <title> did; `icon`: { from, to } when report.json's icon became the page's, { from, to: from,
-  // missing: true } when the page shows none and report.json's stays) or { ok: false, reason, message }.
-  // `reader`: a hand-in the reader asked for (the workbench's 导出, the export dialog), not the Agent:
-  // never of a file half written (busy, nothing written: the Agent is between two edits of a change),
-  // and what it wrote of the Agent's natural HTML as the kit's markup is kept for the Agent and said in
-  // the log, as a commit's is (gallery export says what the Agent's own wrote).
+  // The hand-in: before a report is exported (gallery export, the workbench's 导出, the export dialog), what the export is made
+  // of, in memory (source/natural.mjs exportedSource: its file as its pages see it, an id for every block that has none, the
+  // same ids at every export of the same file, its <title> in step with its title). Since 2a (9.5's 2 of
+  // the unified-folders work) it writes nothing of the document's file:
+  // an export is no edit, and a click of 导出 makes no diff of the whole file; the export reads the same text by its own
+  // `prepare` (exportedSource again, the same ids). What it still does: a report whose ids repeat answers `repeated` (the
+  // export fails it, as its check says it, at the file's lines); a reader's hand-in waits for a file half written (busy:
+  // nothing exported); and the file is taken as a write of someone else's when it is one (its version kept, its review). For a
+  // caller already in the queue; handIn runs in it. Returns { ok: true, text (what the export is made of), changes, added,
+  // given, repeated, written: false, title, icon } (`given`: each block an id is given in memory, { id, tag, line }; `title`:
+  // { from, to, page } when <title> differs from the h1's; `icon`: as exportedSource says it) or { ok: false, reason, message }.
   async function handInReport(slug, { reader = false } = {}) {
     if (typeof slug !== "string" || !slugPattern.test(slug)) return { ok: false, reason: "missing", message: "找不到这份文档" };
-    const directory = folderOf(slug);
-    const { html: file, json } = documentFiles(directory);
-    for (let attempt = 1; ; attempt++) {
-      const { source, held } = reader ? await settled(slug) : { source: await fs.readFile(file, "utf8").catch(() => null), held: false };
-      if (source === null) return { ok: false, reason: "missing", message: "找不到这份文档" };
-      if (held) return { ok: false, reason: "busy", message: "文件一再被修改（例如 Agent 正在写入），没有写入" };
-      keepTaken(slug, source);
-      noted(slug, reviews.look(slug, source));
-      let metadata = null;
-      try { metadata = JSON.parse(await fs.readFile(json, "utf8")); } catch {}
-      const { text, changes, added, given, repeated, title, icon } = handedInSource(source, { finish, next: typeof ids === "function" ? ids : undefined, metadata });
-      if (text !== source) {
-        keepVersion(slug, source, { kind: "write" }); // as it was: every start tag changes, and nothing is lost for good
-        if (!(await write(file, text, { expect: source }, reader ? "reader" : "agent"))) {
-          if (attempt === maxMerges) return { ok: false, reason: "busy", message: "文件一再被修改（例如 Agent 正在写入），没有写入" };
-          continue;
-        }
-        keepVersion(slug, text, { by: reader ? "reader" : "agent", kind: "hand-in" });
-        noted(slug, reviews.wrote(slug, text)); // ids and the kit's writing: nothing a review counts
-        if (reader && changes.length) {
-          if (log) log(changeLines(file, changes).join("\n"));
-          keptRewrite(slug, changes);
-        }
-      }
-      // report.json as the page has it: a title it holds that is not the h1's, an icon not the header's.
-      if (title && typeof metadata?.title === "string" && metadata.title !== title.to) await retitle(directory, { from: metadata.title, to: title.to, synced: title.page });
-      if (icon && !icon.missing) await reicon(directory, icon.to);
-      return { ok: true, changes: text === source ? [] : changes, added: text === source ? 0 : added, given: text === source ? [] : given, repeated, written: text !== source, title, icon };
-    }
+    if (!format.handIn) return { ok: false, reason: "format", message: "这种文档没有导出前的整理" }; // a local folder's Markdown: exported as it is
+    const file = sourceOf(slug);
+    const { source, held } = reader ? await settled(slug) : { source: file ? await readSource(file) : null, held: false };
+    if (source === null) return { ok: false, reason: "missing", message: "找不到这份文档" };
+    if (held) return { ok: false, reason: "busy", message: "文件一再被修改（例如 Agent 正在写入），没有导出" };
+    keepTaken(slug, source);
+    noted(slug, reviews.look(slug, source));
+    const made = exportedSource(source, { finish, metadata: null, name: slug });
+    return { ok: true, text: made.text, changes: made.changes, added: made.added, given: made.given, repeated: made.repeated, written: false, title: made.title, icon: made.icon };
   }
   // The reader's waits for a file half written outside the queue first, as a commit does.
   const handIn = async (slug, { reader = false } = {}) => {
     if (reader) await whenTaken(slug);
-    const run = queue.then(() => handInReport(slug, { reader }));
-    queue = run.catch(() => {});
-    return run;
+    if (typeof slug !== "string" || !slugPattern.test(slug)) return handInReport(slug, { reader });
+    return mount.queue(slug, () => handInReport(slug, { reader }));
   };
-  // A command's request of a report (`request`: { slug, workspace }, the workspace the command writes
-  // in, which must be this server's): its slug, or the answer refusing it.
-  async function commandSlug(request) {
-    const checked = await check(request);
-    if (checked.error) return { refused: checked.error };
-    const { slug, workspace } = checked.body ?? {};
-    if (typeof slug !== "string" || !slugPattern.test(slug) || typeof workspace !== "string") return { refused: [400, { ok: false, reason: "body" }] };
-    if (!sameDirectory(workspace, reportsDirectory)) return { refused: [409, { ok: false, reason: "elsewhere", message: "这个预览服务器管的是另一个目录的文档" }] };
-    return { slug };
-  }
-  // POST /__gallery/edit/hand-in: gallery export's hand-in while this server runs (src/cli/hand-in.mjs),
-  // in the queue; answered once the 批注 are checked against what it wrote and what that deleted is
-  // kept (settleNotes, outside the queue: a check never holds a commit back), so the export that asked
-  // says them (found testing the skill with Agents, 2026-10-29: the check ran some 1.9 s after the
-  // Agent's write, and an export run right after it heard of none).
-  async function handInRequest(request, response) {
-    try {
-      const run = queue.then(async () => {
-        const { slug, refused } = await commandSlug(request);
-        if (refused) return { answer: refused };
-        const result = await handInReport(slug);
-        return { slug: result.ok ? slug : null, answer: [result.ok ? 200 : result.reason === "missing" ? 404 : 409, result] };
-      });
-      queue = run.catch(() => {});
-      const { slug, answer } = await run;
-      if (slug) await settleNotes(slug);
-      return sendJson(response, ...answer);
-    } catch (error) {
-      return sendJson(response, 500, { ok: false, reason: "write", message: error.message });
-    }
-  }
-  // POST /__gallery/edit/settle: gallery check and gallery qa, before they say the 批注 the preview
-  // deleted and what it wrote (src/cli/hand-in.mjs previewSettled): the check of a report's 批注
-  // against its file as it is now, run at once (settleNotes), and what is kept of it on disk.
-  async function settleRequest(request) {
-    const { slug, refused } = await commandSlug(request);
-    if (refused) return refused;
-    await settleNotes(slug);
-    return [200, { ok: true }];
-  }
-
-  // What a report keeps in its folder: uploads, bookmarks' pictures, the workspace's emoji library (media-store.mjs).
-  const media = createMediaStore({ reportsDirectory });
+  // What a report keeps in its folder: uploads, bookmarks' pictures, the emoji library (media-store.mjs). Its documents found
+  // by their places: the caller's (`places`, src/core/documents/place.mjs), else the store's (where the store keeps each
+  // document: its folder its base and its resource root; its location revision a stand-in).
+  const storePlaces = Object.freeze({
+    placeOf: (slug) => (documents.valid(slug) ? makePlace({ fileId: slug, folderId: null, sourcePath: sourceOf(slug), baseDir: folderOf(slug), resourceRoot: folderOf(slug), locationRevision: "store" }) : null),
+  });
+  const media = createMediaStore({ emojiLibrary, places: places ?? storePlaces });
   // The reader's 批注 (annotations.mjs): checked against the report as its pages see it, never a file
-  // half written (what the preview last took of it meanwhile, so it does not wait).
-  // Those a check deletes, their words gone, are kept for the Agent's next gallery check or
-  // gallery export to say (dropped-annotations.mjs), with a state directory, and said in the log.
-  const droppedNotes = (slug, items) => {
-    const kept = items.map(droppedOf);
-    if (log) log(droppedLines(path.join(folderOf(slug), "annotations.json"), { items: kept }).join("\n"));
-    if (stateDirectory) disk = disk.then(() => keepDropped({ stateDirectory, reportsDirectory, slug, time: new Date().toISOString(), items: kept })).catch(() => {}); // not writable: the log said it
+  // half written (what the preview last took of it meanwhile, so it does not wait). A check deletes none (W7): those whose
+  // words are gone stay, said by gallery check and gallery export (settleNotes' answer) and listed apart on the page.
+  // A 批注's list names a document by its h1 (annotations.mjs describe: no title is kept beside it since 0.5.0).
+  // Its versions (W7): an Agent's done keeps the file as it is then, as a take of it is (keepTaken), and 待你确认's 对比 and the
+  // reader's own edits copied with the notes read them, as their pages see them (viewText).
+  const notesHistory = {
+    keep: (slug, source) => keepTaken(slug, source),
+    list: async (slug) => {
+      const directory = stateOf(slug)?.history;
+      return directory ? listVersionsIn(directory) : [];
+    },
+    read: async (slug, id) => {
+      const directory = stateOf(slug)?.history;
+      return directory ? readVersionIn(directory, id) : null;
+    },
+    view: (slug, source) => viewText(slug, source),
   };
-  const annotations = createAnnotations({ reportsDirectory, read: (slug) => readTaken(slug, { wait: 0 }), write, dropped: droppedNotes });
+  // A Markdown file's (its format's noteKind, md-notes-server; docs/folders.md "Notes on a Markdown file"): its answers say so, each
+  // note with the lines of the .md it is on (the format's `places`: worked out in the worker, never written into the file), its
+  // check finding words its guessed blocks no longer hold in the whole file (`searchAll`), a file shown as its text answered as kept.
+  const noteKind = format.noteKind ?? null;
+  const annotations = createAnnotations({
+    sourceOf, read: (slug) => readTaken(slug, { wait: 0 }), write, fileOf: notesFileOf, valid: documents.valid, history: notesHistory,
+    ...(noteKind ? { kind: noteKind.kind, searchAll: noteKind.searchAll === true, placesOf: (slug, source, args) => noteKind.places(source, slug, args), rawOf: notesWhy,
+      ...(typeof noteKind.anchor === "function" ? { anchorOf: (slug, source, args) => noteKind.anchor(source, slug, args) } : {}) } : {}),
+    // Its check made in the worker its view is read in (the format's `check`, md-notes-bound), this thread waiting on none of it.
+    ...(typeof noteKind?.check === "function" ? { checkOf: (slug, report, args) => noteKind.check(report.source, slug, { ...args, html: report.text }) } : {}),
+    // A file shown as its text: its notes' words looked for in its lines in a worker of the format's (`raw`, md-notes-raw), no view of it.
+    ...(typeof noteKind?.raw === "function" ? { rawPlacesOf: (slug, file, args) => noteKind.raw(file, slug, args) } : {}),
+  });
   // Their own queue, apart from the commits': annotations.json read, checked and written one at a
   // time, while a check of a long report (a parse of it) never holds a commit back.
   let notes = Promise.resolve();
@@ -1175,18 +1637,24 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     notes = run.catch(() => {});
     return run;
   };
-  const respondNotes = (handler) => (request, response) => inNotes(() => handler(request)).then(
-    ([status, body]) => sendJson(response, status, body),
-    (error) => sendJson(response, 500, { ok: false, reason: "write", message: error.message }),
-  );
+  // A change of them (a POST) checked and its body read before it joins their queue; a read checked in it (handleAnnotations).
+  const respondNotes = (handler) => async (request, response) => {
+    const result = request.method === "GET" ? null : await check(request);
+    if (result?.error) return sendJson(response, ...result.error);
+    return inNotes(() => handler(request, result?.body)).then(
+      ([status, body]) => sendJson(response, status, body),
+      (error) => sendJson(response, 500, { ok: false, reason: "write", message: error.message }),
+    );
+  };
   // The check after the report was written runs once its writes pause (a burst of commits, one check).
   const CHECK_AFTER = 300;
   const checks = new Map(); // slug -> { timer, done, resolve, reject }
   /**
    * The check of report `slug`'s 批注 against its file as the preview takes it now, at once (the one
    * a write put off, CHECK_AFTER, taken instead: it settles with this one), in their queue; then what
-   * it and the writes before kept for the commands (the deletions, what the preview wrote) on disk.
-   * A check that fails is said in the log; nothing else changes.
+   * the writes before kept for the commands (what the preview wrote) on disk. Returns those the check could not place
+   * (annotations.mjs unplaced: { lost, ambiguous }, what gallery check and gallery export say), or null (none to check, or
+   * the check failed: said in the log; nothing else changes).
    */
   async function settleNotes(slug) {
     const waiting = checks.get(slug);
@@ -1196,8 +1664,9 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     }
     const run = inNotes(() => annotations.afterWrite(slug));
     if (waiting) run.then(waiting.resolve, waiting.reject);
-    await run.catch((error) => log?.(`${slug}: annotations not checked: ${error.message}`));
+    const said = await run.catch((error) => { log?.(`${slug}: annotations not checked: ${error.message}`); return null; });
     await disk;
+    return said;
   }
   // A read of them checks the Host and the token, as a commit (a GET carries no Origin).
   const readCheck = (request) => {
@@ -1207,38 +1676,57 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     if (request.headers["x-gallery-token"] !== token) return [403, { ok: false, reason: "token" }];
     return null;
   };
-  // GET /__gallery/edit/annotations?slug=[&as=copy] reads them (checked first), POST changes them.
-  async function handleAnnotations(request) {
+  // GET /__gallery/edit/annotations?slug=[&as=copy[&id=]|notes|review&id=] reads them (checked first), POST changes them.
+  async function handleAnnotations(request, body) {
     if (request.method === "GET") {
       const refused = readCheck(request);
       if (refused) return refused;
       const query = new URL(request.url ?? "/", "http://localhost").searchParams;
       const as = query.get("as");
-      return as === "copy" ? annotations.copy(query.get("slug")) : as === "notes" ? annotations.notes(query.get("slug")) : annotations.list(query.get("slug"));
+      const slug = query.get("slug");
+      if (as === "copy") return annotations.copy(slug, query.get("id"));
+      if (as === "notes") return annotations.notes(slug);
+      if (as === "review") return annotations.review(slug, query.get("id"));
+      return annotations.list(slug);
     }
-    const checked = await check(request);
-    return checked.error ?? annotations.change(checked.body);
+    return annotations.change(body);
   }
-  const checked = (handler, limit = maxBody) => async (request) => {
-    const result = await check(request, limit);
-    return result.error ?? handler(result.body);
-  };
+
+  /**
+   * A page's request of route `route` ("commit", "reverted", "changes", "properties", "history") whose body `body` was checked
+   * and read already (check()): [status, answer], as the route answers it.
+   */
+  async function answer(route, body = {}) {
+    if (route === "commit") return (await keptAnswer(body)) ?? settledRun(body, handleCommit);
+    if (route === "reverted") return settledRun(body, handleReverted);
+    if (route === "properties") return settledRun(body, handleProperties);
+    if (route === "history") return historyAction(body);
+    if (route === "changes") return changesAction(body);
+    return [404, { ok: false, reason: "route" }];
+  }
 
   return {
     token,
+    answer,
     preview,
+    componentsMenu,
     opened,
     check,
     /** The checks of check() before the body (a POST, the exact Host and Origin, the token): null, or the refusal [status, body]; for a request whose body is a file. */
     checkHeaders,
     /** POST /__gallery/edit/upload: a page icon's image, an image, a file or an embed's file, kept in the report's folder. */
-    upload: respond(checked(media.upload, maxUpload)),
-    /** POST /__gallery/edit/emoji-library: a custom emoji added to the workspace's library. */
-    addEmoji: respond(checked(media.addEmoji)),
+    upload: respond(media.upload, maxUpload),
+    /** POST /__gallery/edit/emoji-library: a custom emoji added to the library. */
+    addEmoji: respond(media.addEmoji),
     /** POST /__gallery/edit/unfurl: a web page's bookmark, its icon and cover kept in the report's folder. */
-    unfurl: respond(checked(media.unfurl)),
+    unfurl: respond(media.unfurl),
     /** GET and POST /__gallery/edit/annotations: the reader's 批注 of a report (annotations.mjs), in their queue. */
     annotations: respondNotes(handleAnnotations),
+    /**
+     * A command's ask of the 批注 with no server (3d: a folder runtime's ask, src/server/folder-runtime.mjs): `body` { slug }
+     * alone lists them as GET ?as=notes does, else changes them as POST does; in their queue. [status, answer].
+     */
+    annotationsAction: (body = {}) => inNotes(() => (Object.keys(body).every((key) => key === "slug") ? annotations.notes(body.slug) : annotations.change(body))),
     /**
      * The 批注 of a report checked against it after its file was written (by anyone: the preview's
      * announcement), in their queue, CHECK_AFTER ms after the last write of a burst: settles when done.
@@ -1257,8 +1745,15 @@ export function createEditService({ base = "", token: serviceToken = null, repor
       }, CHECK_AFTER);
       return entry.done;
     },
+    /** Why document `slug`'s file is shown as its text, its 批注 listed as kept and none made ({ reason }), or null (notesWhy's). */
+    notesWhy: async (slug, options = {}) => (notesWhy ? (await notesWhy(slug, options)) ?? null : null),
+    /**
+     * A selection of a source page's text as a note's anchor (annotations.mjs fromSource, md-notes-source: { start, end, base }), in
+     * their queue: { anchor } or { reason }. Nothing written: the put that keeps it is the caller's (folder-notes.mjs).
+     */
+    notesAnchor: (slug, selection) => inNotes(() => annotations.fromSource(slug, selection)),
     /** POST /__gallery/edit/frameable: whether a web page lets an embed show it. */
-    frameable: respond(checked(media.frameable)),
+    frameable: respond(media.frameable),
     /** GET /__gallery/edit/emoji-library: the library's emojis. */
     listEmojis: media.listEmojis,
     /** A custom emoji's image of the library, to serve ({ type, body } or null). */
@@ -1269,8 +1764,14 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     keepVersion,
     renameReport,
     reiconReport,
-    /** A report as its pages see it ({ file, source, text, version, changes }), or null. */
+    /**
+     * A report as its pages see it ({ file, source, text, version, changes }), or null. Options: `scope` (a request's scans:
+     * scanScope), `seen: false` (a text its pages do not see: what is kept of theirs left), `file: false` (a text that is not
+     * the file now: its view settles nothing of the file's, readTaken's of a file held).
+     */
     read,
+    /** The scan kept of what document `slug`'s pages see forgotten (its pages gone: the folder's runtime), every document's with no `slug`. */
+    forgetScan: (slug) => (slug === undefined ? forgetLastScans(`${engineKey} `) : forgetLastScan(scanKey(slug))),
     /** Where a report's file stands for the preview: { source, held, signs, wait, own } (settle.mjs). */
     settled,
     /**
@@ -1280,24 +1781,26 @@ export function createEditService({ base = "", token: serviceToken = null, repor
      * service's, an Agent's or anyone's.
      */
     writerOf: (slug, source) => (typeof source === "string" && writers.get(slug)?.hash === hashOf(source) ? writers.get(slug).by : null),
+    /**
+     * What made report `slug`'s file holding `source`, when it is the service's own last write of it by rewriteFile (its `kind`:
+     * "source", the source view's: B3; "links", "info"…), else null.
+     */
+    wroteAs: (slug, source) => (typeof source === "string" && writers.get(slug)?.hash === hashOf(source) ? writers.get(slug).kind ?? null : null),
     /** settled(), once the file is not held (half written), or as it stands after WAIT when it still is. */
     whenTaken,
     /** A report as a page is served it: read() of its file once taken, or of what the preview last took while it is held still. */
     readTaken,
+    /** readTaken(slug, { wait: 0 })'s report, nothing of the service changed (the data cards': no take, no shadow ids kept). */
+    peekTaken,
+    /** What the service keeps of the state of report `slug`'s file (settle.mjs state: the tests'). */
+    settleState: (slug) => settle.state(slug),
     /** What commits and the reader's hand-ins wrote of the report's natural HTML as the kit's markup since last asked ([{ time, changes }]), taken away. */
     takeRewrites: takeRewritten,
-    /** An export's write of a report's file (the hand-in), in the queue: { ok, changes, added, given, repeated, written }; `{ reader: true }` the reader's. */
+    /** An export's hand-in of a report (what it is made of, in memory: nothing written), in the queue: { ok, text, changes, added, given, repeated, written: false }; `{ reader: true }` the reader's. */
     handIn,
-    /** The hand-in, for a caller already in the queue (the workspace's export, `{ reader: true }`). */
+    /** The hand-in, for a caller already in the queue (`{ reader: true }`: the reader's export). */
     handInReport,
-    /** POST /__gallery/edit/hand-in: answered once its 批注 are checked (settleNotes). */
-    handInRequest,
-    /** POST /__gallery/edit/settle: a report's 批注 checked now, before a command says what was deleted. */
-    settleRequest: (request, response) => settleRequest(request).then(
-      ([status, body]) => sendJson(response, status, body),
-      (error) => sendJson(response, 500, { ok: false, reason: "write", message: error.message }),
-    ),
-    /** A report's 批注 checked against its file now and what is kept for the commands on disk (the hand-in without a server: src/cli/hand-in.mjs). */
+    /** A report's 批注 checked against its file now and what is kept for the commands on disk (the hand-in without a server: src/cli/hand-in.mjs); those it could not place, or null. */
     settleNotes,
     /** POST /__gallery/edit/commit */
     commit: respondSettled(handleCommit, { early: keptAnswer }),
@@ -1306,17 +1809,22 @@ export function createEditService({ base = "", token: serviceToken = null, repor
      * for a caller already in the queue, the file not held: [status, answer], or AGAIN while it is (handleCommit).
      */
     handleCommit,
-    /** To-dos of report `slug` checked from another page (workspace.setTodo): [status, { ok, results }] (setTodos). */
+    handleReverted,
+    /** A change of a local folder's Markdown front matter for a caller already in the queue (handleProperties: the tests'). */
+    handleProperties,
+    /** How many deleted units of document `slug` are kept for an undo (put.mjs `removed`, pruned after each put). */
+    removedHeld: (slug) => removedUnits.get(slug)?.units.size ?? 0,
+    /** To-dos of report `slug` checked from another page (a card's, through its folder's runtime): [status, { ok, results }] (setTodos). */
     setTodos,
     /** POST /__gallery/edit/reverted */
     reverted: respondSettled(handleReverted),
-    /** POST /__gallery/edit/changes: the Agent's changes under review, read, kept, reverted, the revert undone (changesRequest). */
-    changes: changesRequest,
-    /** The same asked in this process (gallery revert with no server): [status, answer] (changesAction). */
+    /** POST /__gallery/md/properties: a change of a local folder's Markdown front matter (handleProperties). */
+    properties: respondSettled(handleProperties),
+    /** A change of the reader's the server makes of a document's file, for a caller in the queue (rewriteFile: a local folder's links written again). */
+    rewriteFile,
+    /** The review of the Agent's changes asked (POST /__gallery/edit/changes's body, and gallery revert with no server): [status, answer]. */
     changesAction,
-    /** POST /__gallery/edit/history: the recent versions listed, one shown, restored, a restore undone (historyAction). */
-    history: historyRequest,
-    /** The same asked in this process (gallery history with no server): [status, answer]. */
+    /** The history asked (POST /__gallery/edit/history's body, and gallery history with no server): [status, answer] (historyAction). */
     historyAction,
     /** A recent version whose page a key from the list opens: { source, text, marked }, or null (versionShown: 历史版本's view). */
     versionShown,
@@ -1325,52 +1833,40 @@ export function createEditService({ base = "", token: serviceToken = null, repor
     /**
      * The preview took report `slug`'s file as `source` (a page served, a write announced): kept as a
      * version when it is a write of someone else's (keepTaken); resolves, once that is kept too, with
-     * whether its review of the Agent's changes started, grew or ended.
+     * whether its review of the Agent's changes started, grew or ended. `starter`: the file as a command
+     * that made it left it (gallery new: the folder runtime's keepFile), its first fill no change to
+     * review where no take saw the file before (changes.mjs look's `starter`). `run` (C3: ../server/announce.mjs, a run of
+     * writes told its pages while it goes on): "early", a take told before the file was quiet, its writer writing on, kept as no
+     * version, and no other take of its pages keeps one either (keepSeen: a page served as it takes that telling in, whatever
+     * the file holds by then; the review its bar reads; a command's) until the run's announcement once the file is quiet
+     * ("quiet", any announcement's), which keeps it: one version for the run as before (30 are kept, so that a minute of
+     * writing would push out every one of the reader's recent versions). The service's own takes (a commit's read of the
+     * file: its version before) keep theirs as ever.
      */
-    noteTaken: async (slug, source) => {
-      const kept = keepTaken(slug, source);
-      const moved = await reviews.look(slug, source);
+    noteTaken: async (slug, source, { starter = false, scope = null, run = null } = {}) => {
+      if (run === "early") toldEarly.add(slug);
+      else if (run !== null) toldEarly.delete(slug);
+      const kept = keepSeen(slug, source);
+      // Its look's scans in `scope` (a command's take's, its read's too: src/server/folder-runtime.mjs keepFile), else their own;
+      // the view its pages see of `source` kept for their next commit when the look scanned it (keepHeldScan: someone else's
+      // write, compared with what they saw).
+      const held = scope ?? scanScope();
+      const moved = await reviews.look(slug, source, { starter, scope: held });
+      if (held.size > 0) keepHeldScan(slug, held, withScans(() => viewText(slug, source), held)); // (its view made by the look then)
       await kept;
       return moved;
     },
-    /**
-     * As the server starts: each of the reports `slugs` taken as its file is now, one at a time (none
-     * half written: its announcement takes it), as a page served takes it. A write while no server ran
-     * is then a version of its own and starts or grows the review of the Agent's changes against what the
-     * last server took of the file (`seen`: docs/editor.md "Agent's changes"); a report no server took
-     * before is taken as it is, its first version, nothing marked. Resolves once all are, with the slugs
-     * whose review moved (their pages told: onChanges). `taken(slug, source)`: each file as it was taken
-     * (the routes' record of what they last heard of it: server/updates.mjs).
-     */
-    async takeAll(slugs, taken = () => {}) {
-      const moved = [];
-      for (const slug of slugs) {
-        if (typeof slug !== "string" || !slugPattern.test(slug)) continue;
-        const { source, held } = await settled(slug).catch(() => ({ source: null }));
-        if (typeof source !== "string" || held) continue;
-        keepTaken(slug, source);
-        taken(slug, source);
-        if (await reviews.look(slug, source).catch(() => false)) {
-          moved.push(slug);
-          onChanges(slug);
-        }
-      }
-      return moved;
-    },
-    /**
-     * What is kept of a review of report `slug` forgotten, and its recent versions with it (its folder made, copied to,
-     * or deleted for good): a document made under the name of one deleted before takes over none of its versions, which
-     * the workbench's 历史版本 and gallery history would list as its own and restore.
-     */
-    forgetChanges: async (slug) => {
-      await reviews.forget(slug);
-      if (!stateDirectory || typeof slug !== "string" || !slugPattern.test(slug)) return;
-      const run = disk.then(() => fs.rm(historyDirectory(stateDirectory, slug), { recursive: true, force: true, maxRetries: 3 })).catch(() => {});
-      disk = run;
-      await run;
+    /** Whether document `slug` was ever taken by the service (a page served, a write announced: its review knows its file), the review's `known`. */
+    known: (slug) => reviews.known(slug),
+    /** The hash of document `slug`'s file as the service last took it (its review's seen), null for none. */
+    seenHash: (slug) => reviews.seen(slug),
+    /** The text of document `slug`'s file as the service last took it (its review's seen.html or seen.md), null for none. */
+    seenText: async (slug) => {
+      const kept = await reviews.snapshot(slug).catch(() => null);
+      return typeof kept?.seen === "string" ? kept.seen : null;
     },
     /** Resolves once the snapshots, versions and reviews of the Agent's changes kept so far are on disk (or failed to be). */
-    drain: async () => { await queue; await Promise.all([...checks.keys()].map(settleNotes)); await notes; await reviews.idle(); await disk; },
+    drain: async () => { await mount.idle(); await Promise.all([...checks.keys()].map(settleNotes)); await notes; await reviews.idle(); await disk; },
     stored: async () => {
       await reviews.idle();
       await disk;

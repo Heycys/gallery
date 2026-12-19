@@ -1,4 +1,4 @@
-import { uid, uniqueName } from './data/values.js';
+import { uid, uniqueName } from '../../../shared/grid/types.mjs';
 import { w } from './words.js';
 export const layoutLabel = (l) => ({ table: w('表格'), board: w('看板'), list: w('列表'), gallery: w('卡片'), calendar: w('日历'), chart: w('图表') })[l];
 export const LAYOUTS = ['table', 'board', 'list', 'gallery', 'calendar', 'chart'];
@@ -25,6 +25,7 @@ export function applyLayout(d, viewId, layout) {
       props = [...props, sel];
     }
     patch.boardBy = sel.id;
+    patch.boardHidden = undefined; // the columns hidden were another column's options
   }
   if (layout === 'calendar' && !(v.dateBy && props.some(p => p.id === v.dateBy))) {
     let date = props.find(p => p.type === 'date');

@@ -6,6 +6,7 @@ import { spaceAround } from "../../../shared/inline-spacing.mjs";
 import { padCaret } from "../pads.mjs";
 import { pageOf, pageOfType } from "../page-objects.mjs";
 import { inlineMark, markdownShortcut } from "./rules.mjs";
+import { offers } from "../profile.mjs";
 
 // Shortcuts as the reader types (docs/editor.md, "New blocks and conversions"): the Markdown of a
 // type (its `markdown`, tried in rules.mjs) at a block's start converts it at once, what was typed
@@ -38,7 +39,8 @@ export function createMarkdown({ slash, at, convert, recordStep }) {
     if (slash.typed(host, before, whole, data) || at.typed(host, before, data)) return;
     if (head.cloneContents().querySelector("[data-ge-atom]")) return; // Markdown begins a block: no formula before it
     const alone = before === whole;
-    const shortcut = markdownShortcut(before, { alone, takes: (type) => typeOf(host) !== type && typedTargets(host, alone).includes(type) });
+    // (typedTargets holds what the page offers, its profile's types: asked here too, as every way to a type asks it.)
+    const shortcut = markdownShortcut(before, { alone, takes: (type) => offers(type) && typeOf(host) !== type && typedTargets(host, alone).includes(type) });
     if (shortcut) {
       const { type, props } = shortcut;
       // A space put between the marker and the text after it (autoSpace: "3" next to Chinese) goes with the marker.

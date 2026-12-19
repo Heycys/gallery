@@ -1,0 +1,15 @@
+flow_map: {a: 1, b: [x, y], c: {d: e}}
+flow_seq: [
+  one,
+  "two, with comma",
+  {three: 3}
+]
+tagged: !!str 123
+binary: !!binary aGVsbG8=
+ref: !Ref MyBucket
+quote: 'it''s 😀'
+"😀 key": emoji
+𠮷: CJK 扩展 B
+empty:
+tilde: ~
+last: no newline after me

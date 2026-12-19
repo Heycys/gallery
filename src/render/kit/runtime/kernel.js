@@ -62,7 +62,7 @@ import { createNet } from "./net.js";
 import { namedIn, rowSet, tableOf } from "./rows.js";
 import { createKeyedTables } from "./table-reading.js";
 import { drawData } from "./shown-data.js";
-import { workspaceOf } from "./workspace.js";
+import { ownDocument, workspaceOf } from "./workspace.js";
 import { sayRuntime as say } from "../words.js";
 import { kitLanguage } from "../words.js";
 
@@ -210,7 +210,25 @@ export function createKit({ descriptions }) {
   const ENDLESS = 30;
   let drawn = false;
   let fontsIn = !document.fonts;
-  const still = () => !drawn && (asked >= ENDLESS || (!frame && queued.size === 0));
+  // What a component draws elsewhere (a chart drawn in the chart sandbox's frame on the trusted page: chart-frames/)
+  // holds the page undrawn until it says it is drawn (hold(host) -> release), or HOLD_MOST has passed.
+  const holds = new Set();
+  const HOLD_MOST = 8000;
+  function hold(host) {
+    const token = { host };
+    holds.add(token);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(timer);
+      holds.delete(token);
+      settle();
+    };
+    const timer = setTimeout(release, HOLD_MOST);
+    return release;
+  }
+  const still = () => !drawn && holds.size === 0 && (asked >= ENDLESS || (!frame && queued.size === 0));
   function settle() {
     if (drawn || !fontsIn || document.readyState === "loading") return;
     requestAnimationFrame(() => {
@@ -344,7 +362,7 @@ export function createKit({ descriptions }) {
     return block ? { id: `${def.id}:${block}`, formerId: hashed() } : { id: hashed() };
   }
   // The document's slug (its page's data-doc-id), which a link within it names.
-  const ownSlug = () => document.querySelector(".doc-page")?.dataset.docId || null;
+  const ownSlug = ownDocument; // the page's document as the server knows it (workspace.js ownDocument)
 
   // Whether an instance can write: the page takes edits, it has not failed, and it holds its content in
   // a shape its manifest reaches.
@@ -1045,6 +1063,8 @@ export function createKit({ descriptions }) {
     dehydrate,
     /** The tables of the page a key names, for the kit's charts drawn from a table and its views (table-reading.js createKeyedTables): the kit's own, no document's. */
     tables,
+    /** The page is not drawn (data-doc-drawn) until the release this gives is called, or 8 s have passed: what a component draws elsewhere (a chart's frame on the trusted page, chart-frames/). */
+    hold,
     /** The component on `host` makes its `example` of an edit, as gallery block check asks it. Whether it has one. */
     example(host) {
       const instance = instances.get(host);

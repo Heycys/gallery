@@ -1,12 +1,12 @@
 // What the layouts of cards share (a board, a wall of cards, a list, a calendar): a record's card (its title, the
 // values the view shows, its ··· where the page takes edits; a board's laid out its own way), the round + at the end
 // of a list or a wall of cards (shown as the pointer comes near), and the click a drag ends with swallowed.
-import { getValue, isEmpty, isRowDone, titleOf } from "../data/values.js";
+import { getValue, isEmpty, isRowDone, titleOf } from "../../../../shared/grid/types.mjs";
 import { bodyOf } from "../../../../shared/database.mjs";
 import { PROVISIONAL } from "../../../../shared/provisional.mjs";
-import { h } from "../ui/dom.js";
-import { icon, typeIcon } from "../ui/icons.js";
-import { valueView, visibleProps } from "../ui/values.js";
+import { h } from "../../../../shared/grid/dom.mjs";
+import { icon, typeIcon } from "../../../../shared/grid/icons.mjs";
+import { valueView, visibleProps } from "../../../../shared/grid/values.mjs";
 import { w } from "../words.js";
 
 /** The columns a card of `view` shows besides its title, in their order: none hidden, no notes. */

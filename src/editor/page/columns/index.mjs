@@ -42,7 +42,7 @@ const STYLE = `
     background-color: light-dark(rgb(100 106 115 / 5%), rgb(255 255 255 / 5%));
     box-shadow: 0 0 0 4px light-dark(rgb(100 106 115 / 5%), rgb(255 255 255 / 5%));
   }
-  ${gestureLock("data-ge-gap", { cursor: "col-resize" })}
+  ${gestureLock("data-ge-gap", { cursor: "col-resize", whole: true })}
   html[data-ge-gap-drag] { -webkit-user-select: none; user-select: none; }
   .ge-gap-line { width: 2px; border-radius: 1px; background: var(--ge-guide); pointer-events: none; }
   .ge-gap-line[data-hot] { background: var(--ge-guide-hot); }

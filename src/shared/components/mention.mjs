@@ -9,6 +9,9 @@
 //     or #<block id> within a page (the one form a file writes: shared/page-address.mjs), its icon an
 //     empty span, the title as it was when the block was made: what is shown is the document's title
 //     and icon now (render/page-chips.mjs), and the kit draws a page for one with no icon
+//   to a document of a local folder (3e: src/core/documents/references.mjs)  href="<path from its folder>[#<block id>]",
+//     "../../工作/计划.html" for one of another folder, with data-doc-target="<its Native ID>" where it has one (a Gallery
+//     document), which finds it again once it moved; never a file id
 //
 // The page editor makes one from a link and keeps it whole, as a formula (page/links/). One left empty
 // is <a class="doc-link-mention"></a> (the editor's "/" menu's 链接 given no address) or, of a page
@@ -19,15 +22,18 @@ export const MENTION = "doc-link-mention";
 export const MENTION_ICON = "doc-link-mention-icon";
 /** What marks a page block left empty, which has no address to say so. */
 export const MENTION_PAGE = "data-doc-page";
+/** A page block's target's Native ID beside its address (a local folder's document's: src/core/documents/references.mjs TARGET_ATTRIBUTE). */
+export const MENTION_TARGET = "data-doc-target";
 
 // Inline, as the format bar's marks (text.mjs): no block, no match of its own.
 export default {
   id: "mention",
   attrs: {
     [MENTION_PAGE]: "a page block left empty, which has no address to say it is one",
+    [MENTION_TARGET]: "a page block's target's Native ID (its gallery:id), which finds it again where its path no longer leads (src/core/documents/references.mjs)",
   },
   classes: [MENTION, MENTION_ICON],
   runtime: {
-    attrs: { "a.doc-link-mention": ["data-doc-gone"] }, // a page block whose document is not there (render/page-chips.mjs)
+    attrs: { "a.doc-link-mention": ["data-doc-gone", "data-doc-unsure"] }, // a page block whose document is not there, or not told for sure (render/page-chips.mjs)
   },
 };

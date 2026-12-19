@@ -10,13 +10,17 @@ import { instancesOf, isInstance } from "../shared/components/index.mjs";
 import { ATTRIBUTE, FALLBACK, INSTANCE, SLOT, SLOT_PART } from "../shared/components/installed.mjs";
 import { jsonIn } from "../shared/json-layout.mjs";
 import { QUERY_ROUTE } from "../shared/workspace-query.mjs";
-import { workspaceKey } from "../shared/workspace-registry.mjs";
-import { documentDirectory, documentFiles, layoutOf, listDocumentSlugs, PACKAGE_MANIFEST } from "../shared/workspace.mjs";
+import { forgetScratch, PACKAGE_MANIFEST, scratchWorkspace } from "../shared/places.mjs";
 import { closed, findBrowser, keepViolations, lookingArguments, ownMessage, settle, startBrowser } from "../transfer/browser.mjs";
 import { shown } from "./report-start.mjs";
+import { scratchDocuments } from "./scratch-documents.mjs";
+import { dataDirectory } from "../shared/gallery-paths.mjs";
+
+// Where a check keeps its pictures: qa/ of Gallery's data folder (0.5.0 has no workspace, whose .gallery/qa/ they were in).
+export const qaOf = () => path.join(dataDirectory(), "qa");
 
 // The fifth thing gallery block check does (./component-check.mjs): a package run as a reader's
-// file runs it. Its example and its template stand in a temporary document, in a workspace of their
+// file runs it. Its example and its template stand in a temporary document, in a scratch folder of their
 // own holding a copy of all that reaches a page of the package, so that nothing of the user's is
 // touched, and that document's export, made as the workbench's export makes it, opens in the browser
 // gallery qa uses, under the export's Content-Security-Policy. What it says:
@@ -46,16 +50,16 @@ import { shown } from "./report-start.mjs";
 //     then, or as it hears what its example wrote, what a page would write each time it opened;
 //   - a page wider than the window, at any of the three widths, which gallery qa fails;
 //   - pictures at 360, 736 and 1024px wide, light and dark, of the page, in a folder of its own under
-//     <workspace>/.gallery/qa/components/, which each run empties. Taken before the put-backs change
+//     qa/components/ of the data folder (qaOf), which each run empties. Taken before the put-backs change
 //     anything, of the example then the template, each under its file's name (lookedAtMarkup); and the
 //     three of each theme side by side in one (sideBySide), the overviews said first; and the page as
 //     the editing page draws it, context.canEdit() true, at 1024 and 360px, light (EDITED), said when
 //     they are the export's pictures at their width, the block drawing nothing more where it can edit.
-// With --documents (lookAtDocuments), each instance of the package the workspace's documents hold goes
+// With --documents (lookAtDocuments), each instance of the package the Gallery documents of the folders hold goes
 // through the same look as the example, a document at a time: its instances, those in another's slot
 // too, each under a line naming where it stands, in a temporary document holding a copy of the
 // document's assets/ and of the packages they use, exported and run as above, each finding at its line
-// of the document's file, the pictures in documents/<slug>/ beside the example's. No document is written.
+// of the document's file, the pictures in documents/<its folder and file id>/ beside the example's. No document is written.
 // What holds no still DOM (an animation) cannot be compared, and is a note. A browser that is not
 // there, does not start or goes while it looks, and a folder that cannot be written, are `unverified`:
 // nothing is said of the package, and the rest of the check stands. Whatever else stops the look is a
@@ -64,7 +68,8 @@ import { shown } from "./report-start.mjs";
 /** What gallery block check calls this section. */
 export const BROWSER_SECTION = "in a browser, under the export's policy";
 /** What gallery block check --documents calls its sections, of the document at `place` (<slug>/doc.html), or of none. */
-export const documentsSection = (place = null) => (place ? `the instances in ${place}, in a browser under the export's policy` : "the workspace's documents");
+// Of none: the Gallery documents of the folders in the sidebar (5a-H, 5th: folderDocumentsHolding).
+export const documentsSection = (place = null) => (place ? `the instances in ${place}, in a browser under the export's policy` : "the documents of the folders in the sidebar");
 
 const SLUG = "component-check";
 const WIDTHS = [360, 736, 1024];
@@ -188,7 +193,7 @@ async function exported(found, { example, template }, temp) {
   const source = shownSource(pageOfMarkup(SLUG, lookedAtMarkup({ example, template }))).text;
   await fsp.writeFile(path.join(document, "doc.html"), source);
   await fsp.writeFile(path.join(document, "doc.json"), JSON.stringify({ title: SLUG, description: SLUG, type: "component" }));
-  const render = await offlineReports({ directory: temp, catalog: readCatalog(temp) });
+  const render = await offlineReports({ ...scratchDocuments(temp), catalog: readCatalog(temp) });
   const html = await render(SLUG);
   const file = path.join(temp, "export.html");
   await fsp.writeFile(file, html);
@@ -1015,7 +1020,7 @@ function seenSaid({ heard, blocked, late, answers, wide, stuck, stopped }, { pla
       ...[...heard.dialogs].map((type) => ({ file: "the page", what: `it opens a dialog (${type}), which stops a reader's page until it is answered: show what it says in the instance` })),
       ...(heard.windows ? [{ file: "the page", what: "it opens a window, which takes a reader away from the page: show it in the instance, or link to it" }] : []),
       ...(stopping ? [{ file: "the page", what: stopping }] : []),
-      ...(wide.length ? [{ ...widest, what: `the page is ${wider}: a reader scrolls the whole page sideways, and gallery qa fails it: let it fit the window (max-width: 100%), or put what is wider in a frame of its own that scrolls` }] : []),
+      ...(wide.length ? [{ ...widest, what: `the page is ${wider}: a reader scrolls the whole page sideways: let it fit the window (max-width: 100%), or put what is wider in a frame of its own that scrolls` }] : []),
       ...said.filter(({ note, told }) => !note && !told),
     ],
     notes: [
@@ -1042,6 +1047,7 @@ export async function lookAtPackage(root, found, { example, template }, { find =
   let running = null;
   try {
     temp = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-component-check-"));
+    scratchWorkspace(temp); // its components/ the copy it holds (shared/places.mjs layoutOf)
     const made = await exported(found, { example, template }, temp);
     const executablePath = find();
     if (!executablePath) return { title, unverified: "no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one)" };
@@ -1050,7 +1056,7 @@ export async function lookAtPackage(root, found, { example, template }, { find =
     } catch (error) {
       return { title, unverified: `the browser ${executablePath} did not start, twice, each time with a fresh profile (${firstLine(error)}; GALLERY_BROWSER=<its executable> picks another)` };
     }
-    const out = path.join(layoutOf(root).qa, "components", ...found.id.split("/"));
+    const out = path.join(qaOf(), "components", ...found.id.split("/"));
     await fsp.rm(out, { recursive: true, force: true });
     await fsp.mkdir(out, { recursive: true });
     const seen = await runPage(running.browser, { ...made, found, out, loading, answer });
@@ -1066,39 +1072,50 @@ export async function lookAtPackage(root, found, { example, template }, { find =
     return { title, problems: [{ file: "the page", what: `the look at it stopped: ${firstLine(error)}` }] };
   } finally {
     await running?.close();
-    if (temp) await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    if (temp) { await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); forgetScratch(temp); }
   }
 }
 
+// The order of documents by their paths (folderDocumentsHolding).
+const PLACES = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
+
 /**
- * The documents of the workspace at `root` that hold instances of package `found`, by slug: [{ slug,
- * place: "<slug>/doc.html", directory, instances: [{ line, markup }] }], each instance one in no other of
- * the package (one in another's slot of the package is in that one's markup), wherever else it stands:
- * straight in the page, or in another package's slot. Read alone: nothing is written.
+ * The Gallery documents (one .html each) of the folders in the sidebar that hold instances of package `found` (5a), by their
+ * paths: [{ slug, place, directory, instances: [{ line, markup }] }], each instance one in no other of the package (one in another's
+ * slot of the package is in that one's markup), wherever else it stands: straight in the page, or in another package's slot. Each
+ * named by its path (`place`), its pictures' folder named by its folder's
+ * id and its file id (`slug`), its assets/ the one beside it. A file is read whole only when its name is an .html; one that is
+ * no Gallery document (a plain page, an export) is passed over. Read alone: nothing is written.
  */
-export async function documentsHolding(root, found, { full = false } = {}) {
+export async function folderDocumentsHolding(found) {
+  const { folderDocuments } = await import("./folder.mjs");
+  const { verdict } = await import("../formats/gallery-html/index.mjs");
+  const folders = await folderDocuments().catch(() => []);
   const held = [];
-  for (const slug of await listDocumentSlugs(root)) {
-    const directory = documentDirectory(slug, root);
-    const file = documentFiles(directory).html;
-    const text = await fsp.readFile(file, "utf8").catch(() => null);
-    if (text === null) continue;
-    const all = instancesOf(parseReport(text), found);
-    const inOwn = (node) => {
-      for (let around = node.parentNode; around; around = around.parentNode) if (all.includes(around)) return true;
-      return false;
-    };
-    const instances = all.filter((node) => !inOwn(node)).map(({ sourceCodeLocation: { startLine, startOffset, endOffset } }) => ({ line: startLine, markup: text.slice(startOffset, endOffset) }));
-    if (instances.length) held.push({ slug, place: full ? shown(file) : `${slug}/${path.basename(file)}`, directory, instances });
+  for (const folder of Array.isArray(folders) ? folders : []) {
+    for (const [index, document] of (folder.documents ?? []).entries()) {
+      if (!/\.html?$/i.test(document.path)) continue;
+      const text = await fsp.readFile(document.file, "utf8").catch(() => null);
+      if (text === null || !verdict(text).gallery) continue;
+      const all = instancesOf(parseReport(text), found);
+      const inOwn = (node) => {
+        for (let around = node.parentNode; around; around = around.parentNode) if (all.includes(around)) return true;
+        return false;
+      };
+      const instances = all.filter((node) => !inOwn(node)).map(({ sourceCodeLocation: { startLine, startOffset, endOffset } }) => ({ line: startLine, markup: text.slice(startOffset, endOffset) }));
+      if (instances.length) held.push({ slug: `${folder.id}-${document.doc ?? index}`, place: shown(document.file), directory: path.dirname(document.file), instances });
+    }
   }
-  return held;
+  // By their paths (5a-Z): the same order at every check, one a person reads (2- before 10-), never the folders' listing's (each
+  // folder's documents edited last first: ./folder.mjs folderDocuments), which numbered them anew as they were written.
+  return held.sort((a, b) => PLACES.compare(a.place, b.place) || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0));
 }
 
 /**
- * The export of a temporary document holding the instances of a document (documentsHolding's `held`),
+ * The export of a temporary document holding the instances of a document (folderDocumentsHolding's `held`),
  * each under a line naming where it stands, in the folder `temp`, with a copy of the document's assets/,
  * of package `found` and of each other package of `packages` (the catalog's) they name: { html, file,
- * places, source }, `places` each instance's { file: <slug>/doc.html, line } in the document.
+ * places, source }, `places` each instance's { file: its path, line } in the document.
  */
 async function exportedDocument(found, held, packages, temp) {
   const markup = held.instances.map(({ line, markup: instance }) => `<p>${held.place}:${line}</p>${instance}`).join("\n");
@@ -1112,7 +1129,7 @@ async function exportedDocument(found, held, packages, temp) {
   const source = shownSource(pageOfMarkup(SLUG, markup)).text;
   await fsp.writeFile(path.join(document, "doc.html"), source);
   await fsp.writeFile(path.join(document, "doc.json"), JSON.stringify({ title: SLUG, description: SLUG, type: "component" }));
-  const render = await offlineReports({ directory: temp, catalog: readCatalog(temp) });
+  const render = await offlineReports({ ...scratchDocuments(temp), catalog: readCatalog(temp) });
   const html = await render(SLUG);
   const file = path.join(temp, "export.html");
   await fsp.writeFile(file, html);
@@ -1121,16 +1138,15 @@ async function exportedDocument(found, held, packages, temp) {
 }
 
 /**
- * The sections of package `found`'s instances in the documents of the workspace at `root` (and of
- * `elsewhere`, the workspace gallery open finds when it is another: each named there by its file), one of each
- * document that holds some (documentsHolding), each run as lookAtPackage runs the example and the
- * template, in one browser: { title, problems, notes, told, pictures, unverified } as lookAtPackage's,
- * each finding at its line of the document's file, its pictures in documents/<slug>/ of the package's
- * folder of .gallery/qa/components/; or one section saying that no document holds one. Writes no document.
+ * The sections of package `found`'s instances in the Gallery documents of the folders in the sidebar (`root`: where the
+ * catalog is read, shared/gallery-paths.mjs internalWorkspace), one of each document that holds some (folderDocumentsHolding),
+ * each run as lookAtPackage runs the example and the template, in one browser: { title, problems, notes, told, pictures,
+ * unverified } as lookAtPackage's, each finding at its line of the document's file, its pictures in documents/<its folder's id
+ * and file id>/ of the package's folder of qa/components/ (qaOf); or one section saying that no document holds one. Writes no
+ * document.
  */
-export async function lookAtDocuments(root, found, { elsewhere = null, find = findBrowser, start = startBrowser, loading = LOADING } = {}) {
-  const other = elsewhere && workspaceKey(elsewhere) !== workspaceKey(root) ? elsewhere : null;
-  const documents = [...await documentsHolding(root, found), ...(other ? await documentsHolding(other, found, { full: true }) : [])];
+export async function lookAtDocuments(root, found, { find = findBrowser, start = startBrowser, loading = LOADING } = {}) {
+  const documents = await folderDocumentsHolding(found);
   if (documents.length === 0) return [{ title: documentsSection(), none: `none holds an instance of ${found.id}` }];
   const executablePath = find();
   if (!executablePath) return [{ title: documentsSection(), unverified: "no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one)" }];
@@ -1148,8 +1164,9 @@ export async function lookAtDocuments(root, found, { elsewhere = null, find = fi
       let temp = null;
       try {
         temp = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-component-check-"));
+        scratchWorkspace(temp); // its components/ the copy it holds (shared/places.mjs layoutOf)
         const made = await exportedDocument(found, held, packages, temp);
-        const out = path.join(layoutOf(root).qa, "components", ...found.id.split("/"), "documents", held.slug);
+        const out = path.join(qaOf(), "components", ...found.id.split("/"), "documents", held.slug);
         await fsp.rm(out, { recursive: true, force: true });
         await fsp.mkdir(out, { recursive: true });
         const seen = await runPage(running.browser, { ...made, found, out, loading });
@@ -1170,7 +1187,7 @@ export async function lookAtDocuments(root, found, { elsewhere = null, find = fi
           break;
         } else sections.push({ title, problems: [{ file: "the page", what: `the look at them stopped: ${firstLine(error)}` }] });
       } finally {
-        if (temp) await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+        if (temp) { await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); forgetScratch(temp); }
       }
     }
   } finally {

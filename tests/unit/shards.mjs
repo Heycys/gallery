@@ -11,8 +11,13 @@ import { DEFAULT_PORTS, LEAST_PORTS, MOST_SHARDS, UsageError, createReader, pars
 // timed), the port range of each run (GALLERY_TEST_PORTS cut into equal parts, else the default ranges, none
 // shared, and refused where it is too narrow), the times file merged and written whole, and the reading of a
 // run's output (the scenario it is in, the FAIL lines, the summary; a run that stopped with no summary has
-// failed the scenario it stopped in and those after it). The harness and the Vite config the cache is
-// held to by their text, as the scenarios of a run cannot say it: a studio's server gets a cache of its own.
+// failed the scenario it stopped in and those after it; one the studio could not start, FAIL stopped before it
+// began, and those not run after three such, FAIL not run, are failed by their own lines, the summary there; a
+// browser started again told with the scenario at whose start it was). The harness and the Vite config the cache is
+// held to by their text, as the scenarios of a run cannot say it: a studio's server gets a cache of its own; and so
+// are the harness and run.mjs keeping one scenario's breakage its own (the browser started again, a start that throws
+// caught, three in a row and the rest not run, puppeteer's errors thrown where nothing holds them a failure; the
+// probes of GALLERY_TEST_HARNESS_PROBE=1 in no ordinary run), which the probes show in a real browser.
 
 // ---------- the arguments ----------
 assert.deepEqual(parseArguments([]), { shards: null, retry: false, names: [] });
@@ -114,6 +119,35 @@ for (const bad of ["abc", "5400-5300", "5300"]) assert.throws(() => portRanges(b
   assert.equal(stray.fails.length, 1);
   assert.equal(stray.fails[0].scenario, null);
   assert.equal(stray.failures().size, 0, "a FAIL before any scenario is told and fails none by name");
+  // A scenario the studio could not start fails alone; after three in a row the rest are said not run, and the summary comes:
+  // the failures are those scenarios exactly, read by their own lines, none by a summary missing (run.mjs, harness.mjs begin).
+  const six = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+  const broken = createReader(six);
+  for (const line of [
+    "# alpha", "  PASS one",
+    "# beta", "  (the studio's browser started again: the last scenario's browser context did not close: Connection closed.)", "  PASS two",
+    "# gamma", "  FAIL stopped before it began: Error [ERR_FS_EISDIR]: Path is a directory: rm returned EISDIR", "    at resetFolder (harness.mjs:1:1)",
+    "# delta", "  FAIL stopped before it began: Error: a scenario's page did not open in a new browser either: no answer in 60 s",
+    "# epsilon", "  FAIL stopped before it began: Error: a scenario's page did not open in a new browser either: no answer in 60 s",
+    "# zeta", "  FAIL not run: the studio could not start a scenario 3 times in a row",
+    "Elapsed 9.0s (start 1.0s, scenarios 7.0s, stop 1.0s). Slowest of 6:",
+    "The studio's browser started again after alpha, at the start of beta: the last scenario's browser context did not close: Connection closed.",
+    "Stopped before it began: gamma: Path is a directory: rm returned EISDIR",
+    "Not run, the studio having failed to start 3 scenarios in a row: zeta",
+    "4 check(s) failed in 6 scenario(s).",
+  ]) broken.line(line);
+  assert.deepEqual([...broken.failures()], ["gamma", "delta", "epsilon", "zeta"], "the three not begun and the one not run, nothing else");
+  assert.equal(broken.summary, "4 check(s) failed in 6 scenario(s).");
+  assert.deepEqual(broken.fails.map((fail) => fail.scenario), ["gamma", "delta", "epsilon", "zeta"], "each FAIL under its scenario");
+  assert.match(broken.fails[0].line, /^FAIL stopped before it began: /);
+  assert.match(broken.fails[3].line, /^FAIL not run: /);
+  assert.deepEqual(broken.restarts, [{ scenario: "beta", line: "(the studio's browser started again: the last scenario's browser context did not close: Connection closed.)" }], "a browser started again told with the scenario at whose start it was");
+  assert.ok(!broken.failed.has("beta"), "and that scenario not failed by it");
+  // A browser started again, and an error left thrown under a scenario: only that scenario failed.
+  const thrown = createReader(list);
+  for (const line of ["# alpha", "  FAIL an error left thrown: TargetCloseError: thrown on purpose", "# beta", "  (the studio's browser started again: its connection was gone)", "  PASS ok", "# gamma", "  PASS ok", "1 check(s) failed in 3 scenario(s)."]) thrown.line(line);
+  assert.deepEqual([...thrown.failures()], ["alpha"]);
+  assert.equal(thrown.restarts.length, 1);
 }
 
 // ---------- the harness and Vite: a studio's server has a cache of its own ----------
@@ -127,4 +161,28 @@ for (const bad of ["abc", "5400-5300", "5300"]) assert.throws(() => portRanges(b
   assert.match(harness, /GALLERY_TEST_KIT_BUILT/, "and builds the kit unless a launcher did");
 }
 
-console.log("Checked run.mjs --shards: the arguments, the shares balanced by the last times (an untimed scenario the middle), the port ranges (none shared, refused when too narrow), the times file merged and written whole, a run's output read (its scenario, FAIL lines, summary, a run that stopped with none), and a Vite cache of each studio's own.");
+// ---------- a scenario that breaks the studio: its own failure, the run going on (held by their text, as above) ----------
+{
+  const harness = fs.readFileSync(path.join(projectRoot, "tests", "browser", "harness.mjs"), "utf8");
+  assert.match(harness, /let browser = await launch\(\);/, "the studio's browser can be replaced");
+  assert.match(harness, /const relaunch = async \(why\) =>[\s\S]*?the studio's browser started again: \$\{why\}[\s\S]*?await endBrowser\(browser\);[\s\S]*?browser = await launch\(\);[\s\S]*?keepingLow = await keepLow\(browser\);/, "relaunch: said, the old browser ended, a new one held low");
+  assert.match(harness, /await within\(closeContext\(last\), CONTEXT_CLOSE_MS\)\.catch\(/, "the last context closed in a time, else the browser started again");
+  assert.match(harness, /if \(!browser\.connected\) await relaunch\(/, "a browser gone is started again");
+  assert.match(harness, /await within\(openPage\(\), PAGE_OPEN_MS\)\.catch\(async \(error\) => \{\s*await relaunch\(/, "a page that does not open: once more in a new browser");
+  assert.match(harness, /taskkill", \["\/pid", String\(chrome\.pid\), "\/T", "\/F"\]/, "the old browser's processes killed with it on Windows");
+  const run = fs.readFileSync(path.join(projectRoot, "tests", "browser", "run.mjs"), "utf8");
+  assert.match(run, /t = await studio\.begin\(.*\);\s*unstarted = 0;\s*\} catch \(error\) \{/, "run.mjs: a start that throws is caught");
+  assert.match(run, /FAIL stopped before it began: /);
+  assert.match(run, /FAIL not run: the studio could not start a scenario \$\{BEGIN_TRIES\} times in a row/);
+  assert.match(run, /const BEGIN_TRIES = 3;/);
+  assert.match(run, /process\.on\("uncaughtException"/, "an error of puppeteer's thrown where nothing holds it is a failure, not the run's end");
+  assert.match(run, /new Set\(\["TargetCloseError", "ProtocolError", "ConnectionClosedError"\]\)/);
+  assert.match(run, /process\.env\.GALLERY_TEST_HARNESS_PROBE === "1" \? \{ \.\.\.harnessProbeScenarios, \.\.\.everyScenario \} : everyScenario/, "the probes only with GALLERY_TEST_HARNESS_PROBE=1");
+  const probes = await import("../browser/scenarios/harness-probe.mjs");
+  assert.deepEqual(Object.keys(probes.harnessProbeScenarios), ["harnessKillsBrowser", "harnessOldBrowserGone", "harnessClosesContext", "harnessThrowsLater", "harnessBreaksBegin"]);
+  const table = fs.readFileSync(path.join(projectRoot, "tests", "browser", "scenarios.mjs"), "utf8");
+  for (const name of Object.keys(probes.harnessProbeScenarios)) assert.ok(!table.includes(name), `${name} is not in the ordinary table (scenarios.mjs)`);
+  assert.ok(!table.includes("harness-probe"), "nor are the probes imported there");
+}
+
+console.log("Checked run.mjs --shards: the arguments, the shares balanced by the last times (an untimed scenario the middle), the port ranges (none shared, refused when too narrow), the times file merged and written whole, a run's output read (its scenario, FAIL lines, summary, a run that stopped with none, scenarios not begun and not run, a browser started again), a Vite cache of each studio's own, and one scenario's breakage kept its own by the harness and run.mjs.");

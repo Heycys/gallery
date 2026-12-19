@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { LANGUAGE_PICTURES, PICTURES, isPicture, readCatalog, writeComponentSettings } from "../shared/component-catalog.mjs";
 import { packsDirectory, projectRoot } from "../shared/paths.mjs";
 import { filesIn, shippedBlocks } from "../shared/shipped-blocks.mjs";
+import { forgetScratch, scratchWorkspace } from "../shared/places.mjs";
 import { findBrowser, lookingArguments, startBrowser } from "../transfer/browser.mjs";
 import { blockPictures } from "./block-picture.mjs";
 import { DOCUMENTS as ENGLISH_DOCUMENTS, englishExample } from "./pack-pictures-english.mjs";
@@ -120,9 +121,10 @@ function activity(now, documents) {
   return { version: 1, since: dayOf(now - 150 * DAY), days, seen: {} };
 }
 
-// A workspace of `blocks`' copies and `documents`, its edits to `now`, in `language`.
+// A scratch folder of `blocks`' copies and `documents` (./block-picture.mjs reads them as a card does), its edits to `now`, in `language`.
 async function workspace(blocks, documents, now, language) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-pack-pictures-"));
+  scratchWorkspace(root); // its components/ and gallery.json its own (shared/places.mjs layoutOf)
   for (const block of blocks) await fsp.cp(block.folder, path.join(root, "components", block.pack, block.name), { recursive: true });
   for (const [slug, title, icon, back, body] of documents) {
     const folder = path.join(root, slug);
@@ -220,6 +222,7 @@ async function run(blocks) {
         }
       } finally {
         await fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+        forgetScratch(root);
       }
     }
   } finally {

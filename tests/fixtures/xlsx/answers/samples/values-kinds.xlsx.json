@@ -1,0 +1,14 @@
+{"file":"samples/values-kinds.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:M1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"1E+25","t":"number","v":1E+25,"nf":"General"},
+  {"a":"B1","text":"0.3","t":"number","v":0.30000000000000004,"nf":"General"},
+  {"a":"C1","text":"1.23457E+17","t":"number","v":1.2345678901234568E+17,"nf":"General"},
+  {"a":"D1","text":"1.7977E+308","t":"number","v":1.79769313486231E+308,"nf":"General"},
+  {"a":"E1","text":"TRUE","t":"boolean","v":true,"nf":"General"},
+  {"a":"F1","text":"FALSE","t":"boolean","v":false,"nf":"General"},
+  {"a":"G1","text":"#N/A","t":"error","v":null,"code":2042,"fileText":"#N/A","nf":"General"},
+  {"a":"J1","text":"#DIV/0!","t":"error","v":null,"code":2007,"fileText":"#DIV/0!","nf":"General"},
+  {"a":"K1","text":"ab","t":"string","v":"ab","f":"=\"a\"&\"b\"","nf":"General"},
+  {"a":"L1","text":"","t":"string","v":"","f":"=\"\"","nf":"General"}
+]}
+]}

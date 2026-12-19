@@ -3,7 +3,7 @@ import { mergeText } from "./merge.mjs";
 import { caretAt, editable, select } from "./caret.mjs";
 import { rangeAt, rangeOffsets } from "./marks.mjs";
 import { note, settle } from "./overlays.mjs";
-import { ATTRIBUTES } from "../components/registry.mjs";
+import { ATTRIBUTES, keepsSpaces } from "../components/registry.mjs";
 
 // Undo and redo (docs/editor.md, "Browser side"): every change on the page is a step of one of
 // three kinds, and every tool records its changes through this module.
@@ -19,6 +19,10 @@ import { ATTRIBUTES } from "../components/registry.mjs";
 //            for each write, every part it names, none joined, as a table's are. The caret is left
 //            where it stands. One written over someone else's change of them (仍然调整) is as low as
 //            undo takes them: the steps before it hold them no more (fold)
+//   side     a change made by a module of its own, not through the commits (a local folder's Markdown page's
+//            icon, kept in Gallery's data folder; a change of its front matter's property table, written by its
+//            own route): undone and redone by its own functions (sideStep), which may answer later that they
+//            could not (the file changed under it): the step goes then
 //
 // Each recorded change tells the editor (changed), which counts it for the autosave. Undo reaches
 // across commits: commit.mjs makes the inverse a change like any other. Once a commit showed
@@ -262,11 +266,12 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
 
   // What a step puts into a block (`from`: what the step left there, `to`: what it puts back): as
   // recorded, unless someone else's words were merged into the block since the step; then the step's
-  // change three ways against what the block holds now (null: the two touch the same place).
+  // change three ways against what the block holds now (null: the two touch the same place); a block whose every space is a
+  // word (a code block: keepsSpaces) with its spaces as written, so that an indentation undone is undone.
   function textFor(step, node, from, to) {
     if (from === undefined || (lastMerge.get(node) ?? 0) < step.serial) return to;
     const now = ownHTML(node);
-    return now === from ? to : mergeText(from, to, now);
+    return now === from ? to : mergeText(from, to, now, { spaces: keepsSpaces(node.getAttribute?.("data-ge-kind")) });
   }
 
   // The text block the caret is in, in the document of `node`, with where in it, or null.
@@ -386,6 +391,11 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
       step.elements.forEach((element, index) => { element.innerHTML = (backwards ? step.before : step.after)[index]; });
       return null;
     }
+    if (step.type === "side") {
+      const done = (backwards ? step.undo : step.redo)();
+      if (typeof done?.then === "function") done.then((ok) => { if (ok === false) drop(step); }, () => drop(step));
+      return null;
+    }
     const left = backwards ? step.htmlAfter : step.htmlBefore;
     const texts = [...(backwards ? step.htmlBefore : step.htmlAfter)].map(([node, html]) => [node, textFor(step, node, left.get(node), html)]);
     if (texts.some(([, html]) => html === null)) return REFUSED;
@@ -446,6 +456,16 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
     push({ type: "look", elements, before, after, select });
     changed(true);
     return true;
+  }
+
+  // A change of the page's made by a module of its own, not through the commits (a local folder's Markdown page's icon,
+  // kept in Gallery's data folder: components/icon/page.mjs; its front matter's property table, written by its own route:
+  // front-bar/), one step that undoes and redoes by its own `undo()` and `redo()`; `element` is shown on undo. Nothing
+  // for the commits. Either may answer a promise: false (the file refused it: someone else changed what it puts back), the
+  // step stands for nothing and goes from both stacks (drop), the module saying why.
+  function sideStep({ undo: back, redo: again, element = null }) {
+    closeTyping();
+    push({ type: "side", undo: back, redo: again, elements: element ? [element] : [] });
   }
 
   function undo() {
@@ -514,8 +534,19 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
     struct,
     finish,
     lookStep,
+    sideStep,
     undo,
     redo,
+    /**
+     * Every step forgotten, undo's and redo's (what was typed so far closed first): the file was written by the document's source
+     * view (B3, the server's "report <version> source": editor.mjs), whose changes no step here knows; undo starts again from the
+     * page as it is once it has taken that write in.
+     */
+    clear() {
+      closeTyping();
+      undoStack.length = 0;
+      redoStack.length = 0;
+    },
     /**
      * A commit merged someone else's words into a block (the page shows them now): what was typed
      * there is a step of its own, ending before their words came in, and steps recorded before undo
@@ -532,7 +563,8 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
      * by where it stands alone, plan.mjs `guessed`). Every structural step recorded before goes by the page as it is
      * now: in each list of a container's nodes it holds, what was taken off, or moved out of that container, is no
      * more, and what was put in, or moved into it or within it, is, after the nearest node before it on the page that
-     * the list holds (but in a list of the step's that did not hold one the step itself made or took out); so an undo
+     * the list holds (but in a list of the step's that did not hold one the step itself made or took out, and in no list of
+     * a step that never held it one made on the page: an empty paragraph waiting for words the write put back); so an undo
      * or a redo puts back the reader's change and none of the Agent's undone: it takes out nothing the Agent put in,
      * puts back nothing the Agent took out, moves back nothing the Agent moved. Refused from then on (`stale`:
      * refuse("pulled"), "Agent 拿走或改动了这一步改过的块"), where it cannot go so without leaving the reader's or the Agent's
@@ -541,13 +573,21 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
      * another container (the undo of the split would join its words into the first and leave it where the Agent put
      * it: twice), one whose words it sets in a block the write took out, a step of words, a look or a source in a
      * block the write took out, and a step of words in a block it showed the words of a unit paired by place alone
-     * (no telling that it is the block the reader wrote in).
+     * (no telling that it is the block the reader wrote in); and one that would put back a block of its own off the page
+     * (one it took out, or one it made, undone) by an id the write put on the page (the reader's deletion, then an old copy
+     * writing the block back by its id: a Gallery document's, or a Markdown block's shadow id given back, editor/formats.mjs
+     * `revived`): it would leave two blocks of one id (C3b's second review: the page waited for good, the words typed in the
+     * second written nowhere), and the block the reader would have back is there.
      */
     pulled({ removed = [], placed = [], unsure = [] }) {
       if (removed.length === 0 && placed.length === 0 && unsure.length === 0) return;
       closeTyping(); // what was typed so far a step of its own, gone by the page as it is now
       const gone = (node) => removed.some((top) => top === node || top.contains(node));
       const inOrder = [...placed].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+      // The block ids the write put on the page (what it placed, and the blocks in it), and a node's own and its blocks'.
+      const idsIn = (node) => (node.nodeType === 1 ? [node, ...node.querySelectorAll("[data-block-id]")].map((each) => each.getAttribute("data-block-id")).filter(Boolean) : []);
+      const placedIds = new Set(placed.flatMap(idsIn));
+      const twice = (node) => placedIds.size > 0 && !node.isConnected && idsIn(node).some((id) => placedIds.has(id));
       for (const step of [...undoStack, ...redoStack]) {
         if (step.type === "text") {
           if (gone(step.element) || unsure.includes(step.element)) step.stale = true;
@@ -563,7 +603,7 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
           return [...before, ...after].filter((node) => !(before.has(node) && after.has(node)));
         });
         const worded = [...(step.htmlBefore?.keys() ?? []), ...(step.htmlAfter?.keys() ?? [])];
-        if (step.parents.some(gone) || own.some((node) => gone(node) || (placed.includes(node) && !step.parents.includes(node.parentNode))) || worded.some(gone)) {
+        if (step.parents.some(gone) || own.some((node) => gone(node) || twice(node) || (placed.includes(node) && !step.parents.includes(node.parentNode))) || worded.some(gone)) {
           step.stale = true;
           continue;
         }
@@ -575,6 +615,10 @@ export function createHistory({ changed, beforeUndo, blocks, afterText, refuse =
             for (const node of inOrder) {
               if (node.parentNode !== parent) continue;
               if (had.has(node) && !original.includes(node)) continue; // the step's own (one it made, or took out): as it was
+              // One made on the page that the step never held (an empty paragraph a Markdown page holds until it has
+              // words, made after it and put back between its neighbours by the write: commit.mjs arrangeAs `waiting`):
+              // none of this step's, its undo never putting it back (only the write's own elements stand in every list).
+              if (!had.has(node) && node.hasAttribute?.("data-ge-new")) continue;
               let at = -1;
               for (let previous = node.previousSibling; previous && at < 0; previous = previous.previousSibling) at = list.indexOf(previous);
               list.splice(at + 1, 0, node);

@@ -48,6 +48,13 @@ export function iconKind(value) {
   return value.length <= 32 && !/[\s<>&"'A-Za-z]/.test(value) && (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value) || value.includes(KEYCAP)) ? "emoji" : null;
 }
 export const validIcon = (value) => iconKind(value) !== null;
+// Characters as a reader sees them (a ZWJ family, a flag, a keycap one each).
+const GRAPHEMES = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+/**
+ * Whether a value is one emoji, one character as a reader sees it (iconKind's "emoji", which takes "💡重点" too, of one
+ * grapheme): a Markdown highlight block's icon (`> [!highlight] 💡`, md-highlight), the words after it its first block's.
+ */
+export const oneEmoji = (value) => iconKind(value) === "emoji" && (!GRAPHEMES || [...GRAPHEMES.segment(value)].length === 1);
 
 /** The custom property a Sheet tab's emoji is drawn through (the kit's sheets.css), and its value for the image at `url`: the server's (render/emoji.mjs) and the editor's (components/sheets/pills.mjs). */
 export const TAB_ICON = "--doc-tab-icon";

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { defaultWorkspace, layoutOf } from "../shared/workspace.mjs";
+import { globalPlaces } from "../shared/gallery-paths.mjs";
 import { dropGoneExtensions, withOutlineLock } from "../shared/outline.mjs";
 import { openZip } from "../transfer/zip.mjs";
 import { extensionDirectory, extensionPath, forgetExtensionGrant, readManifest, setExtensionEnabled, listCapabilities } from "../shared/extension-manifest.mjs";
@@ -44,7 +44,7 @@ export async function installExtension(source, { inService = false, beforeReplac
   source = path.resolve(source);
   if (typeof enable !== "boolean") throw new Error("enable 必须是布尔值");
   if (!inService) { const answer = await throughService("install", { path: source, enable }); if (answer) return answer.installed; }
-  const parent = layoutOf(defaultWorkspace()).extensions;
+  const parent = globalPlaces().extensions;
   await fs.mkdir(parent, { recursive: true });
   if ((await fs.lstat(parent)).isSymbolicLink()) throw new Error("扩展目录不能是符号链接");
   const stage = await fs.mkdtemp(path.join(parent, ".install-"));
@@ -89,7 +89,7 @@ export async function installExtension(source, { inService = false, beforeReplac
     const id = manifest.id ?? path.basename(source).replace(/\.zip$/i, "");
     const target = extensionDirectory(id), backup = path.join(parent, `.old-${randomBytes(8).toString("hex")}`);
     let did;
-    await withOutlineLock(defaultWorkspace(), async () => {
+    await withOutlineLock(async () => {
       const exists = await fs.lstat(target).catch(() => null);
       if (exists?.isSymbolicLink()) throw new Error("已安装的扩展不能是符号链接");
       if (exists && await digestFolder(stage) === await digestFolder(target)) { did = "unchanged"; return; }
@@ -120,11 +120,11 @@ export async function removeExtension(id, { inService = false, beforeReplace = a
   const folder = extensionDirectory(id);
   if ((await fs.lstat(path.dirname(folder))).isSymbolicLink()) throw new Error("扩展目录不能是符号链接");
   await beforeReplace(id);
-  await withOutlineLock(defaultWorkspace(), async () => {
+  await withOutlineLock(async () => {
     if ((await fs.lstat(folder)).isSymbolicLink()) throw new Error("扩展不能是符号链接");
     // Its switch, its settings and their file go with it, and its columns' places with its folder.
     await forgetExtensionGrant(id);
     await fs.rm(folder, { recursive: true });
-    await dropGoneExtensions(defaultWorkspace(), { locked: true });
+    await dropGoneExtensions({ locked: true });
   });
 }

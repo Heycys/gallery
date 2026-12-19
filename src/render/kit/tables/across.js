@@ -48,13 +48,25 @@ const onDevice = (value) => {
  * no max-width written on it, each only where it changes (setStyle), and ACROSS.
  */
 export function placeAcross(wrapper, width) {
+  writeAcross(wrapper, acrossPlace(wrapper, width));
+}
+
+/**
+ * placeAcross in two halves (the tables of one frame all read before any is written: layout.js refreshLayouts):
+ * where the frame `wrapper` goes at `width` px, read of the page alone ({ width, margin }: its left margin, px), and
+ * the frame placed there, written alone.
+ */
+export function acrossPlace(wrapper, width) {
   const area = areaOf();
   const line = contentBox(wrapper.parentElement);
   const centred = line.left + (line.width - width) / 2;
   const left = area ? Math.max(area.left, Math.min(centred, area.right - width)) : centred;
+  return { width, margin: onDevice(left - line.left) };
+}
+export function writeAcross(wrapper, { width, margin }) {
   setStyle(wrapper, "max-width", "none");
   setStyle(wrapper, "width", `${width}px`);
-  setStyle(wrapper, "margin-left", `${onDevice(left - line.left)}px`);
+  setStyle(wrapper, "margin-left", `${margin}px`);
   if (!wrapper.hasAttribute(ACROSS)) wrapper.setAttribute(ACROSS, "");
 }
 

@@ -1,0 +1,9 @@
+{"file":"samples/date1904-synthetic.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":true,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:E1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"1904/1/1","t":"number","v":0,"nf":"yyyy/m/d"},
+  {"a":"B1","text":"1904/1/2","t":"number","v":1,"nf":"yyyy/m/d"},
+  {"a":"C1","text":"2027/3/16","t":"number","v":45000,"nf":"yyyy/m/d"},
+  {"a":"D1","text":"2025/12/9 12:00","t":"number","v":44538.5,"nf":"yyyy/m/d h:mm"},
+  {"a":"E1","text":"1904/1/1 12:00","t":"number","v":0.5,"nf":"yyyy/m/d h:mm"}
+]}
+]}

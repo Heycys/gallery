@@ -1,4 +1,4 @@
-// gallery/stats (工作区统计): four numbers of the workspace, each over a small picture of itself, read
+// gallery/stats (文档统计): four numbers of the workspace, each over a small picture of itself, read
 // through context.workspace.query("stats") and query("activity") (its manifest's needs hold "workspace"):
 // its documents (a square a document, those edited this week, since Monday 0:00, in the accent), the
 // words of all its documents (and, from the record of edits, how they grew over the last 30 days: a line

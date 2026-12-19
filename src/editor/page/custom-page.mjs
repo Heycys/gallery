@@ -1,9 +1,11 @@
 import { localPath } from "../../shared/workspace-address.mjs";
 import { keepView, leaveView, takeView } from "../../shared/kept-view.mjs";
 import { goBackTo, onReaderMove, placeIn } from "../../shared/reading-place.mjs";
+import { receiptFor } from "../../shared/save-receipt.mjs";
 import { startBoard } from "./board/index.mjs";
 import { relayTo } from "./notices.mjs";
 import { connectWorkbench } from "./session.mjs";
+import { ownElement } from "./ui.mjs";
 
 // A custom page inside a workbench (src/server/routes.mjs serves it at /pages/<slug> with this module;
 // docs/workbench.md "Custom pages"): no document editor, the session, by which the workbench shows it
@@ -39,7 +41,7 @@ const NO_MODALS = { open: () => [], listen() {}, closeTop: () => false };
 // The page map (routes.mjs: its slug, its token, the version it was served at, its blocks): the boards edit.
 let map = null;
 try {
-  map = JSON.parse(document.querySelector("script[data-ge-page]")?.textContent ?? "null");
+  map = JSON.parse(ownElement("script[data-ge-page]")?.textContent ?? "null"); // the map of the page's own nonce (ui.mjs)
 } catch {}
 const hasBoard = Boolean(document.querySelector(".gallery-board"));
 
@@ -78,9 +80,11 @@ const session = connectWorkbench({
   slug: `@${slug}`,
   snapshot: () => ({ title: document.title, icon: null, state: IDLE }),
   commands: {
+    // Its ops are written as they are made: once they are answered nothing waits (`nothing`; a custom page is no file of a folder,
+    // no version it stands by: shared/save-receipt.mjs).
     "prepare-close": async () => {
       await board?.idle();
-      return { ok: true };
+      return receiptFor({}, null);
     },
     // Swapped in for the page it replaces, which the reader scrolled meanwhile: there (reading-place.mjs placeIn of it).
     place: async ({ place = null }) => {
@@ -112,18 +116,21 @@ if (session) {
   // A block's context.workspace.open (the kit's runtime/workspace.js: 我的待办's item, 最近编辑's
   // document): a document, at its block where it names one, or a custom page, opened in the workbench.
   addEventListener("doc-open-request", (event) => {
-    const { slug = null, block = null, page = null } = event.detail ?? {};
+    const { slug = null, block = null, page = null, folder = undefined } = event.detail ?? {};
     event.preventDefault();
-    session.open(page ? { hash: `@${page}` } : { target: slug, block });
+    // A registered folder's document (3e: `folder` its project id, which the card's answer named): opened in that folder.
+    session.open(page ? { hash: `@${page}` } : { target: slug, block, ...(typeof folder === "string" ? { folder } : {}) });
   });
 
   // A link to a document or a page of the workbench goes there in the workbench, never in this frame:
   // a workbench's address (#<link>, #@<slug>, /#…), a document's page (/generated/<slug>.html) or its
   // file (../<slug>/doc.html), a custom page's served path (/pages/<slug>, the page alone that gallery
   // page open gives, or written relative to this one: "reading" from /pages/home). Another site's
-  // opens in a tab of its own.
-  addEventListener("click", (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  // opens in a tab of its own. In a window that opens documents in tabs of its own (the desktop app's: the session's tabs, TB3)
+  // a click with Ctrl or ⌘ held and the middle button (auxclick) open a document or a page in a new one; another site's stays the browser's.
+  const followLink = (event) => {
+    const inTab = Boolean(session.tabs?.()) && !event.shiftKey && !event.altKey && (event.button === 1 || (event.button === 0 && (event.metaKey || event.ctrlKey)));
+    if (event.defaultPrevented || ((event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) && !inTab)) return;
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
     if (!link || link.hasAttribute("download")) return;
     const raw = link.getAttribute("href") ?? "";
@@ -136,6 +143,7 @@ if (session) {
       return;
     }
     if (url.origin !== location.origin) {
+      if (inTab) return;
       event.preventDefault();
       window.open(url.href, "_blank", "noopener");
       return;
@@ -144,13 +152,15 @@ if (session) {
     const page = /^\/generated\/([a-z0-9-]+)\.html$/.exec(localPath(url.pathname))?.[1] ?? /^\/([a-z0-9-]+)\/(?:doc|report)\.html$/.exec(localPath(url.pathname))?.[1];
     if (custom) {
       event.preventDefault();
-      session.open({ hash: `@${custom}` });
+      session.open({ hash: `@${custom}` }, inTab);
     } else if (page) {
       event.preventDefault();
-      session.open({ target: page, block: url.hash.slice(1) || null });
+      session.open({ target: page, block: url.hash.slice(1) || null }, inTab);
     } else if ((url.pathname === "/" || raw.startsWith("#")) && url.hash.length > 1) {
       event.preventDefault();
-      session.open({ hash: decodeURIComponent(url.hash.slice(1)) });
+      session.open({ hash: decodeURIComponent(url.hash.slice(1)) }, inTab);
     }
-  });
+  };
+  addEventListener("click", followLink);
+  addEventListener("auxclick", followLink);
 }

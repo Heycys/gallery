@@ -1,8 +1,8 @@
 import { FILES } from "../components/files.mjs";
-import { BLOCK_TYPES, COPIED_AS_ITSELF, IDENTITY, shapeOfTag } from "../components/registry.mjs";
+import { BLOCK_TYPES, COPIED_AS_ITSELF, IDENTITY, keepsSpaces, shapeOfTag } from "../components/registry.mjs";
 import { copyKeys } from "../components/figure/index.mjs";
 import { applyEdits } from "./apply.mjs";
-import { scan } from "./blocks.mjs";
+import { scan, scanParagraph } from "./blocks.mjs";
 import { checkParts, leafHtml } from "./checks.mjs";
 import { hashOf } from "./html.mjs";
 import { currentCatalog } from "../../shared/component-catalog.mjs";
@@ -91,6 +91,11 @@ import { frameShell, unitHash, unitShell } from "./units.mjs";
 // The kinds of box a unit's component makes in the file as a block first goes into one (`slotKinds`, `makeSlot`:
 // a database's record bodies, which the page gives a record as the reader first writes in it).
 const ON_DEMAND = new Set(Object.values(FILES).flatMap((own) => own.slotKinds ?? []));
+// The elements a type writes its text in at a place inside it (BLOCK_TYPES `inside`: a code block's code): a text block named at
+// a place ending in one is its unit's own text, as a paragraph's is (resolveBlock).
+const INSIDE_TAGS = new Set(Object.values(BLOCK_TYPES).map((spec) => spec?.inside).filter((tag) => typeof tag === "string"));
+// A non-breaking space in a block's source: the character, or a reference to it (commitEdits `keptAs`).
+const NBSP = / |&nbsp;|&#0*160;|&#x0*a0;/i;
 
 /**
  * `current` with the boxes this commit's blocks go into that the file does not hold yet and their unit's
@@ -163,10 +168,24 @@ export function shapeOf(source, block) {
   return shapeOfTag(block.tag, (value ? (value[1] ?? value[2] ?? value[3] ?? "") : "").split(/\s+/).filter(Boolean));
 }
 
-export function commitEdits({ current: given, opening = null, texts = [], units = [], touch = [], ids = true, seal = null, pageIds = null }) {
+// (`pictures`: the format's addresses a new image's picture may have besides a file of the document's folder, a test of
+// one, or null: a local folder's Markdown's relative paths and web addresses, editor/formats.mjs markdownFormat; applyEdits.)
+// (`alike(a, b)`: whether a text block's words in the file are the ones the page last committed (`before`) as the format
+// holds words, null for the very same: a local folder's Markdown's `alikeWords`, which keeps none of the spaces the page writes
+// at a block's edges, so that a block the reader split after someone else wrote the file elsewhere, its view no longer the
+// one the service wrote, is no block someone else changed. Never asked of a block whose every space is a word (registry.mjs
+// `keepsSpaces`: a code block's, a formula's, compared as they are), nor of words of the file holding a non-breaking space,
+// which the page writes none of.)
+export function commitEdits({ current: given, markdown = false, opening = null, texts = [], units = [], touch = [], ids = true, seal = null, pageIds = null, pictures = null, alike = null }) {
   const { text: current, before: madeFrom } = slotsMade(given, units);
   const now = scan(current);
-  const open = typeof opening === "string" ? scan(opening) : null;
+  // The opening version's scan (null for none), made when something is named by where it stood then: a commit naming every
+  // unit by its id (a Markdown view's every unit has its shadow id) needs none. The page opens on one version and names its
+  // blocks by it until it takes in someone else's write, so that from its second save on it is another text than the base,
+  // a third parse of the whole view each save (0.3 s at 1 MB of Markdown, 2026-12-12, N1). A scan of a text is the same
+  // whenever it is made in the commit (the same tests and catalog: one synchronous step).
+  let openScan;
+  const open = () => (openScan === undefined ? (openScan = typeof opening === "string" ? scan(opening) : null) : openScan);
   const inner = (block) => current.slice(block.innerStart, block.innerEnd);
   let hashes = null;
   // A unit given an empty slot by this commit (slotsMade) is named by the hash it had before it.
@@ -181,6 +200,44 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
   // then, or one whose id the file lost): an empty paragraph the page made beside an empty one it
   // opened on says the same, and unitHash leaves ids out.
   const known = new Set(Array.isArray(pageIds) ? pageIds.filter((id) => typeof id === "string") : []);
+  // The ids the commit proposes for the units it names with none (`blockId`, set below, once the commit's names are read): a
+  // unit of the file carrying one of them is the unit it was proposed for (an earlier commit, or this one sent before, gave it
+  // that one), never another the page names by what it said when it opened.
+  const proposed = new Set();
+  // The hash each unit of the opening version has (ids aside, as unitHash reads it), worked out once a commit.
+  let openingHashes;
+  let openingIds; // the block ids the opening version carries, worked out once a commit (byOpening)
+  const openingHash = (unit) => (openingHashes ??= new Map(open().units.map((other) => [other.id, unitHash(opening, other)]))).get(unit.id);
+  // The landmarks of the opening version in the file: each unit of it whose hash no other unit has, then or now, and one
+  // unit of the file has (a block no one changed that says what no other block says), with that unit, in their order then.
+  let landmarks;
+  const landmarksOf = () => {
+    if (landmarks) return landmarks;
+    const counted = (list, hashOf) => list.reduce((counts, unit) => counts.set(hashOf(unit), (counts.get(hashOf(unit)) ?? 0) + 1), new Map());
+    const [then, there] = [counted(open().units, openingHash), counted(now.units, hashOfUnit)];
+    const single = new Map(now.units.filter((unit) => there.get(hashOfUnit(unit)) === 1).map((unit) => [hashOfUnit(unit), unit]));
+    landmarks = open().units.filter((unit) => then.get(openingHash(unit)) === 1 && single.has(openingHash(unit)))
+      .map((unit) => ({ then: unit, now: single.get(openingHash(unit)) })).sort((a, b) => a.then.elStart - b.then.elStart);
+    return landmarks;
+  };
+  // A twin of the opening version (`record`, one of `twins` there) the file has fewer of (`counted`: those it may be, `hits`,
+  // and the twins the page gave an id since), by the landmarks on either side of it (or an end of the document): the twins
+  // the file has between the same two are those it had there, as many, in the same order, the k-th then the k-th now; none
+  // there, it is gone; another count (one of those taken out, or another written there), the two landmarks the other way
+  // round now, or the k-th now one the page knows as another of its blocks, nothing is told (null).
+  const amongLandmarks = (record, twins, counted, hits) => {
+    const marks = landmarksOf();
+    const before = marks.findLast((mark) => mark.then.elStart < record.elStart);
+    const after = marks.find((mark) => mark.then.elStart > record.elStart);
+    if (before && after && before.now.elStart >= after.now.elStart) return null;
+    const between = (unit, from, to) => (!from || unit.elStart > from.elStart) && (!to || unit.elStart < to.elStart);
+    const then = twins.filter((unit) => between(unit, before?.then, after?.then));
+    const there = counted.filter((unit) => between(unit, before?.now, after?.now));
+    if (there.length === 0) return { gone: true };
+    if (there.length !== then.length) return null;
+    const unit = there[then.indexOf(record)];
+    return hits.includes(unit) ? { unit } : null;
+  };
   // A unit by what it was when the page opened: the one unit of the file with that hash (its block
   // ids aside, as unitHash and locate read both versions: ids given since change nothing), else where
   // the opening version had it; with `fuzzy`, else the one most like it (changed since): where it
@@ -188,20 +245,40 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
   // was around it where something like it stands elsewhere (the last paragraph of another section),
   // and what the page put next to it, into it or did to it would land there. `own`: the ids the
   // named unit itself may carry (its own, the one the page proposes), which the page knows too.
+  // A twin the opening version had more of than the file has (one of them taken out since: by someone else, or by this very
+  // commit sent before, its answer lost to a server stopped once it wrote the file) is not the one left because it is the
+  // one left (GPT's cross-check S2-1, 2026-12-13: the same deletion sent again took out the other twin): it is found by the
+  // landmarks around it (amongLandmarks), or it is `unsure`, the one the file has, which a deletion never takes out. A twin
+  // the page gave an id since (dragged elsewhere, named beside a block made next to it: the id is one the opening version
+  // had nowhere, the words the same) is still one of the file's, counted so but never taken for this one (the review of
+  // 2026-12-13: counted out, the other twin deleted next was refused as one of fewer). Named by where it stood in an
+  // opening version the endpoint has no more (its snapshot gone), the one unit of that hash is `unsure` too: whether the
+  // page opened with twins is not known (S2-1 again, a deletion sent again after the snapshot went).
   const byOpening = (index, hash, fuzzy = true, own = []) => {
-    const another = (unit) => Boolean(unit.blockId) && known.has(unit.blockId) && !own.includes(unit.blockId);
-    const candidates = known.size > 0 ? now.units.filter((unit) => !another(unit)) : now.units;
+    const another = (unit) => Boolean(unit.blockId) && (known.has(unit.blockId) || proposed.has(unit.blockId)) && !own.includes(unit.blockId);
+    const candidates = known.size > 0 || proposed.size > 0 ? now.units.filter((unit) => !another(unit)) : now.units;
     const hits = typeof hash === "string" ? candidates.filter((unit) => hashOfUnit(unit) === hash) : [];
-    const record = index >= 0 ? open?.units[index] : undefined;
+    const record = index >= 0 ? open()?.units[index] : undefined;
     // Identical units (the same paragraph twice): as many as the opening version had, in the same
     // order, so the k-th then is the k-th now; what came before them may have changed since.
-    const twins = record && hits.length > 1 ? open.units.filter((unit) => !another(unit) && unitHash(opening, unit) === hash) : [];
-    if (hits.length === 1) return { unit: hits[0] };
+    const twins = record && hits.length > 0 ? open().units.filter((unit) => !another(unit) && openingHash(unit) === hash) : [];
+    let counted = hits;
+    if (twins.length > hits.length) {
+      openingIds ??= new Set(open().units.map((unit) => unit.blockId).filter(Boolean));
+      const hit = new Set(hits);
+      counted = now.units.filter((unit) => hit.has(unit) || (another(unit) && !openingIds.has(unit.blockId) && hashOfUnit(unit) === hash));
+    }
+    const fewer = twins.length > counted.length && twins.includes(record);
+    if (fewer) {
+      const placed = amongLandmarks(record, twins, counted, hits);
+      if (placed) return placed;
+      if (hits.length === 1) return { unit: hits[0], unsure: true };
+    } else if (hits.length === 1) return index >= 0 && !record ? { unit: hits[0], unsure: true } : { unit: hits[0] };
     if (twins.length === hits.length && twins.includes(record)) return { unit: hits[twins.indexOf(record)] };
     if (!record) return hits.length > 1 ? { reason: "ambiguous" } : { gone: true };
     const at = locate(opening, current, record, record.elStart);
     const shifted = at >= 0 ? candidates.find((unit) => unit.elStart === at) : null;
-    if (shifted) return { unit: shifted };
+    if (shifted) return fewer ? { unit: shifted, unsure: true } : { unit: shifted };
     if (at === -2 || hits.length > 1) return { reason: "ambiguous" };
     if (!fuzzy) return { gone: true };
     const other = counterpart(opening, current, record, candidates);
@@ -272,10 +349,15 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
 
   const samePath = (a, b, shape) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a[0] === b[0]
     && a.slice(1).every((step, index) => step[0] === b[index + 1]?.[0] && step[1] === b[index + 1][1] && (!shape || step[2] === b[index + 1][2]));
+  // Whether the file's words of a text block (`file`, of `kind`) are the page's `before` as the format holds words (`alike`).
+  // Never a block whose every space is a word (`keepsSpaces`: code, a formula's TeX, an HTML block's words), only the very
+  // same; nor words of the file holding a non-breaking space: the page writes none (core.mjs `spaced`), so one there is
+  // someone else's, which normalForm would take for a space.
+  const keptAs = (file, before, kind) => Boolean(alike) && !keepsSpaces(kind) && !NBSP.test(file) && alike(file, before);
   // A text block: { block } found (maybe `changed`: its text is not the page's `before`), or { reason }.
   const resolveBlock = (ref) => {
     if (!ref || typeof ref.before !== "string") return { reason: "invalid" };
-    const found = (block) => ({ block, changed: inner(block) !== ref.before });
+    const found = (block) => ({ block, changed: inner(block) !== ref.before && !keptAs(inner(block), ref.before, block.kind) });
     if (ref.title) {
       const hits = now.blocks.filter((block) => block.kind === "title");
       return hits.length === 1 ? found(hits[0]) : { reason: hits.length ? "ambiguous" : "missing" };
@@ -284,24 +366,55 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
       const owner = resolveUnit(ref.unit);
       if (!owner.unit) return { reason: owner.gone ? "missing" : owner.reason };
       const inside = now.blocks.filter((block) => block.unit === owner.unit.id);
+      // The unit holding no text at the place named (the structure around it changed; or the unit is another type now: a
+      // paragraph a code block, its words the code's, at a place in it; a code block a paragraph, its words the paragraph's
+      // own): only its text can say which one it is, the one block of the unit with the page's `before`. Asked by the revert
+      // check (`was`: the texts the page committed it as before, textsBack), of a unit's own text (`self`, or the code at its
+      // place in a code block: INSIDE_TAGS), the unit's own text in the file if it holds one of those, none empty: a copy from
+      // before the reader made the paragraph a code block puts the paragraph back with its words of then (the review of
+      // md-fuzz-10, 2026-12-17: found at the code's place alone, no card, the reader's saved words gone). Never another block
+      // of the unit (a cell, a field, a code block's title): a cell of the reader's whose row someone else deleted from a fresh
+      // read is gone by their choice, and another row's cell holding its words of before, or the one empty cell of the table,
+      // is not it put back (the second review of md-fuzz-10, 2026-12-17: a card, and 恢复我的 wrote the reader's words in that
+      // other row; a paragraph made a code block, its title empty, found as the title by a text of before it was emptied to).
+      const squash = (text) => String(text).replace(/\s+/g, " ").trim();
+      const namesOwn = ref.self === true || (Array.isArray(ref.path) && INSIDE_TAGS.has(ref.path.at(-1)?.[0]));
+      const ownText = () => {
+        const self = inside.filter((block) => block.self === owner.unit.id);
+        if (self.length > 0) return self;
+        const spec = BLOCK_TYPES[owner.unit.kind];
+        const typed = spec?.inside ? inside.filter((block) => block.kind === spec.kind) : [];
+        return typed.length === 1 ? typed : [];
+      };
+      // The page's `before` sought among `pool`: for a unit's own text named (`self`, a plain commit too) its own text in the file
+      // alone (ownText, as `was` is): a paragraph someone made a code block of the same words takes the reader's edit in its
+      // code; a header cell or a code block's title of the very words is not it (the second review of md-fuzz-10, 2026-12-17,
+      // its low: the reader's words written quietly in the table's header cell, where before the branch they were a card,
+      // missing). For a place in a unit (`path`), among all of its blocks, as ever.
+      const byText = (pool) => {
+        const hits = pool.filter((block) => inner(block) === ref.before);
+        if (hits.length > 0 || !Array.isArray(ref.was) || !namesOwn) return hits.length === 1 ? hits[0] : null;
+        const earlier = new Set(ref.was.filter((text) => typeof text === "string").map(squash).filter(Boolean));
+        const back = ownText().filter((block) => earlier.has(squash(inner(block))));
+        return back.length === 1 ? back[0] : null;
+      };
       if (ref.self) {
-        const own = inside.find((block) => block.self === owner.unit.id);
+        const own = inside.find((block) => block.self === owner.unit.id) ?? byText(ownText());
         return own ? found(own) : { reason: "missing" };
       }
       const placed = inside.find((block) => samePath(block.path, ref.path, false));
       if (placed && samePath(placed.path, ref.path, true)) return found(placed); // the same field, whatever it says now
-      // The structure around it changed: only its text can say which one it is. A unit whose text
-      // parts its package says, as the page has it and holding no such block, changed in what the
-      // package edits, not in the file.
-      const hits = inside.filter((block) => inner(block) === ref.before);
-      if (hits.length === 1) return found(hits[0]);
+      // A unit whose text parts its package says, as the page has it and holding no such block, changed in what the package
+      // edits, not in the file.
+      const hit = byText(inside);
+      if (hit) return found(hit);
       return { reason: FILES[owner.unit.kind]?.textParts && !changedUnit(ref.unit, owner) ? "package" : "structure" };
     }
     if (Number.isInteger(ref.open) || ref.outside) {
       // Outside any unit (written beside a detail card's content): the one such block with that text.
       const hits = now.blocks.filter((block) => block.unit === null && block.kind !== "title" && inner(block) === ref.before);
       if (hits.length === 1) return found(hits[0]);
-      const record = Number.isInteger(ref.open) ? open?.blocks[ref.open] : null;
+      const record = Number.isInteger(ref.open) ? open()?.blocks[ref.open] : null;
       if (!record || hits.length > 1) return { reason: hits.length > 1 ? "ambiguous" : "missing" };
       const at = locate(opening, current, record);
       const same = at >= 0 ? now.blocks.find((block) => block.start === at) : null;
@@ -345,14 +458,34 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     nameIn(op?.insert);
   }
   touch.forEach(name);
-  const claims = new Map(); // unit of the file -> [{ key, changed }]
+  for (const ref of named) if (typeof ref.blockId === "string" && typeof ref.id !== "string") proposed.add(ref.blockId);
+  const claims = new Map(); // unit of the file -> [{ key, changed, ref }]
   for (const ref of named) {
     const found = resolveUnit(ref);
-    if (found.unit) (claims.get(found.unit) ?? claims.set(found.unit, []).get(found.unit)).push({ key: ref.key, changed: Boolean(found.changed) });
+    if (found.unit) (claims.get(found.unit) ?? claims.set(found.unit, []).get(found.unit)).push({ key: ref.key, changed: Boolean(found.changed), ref });
   }
-  for (const list of claims.values()) {
+  for (const [unit, list] of claims) {
     if (new Set(list.map((claim) => claim.key)).size < 2) continue;
     for (const claim of list) if (claim.changed) resolvedUnits.set(claim.key, { gone: true });
+    // Two units of the opening version (by their numbers there) found as this very one by what they said then, neither by an id
+    // the unit carries (twins the file has fewer of than the page opened with, nothing around them telling which is left: GPT's
+    // cross-check S2-4, 2026-12-13, a deletion of one and an edit of the other found as the one left, the edit taken out with
+    // it and both answered applied): neither is surely it, each the reader's to decide. One found by its id is it, and two
+    // names of one unit then (as two loads of the page named one block) are one block, as before: the second overlaps the
+    // first (applyEdits). The id the unit is given is the one proposed for the unit that keeps it, if one does.
+    const exact = [...new Set(list.filter((claim) => !claim.changed).map((claim) => claim.key))];
+    const byId = list.some(({ ref }) => Boolean(unit.blockId) && (ref.id === unit.blockId || ref.blockId === unit.blockId));
+    const then = new Set(list.filter((claim) => !claim.changed).map(({ ref }) => (Number.isInteger(ref.open) && ref.open >= 0 ? ref.open : null)));
+    if (exact.length > 1 && !byId && then.size > 1 && !then.has(null)) {
+      for (const key of exact) {
+        resolvedUnits.set(key, { reason: "ambiguous" });
+        otherwise.delete(key);
+      }
+      proposals.delete(unit.id);
+    } else if (exact.length === 1 && !unit.blockId) {
+      const { ref } = list.find((claim) => claim.key === exact[0]);
+      if (typeof ref.blockId === "string") proposals.set(unit.id, ref.blockId);
+    }
   }
 
   // ---------- the commit as edits of the file now ----------
@@ -365,18 +498,6 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
   // otherwise (stateOf), where it has an id to be found by then: what the reader is shown, and what their
   // 仍然… sends back.
   const stated = new Map();
-  // A unit as `text` holds it (`scanned`, its scan): its hash and its words, those of the units in it too
-  // (`theirs`: a section deleted whole says what the Agent wrote in it), or of the parts `held`, their insides
-  // (`theirs`) and their hashes (`parts`).
-  const stateOf = (text, scanned, unit, held) => {
-    const inside = (block) => {
-      for (let at = block.unit; at !== null && at !== undefined; at = scanned.units[at]?.parent) if (at === unit.id) return true;
-      return false;
-    };
-    if (!held) return { hash: unitHash(text, unit), theirs: scanned.blocks.filter(inside).map((block) => text.slice(block.innerStart, block.innerEnd)).join("\n") };
-    const of = (values) => Object.fromEntries(held.filter((name) => typeof values?.[name] === "string").map((name) => [name, values[name]]));
-    return { theirs: of(FILES[unit.kind]?.dataOf?.(text, unit.node, currentCatalog().packages) ?? {}), parts: of(unit.parts) };
-  };
   const refuseChanged = (key, unit, held = null, extra = {}) => {
     stated.set(key, { unit, held });
     refuse(unitStatus, key, "changed", { ...stateOf(current, now, unit, held), ...extra });
@@ -404,8 +525,9 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     // The file has these very words already: the same commit, sent again (its answer was lost).
     if (found.changed && mine !== null && mine === inner(found.block)) textStatus.set(key, { key, status: "applied", shape });
     else if (found.changed) {
-      // Someone else changed this text since the page's last commit: both changes, or a conflict.
-      const both = mine === null ? null : mergeText(ref.before, mine, inner(found.block));
+      // Someone else changed this text since the page's last commit: both changes, or a conflict (a block whose every space is
+      // a word, keepsSpaces, merged with its spaces as written: a code block's indentation).
+      const both = mine === null ? null : mergeText(ref.before, mine, inner(found.block), { spaces: keepsSpaces(found.block.kind) });
       if (both === null || checkParts(found.block, [{ keep: true, html: both }], current)) {
         refuse(textStatus, key, "changed", { theirs: inner(found.block) });
         continue;
@@ -533,8 +655,8 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     // is taken for gone, where that can be no other block the page has: none it opened on said so (that one
     // stands there still, the card's own gone). One named by an id the file has no more is gone.
     if (op?.force === true && found.gone && typeof op.hash === "string" && typeof op.unit.id !== "string") {
-      const record = Number.isInteger(op.unit.open) && op.unit.open >= 0 ? open?.units[op.unit.open] : undefined;
-      const twin = !open || open.units.some((unit) => unit !== record && unitHash(opening, unit) === op.hash);
+      const record = Number.isInteger(op.unit.open) && op.unit.open >= 0 ? open()?.units[op.unit.open] : undefined;
+      const twin = !open() || open().units.some((unit) => unit !== record && unitHash(opening, unit) === op.hash);
       found = twin ? { reason: "ambiguous" } : byOpening(-1, op.hash, false, [op.unit.blockId]);
       if (found.unit && !found.unit.blockId && typeof op.unit.blockId === "string") proposals.set(found.unit.id, op.unit.blockId);
       resolvedUnits.set(op.unit.key, found);
@@ -563,6 +685,7 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
       const unclear = held.find((item) => !item.found.unit && !item.found.gone);
       const here = held.filter((item) => item.found.unit && !leaving.has(item.found.unit));
       if (unclear) refuse(unitStatus, key, unclear.found.reason);
+      else if (here.some((item) => item.found.unsure)) refuse(unitStatus, key, "ambiguous"); // a twin it may not be (byOpening)
       else if (here.some((item) => changedUnit(item.ref, item.found))) {
         if (found.unit) refuseChanged(key, found.unit);
         else refuse(unitStatus, key, "changed");
@@ -584,6 +707,13 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
       // of it is for the reader to decide.
       if (found.gone && (op?.remove === true || sized)) unitStatus.set(key, { key, status: "applied" });
       else refuse(unitStatus, key, found.gone ? "missing" : found.reason);
+      continue;
+    }
+    // A twin found as the one the file has left of several the page opened with, nothing around it telling which (`unsure`:
+    // byOpening), is never deleted: it may be another than the one the page deleted (that one taken out already, by this
+    // very commit sent before: GPT's cross-check S2-1). The reader is asked (用文件里的 shows the file as it is).
+    if (op.remove === true && found.unsure) {
+      refuse(unitStatus, key, "ambiguous");
       continue;
     }
     if (op.replace && converted(found.unit, op.replace)) {
@@ -682,7 +812,7 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
   }
 
   const touched = [...new Set(touch.map(resolveUnit).filter((found) => found.unit).map((found) => found.unit.id))];
-  const result = applyEdits({ current, edits, units: ops, partial: true, ids, touch: touched, proposals });
+  const result = applyEdits({ current, edits, units: ops, partial: true, ids, touch: touched, proposals, pictures });
   // The keys of tables in the blocks it made and on the tables it keyed (a view made from a menu), as the rest of the file has them.
   const assignedAt = new Map((result.ids?.assigned ?? []).map(({ at, id }) => [at, id]));
   const keyedTables = new Set(keyedUnits.map((unit) => unit.blockId ?? assignedAt.get(unit.at)).filter(Boolean));
@@ -707,32 +837,21 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
 
   // ---------- what the page learns ----------
   result.text = slotsEmptied(now, result.text);
-  const after = scan(result.text);
   // The ids the file has for the units the page named (by the key it named each by), and for the
   // blocks it made or put back (by the key it made each under).
   const unitIds = new Map();
   const byAt = new Map(result.ids.assigned.map(({ at, id }) => [at, id]));
+  const idOf = (unit) => unit.blockId ?? byAt.get(unit.at);
   for (const [key, found] of resolvedUnits) {
-    const id = found.unit ? found.unit.blockId ?? byAt.get(found.unit.at) : null;
+    const id = found.unit ? idOf(found.unit) : null;
     if (id) unitIds.set(key, id);
   }
-  // What a refusal `changed` says of its unit, as the file holds it now (stated).
-  for (const [key, { unit, held }] of stated) {
-    const id = unit.blockId ?? byAt.get(unit.at);
-    const found = id ? after.units.filter((other) => other.blockId === id) : [];
-    if (found.length === 1 && unitStatus.get(key)?.reason === "changed") Object.assign(unitStatus.get(key), stateOf(result.text, after, found[0], held));
-  }
   const madeIds = new Map([...already, ...result.ids.created].map(({ key, id }) => [key, id]));
-  const allIds = new Set([...unitIds.values(), ...madeIds.values()]);
-  const standing = new Set(after.units.map((unit) => unit.blockId).filter(Boolean));
-  const gone = [...allIds].filter((id) => !standing.has(id));
   // A unit's hash is what the page compares with when it deletes or converts it: given for those the
   // file had as the page last saw them, not for one someone else changed meanwhile (the page goes
   // on with the hash it saw, so deleting or converting it asks the reader first). So it is of each block
   // the commit made or put back, by the key it was made under, but of one that holds or copies a unit the
   // file had otherwise: someone else's change is in it, which the page does not show.
-  const hashOut = new Map();
-  const shellOut = new Map(); // and what each is besides its words (unitShell), by the same keys: what the page's pull compares
   const theirsIn = new Map(); // made key -> whether it holds or copies such a unit
   const visit = (node) => {
     const inner = Array.isArray(node?.children) ? node.children.map(visit).some(Boolean) : false;
@@ -741,36 +860,158 @@ export function commitEdits({ current: given, opening = null, texts = [], units 
     return holds;
   };
   for (const op of units) if (op?.insert) visit({ ...op.insert, key: op.insert.key ?? op.key });
-  for (const [key, id] of [...unitIds, ...[...madeIds].filter(([made]) => theirsIn.get(made) !== true)]) {
-    if (otherwise.has(key)) continue;
-    const unit = after.units.filter((other) => other.blockId === id);
-    if (unit.length !== 1) continue;
-    hashOut.set(key, unitHash(result.text, unit[0]));
-    shellOut.set(key, unitShell(result.text, unit[0], after));
-  }
   // The keyed blocks the commit made (known by their id, not by a block id: a detail card), written
   // now or already there (sent again).
   const keyed = units.filter((op) => BLOCK_TYPES[op?.insert?.type]?.keyed && typeof op.insert.id === "string" && unitStatus.get(op.key)?.status === "applied")
     .map((op) => ({ key: op.insert.id, box: BLOCK_TYPES[op.insert.type].box }));
-  return {
+  // Where each text block it wrote stands (its unit's id and its place in it; the title; one outside any unit), for learn().
+  const placesOf = [...editKeys].map(([index, key]) => {
+    const block = now.blocks[index];
+    const owner = block.unit === null ? null : now.units[block.unit];
+    return [key, block.kind === "title" ? { title: true } : owner ? { unit: idOf(owner) ?? null, self: block.self !== null, path: block.path } : { outside: outsideKey(false, attr(block.node, "id")) }];
+  });
+  // What learning the answer needs of the commit, besides the text it reads it of: none of it is of the text.
+  const plan = {
+    unitIds,
+    madeIds,
+    hashed: [...unitIds, ...[...madeIds].filter(([made]) => theirsIn.get(made) !== true)].filter(([key]) => !otherwise.has(key)),
+    stated: [...stated].map(([key, { unit, held }]) => [key, idOf(unit), held]),
+    keyed,
+    places: new Map(placesOf),
+  };
+  const answered = [...unitStatus.values()];
+  if (markdown && !units.length && texts.length === 1) scanParagraph(current, result.text, now);
+  const learnt = factsOf(result.text, plan, answered);
+  const receipt = {
     text: result.text,
-    version: hashOf(result.text),
+    version: learnt.version,
     texts: [...textStatus.values()],
-    units: [...unitStatus.values()],
+    units: answered,
     ids: Object.fromEntries(unitIds),
     made: Object.fromEntries(madeIds),
-    hashes: Object.fromEntries(hashOut),
-    shells: Object.fromEntries(shellOut),
-    frame: frameShell(result.text, after),
+    hashes: learnt.hashes,
+    shells: learnt.shells,
+    frame: learnt.frame,
     removed,
-    gone,
-    file: fileFacts(result.text, after, allIds, new Set(madeIds.values())),
-    outside: outsideFacts(result.text, after),
-    keyed: keyedFacts(result.text, after, keyed),
+    gone: learnt.gone,
+    file: learnt.file,
+    outside: learnt.outside,
+    keyed: learnt.keyed,
     ...(Object.keys(relinked.keys).length > 0 ? { chartKeys: relinked.keys } : {}),
     ...(result.title ? { title: result.title } : {}),
     ...(result.icon !== undefined ? { icon: result.icon } : {}), // the page's icon made or taken away
   };
+  plans.set(receipt, plan);
+  return receipt;
+}
+
+// What learn() needs of each commit's answer (commitEdits' plan): by the answer, for as long as it is held.
+const plans = new WeakMap();
+
+/**
+ * A unit as `text` holds it (`scanned`, its scan): its hash and its words, those of the units in it too
+ * (`theirs`: a section deleted whole says what the Agent wrote in it), or of the parts `held`, their insides
+ * (`theirs`) and their hashes (`parts`).
+ */
+function stateOf(text, scanned, unit, held) {
+  const inside = (block) => {
+    for (let at = block.unit; at !== null && at !== undefined; at = scanned.units[at]?.parent) if (at === unit.id) return true;
+    return false;
+  };
+  if (!held) return { hash: unitHash(text, unit), theirs: scanned.blocks.filter(inside).map((block) => text.slice(block.innerStart, block.innerEnd)).join("\n") };
+  const of = (values) => Object.fromEntries(held.filter((name) => typeof values?.[name] === "string").map((name) => [name, values[name]]));
+  return { theirs: of(FILES[unit.kind]?.dataOf?.(text, unit.node, currentCatalog().packages) ?? {}), parts: of(unit.parts) };
+}
+
+/**
+ * What the page learns of a commit's file `text` (commitEdits, learn): { version, hashes, shells, frame, gone, file,
+ * outside, keyed }, each of the units the commit named or made by the ids `plan` says (above), and each refusal
+ * `changed` of `units` (the answer's, changed in place) as `text` holds its unit where it holds it once.
+ */
+function factsOf(text, plan, units) {
+  const after = scan(text);
+  const byKey = new Map(units.map((entry) => [entry.key, entry]));
+  // What a refusal `changed` says of its unit, as the file holds it now (stated).
+  for (const [key, id, held] of plan.stated) {
+    const found = id ? after.units.filter((other) => other.blockId === id) : [];
+    if (found.length === 1 && byKey.get(key)?.reason === "changed") Object.assign(byKey.get(key), stateOf(text, after, found[0], held));
+  }
+  const allIds = new Set([...plan.unitIds.values(), ...plan.madeIds.values()]);
+  const standing = new Set(after.units.map((unit) => unit.blockId).filter(Boolean));
+  const hashes = new Map();
+  const shells = new Map(); // and what each is besides its words (unitShell), by the same keys: what the page's pull compares
+  for (const [key, id] of plan.hashed) {
+    const unit = after.units.filter((other) => other.blockId === id);
+    if (unit.length !== 1) continue;
+    hashes.set(key, unitHash(text, unit[0]));
+    shells.set(key, unitShell(text, unit[0], after));
+  }
+  return {
+    version: hashOf(text),
+    hashes: Object.fromEntries(hashes),
+    shells: Object.fromEntries(shells),
+    frame: frameShell(text, after),
+    gone: [...allIds].filter((id) => !standing.has(id)),
+    file: fileFacts(text, after, allIds, new Set(plan.madeIds.values())),
+    outside: outsideFacts(text, after),
+    keyed: keyedFacts(text, after, plan.keyed),
+    scanned: after,
+  };
+}
+
+// The text block of `scanned` at a place a commit's plan says (its unit's id and its place in it, the title, one
+// outside any unit), or null.
+function blockAt(text, scanned, place) {
+  if (!place) return null;
+  if (place.title) {
+    const hits = scanned.blocks.filter((block) => block.kind === "title");
+    return hits.length === 1 ? hits[0] : null;
+  }
+  if (place.outside !== undefined) {
+    const hits = place.outside ? scanned.blocks.filter((block) => block.unit === null && outsideKey(block.kind === "title", attr(block.node, "id")) === place.outside) : [];
+    return hits.length === 1 ? hits[0] : null;
+  }
+  const owners = place.unit ? scanned.units.filter((unit) => unit.blockId === place.unit) : [];
+  if (owners.length !== 1) return null;
+  const inside = scanned.blocks.filter((block) => block.unit === owners[0].id);
+  const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
+  const hits = place.self ? inside.filter((block) => block.self === owners[0].id) : inside.filter((block) => same(block.path, place.path));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * A commit's answer (commitEdits') learnt again of the file `text` its write left instead of the text it made (a format that writes something else of it, Markdown's
+ * normalizing what the engine made): everything the page learns of the file worked out of `text` as commitEdits works
+ * it out of its own (the same function: version, hashes, shells, frame, what it gave up, the file's facts, the texts
+ * outside any unit, the keyed blocks, the refusals `changed` as `text` holds their units), and each text block it wrote
+ * (`applied` or `merged`) whose words `text` holds otherwise `merged`, with those words (`html`, the page showing the
+ * file's words with the caret kept), its shape there and where its atoms are in those words (`atoms`, where it holds
+ * any), and `own` where the commit had written it as sent (no one else's words in it). The ids, what it made, removed and
+ * relinked, its title and icon stay as the commit said. Learning an answer of its own text gives it back field by field the same. `receipt`
+ * must be one commitEdits (or learn) returned: what learning needs of the commit is held by it.
+ */
+export function learn(receipt, text) {
+  const plan = plans.get(receipt);
+  if (!plan) throw new Error("learn: no commit's answer");
+  const units = receipt.units.map((entry) => ({ ...entry }));
+  const { scanned: after, ...facts } = factsOf(text, plan, units);
+  let before = null;
+  const texts = receipt.texts.map((entry) => {
+    if (entry.status !== "applied" && entry.status !== "merged") return entry;
+    before ??= scan(receipt.text);
+    const [was, now] = [blockAt(receipt.text, before, plan.places.get(entry.key)), blockAt(text, after, plan.places.get(entry.key))];
+    if (!was || !now) return entry;
+    const html = text.slice(now.innerStart, now.innerEnd);
+    if (receipt.text.slice(was.innerStart, was.innerEnd) === html) return entry;
+    // `atoms`, where it holds any: where they are in `html` (as fileFacts gives a block's), so that the page may show the file's
+    // words as a load would, its atoms among them (a vault's #tag the file read of words typed beside one: page/commit.mjs apply).
+    // `own`, of one the commit wrote as it was sent: the words in it the page's alone, read otherwise (no one else's change, which
+    // the page says nothing of: editor.mjs committed).
+    return { ...entry, status: "merged", html, shape: shapeOf(text, now), ...(entry.status === "applied" ? { own: true } : {}), ...(now.atoms.length > 0 ? { atoms: now.atoms } : {}) };
+  });
+  const learnt = { ...receipt, text, ...facts, texts, units };
+  plans.set(learnt, plan);
+  return learnt;
 }
 
 /**
@@ -897,9 +1138,22 @@ function fileFacts(source, scanned, ids, made) {
  * (a card is withdrawn only where the block is back or replaced, as before). Nothing else is taken for such a sign:
  * what the page committed later (a text, a block made) may have been written after that write, and a text back as it
  * was is in the earlier versions too (the review of 2026-12-04: the reader typing on while the card stood withdrew it
- * and the block went). Nothing of the kind in the file, the block is put back, a card, as before.
+ * and the block went). Nothing of the kind in the file, the block is put back, a card, as before. `externalSeesIds` false
+ * (a format whose file holds no block ids, which the server gives each version again: a local folder's Markdown, its
+ * shadow ids matched to the version before, formats.mjs): an id being there says nothing of what the writer saw, so
+ * no block is `seen`, each a card.
  */
-export function revertedUnits({ current, units = [], alone = true, pageIds = null, taken = [] }) {
+export function revertedUnits(asked) {
+  return unitsBack(asked).listed;
+}
+
+/**
+ * revertedUnits with what it did not list besides: { listed (revertedUnits' answer), replaced } (`replaced`: the file's ids
+ * of those it took for the writer's replacement, those that stood inside one such too, in the order asked). Those and the
+ * `seen` ones are the reader's saved blocks the write took out with no card raised, which the bar of the Agent's changes
+ * counts among what it deleted (the service's `mine`: docs/editor.md "Agent's changes").
+ */
+function unitsBack({ current, units = [], alone = true, pageIds = null, taken = [], externalSeesIds = true }) {
   const scanned = scan(current);
   const out = [];
   const gone = new Map(); // the file's id of each the file no longer has -> where the page had it (`between`)
@@ -923,7 +1177,7 @@ export function revertedUnits({ current, units = [], alone = true, pageIds = nul
     const here = replacedHere(current, scanned, gone, { ids: new Set(Array.isArray(pageIds) ? pageIds.filter((id) => typeof id === "string") : []), taken: Array.isArray(taken) ? taken : [] });
     const went = out.filter((answer) => answer.gone).map((answer) => answer.entry);
     const present = new Set(scanned.units.map((unit) => unit.blockId).filter(Boolean));
-    const sign = (entry) => entry.from === undefined && Array.isArray(entry.given) && entry.given.some((id) => typeof id === "string" && present.has(id));
+    const sign = (entry) => externalSeesIds && entry.from === undefined && Array.isArray(entry.given) && entry.given.some((id) => typeof id === "string" && present.has(id));
     for (const entry of went) {
       if (here(entry)) replaced.add(entry.id);
       else if (sign(entry)) seen.add(entry.id);
@@ -939,7 +1193,12 @@ export function revertedUnits({ current, units = [], alone = true, pageIds = nul
       }
     }
   }
-  return out.filter((answer) => !answer.gone || !replaced.has(answer.entry.id)).map(({ entry, ...answer }) => (answer.gone && seen.has(entry.id) ? { ...answer, seen: true } : answer));
+  return {
+    listed: out.filter((answer) => !answer.gone || !replaced.has(answer.entry.id)).map(({ entry, ...answer }) => (answer.gone && seen.has(entry.id) ? { ...answer, seen: true } : answer)),
+    // Said apart on the bar (4b): only the blocks the reader wrote, never one the reader only moved (`from`: a block of the
+    // file dragged elsewhere, no words of the reader's; the UI-D review of 2026-12-12). Whether a card comes is `listed`'s, as before.
+    replaced: out.filter((answer) => answer.gone && replaced.has(answer.entry.id) && answer.entry.from === undefined).map((answer) => answer.entry.id),
+  };
 }
 
 
@@ -1004,14 +1263,17 @@ function replacedHere(current, scanned, gone, known) {
  * The revert check (POST /__gallery/edit/reverted): of what the page committed, made, moved and its
  * components wrote, what someone else's write put back (revertedTexts, revertedUnits, revertedParts),
  * answered together, since a block taken out and replaced is the writer's own change only where that write
- * put back nothing else of the page's. `taken`: the units the page took out (revertedUnits). Returns
- * { reverted, units, parts, kept, unsure } (`kept`: the keys of the texts the file holds as the page committed them; `unsure`: of
+ * put back nothing else of the page's. `taken`: the units the page took out (revertedUnits); `externalSeesIds` its; `alike`
+ * textsBack's. Returns
+ * { reverted, units, replaced, parts, kept, unsure } (`replaced`: the file's ids of the blocks taken for the writer's replacement and
+ * so not in `units`, unitsBack's; `kept`: the keys of the texts the file holds as the page committed them; `unsure`: of
  * those whose block cannot be told from another: textsBack).
  */
-export function revertCheck({ current, opening = null, texts = [], units = [], instances = [], pageIds = null, taken = [] }) {
-  const { reverted, kept, unsure } = textsBack({ current, opening, texts, pageIds });
+export function revertCheck({ current, opening = null, texts = [], units = [], instances = [], pageIds = null, taken = [], externalSeesIds = true, alike = undefined }) {
+  const { reverted, kept, unsure } = textsBack({ current, opening, texts, pageIds, alike });
   const parts = revertedParts({ current, instances, pageIds });
-  return { reverted, units: revertedUnits({ current, units, alone: reverted.length === 0 && parts.length === 0 && unsure.length === 0, pageIds, taken }), parts, kept, unsure };
+  const { listed, replaced } = unitsBack({ current, units, alone: reverted.length === 0 && parts.length === 0 && unsure.length === 0, pageIds, taken, externalSeesIds });
+  return { reverted, units: listed, replaced, parts, kept, unsure };
 }
 
 /**
@@ -1071,17 +1333,22 @@ export function revertedTexts(given) {
  * revertedTexts, each answer saying what the file's block is besides (`shape`, which the card shows), and the keys
  * of the texts the file holds as the page committed them (`kept`: its words `before`): by which the page withdraws a
  * card for a text the file holds as the reader wrote it again (autosave.mjs checkReverted). { reverted, kept }.
+ * `alike(a, b)`: whether two texts are the same as the file holds them (by default the very same; a local folder's
+ * Markdown, which keeps no space at a text block's edges, the page's padding and the like: editor/formats.mjs
+ * `alikeWords`, so that a text the page committed with a space Markdown dropped is found put back all the same).
  */
-export function textsBack({ current, opening = null, texts = [], pageIds = null }) {
+export function textsBack({ current, opening = null, texts = [], pageIds = null, alike = (a, b) => a === b }) {
   const entries = texts.filter((entry) => typeof entry?.block?.before === "string" && typeof entry.original === "string")
-    .map((entry) => ({ entry, was: new Set([entry.original, ...(Array.isArray(entry.earlier) ? entry.earlier.filter((text) => typeof text === "string") : [])].filter((text) => text !== entry.block.before)) }));
+    .map((entry) => ({ entry, was: [entry.original, ...(Array.isArray(entry.earlier) ? entry.earlier.filter((text) => typeof text === "string") : [])].filter((text) => !alike(text, entry.block.before)) }));
   // Each text's unit named apart: texts of two loads of the page name their units by each load's own numbers, and one key
   // would find the other load's unit (a text kept by an earlier page taken for gone, its block found for another).
   // And with the hash its unit had in the file before the page first committed it (`base`, the unit's `baseHash`, with how
   // many units had it then and which of them it was: `baseCount`, `baseIndex`): found by it where a copy from then lost the
   // unit's id (resolveUnit byBase).
   const apart = (block, index, { base, baseCount, baseIndex }) => (block.unit && typeof block.unit === "object" ? { ...block, unit: { ...block.unit, key: `t${index}`, ...(typeof base === "string" ? { baseHash: base, ...(Number.isInteger(baseCount) ? { baseCount } : {}), ...(Number.isInteger(baseIndex) ? { baseIndex } : {}) } : {}) } } : block);
-  const ask = (list) => commitEdits({ current, opening, ids: false, pageIds, texts: list.map(({ entry, index }) => ({ key: entry.key, block: apart(entry.block, index, entry), parts: [{ keep: true, html: entry.block.before }] })) }).texts;
+  // (With the texts it was before, `was`: a unit that holds it at another place now, made another type since, is found by them:
+  // resolveBlock.)
+  const ask = (list) => commitEdits({ current, opening, ids: false, pageIds, texts: list.map(({ entry, index, was }) => ({ key: entry.key, block: { ...apart(entry.block, index, entry), was }, parts: [{ keep: true, html: entry.block.before }] })) }).texts;
   entries.forEach((one, index) => { one.index = index; });
   const first = ask(entries);
   const overlapping = new Set(first.filter((entry) => entry.reason === "overlap").map((entry) => entry.key));
@@ -1101,8 +1368,8 @@ export function textsBack({ current, opening = null, texts = [], pageIds = null 
     return shapes.length === 0 || shapes.includes(answer.shape) || wordsOf(entry.block.before) !== wordsOf(answer.html);
   };
   return {
-    reverted: answers.filter((answer) => answer.status === "merged" && asked.get(answer.key)?.was.has(answer.html) && typeAgrees(answer)).map(({ key, html, shape }) => ({ key, theirs: html, shape })),
-    kept: answers.filter((answer) => answer.status === "applied").map(({ key }) => key),
+    reverted: answers.filter((answer) => answer.status === "merged" && Boolean(asked.get(answer.key)?.was.some((text) => alike(text, answer.html))) && !alike(answer.html, asked.get(answer.key).entry.block.before) && typeAgrees(answer)).map(({ key, html, shape }) => ({ key, theirs: html, shape })),
+    kept: answers.filter((answer) => answer.status === "applied" || (answer.status === "merged" && alike(answer.html, asked.get(answer.key)?.entry.block.before ?? null))).map(({ key }) => key),
     // One whose block the file has by nothing the page can tell from another (two paragraphs of the same words, one of them
     // taken out: `ambiguous`): what the reader wrote is listed, whatever else the file holds (the page never writes it over a
     // block it cannot tell is theirs; the review of 2026-12-04 found the copy's words put back taken for nothing, and then the

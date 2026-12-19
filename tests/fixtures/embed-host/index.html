@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock host</title>
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg: #ffffff; --tx: #37352f; --tx3: #9b9a97; --line: rgba(55, 53, 47, 0.09); --side: #f7f7f5; --mark: rgba(35, 131, 226, 0.14); --drop: #c4554d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #191919; --tx: #d4d4d4; --tx3: #7f7f7f; --line: rgba(255, 255, 255, 0.094); --side: #202020; --mark: rgba(82, 156, 240, 0.2); --drop: #e57b73; }
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+  #slots { display: flex; min-width: 0; height: 100vh; }
+  .slot { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+  .slot > header { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 14px; color: var(--tx3); font-size: 12px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .slot > header b { color: var(--tx); font-weight: 600; }
+  .slot > iframe { flex: 1 1 auto; width: 100%; border: 0; background: transparent; }
+  #log { height: 100vh; overflow: auto; background: var(--side); }
+  #log h2 { position: sticky; top: 0; margin: 0; padding: 9px 14px; font-size: 12px; font-weight: 600; color: var(--tx3); background: var(--side); }
+  #messages { list-style: none; margin: 0; padding: 0 8px 16px; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #messages li { padding: 3px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+  #messages li[data-new] { background: var(--mark); }
+  #messages li .slot-name { color: var(--tx3); }
+  #messages li[data-dropped] { color: var(--drop); }
+</style>
+</head>
+<body>
+<main id="slots"></main>
+<aside id="log"><h2>Messages</h2><ol id="messages"></ol></aside>
+<script>
+"use strict";
+// The mock host's page (./host.mjs, docs/embed.md "Trying it: the mock hosts"): it frames each panel's page
+// that its process made (an address of the embed source's, another origin) in a slot of its own, and speaks the embed's
+// messages (gallery/embed v1) with it as a host does:
+//   - it posts to a slot's frame for the embed source's origin alone, a panel's id in every message (init once the frame has
+//     loaded, when the slot was opened with one);
+//   - it takes a message from a slot's own frame, of that origin, of the protocol, from the page's side, of the panel the slot
+//     shows now, and nothing else: every other one is dropped, with why ("window", "origin", "shape", "stale": a panel it no
+//     longer shows, "quote": a quote not of the host's strict shape);
+//   - a quote is read as the host reads one: { artifact, anchor, excerpt? } and Gallery's `locate`, which a host may leave
+//     aside; the anchor exactly { kind: "whole" } or { kind: "text_range", startLine, endLine } (no key more or less, lines from
+//     1, the end not before the start), the excerpt 1 to 20,000 code points, the artifact the version the slot shows;
+//   - it keeps each slot's last place, what it makes a panel again with.
+// A slot opened raw (v2 原始消息) speaks the second protocol word for word, with no SDK between: as its frame loads (each page the
+// panel sends: another view, a reload) it says its hello (by the frame's window, or first a port it hands the page, after which
+// every word goes over that port), learns the page's generation from the page's hello, then says its open; it keeps every
+// message of the frame's window of the embed source's origin (or of its port) as it came, unchecked (raw), and a test posts
+// whatever it likes (sendRaw: as given; v2: an envelope of the slot's panel and generation).
+// A test drives it through window.mockHost; opened at /?panels, it opens what its process made (/panels.json) by itself.
+(() => {
+  const PROTOCOL = "gallery/embed";
+  const VERSION = 1;
+  const WIRE = 2;
+  const PAGE_TYPES = ["ready", "place", "quote", "problem"];
+  const EXCERPT_MOST = 20000;
+  const slots = new Map();
+  const log = [];
+  const dropped = [];
+  const sent = [];
+  const waiters = [];
+  const list = document.getElementById("messages");
+
+  const plain = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  const exactly = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  const positive = (value) => Number.isInteger(value) && value >= 1;
+
+  // What the host's strict reading of `quote` finds wrong with it (above), of the version `version` ({ id, sha256 }) shown.
+  function quoteProblems(quote, version = null) {
+    if (!plain(quote)) return ["not an object"];
+    const problems = [];
+    for (const key of Object.keys(quote)) if (!["artifact", "anchor", "excerpt", "locate"].includes(key)) problems.push(`a key of no quote: ${key}`);
+    const { artifact, anchor, excerpt } = quote;
+    if (!plain(artifact) || !exactly(artifact, ["id", "sha256"]) || (version && (artifact.id !== version.id || artifact.sha256 !== version.sha256))) problems.push("artifact: not the version shown");
+    if (!plain(anchor)) problems.push("no anchor");
+    else if (anchor.kind === "whole") {
+      if (!exactly(anchor, ["kind"])) problems.push("whole: its kind alone");
+    } else if (anchor.kind === "text_range") {
+      if (!exactly(anchor, ["kind", "startLine", "endLine"])) problems.push("text_range: its kind, startLine and endLine alone");
+      else if (!positive(anchor.startLine) || !positive(anchor.endLine) || anchor.endLine < anchor.startLine) problems.push("text_range: lines from 1, the end not before the start");
+    } else problems.push(`an anchor of no kind the host reads: ${String(anchor.kind)}`);
+    if (excerpt !== undefined && (typeof excerpt !== "string" || [...excerpt].length < 1 || [...excerpt].length > EXCERPT_MOST)) problems.push(`an excerpt of 1 to ${EXCERPT_MOST} characters`);
+    return problems;
+  }
+
+  const brief = (data) => {
+    if (!plain(data)) return String(data);
+    const { protocol, v, type, panel, ...rest } = data;
+    const text = JSON.stringify(rest);
+    return `${type} ${String(panel ?? "").slice(0, 6)}… ${text.length > 160 ? `${text.slice(0, 160)}…` : text}`;
+  };
+  const show = (entry, why = null) => {
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "slot-name";
+    name.textContent = `[${entry.slot ?? "?"}] `;
+    row.append(name, document.createTextNode(`${why ? `dropped (${why}) ` : ""}${entry.dir === "out" ? "→ " : "← "}${brief(entry.data)}`));
+    if (why) row.dataset.dropped = why;
+    row.dataset.new = "";
+    setTimeout(() => delete row.dataset.new, 800);
+    list.append(row);
+    row.scrollIntoView({ block: "nearest" });
+  };
+  const drop = (entry, why, problems = null) => {
+    dropped.push({ slot: entry.slot, why, type: entry.type, panel: entry.panel, ...(problems ? { problems } : {}) });
+    show(entry, why);
+  };
+
+  addEventListener("message", (event) => {
+    const data = event.data;
+    const slot = [...slots.values()].find((each) => each.frame && each.frame.contentWindow === event.source) ?? null;
+    const entry = { slot: slot ? slot.name : null, type: plain(data) ? data.type : null, panel: plain(data) ? data.panel : null, data };
+    if (!slot) return drop(entry, "window");
+    if (event.origin !== slot.origin) return drop(entry, "origin");
+    if (slot.rawMode) return takeRaw(slot, entry, "window");
+    if (!plain(data) || data.protocol !== PROTOCOL || data.v !== VERSION || !PAGE_TYPES.includes(data.type)) return drop(entry, "shape");
+    if (data.panel !== slot.panel) return drop(entry, "stale");
+    if (data.type === "quote" && data.quote !== null) {
+      const problems = quoteProblems(data.quote, slot.version);
+      if (problems.length) return drop(entry, "quote", problems);
+    }
+    const taken = { ...entry, at: performance.now() };
+    log.push(taken);
+    if (data.type === "ready") slot.ready = data;
+    if (data.type === "place") slot.place = data.place;
+    if (data.type === "quote") slot.quotes.push(data.quote);
+    if (data.type === "problem") slot.problems.push(data.reason);
+    show(taken);
+    for (const waiter of waiters.slice()) {
+      if (!waiter.match(taken)) continue;
+      waiters.splice(waiters.indexOf(waiter), 1);
+      waiter.resolve(taken);
+    }
+  });
+
+  // A message the page of raw slot `slot` said (by its window or its port), as it came: kept, its hello's generation learned (and
+  // the slot's open said then), its waiters told.
+  function takeRaw(slot, entry, via) {
+    const taken = { ...entry, at: performance.now(), raw: true, via };
+    log.push(taken);
+    slot.raw.push(taken.data);
+    const data = taken.data;
+    if (plain(data) && data.type === "hello" && data.re === slot.helloId && Number.isInteger(data.gen)) {
+      slot.gen = data.gen;
+      // (Its id the frame's load: o1 for the first page, o2 for the next.)
+      if (slot.rawMode.open) v2(slot.name, "open", slot.rawMode.open, { id: `o${slot.loads}` });
+    }
+    show(taken);
+    for (const waiter of waiters.slice()) {
+      if (!waiter.match(taken)) continue;
+      waiters.splice(waiters.indexOf(waiter), 1);
+      waiter.resolve(taken);
+    }
+  }
+  // A raw slot's first words to the page its frame just loaded: a port (when it speaks by one), then its hello.
+  function rawStart(slot) {
+    slot.port?.close();
+    slot.port = null;
+    slot.gen = null;
+    const { hello, port } = slot.rawMode;
+    if (port) {
+      const channel = new MessageChannel();
+      slot.port = channel.port1;
+      const own = slot.port;
+      own.onmessage = (event) => {
+        if (slot.port !== own) return;
+        const data = event.data;
+        takeRaw(slot, { slot: slot.name, type: plain(data) ? data.type : null, panel: plain(data) ? data.panel : null, data }, "port");
+      };
+      const message = { protocol: PROTOCOL, v: WIRE, type: "port", panel: slot.panel };
+      sent.push({ slot: slot.name, type: "port", panel: slot.panel, target: slot.origin });
+      show({ slot: slot.name, dir: "out", data: message });
+      slot.frame.contentWindow.postMessage(message, slot.origin, [channel.port2]);
+    }
+    if (hello) {
+      slot.helloId = `h${slot.loads}`;
+      sendRaw(slot.name, { protocol: PROTOCOL, v: WIRE, type: "hello", panel: slot.panel, id: slot.helloId, ...hello });
+    }
+  }
+  /** `data` posted to raw slot `name`'s page as it is: over its port when it has one (unless `window`), else for its origin (or `target`). */
+  function sendRaw(name, data, { target = null, window: byWindow = false, transfer = [] } = {}) {
+    const slot = slots.get(name);
+    if (!slot || !slot.frame) throw new Error(`no slot ${name}`);
+    const to = target ?? slot.origin;
+    sent.push({ slot: name, type: plain(data) ? data.type : null, panel: plain(data) ? data.panel : null, target: slot.port && !byWindow ? "port" : to, raw: true });
+    show({ slot: name, dir: "out", data });
+    if (slot.port && !byWindow) slot.port.postMessage(data, transfer);
+    else slot.frame.contentWindow.postMessage(data, to, transfer);
+  }
+  /** A message of the second protocol for raw slot `name`: `type`, `fields`, its panel and generation (the page's, or `gen`), `id` a request's. */
+  function v2(name, type, fields = {}, { id = undefined, gen = undefined, panel = null, ...how } = {}) {
+    const slot = slots.get(name);
+    if (!slot) throw new Error(`no slot ${name}`);
+    const said = gen === undefined ? slot.gen : gen;
+    sendRaw(name, { protocol: PROTOCOL, v: WIRE, type, panel: panel ?? slot.panel, ...(said === null || said === undefined ? {} : { gen: said }), ...(id === undefined ? {} : { id }), ...fields }, how);
+  }
+
+  // A message of `type` for slot `name`'s panel (or `panel`, a test's late one), posted for its origin (or `target`).
+  function send(name, type, fields = {}, { panel = null, target = null } = {}) {
+    const slot = slots.get(name);
+    if (!slot || !slot.frame) throw new Error(`no slot ${name}`);
+    const message = { protocol: PROTOCOL, v: VERSION, type, panel: panel ?? slot.panel, ...fields };
+    const to = target ?? slot.origin;
+    sent.push({ slot: name, type, panel: message.panel, target: to });
+    if (type === "init") slot.lastInit = fields;
+    show({ slot: name, dir: "out", data: message });
+    slot.frame.contentWindow.postMessage(message, to);
+  }
+
+  /**
+   * Panel `made` (POST /__gallery/host/panel's answer: { panel, address, origin, addresses }) shown in slot `name` (made the
+   * first time, its frame kept after: a panel made again goes into the same frame), at its view (`view`: one of its addresses,
+   * else its own); `init` (its fields) sent as the frame loads; `version` ({ id, sha256 }) the one the host means, which its
+   * quotes are of; `label` above it. The slot's place, quotes, problems start anew. `raw`: the slot speaks the second protocol as
+   * it is (above): { hello (its fields: versions, features, container), port (whether it hands the page a port), open (its fields,
+   * said once the page's hello came; none: a test says it) }.
+   */
+  function open(name, made, { view = null, init = null, version = null, label = "", raw = null } = {}) {
+    let slot = slots.get(name);
+    if (!slot) {
+      const section = document.createElement("section");
+      section.className = "slot";
+      const head = document.createElement("header");
+      const frame = document.createElement("iframe");
+      frame.title = name;
+      section.append(head, frame);
+      document.getElementById("slots").append(section);
+      slot = { name, section, head, frame, loads: 0, lastInit: null };
+      frame.addEventListener("load", () => {
+        slot.loads++;
+        if (slot.rawMode) return rawStart(slot);
+        if (!slot.pendingInit) return;
+        const fields = slot.pendingInit;
+        slot.pendingInit = null;
+        send(name, "init", fields);
+      });
+      slots.set(name, slot);
+    }
+    Object.assign(slot, { panel: made.panel, origin: made.origin, address: made.address, addresses: made.addresses ?? {}, version, ready: null, place: null, quotes: [], problems: [], pendingInit: init, rawMode: raw, raw: [], gen: null });
+    const strong = document.createElement("b");
+    strong.textContent = name;
+    slot.head.replaceChildren(strong, document.createTextNode(label ? ` ${label}` : ""));
+    slot.frame.src = view ? slot.addresses[view] : made.address;
+    return slot.panel;
+  }
+
+  /** Slot `name`'s frame loaded again (what a host does for the panels a withdrawal names), `init` sent as it loads (its last by default). */
+  function reload(name, { init = undefined } = {}) {
+    const slot = slots.get(name);
+    if (!slot || !slot.frame) throw new Error(`no slot ${name}`);
+    Object.assign(slot, { ready: null, quotes: [], problems: [], pendingInit: init === undefined ? slot.lastInit : init });
+    slot.frame.src = slot.frame.src;
+  }
+
+  /** Slot `name` taken away, its frame with it. */
+  function close(name) {
+    const slot = slots.get(name);
+    if (!slot) return;
+    slot.section.remove();
+    slot.frame = null;
+    slots.delete(name);
+  }
+
+  /** The first message taken (from the `since`-th on) that `match` is true of, as it comes, or null after `timeout` ms. */
+  function waitFor(match, { since = 0, timeout = 10000 } = {}) {
+    const found = log.slice(since).find(match);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve) => {
+      const waiter = { match, resolve };
+      waiters.push(waiter);
+      setTimeout(() => {
+        const at = waiters.indexOf(waiter);
+        if (at < 0) return;
+        waiters.splice(at, 1);
+        resolve(null);
+      }, timeout);
+    });
+  }
+
+  /** What slot `name` holds now, as a test reads it. */
+  function state(name) {
+    const slot = slots.get(name);
+    if (!slot) return null;
+    const { panel, origin, address, version, ready, place, quotes, problems, loads, raw, gen } = slot;
+    return { panel, origin, address, version, ready, place, quotes, problems, loads, raw, gen, port: Boolean(slot.port) };
+  }
+
+  window.mockHost = { log, dropped, sent, open, reload, close, send, waitFor, state, quoteProblems, sendRaw, v2 };
+
+  if (new URLSearchParams(location.search).has("panels")) {
+    fetch("/panels.json").then((response) => response.json()).then((made) => {
+      for (const each of made) open(each.slot, each, { init: each.init, version: each.version, label: each.version ? each.version.id : "" });
+    });
+  }
+})();
+</script>
+</body>
+</html>

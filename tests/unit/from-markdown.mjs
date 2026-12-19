@@ -3,17 +3,21 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { naturalInMemory } from "../../src/cli/natural.mjs";
+import { shownSource } from "../../src/editor/source.mjs";
 import { BLOCK_TYPES } from "../../src/editor/components/registry.mjs";
 import { fromMarkdown, readMarkdownDocument } from "../../src/editor/page/clipboard/import/markdown.mjs";
 import { checkReports } from "../../src/render/pipeline.mjs";
-import { createReportFromStarter, loadReports } from "../../src/render/reports.mjs";
+import { loadReports, starterPage } from "../../src/render/reports.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 import { fillReport, importFiles, importMarkdown } from "../../src/transfer/import.mjs";
 import { createZip } from "../../src/transfer/zip.mjs";
 
-// A Markdown document made a report (gallery import, the workbench's 导入: src/transfer/
-// import.mjs, its reader clipboard/import/markdown.mjs readMarkdownDocument), each construct as the
-// report has it: formulas ($…$, $$…$$, \(…\), \[…\]; prices stay words; a display one closed before
+// A Markdown document made a report the import's old way (src/transfer/import.mjs, its reader
+// clipboard/import/markdown.mjs readMarkdownDocument): the reading a zip's pages and a set of files chosen together have (a Notion
+// or Yuque export), and the one the import of a single file falls back on past the time its own reading is given (L4b: one
+// Markdown file, gallery import's and the workbench's 导入, is made a document on the Markdown page's view as 转换为 › makes one,
+// src/transfer/convert/markdown-import.mjs: tests/unit/folder-import.mjs, md-to-gallery.mjs). What this file pins of the
+// footnotes, alerts and the rest is that old reading's, each construct as the report has it: formulas ($…$, $$…$$, \(…\), \[…\]; prices stay words; a display one closed before
 // an empty line, one that is not said; one KaTeX cannot draw said), GFM tables (the alignment row,
 // code and formulas in cells, escaped pipes), task lists, footnotes (a superscript link, a section
 // of notes at the end), strike-through, autolinks (e-mail addresses too), fenced code with its
@@ -141,7 +145,7 @@ $$
     String.raw`<p>The indicator ${MATH(String.raw`\mathbbm{1}[y=\hat y]`)}, water ${MATH(String.raw`\ce{H2O}`)} and \(\nosuch{x}\).</p>`,
     String.raw`<div class="doc-math-block">\[L = \sum_i \ell_i \label{eq:loss}\]</div>`,
   ].join("\n"));
-  assert.deepEqual(drawn.page.notes.map(({ line, text }) => [line, text]), [[1, String.raw`KaTeX cannot draw the formula \nosuch{x}: Undefined control sequence: \nosuch`]]);
+  assert.deepEqual(drawn.page.notes.map(({ line, text }) => [line, text]), [[1, String.raw`KaTeX 画不出公式 \nosuch{x}：Undefined control sequence: \nosuch`]]);
   const environment = await convert(String.raw`\begin{align}
 a &= b \\
 c &= d
@@ -279,7 +283,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
   const site = await convert("---\ntitle: >-\n  Getting\n  started\n---\n\n# Installing the CLI\n\n## Download\n\ntext\n\n## Run\n\ntext\n");
   assert.equal(site.page.title, "Getting started", "a folded title");
   assert.equal(outline(site.main), "§ <h2>Download</h2> § <h2>Run</h2>");
-  assert.deepEqual(site.page.notes.map(({ line, text }) => [line, text]), [[7, 'the # heading "Installing the CLI" is left out: the front matter\'s title, "Getting started", is the document\'s']]);
+  assert.deepEqual(site.page.notes.map(({ line, text }) => [line, text]), [[7, "一级标题「Installing the CLI」没有带过来：文档的标题用开头属性里的 title「Getting started」"]]);
 }
 
 // ---------- quotes, alerts, disclosures, paragraphs ----------
@@ -337,7 +341,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
   try {
     const { main, page } = await convert("开头\n\n> 引用\n\n段尾\n");
     assert.equal(main, "<p>开头</p>\n<p>段尾</p>", "the blocks around it stay");
-    assert.deepEqual(page.notes, [{ line: null, kind: "left-out", text: "a block the page cannot make is left out (quote): no such block" }]);
+    assert.deepEqual(page.notes, [{ line: null, kind: "left-out", text: "页面做不出的一块没有带过来（quote）：no such block" }]);
   } finally {
     BLOCK_TYPES.quote.clipboard = clipboard;
   }
@@ -350,9 +354,9 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
   const { main, page } = await convert("See [the data](data/results.csv) and [notes](other.md).\n\n- [结果](#结果)\n- [设置](#设置)\n\n## 结果\n\n文字\n", { files: { "data/results.csv": "a,b\n1,2\n" } });
   assert.ok(main.startsWith("<p>See the data and notes.</p>\n<ul>\n  <li><a href=\"#结果\">结果</a></li>"), main);
   assert.deepEqual(page.notes.map(({ line, text }) => [line, text]), [
-    [1, "the link to data/results.csv is kept as its words: a document links to web addresses"],
-    [1, "the link to other.md is kept as its words: a document links to web addresses"],
-    [3, "2 links to places in the document (#结果, #设置) lead nowhere: a document's headings have no anchors"],
+    [1, "指向 data/results.csv 的链接只留下了文字：文档里的链接指向网址"],
+    [1, "指向 other.md 的链接只留下了文字：文档里的链接指向网址"],
+    [3, "2 处指向文档里位置的链接（#结果, #设置）跳不到那里：文档的标题没有锚点"],
   ]);
   const write = async (name, data) => {
     const file = path.join(root, `linked-${++folders}-${name}`);
@@ -360,7 +364,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     return { file, name };
   };
   const chosen = await importFiles([await write("说明.md", "# 说明\n\n[数据](data/results.json)\n\n正文提到 [数据](data/results.json)。\n"), await write("results.json", "a,b\n1,2\n")], scratch);
-  assert.deepEqual([chosen.skipped, chosen.pages[0].files.length, chosen.pages[0].notes.map(({ line, text }) => [line, text])], [[], 1, [[5, "the link to data/results.json is kept as its words: a document links to web addresses"]]], "chosen together: the link alone in its paragraph a file; the one in words said");
+  assert.deepEqual([chosen.skipped, chosen.pages[0].files.length, chosen.pages[0].notes.map(({ line, text }) => [line, text])], [[], 1, [[5, "指向 data/results.json 的链接只留下了文字：文档里的链接指向网址"]]], "chosen together: the link alone in its paragraph a file; the one in words said");
 }
 
 // Words a page's Markdown wrote as words: a tag at a line's start, escaped, opens nothing.
@@ -517,10 +521,11 @@ if (found > 0) {
     const markdown = await fs.readFile(file, "utf8");
     const page = await importMarkdown(file, scratch);
     const slug = `real-${++real}`;
-    await createReportFromStarter(slug, page.title, `导入自 ${path.basename(file)}`, { directory: reports, blank: true });
-    const htmlFile = path.join(reports, slug, "report.html");
-    const html = await fillReport({ source: await fs.readFile(htmlFile, "utf8"), nodes: page.nodes, icon: page.icon, raws: page.raws, lang: page.lang });
-    await fs.writeFile(htmlFile, html);
+    const starter = await starterPage(slug, page.title, `导入自 ${path.basename(file)}`, { blank: true });
+    const html = await fillReport({ source: starter.html, nodes: page.nodes, icon: page.icon, raws: page.raws, lang: page.lang });
+    await fs.mkdir(path.join(reports, slug), { recursive: true });
+    await fs.writeFile(path.join(reports, slug, "doc.html"), html);
+    await fs.writeFile(path.join(reports, slug, "doc.json"), JSON.stringify(starter.metadata));
     slugs.push(slug);
     const name = path.basename(original);
     // Nothing of the conversion's own noted (what a document links to, a file beside it or a place
@@ -540,10 +545,10 @@ if (found > 0) {
     const top = levels.includes(2) ? 2 : Math.min(...levels);
     assert.equal((html.match(/<section class="doc-section">/g) ?? []).length, levels.filter((level) => level <= top).length, `${name}: a section for each of its ## headings (else its shallowest)`);
   }
-  const { reports: loaded, failures } = await loadReports(slugs, { directory: reports, prepare: naturalInMemory({ say: false }) });
+  const { reports: loaded, failures } = await loadReports(slugs, { ...documentsOf(reports), prepare: (report) => shownSource(report.html).text });
   assert.deepEqual([...failures], [], "every report reads");
   assert.deepEqual([...checkReports(loaded)], [], "every report passes gallery check");
 }
 
 await fs.rm(root, { recursive: true, force: true });
-console.log(`Checked Markdown made a report (gallery import, 导入): formulas and prices (a display one not closed ending at its empty line, one KaTeX cannot draw said), tables, task lists, footnotes, autolinks, code and its titles, the title and the sections (## wherever the first stands, a front matter's title), quotes holding paragraphs alone and alerts, disclosures, lists that hold their blocks and keep their numbers, pictures and what was not found, links to files and places said, HTML blocks, mermaid flows; ${real ? `${real} real documents, each passing gallery check` : "no real documents named (GALLERY_MARKDOWN_SAMPLES): skipped"}.`);
+console.log(`Checked Markdown made a report the import's old way (a zip's pages, files chosen together, the fallback of one file's import): formulas and prices (a display one not closed ending at its empty line, one KaTeX cannot draw said), tables, task lists, footnotes, autolinks, code and its titles, the title and the sections (## wherever the first stands, a front matter's title), quotes holding paragraphs alone and alerts, disclosures, lists that hold their blocks and keep their numbers, pictures and what was not found, links to files and places said, HTML blocks, mermaid flows; ${real ? `${real} real documents, each passing gallery check` : "no real documents named (GALLERY_MARKDOWN_SAMPLES): skipped"}.`);

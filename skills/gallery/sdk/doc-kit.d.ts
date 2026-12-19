@@ -8,7 +8,7 @@ import type { DocState } from "./doc-state.js";
  * an attribute that says something of the file among them (a to-do item checked, a cell's spans, a look
  * class), none an instance among those blocks draws; told in the next frame, a frame's changes in one.
  * `clock`: each whole minute of the reader's clock, its detail "minute", or "day" for the first of a day.
- * `data`: what the workspace holds changed, its detail the kind (`"todos"`, `"recent"`, `"stats"`, `"activity"`, `"document"`):
+ * `data`: what the documents hold changed, its detail the kind (`"todos"`, `"recent"`, `"stats"`, `"activity"`, `"document"`):
  * heard for the kinds this instance read with `context.workspace.query`; read it again then. For a view of a
  * table (the manifest's needs hold `"tables"`) the detail is `"table"`: the rows of the table it reads changed.
  */
@@ -34,14 +34,16 @@ export interface DocComponentStateOptions<T extends Record<string, unknown>> {
   transientKeys?: Array<keyof T & string>;
 }
 
-/** A link a row's cells hold to a document of the workspace, or to a block of one. */
+/** A link a row's cells hold to a document, or to a block of one. */
 export interface DocRowLink {
-  /** The document's folder name: of this document for a link within it. */
-  slug: string;
+  /** The document's id in Gallery: of this document for a link within it; null for a file linked by its path (`path`). */
+  slug: string | null;
   /** The link's words. */
   title: string;
   /** The block's id, or null for the document. */
   block: string | null;
+  /** A file of the folder linked by its path relative to this document's folder (计划.html, 子/计划.html, ../x.md), decoded. */
+  path?: string;
 }
 
 /** A row of a table a part holds (`context.rows`), or of the table a view reads (`context.table()`), as it reads it when it is asked. */
@@ -115,7 +117,7 @@ export interface DocComponentSize {
 
 /** Where a to-do stands, what names it to its document whether or not its item has a block id. */
 export interface DocTodoRef {
-  /** Its document's folder name. */
+  /** Its document's id in Gallery. */
   slug: string;
   /** Its item's block id (data-block-id), or null for one written with none yet. */
   block: string | null;
@@ -129,25 +131,26 @@ export interface DocTodoRef {
   version?: string | null;
 }
 
-/** A to-do of a document of the workspace (`workspace.query("todos")`): an item of a to-do list. */
+/** A to-do of a document (`workspace.query("todos")`): an item of a to-do list. */
 export interface DocTodo {
   ref: DocTodoRef;
   /** Its words. */
   text: string;
   /** Checked. */
   done: boolean;
-  /** Its document's folder name and title. */
+  /** Its document's id in Gallery and its title. */
   slug: string;
   title: string;
   /** The headings it stands under, the outermost first. */
   path: string[];
 }
 
-/** A document of the workspace as `workspace.query("recent")` lists it, the one edited last first. */
+/** A document as `workspace.query("recent")` lists it, the one edited last first. */
 export interface DocRecentDocument {
+  /** Its id in Gallery. */
   slug: string;
   title: string;
-  /** Its page icon as its doc.json writes it (an emoji, or an icon's or a picture's value), or null. */
+  /** Its page icon (an emoji, or an icon's or a picture's value), or null. */
   icon: string | null;
   /** When its file was last written, an ISO time. */
   edited: string;
@@ -155,11 +158,12 @@ export interface DocRecentDocument {
 
 /** One document's own facts (`workspace.query("document")`): of the document the instance stands in where the query names none. */
 export interface DocDocumentFacts {
+  /** Its id in Gallery. */
   slug: string;
   title: string;
-  /** Its page icon as its doc.json writes it, or null. */
+  /** Its page icon, or null. */
   icon: string | null;
-  /** When it was made, an ISO time: its doc.json's `created`, which Gallery writes as it makes a document; for one made otherwise, the earliest its folder and files tell. */
+  /** When it was made, an ISO time: as Gallery recorded it, else the earliest its file tells. */
   created: string;
   /** When its file was last written, an ISO time: by the reader's edits and an Agent's alike. */
   edited: string;
@@ -169,7 +173,7 @@ export interface DocDocumentFacts {
   words: number;
 }
 
-/** The workspace's counts (`workspace.query("stats")`). */
+/** The documents' counts (`workspace.query("stats")`). */
 export interface DocWorkspaceStats {
   /** Its documents (not the 写作偏好 page, nor a custom page). */
   documents: number;
@@ -181,7 +185,7 @@ export interface DocWorkspaceStats {
   editedThisWeek: number;
 }
 
-/** A day of the workspace's record of edits (`workspace.query("activity")`), of every document. */
+/** A day of Gallery's record of edits (`workspace.query("activity")`), of every document. */
 export interface DocActivityDay {
   /** YYYY-MM-DD, the server's local day. */
   date: string;
@@ -197,7 +201,7 @@ export interface DocActivityDay {
 /** A row of a table of a document as `workspace.query("table")` gives it: its values by the header's words, the links its cells hold to documents. */
 export interface DocWorkspaceRow {
   values: Record<string, string | number | null>;
-  links: { slug: string; title: string; block: string | null }[];
+  links: DocRowLink[];
 }
 
 /** What `workspace.query("table")` gives: the header's words, the rows asked for (the first `limit`), and how many rows matched in all. */
@@ -214,8 +218,8 @@ export interface DocWorkspaceAnswer<T> {
 }
 
 /**
- * What a block reads of the workspace, where its manifest's `needs` hold `"workspace"` (no consent asked:
- * it is the user's own). A query that cannot be answered rejects with an Error whose `code` says why, one
+ * What a block reads of the documents of every folder in the sidebar, where its manifest's `needs` hold `"workspace"`
+ * (no consent asked: it is the user's own). A query that cannot be answered rejects with an Error whose `code` says why, one
  * of these and never another: "offline" (an exported file whose export kept none of it, or a server that does
  * not answer: show that the data is Gallery's), "failed" (the server answered and could not read it: show
  * that it could not be read), "missing" (`table`: no such document, no table of that key in it, or one with
@@ -445,14 +449,14 @@ export interface DocComponentContext {
   readonly place: "document" | "page" | "export";
   /** Its card's size on a custom page, read when asked (`layout` says it changed); null anywhere else. */
   readonly size: DocComponentSize | null;
-  /** What it reads of the workspace: there where its manifest's `needs` hold `"workspace"`, else undefined. `data` says what it read changed. */
+  /** What it reads of the documents: there where its manifest's `needs` hold `"workspace"`, else undefined. `data` says what it read changed. */
   readonly workspace?: DocWorkspace;
   /**
    * The web, for a block whose manifest's needs name the host ("net:<host>", "net:*.<host>" for the names
    * under it): an absolute http or https address on it, asked of Gallery's server, which fetches it (a GET,
    * no cookie, the answer JSON or text, 512 KB at most), keeps it a minute and keeps what it got for when
    * the network is not there. `as`: "json" (the default: `data` is its JSON) or "text". `{key}` in the
-   * address is where the server writes the workspace's key for that host (gallery block key), which no
+   * address is where the server writes the user's key for that host (gallery block key), which no
    * page ever holds. Resolves with the answer and when it was fetched (`cached`: given from what was kept,
    * which may be old where the network is not there). Rejects with a DocFetchError: "consent" until the
    * reader allows it, on the card the kit then shows 允许访问 <host> on (draw your own state too, and the
@@ -485,7 +489,7 @@ export interface DocFetchError extends Error {
    * redirect's (or a redirect to an address that does not parse); private: the host is this computer or
    * a private network as this computer's resolver answered it, with no proxy of this computer to take
    * its name (usually the reader's network setup, not the block: the message names the address); key:
-   * the address names `{key}` and the workspace has none for that host; rate: too many fetches a
+   * the address names `{key}` and no key is kept for that host; rate: too many fetches a
    * minute; status: the site answered an error (`status`);
    * type: no JSON or text (or no JSON asked as JSON); too-large: more than 512 KB; offline: the network
    * or the site not reached, and nothing kept (in an exported file: nothing embedded); missing: the block does not load.
@@ -550,7 +554,7 @@ declare global {
   type DocFetchAnswer = import("./doc-kit.js").DocFetchAnswer;
   /** What `context.fetch` rejects with: its `code` says why. */
   type DocFetchError = import("./doc-kit.js").DocFetchError;
-  /** What a block reads of the workspace (`context.workspace`), and what it gives. */
+  /** What a block reads of the documents (`context.workspace`), and what it gives. */
   type DocWorkspace = import("./doc-kit.js").DocWorkspace;
   type DocTodo = import("./doc-kit.js").DocTodo;
   type DocTodoRef = import("./doc-kit.js").DocTodoRef;
@@ -635,4 +639,6 @@ export interface DocKitApi {
   readonly flows: readonly string[];
   /** The tables of the page a key names, as the kit's charts drawn from a table and the views of one read them: the kit's own (a view reads its table by `context.table()`). */
   readonly tables: unknown;
+  /** The page is not marked drawn (data-doc-drawn) until the function this gives is called, or 8 s have passed: the kit's own, for what it draws elsewhere (a chart drawn in its frame on a page Gallery shows). */
+  hold(host: Element): () => void;
 }

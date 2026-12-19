@@ -3,11 +3,12 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
-import { folderKey, skillListOf, skillNameOf } from "./skill-record.mjs";
+import { compareVersions } from "../shared/versions.mjs";
+import { folderKey, recordedVersion, skillListOf, skillNameOf } from "./skill-record.mjs";
 
 // How a Gallery skill is written into a folder, and the list of the folders written: the one
 // implementation that gallery skill install (./skill.mjs) and gallery --version (./updates.mjs, which
-// brings a skill older than itself up to its version) both use. Node's modules and two small ones:
+// brings a skill older than itself up to its version) both use. Node's modules and three small ones:
 // --version loads it only when it has a skill to write or a folder to strike off its list.
 
 /**
@@ -90,10 +91,21 @@ async function removeFolder(folder) {
  * target holds the old skill or the new one, never a part of either. The old one is removed only once
  * the new one is in, and put back when the new one cannot be; on any failure the copy is taken away
  * and the error thrown (the old skill in place). `retries`: how often a refused rename is tried again
- * (rename). Resolves to "new", "updated" or "same" (the target held these very files: nothing written).
+ * (rename). Resolves to "new", "updated", "same" or { kept: version } for a newer installation.
  */
 export async function writeSkill(source, target, kind, { retries = 10 } = {}) {
-  if (kind === "thin" && sameFiles(await contentsOf(source), await contentsOf(target))) return "same";
+  // Compare the files we actually copy, not a cached scan or the version of the running server.
+  const versionAt = async folder => recordedVersion(await fs.readFile(path.join(folder, "SKILL.md"), "utf8"));
+  const incoming = await versionAt(source);
+  const newer = async folder => {
+    const installed = await versionAt(folder);
+    return installed && (!incoming || compareVersions(installed, incoming) > 0) ? installed : null;
+  };
+  if (kind === "thin") {
+    const kept = await newer(target);
+    if (kept) return { kept };
+    if (sameFiles(await contentsOf(source), await contentsOf(target))) return "same";
+  }
   const parent = path.dirname(target);
   await fs.mkdir(parent, { recursive: true });
   const tag = randomBytes(4).toString("hex");
@@ -109,6 +121,13 @@ export async function writeSkill(source, target, kind, { retries = 10 } = {}) {
     }
     await rename(target, old, retries);
     try {
+        // Another CLI may have updated the target while the new files were being staged.
+        const kept = await newer(old);
+        if (kept) {
+          await rename(old, target, retries);
+          await removeFolder(fresh);
+          return { kept };
+        }
       await rename(fresh, target, retries);
     } catch (error) {
       await rename(old, target, retries).catch(() => {});

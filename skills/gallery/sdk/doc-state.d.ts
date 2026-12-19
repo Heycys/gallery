@@ -19,7 +19,7 @@ export interface DocState<T extends Record<string, unknown> = Record<string, unk
 }
 
 export interface DocStateOptions<T extends Record<string, unknown>> {
-  /** The state's name within this document, such as "view". Storage is kept per document (its data-doc-id), so "view" and "<slug>:view" name the same state. */
+  /** The state's name within this document, such as "view". Storage is kept per document (its data-doc-id), so "view" and "<its data-doc-id>:view" name the same state. */
   id: string;
   /** Positive integer checked against stored/embedded snapshots. */
   version: number;

@@ -7,6 +7,8 @@ import { TYPE_COMPONENT, blocksHidden } from "../components/registry.mjs";
 // other path to a type does: its Markdown shortcut, a paste, the format bar's turn into, what stands on
 // the page, what 组成分区 or a conversion reaches. A package says its own `state`, which its rows go by
 // (`menuVariants`, components/installed/page.mjs): its rows are in no block type's list.
+// What a page offers at all (its capability profile: a local folder's Markdown document's) is profile.mjs's, asked
+// on every one of those paths and the others (convert.mjs takesType), before this module takes off what is hidden.
 
 let hidden = new Set(); // the names of the components hidden
 

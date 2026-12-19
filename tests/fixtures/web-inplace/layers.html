@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>分馆年度进展</title>
+<style>
+  /* What a report page often has that Chrome draws in layers of their own: a header that sticks (a z-index of its own, a
+     background not quite opaque), a cover drawn as a group of its own, positioned items (a row of cards, a timeline), a table whose
+     head sticks. Words are edited after each of them (folderWebInplaceShift: the words' colour kept, no LCD antialiasing lost). */
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f5f7fa; color: #33475b; font: 15px/1.75 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2, h3 { color: #17283d; line-height: 1.4; }
+  .wrap { width: min(1080px, 90%); margin: auto; }
+  header { position: sticky; top: 0; z-index: 5; background: #fffffff8; border-bottom: 1px solid #dde4ee; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  header b { font-size: 18px; color: #17283d; }
+  header nav { display: flex; gap: 28px; font-size: 14px; color: #5b6e86; }
+  .cover { position: relative; isolation: isolate; background: linear-gradient(110deg, #fbfdff 10%, #eaf2ff 75%); }
+  .cover::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(#7aa0dc1c 1px, transparent 1px), linear-gradient(90deg, #7aa0dc1c 1px, transparent 1px); background-size: 30px 30px; }
+  .hero { padding: 40px 0 90px; }
+  .eyebrow { display: flex; align-items: center; gap: 12px; color: #1a56d6; font-size: 13px; font-weight: 700; letter-spacing: 1.5px; }
+  .eyebrow::before { content: ""; width: 26px; height: 3px; background: #1a56d6; }
+  .eyebrow span { font: 14px Consolas, monospace; letter-spacing: 0; border-left: 1px solid #b6c6df; padding-left: 12px; }
+  h1 { font-size: 40px; letter-spacing: -1px; margin: 12px 0 8px; }
+  .intro { font-size: 17px; line-height: 1.85; max-width: 560px; }
+  .kpis { position: relative; display: flex; margin-top: -54px; padding: 22px 0; background: #fff; border: 1px solid #dde4ee; border-radius: 14px; }
+  .kpis > div { width: 25%; padding: 0 3%; }
+  .kpis > div + div { border-left: 1px solid #dde4ee; }
+  .kpis strong { display: block; font-size: 30px; line-height: 1.2; color: #17283d; }
+  section { margin: 40px 0; }
+  .section-title { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+  .section-title span { font: 600 15px Consolas, monospace; color: #1a56d6; background: #e3ecff; border-radius: 7px; padding: 5px 8px; }
+  .section-title small { margin-left: auto; font-size: 13px; color: #5b6e86; }
+  h2 { font-size: 24px; }
+  .panel { background: #fff; border: 1px solid #dde4ee; border-radius: 14px; }
+  .timeline { display: grid; grid-template-columns: repeat(4, 1fr); padding: 24px 28px; }
+  .timeline > div { position: relative; padding-right: 20px; }
+  .timeline time { display: block; font: 600 14px Consolas, monospace; color: #1a56d6; }
+  .timeline h3 { position: relative; margin: 20px 0 6px; padding-top: 16px; border-top: 2px solid #cbdaf8; font-size: 17px; }
+  .timeline h3::before { content: ""; position: absolute; top: -8px; left: 1px; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 3px solid #5281dd; }
+  .timeline p { font-size: 14px; }
+  .scroll { max-height: 220px; overflow: auto; margin: 14px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 10px 14px; border-bottom: 1px solid #e6ecf4; text-align: left; }
+  th { position: sticky; top: 0; background: #f1f5fb; color: #46596f; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #191b1f; color: #c9d1db; }
+    h1, h2, h3, header b, .kpis strong { color: #eef2f7; }
+    header { background: #202328f8; border-color: #343a43; }
+    .cover { background: linear-gradient(110deg, #1d2129 10%, #1b2538 75%); }
+    .panel, .kpis { background: #202328; border-color: #343a43; }
+    th { background: #262a31; color: #aab6c5; }
+    th, td, .kpis > div + div { border-color: #343a43; }
+  }
+</style>
+</head>
+<body>
+<header><div class="wrap"><b>城东分馆</b><nav><span>概览</span><span>进展</span><span>借阅</span><span>附录</span></nav></div></header>
+<div class="cover"><div class="wrap hero">
+  <p class="eyebrow">年度进展<span>#2026-12</span></p>
+  <h1>城东分馆这一年做了什么</h1>
+  <p class="intro">这一年分馆把自习区搬到了二楼，开了周末的亲子阅读课，借阅量比去年多了三成。下面按季度列出做过的事、还没做完的和明年的打算，数字都来自馆里的借还记录。</p>
+</div></div>
+<div class="wrap">
+  <div class="kpis"><div><strong>4.2 万</strong>年度借阅</div><div><strong>86</strong>场活动</div><div><strong>1,240</strong>新办读者证</div><div><strong>97%</strong>按时归还</div></div>
+  <section id="progress">
+    <div class="section-title"><span>01</span><h2>这一年的进展</h2><small>按季度</small></div>
+    <div class="panel timeline">
+      <div><time>第一季度</time><h3>自习区搬家</h3><p>自习区从一楼搬到二楼，座位从四十个加到七十个，晚上开到九点。</p></div>
+      <div><time>第二季度</time><h3>亲子阅读课</h3><p>每个周六上午一节，报名的家长比预想的多，排到了九月。</p></div>
+      <div><time>第三季度</time><h3>旧书交换</h3><p>门口放了两个书架，读者带一本旧书换一本，三个月换出去八百多本。</p></div>
+      <div><time>第四季度</time><h3>借还机</h3><p>新装的两台自助借还机已经开始用，排队的时间短了一半。</p></div>
+    </div>
+  </section>
+  <section id="records">
+    <div class="section-title"><span>02</span><h2>每月借阅</h2><small>单位：册</small></div>
+    <div class="panel scroll"><table>
+      <thead><tr><th>月份</th><th>借出</th><th>归还</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>一月</td><td>2,810</td><td>2,640</td><td>寒假前借的多</td></tr>
+        <tr><td>二月</td><td>3,120</td><td>2,980</td><td>寒假期间</td></tr>
+        <tr><td>三月</td><td>3,460</td><td>3,390</td><td>自习区搬家那个月</td></tr>
+        <tr><td>四月</td><td>3,580</td><td>3,510</td><td>读书节</td></tr>
+        <tr><td>五月</td><td>3,300</td><td>3,280</td><td>月底闭馆两天修空调</td></tr>
+        <tr><td>六月</td><td>3,690</td><td>3,600</td><td>暑假前</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+  <section id="next">
+    <div class="section-title"><span>03</span><h2>明年的打算</h2></div>
+    <p class="plan">明年想把二楼东边的空房间改成小会议室，给读书会和社区的小组用；借还机再加一台放在儿童区，周末再多开一节绘本课。</p>
+  </section>
+</div>
+<script>document.body.dataset.ready = "1";</script>
+</body>
+</html>

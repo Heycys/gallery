@@ -1,12 +1,13 @@
 // A table's frame scrolls with its own scrollbars hidden (styles/table.css), so a scrollbar never
 // takes room from the columns, whatever the system draws. The kit draws thin ones over the frame
-// instead (../scrollbar.js, the kit's one scrollbar; a sticky layer at the frame's top-left that takes
+// instead (src/shared/scrollbar/scrollbar.mjs, the kit's one scrollbar; a sticky layer at the frame's top-left that takes
 // no room holds them), each thumb a little in from its edge and running only along the part that
 // scrolls: the vertical one down the right edge from below the header (which stays while the rows
 // scroll) to above the bottom corner's curve, the horizontal one along the bottom edge from after a
 // sticky first column or a header column (or the corner's curve) to before the other corner. Their
-// thumbs follow the scroll on the compositor (the frame names its timelines: styles/table.css): what is
-// placed here is placed when a size changes, never as the frame scrolls. They show while the pointer is
+// thumbs follow the scroll on the compositor (a frame that scrolls names its timelines while its rails can show:
+// styles/table.css): what is placed here is placed when a size changes and as the scroll comes to rest, never as the
+// frame scrolls. They show while the pointer is
 // over the frame or it scrolls. A thumb can be dragged; a press beside it on its rail first moves it
 // there. The wheel, touch and keys scroll as before; a frame that scrolls down never bounces past its
 // top or bottom (styles/table.css), the wheel there scrolling what is around it instead (passOn).
@@ -14,19 +15,19 @@
 // (squeeze). The same layer draws the frame's line, as big as the frame (as wide by the stylesheet, as
 // tall by placeScrollbars): above everything in it, a header row or column that sticks too
 // (styles/table.css), and a fading right edge while words lie past it (data-more), since the rails show
-// only under the pointer. What the frame hides at rest, it says on itself (noteHidden).
+// only under the pointer. What the frame hides at rest, it says on itself (writeNotes).
 
 import { tableHides } from "../../../shared/table-hides.mjs";
-import { RAIL, activity, createScrollbar, railElement, setStyle } from "../scrollbar.js";
+import { RAIL, SHOWN, activity, createScrollbar, railElement, setStyle } from "../../../shared/scrollbar/scrollbar.mjs";
 import { fixedFirstCell } from "./sticky.js";
 
 export { setStyle };
 
 const global = globalThis;
-const MIN_THUMB = 24; // px
+const MIN_THUMB = 28; // px: the least of every thumb Gallery draws (src/shared/scrollbar/style.mjs THUMB_LEAST; 24 until 2026-12-17)
 const scrollbars = new WeakMap(); // wrapper -> { node, table, frame, x, y, shown, axes, noted, reach, width, wide, queued, notes }
 
-// `notes: false`: what the frame hides is not said on it (noteHidden): a frame of a drawing whose columns scroll
+// `notes: false`: what the frame hides is not said on it (writeNotes): a frame of a drawing whose columns scroll
 // by design (a database's table view), which gallery qa reads as no table of the document's. With it, `table` may be
 // any element whose size is what scrolls (a database's board, a row of columns): its right edge fades until its end.
 export function drawScrollbars(wrapper, table, {notes = true} = {}) {
@@ -47,8 +48,13 @@ export function drawScrollbars(wrapper, table, {notes = true} = {}) {
     node.prepend(frame);
   }
   frame.style.removeProperty('width'); // a width an earlier kit wrote: the line's is the stylesheet's
-  // Both rails show while the frame scrolls along either axis or is pushed at an end: one mark, on the layer.
-  const shown = activity(node);
+  // Both rails show while the frame scrolls along either axis or is pushed at an end: one mark, on the layer. As it
+  // goes, the scroll at rest, each thumb is written where its timeline had it: the frame names its timelines only
+  // while its rails can show (styles/table.css), and a rail fading out keeps its thumb where it was.
+  const shown = activity(node, SHOWN, () => {
+    bars.y.settle();
+    bars.x.settle();
+  });
   const rail = (axis) => {
     const found = node.querySelector(`:scope > .doc-scrollbar--${axis}`);
     const bar = createScrollbar(wrapper, axis, {rail:found, least:MIN_THUMB, shown:shown.touch});
@@ -78,15 +84,24 @@ export function drawScrollbars(wrapper, table, {notes = true} = {}) {
 // Each overflowing axis's rail and thumb. The track runs along the part of the edge that
 // scrolls: not the header row, a sticky first column or a header column (they stay), not the rounded corners, not the other
 // rail. The thumb is as long as the rows (columns) shown, of those that scroll; where it is along its track is the
-// scroll's own (../scrollbar.js). Sizes are the table's, not the frame's scroll size, which counts the rails too: a rail left
+// scroll's own (src/shared/scrollbar/scrollbar.mjs). Sizes are the table's, not the frame's scroll size, which counts the rails too: a rail left
 // where a taller frame had it would make the frame seem to scroll. Placed again when the table's
 // content changes (index.js): a header row or header column switched on or off moves where the
 // part that scrolls begins without changing any size. What the frame hides is said again when a size
 // changed, and after every layout (`renote`: refreshLayout), where words may have moved within sizes
 // that stayed.
 export function placeScrollbars(wrapper, {renote = false} = {}) {
+  measureScrollbars(wrapper, {renote})?.();
+}
+
+/**
+ * placeScrollbars in two halves: what it reads of the frame, here, and what it writes, the function returned (null
+ * for a frame without the kit's scrollbars). The tables laid out in one frame (layout.js, refreshLayouts) are all read
+ * before any is written, so that the browser lays the page out once for all of them, not once or twice for each.
+ */
+export function measureScrollbars(wrapper, {renote = false} = {}) {
   const bars = scrollbars.get(wrapper);
-  if (!bars) return;
+  if (!bars) return null;
   const {table} = bars;
   // The frame and its table measured, then the frame's line made as tall as the frame: a height it
   // kept from a taller frame would reach past the table and make the frame scroll into nothing. Its
@@ -94,55 +109,68 @@ export function placeScrollbars(wrapper, {renote = false} = {}) {
   // as the layer), laid out with the frame's own in the same pass, never a width read here that a
   // frame resized since could disagree with; its height is the frame's to the sub-pixel (its
   // computed height, as the layout has it; offsetHeight is whole pixels). The line (out of the flow,
-  // in a layer that takes no room) changes no size read here, only how far the frame scrolls; so
-  // everything is read before anything is written, and the browser lays the page out once for it,
-  // not once for each write (a layout after each word typed in a cell). What is written is written
-  // only when it changes (setStyle).
+  // in a layer that takes no room) changes no size read here, only how far the frame scrolls, and
+  // what else is written (the notes, data-more: no rule lays anything out by them; the rails, in that
+  // layer) changes none either; so everything is read before anything is written, and the browser
+  // lays the page out once for it, not once for each write (a layout after each word typed in a
+  // cell). What is written is written only when it changes (setStyle).
   const {clientWidth:width, clientHeight:height} = wrapper;
   const style = getComputedStyle(wrapper);
   const content = {width:Math.max(width, table.offsetWidth), height:Math.max(height, table.offsetHeight)};
-  setStyle(bars.frame, 'height', `${outerHeight(wrapper, style)}px`);
+  const frameHeight = outerHeight(wrapper, style);
   const x = content.width - width > 1, y = content.height - height > 1;
   const sizes = `${width}x${height}:${content.width}x${content.height}`;
-  if (width > 0 && (renote || sizes !== bars.noted)) {
-    bars.noted = sizes;
-    bars.reach = bars.notes ? noteHidden(wrapper, table) : table.rows ? tableHides(wrapper, table).reach : table.offsetWidth;
-  }
-  bars.width = width;
-  bars.wide = x;
-  fade(wrapper, bars);
+  const renoting = width > 0 && (renote || sizes !== bars.noted);
+  const hides = renoting && (bars.notes || table.rows) ? tableHides(wrapper, table) : null;
+  const reach = !renoting ? null : hides ? hides.reach : table.offsetWidth;
+  const scrolled = wrapper.scrollLeft; // where the frame is along, for its fading edge (fade) and its thumbs at rest
+  const scrolledDown = wrapper.scrollTop;
   // How far a rounded corner's curve reaches in from the frame's inner edge.
   const corner = (radius, border) => Math.max(0, (parseFloat(style[radius]) || 0) - (parseFloat(style[border]) || 0));
+  const corners = {
+    top: corner('borderTopRightRadius', 'borderTopWidth'), bottomDown: corner('borderBottomRightRadius', 'borderBottomWidth'),
+    left: corner('borderBottomLeftRadius', 'borderLeftWidth'), bottomAcross: corner('borderBottomRightRadius', 'borderRightWidth'),
+  };
   const header = table.tHead?.getBoundingClientRect().height || 0;
   const first = fixedFirstCell(table)?.getBoundingClientRect().width || 0;
-  const place = (bar, start, end, fixed, view, total) => {
-    const track = Math.max(0, end - start);
-    const size = Math.min(track, Math.max(MIN_THUMB, track * Math.max(0, view - fixed) / (total - fixed)));
-    bar.set({track, size, range:total - view});
-    return bar.geometry;
-  };
-  bars.node.toggleAttribute('data-x', x);
-  bars.node.toggleAttribute('data-y', y);
   // The rails are placed against the frame's inside to the sub-pixel, as the line is: clientWidth and
   // clientHeight are rounded, and a rail placed by them on a frame 1052.83px high (a zoom, a font size that
   // gives rows heights between pixels) ended 0.17px below the frame and made a frame that scrolls only
   // sideways scroll down 1px too, its rows under the header row that stays, the wheel caught there (the
   // user's 2026-11-23).
   const inside = insideOf(wrapper, style);
-  if (y) {
-    const start = Math.max(header, corner('borderTopRightRadius', 'borderTopWidth'));
-    const end = inside.height - Math.max(corner('borderBottomRightRadius', 'borderBottomWidth'), x ? RAIL : 0);
-    setStyle(bars.y.element, 'left', `${inside.width - RAIL}px`);
-    setStyle(bars.y.element, 'top', `${start}px`);
-    bars.axes.y = place(bars.y, start, end, header, height, content.height);
-  }
-  if (x) {
-    const start = Math.max(first, corner('borderBottomLeftRadius', 'borderLeftWidth'));
-    const end = inside.width - Math.max(corner('borderBottomRightRadius', 'borderRightWidth'), y ? RAIL : 0);
-    setStyle(bars.x.element, 'left', `${start}px`);
-    setStyle(bars.x.element, 'top', `${inside.height - RAIL}px`);
-    bars.axes.x = place(bars.x, start, end, first, width, content.width);
-  }
+  return () => {
+    setStyle(bars.frame, 'height', `${frameHeight}px`);
+    if (renoting) {
+      bars.noted = sizes;
+      bars.reach = bars.notes ? writeNotes(wrapper, hides) : reach;
+    }
+    bars.width = width;
+    bars.wide = x;
+    fade(wrapper, bars, scrolled);
+    const place = (bar, start, end, fixed, view, total, at) => {
+      const track = Math.max(0, end - start);
+      const size = Math.min(track, Math.max(MIN_THUMB, track * Math.max(0, view - fixed) / (total - fixed)));
+      bar.set({track, size, range:total - view, at});
+      return bar.geometry;
+    };
+    bars.node.toggleAttribute('data-x', x);
+    bars.node.toggleAttribute('data-y', y);
+    if (y) {
+      const start = Math.max(header, corners.top);
+      const end = inside.height - Math.max(corners.bottomDown, x ? RAIL : 0);
+      setStyle(bars.y.element, 'left', `${inside.width - RAIL}px`);
+      setStyle(bars.y.element, 'top', `${start}px`);
+      bars.axes.y = place(bars.y, start, end, header, height, content.height, scrolledDown);
+    }
+    if (x) {
+      const start = Math.max(first, corners.left);
+      const end = inside.width - Math.max(corners.bottomAcross, y ? RAIL : 0);
+      setStyle(bars.x.element, 'left', `${start}px`);
+      setStyle(bars.x.element, 'top', `${inside.height - RAIL}px`);
+      bars.axes.x = place(bars.x, start, end, first, width, content.width, scrolled);
+    }
+  };
 }
 
 // The right edge fades while words lie past it (to where the words past the frame's edge at rest
@@ -150,8 +178,8 @@ export function placeScrollbars(wrapper, {renote = false} = {}) {
 // frame, nor over cells past the edge with nothing written there, where the words it covers would
 // seem cut with nothing more to see. Said when the frame is placed and, as it scrolls, once a frame
 // (the scroll's place read, the attribute written only when it changes).
-function fade(wrapper, bars) {
-  bars.node.toggleAttribute('data-more', bars.wide && wrapper.scrollLeft + bars.width < bars.reach - 1);
+function fade(wrapper, bars, scrolled = wrapper.scrollLeft) {
+  bars.node.toggleAttribute('data-more', bars.wide && scrolled + bars.width < bars.reach - 1);
 }
 
 // An element's inside (its padding box, what clientWidth and clientHeight round), px to the sub-pixel: its
@@ -187,7 +215,7 @@ function outerHeight(element, style) {
   return height + ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((sum, name) => sum + (parseFloat(style[name]) || 0), 0);
 }
 
-// What the frame hides at rest (scrolled to its start), as layout notes on it (data-doc-layout,
+// What the frame hides at rest (scrolled to its start, `hides`: read with the frame, measureScrollbars), as layout notes on it (data-doc-layout,
 // "<kind>: <message>" each, which the preview and the QA tool read; docs/render.md, "Table layout
 // internals"), measured as gallery qa measures a table (tableHides, src/shared/table-hides.mjs): the
 // columns whose words lie past its right edge, in whole or in part, header or body (a first column
@@ -197,9 +225,8 @@ function outerHeight(element, style) {
 // nothing written there hides nothing either. Written again when the frame or its table changes size
 // and after every layout, gone when it hides nothing. Returns how far from the table's left edge the
 // words past the frame's edge end (0 when none is past it): the fading edge shows until it is reached.
-function noteHidden(wrapper, table) {
+function writeNotes(wrapper, hides) {
   const notes = [];
-  const hides = tableHides(wrapper, table);
   if (hides.said) notes.push(`columns-hidden: ${hides.said} (scroll sideways)`);
   if (hides.shown < hides.rows) notes.push(`rows-hidden: the frame shows ${hides.shown} of ${hides.rows} rows (scroll down)`);
   // Written only when it changes: a layout says it again, and what watches the attribute hears no news.
@@ -209,7 +236,7 @@ function noteHidden(wrapper, table) {
   return hides.reach;
 }
 
-// The wheel over a frame (its thumbs giving way past an end: ../scroll-squeeze.js; pushed on past an end, by the
+// The wheel over a frame (its thumbs giving way past an end: src/shared/scrollbar/scroll-squeeze.mjs; pushed on past an end, by the
 // wheel or a touchpad's swipe or by a drag of the thumb, the frame does not bounce, styles/table.css, its thumb is
 // squeezed from the end it is pushed against instead and springs back the moment the pushing stops: the user's
 // 2026-11-23): every event along an axis that has a rail goes to that rail, at the end or not (it tells a hand from a

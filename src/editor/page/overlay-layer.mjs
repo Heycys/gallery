@@ -61,6 +61,11 @@ function contextOf(target) {
   return { kind: "page", host: document.body };
 }
 
+/** The element the layer over `target` goes into (an open modal dialog, a surface of the document's, else the body), none made. */
+export function layerHostOf(target) {
+  return contextOf(target).host;
+}
+
 /** The layer the editor draws in over `target` (made when first needed). */
 export function layerOf(target) {
   addStyle(STYLE);
@@ -195,7 +200,7 @@ export function fillRectOf(target, onBox = false) {
 export function ownBoxOf(element) {
   const style = getComputedStyle(element);
   const declared = parseFloat(style.getPropertyValue("--doc-box-radius"));
-  if (!(declared > 0) && /^(P|H[1-4]|LI|HR)$/.test(element.tagName)) return null;
+  if (!(declared > 0) && /^(P|H[1-6]|LI|HR)$/.test(element.tagName)) return null;
   const radius = declared > 0 ? declared : parseFloat(style.borderTopLeftRadius) || 0;
   const painted = !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) || style.backgroundImage !== "none";
   const bordered = ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== "none");
@@ -228,7 +233,7 @@ export function boxRadius(element) {
   // fill has its cards' corners: styles/flowchart.css), says so.
   const declared = parseFloat(style.getPropertyValue("--doc-box-radius"));
   if (declared > 0) return declared;
-  if (/^(P|H[1-4]|LI|HR)$/.test(element.tagName)) return 0; // a divider is a line, no box either
+  if (/^(P|H[1-6]|LI|HR)$/.test(element.tagName)) return 0; // a divider is a line, no box either
   const radius = parseFloat(style.borderTopLeftRadius) || 0;
   if (radius === 0) return 0;
   const painted = !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) || style.backgroundImage !== "none";

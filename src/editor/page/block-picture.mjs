@@ -1,6 +1,6 @@
 import { pictureName } from "../components/registry.mjs";
 import { failure, postJson } from "./post.mjs";
-import { workspaceStoragePrefix } from "../../shared/workspace-address.mjs";
+import { pageDocument, workspaceStoragePrefix } from "../../shared/workspace-address.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
 // 下载为图片, the block menu's row for a figure and a whole block (components/registry.mjs PICTURED): a
@@ -37,8 +37,7 @@ export function createBlockPicture({ map, units, flush, say }) {
         return;
       }
       if (!target.isConnected) return say(t("没有生成图片：这一块已经不在页面上了。"), "error");
-      const kind = kindOf(target);
-      const index = [...document.querySelectorAll("[data-ge-unit]")].filter((node) => kindOf(node) === kind).indexOf(target);
+      const { kind, index, hash } = blockPlace(target, { kindOf, units });
       const box = target.getBoundingClientRect();
       const root = document.documentElement;
       const body = {
@@ -46,7 +45,7 @@ export function createBlockPicture({ map, units, flush, say }) {
         version: map.version,
         kind,
         index,
-        hash: units.get(Number(target.getAttribute("data-ge-unit")))?.hash ?? null,
+        hash,
         label: pictureName(kind, target) || nameOf(target),
         theme: root.dataset.docEffectiveTheme === "dark" || (!root.dataset.docEffectiveTheme && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light",
         width: root.clientWidth,
@@ -75,10 +74,22 @@ export function createBlockPicture({ map, units, flush, say }) {
   };
 }
 
+/**
+ * Where `target`, a block of the page, stands as the server finds it again in the document's file (src/transfer/picture.mjs
+ * markedBlock): { kind, its unit kind (`kindOf`: block-info.mjs's); index, its place among the page's blocks of that kind; hash,
+ * its hash (`units`: the map's units by id), null where the map has none }. 下载为图片 names its block so, and 复制为富文本 a chart
+ * card it copies (clipboard/rich.mjs).
+ */
+export function blockPlace(target, { kindOf, units }) {
+  const kind = kindOf(target);
+  const index = [...target.ownerDocument.querySelectorAll("[data-ge-unit]")].filter((node) => kindOf(node) === kind).indexOf(target);
+  return { kind, index, hash: units.get(Number(target.getAttribute("data-ge-unit")))?.hash ?? null };
+}
+
 // What the reader chose of this document's reading, as the kit keeps it in this browser (render/kit/state.js:
 // gallery:<its report>:<id>, under the workspace's prefix where the page is another workspace's): [key, value]s.
 function readingState() {
-  const scope = document.querySelector(".doc-page")?.dataset.docId || location.pathname || "report";
+  const scope = pageDocument(document) || location.pathname || "report"; // the kit's own (render/kit/state.js): data-doc-file first
   const prefix = `${workspaceStoragePrefix()}gallery:${scope}:`;
   const found = [];
   try {

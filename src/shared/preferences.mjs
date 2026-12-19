@@ -19,6 +19,12 @@ import { documentKey } from "./workspace-address.mjs";
 //   outlineCollapsed  the outline as its strip where the room would give it the list in full: a click on its
 //                 guide (editor/page/outline/), and again on the guide in the strip's card to have the list back;
 //                 for every report, as its width
+//   imageBackdrop  what the workbench's picture view shows behind a picture (features/preview/ImageView.tsx):
+//                 "checker" (the default), "white" or "black", one for every picture; a word, as the two below are, neither a
+//                 switch nor a number (a word of another kind than its default's is the default)
+//   formatBarOrder, formatBarOrderMarkdown  the buttons of the bar over selected words as the reader dragged them
+//                 (editor/page/format-bar/order.mjs: the bar's ids, then |, then those of its 更多), a Gallery document's and a
+//                 Markdown page's (their buttons are not the same), one for every document; "" (the default) the bar's own order
 //
 // Whether the outline (目录, the top bar's 更多; editor/page/outline/) shows is no preference of the UI
 // but the report's, as what is folded in it is: switched on for one report, the others keep
@@ -34,10 +40,15 @@ import { KEYS, OLD_KEYS } from "./renamed-storage.mjs";
 
 const KEY = KEYS.preferences;
 /** The preferences, each with its default (a switch's false but 显示变更's, a width's 0). */
-export const PREFERENCES = { editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false };
+export const PREFERENCES = { trashLimitMB: 100, editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false, imageBackdrop: "checker", formatBarOrder: "", formatBarOrderMarkdown: "" };
 
 /** The key they are kept under (the page's head reads the outline's width and whether it is collapsed before it shows: editor/page/margin.mjs). */
 export const PREFERENCES_KEY = KEY;
+
+export function trashLimitMB() {
+  const limit = preference("trashLimitMB");
+  return [0, 10, 100].includes(limit) ? limit : PREFERENCES.trashLimitMB;
+}
 
 function stored() {
   try {
@@ -61,7 +72,8 @@ export function preference(name) {
 export function setPreference(name, value) {
   if (!Object.hasOwn(PREFERENCES, name)) return;
   try {
-    const kept = typeof PREFERENCES[name] === "number" ? (Number.isFinite(Number(value)) ? Number(value) : PREFERENCES[name]) : Boolean(value);
+    const kind = typeof PREFERENCES[name];
+    const kept = kind === "number" ? (Number.isFinite(Number(value)) ? Number(value) : PREFERENCES[name]) : kind === "string" ? (typeof value === "string" ? value : PREFERENCES[name]) : Boolean(value);
     const known = Object.fromEntries(Object.entries(stored()).filter(([key]) => Object.hasOwn(PREFERENCES, key)));
     globalThis.localStorage?.setItem(KEY, JSON.stringify({ ...known, [name]: kept }));
   } catch {}

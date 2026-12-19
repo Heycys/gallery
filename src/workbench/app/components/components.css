@@ -1,14 +1,14 @@
 /* =========================================================
-   菜单和浮层（侧栏菜单、更多操作、右键、子菜单、移动到、回收区、添加在线网页这几张小卡片共用这个外壳）：
+   菜单和浮层（侧栏菜单、更多操作、右键、子菜单、移动到、回收区、添加文件夹这几张小卡片共用这个外壳）：
    2026-11-17 用户定的质感（不是它的结构）：圆角 14、四边各留 5，更软、更大的影子（外面那一圈还是 1px 的极淡线）；
    行高 28、圆角 9、行与行贴着；指针移上 7%（--fill），按下 10%；危险的行移上淡红底、红字。字还是 14px，灰还是现在的暖灰。
    出现：从触发它的那个角长出来（lib/menuMotion.ts）；离开：淡出 90ms（lib/afterimage.ts）
    ========================================================= */
 .menu {
   position: fixed; left: 0; top: 0; z-index: 1000;
-  min-width: 216px; max-width: 320px; padding: var(--pad-card);
+  min-width: min(216px, 100vw - 16px); max-width: min(320px, 100vw - 16px); padding: var(--pad-card);
   /* 比窗口高的菜单在自己里面滚（placeEl 把它的顶摆在离窗口顶 8px 处），底下的几行才够得着；圆角把滚动条裁干净 */
-  max-height: calc(100vh - 16px); overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent;
+  max-height: calc(100dvh - 16px); overflow: hidden auto; overscroll-behavior: contain; scroll-padding-block: var(--pad-card); scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent;
   --ringBase: var(--popBac);
   background: var(--popBac); border-radius: var(--r-card); box-shadow: var(--shadowCard);
   font-size: 14px; line-height: 1.2; user-select: none;
@@ -20,9 +20,9 @@
   outline: none; /* 菜单自己拿焦点收键盘（MenuList） */
 }
 /* 用键盘打开的：不做动画，马上在那里（lib/menuMotion.ts） */
-.menu.menu-still, .crumb-pop.menu-still { animation: none; }
+.menu.menu-still { animation: none; }
 /* 有小标题的一组前面不画分隔线：小标题自己就把它和上一组分开了 */
-.menu-head { padding: 8px 9px 4px; font-size: 12px; font-weight: 500; line-height: 14px; color: var(--texSec); }
+.menu-head { padding: 8px 9px 4px; font-size: 12px; font-weight: 500; line-height: 14px; color: var(--wb-muted); }
 .menu-sep:has(+ .menu-head) { display: none; }
 .menu-item {
   height: 28px; margin: 0; padding: 0 9px 0 6px;
@@ -30,6 +30,20 @@
 }
 /* 没有图标的一行（语言、下拉选择的几项）：字和小标题对齐 */
 .menu-item.noicon { padding-left: 9px; }
+.mi-pair { position: relative; }
+.mi-pair .menu-item { padding-right: 36px; }
+.mi-pair:has(.mi-swap:hover) .menu-item:not(.off) { background: var(--fill); }
+.mi-swap {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: grid;
+  place-items: center; width: 24px; height: 24px; border-radius: 5px; color: var(--icoPri);
+}
+.mi-swap svg { width: 16px; height: 16px; stroke-width: 1.125; }
+.mi-swap:enabled:hover, .mi-swap:enabled:active { background: transparent; }
+.mi-swap:disabled { opacity: var(--off); cursor: default; }
+@media (pointer: coarse) {
+  .mi-pair .menu-item { padding-right: 48px; }
+  .mi-swap { right: 0; width: 44px; height: 44px; }
+}
 /* 普通菜单用 :hover 高亮；受控菜单（块菜单）只认 .active，避免键盘 / 鼠标出现两处高亮 */
 .menu:not(.controlled) .menu-item:hover, .menu-item.active { background: var(--fill); }
 .menu:not(.controlled) .menu-item:active:not(.off), .menu-item.active:active { background: var(--fillStrong); }
@@ -44,19 +58,28 @@
    两套看起来一样大（Lucide 画 20px 比旁边自绘的大一圈，2026-11-17 复核量过）；线宽在屏幕上都约 1.25（线宽 × 画的大小 ÷ 格数：
    20 格 1.25、16 格 1、Lucide 1.65 × 18 ÷ 24）。菜单、回收区、面包屑的页面浮层、搜索结果的行共用这一条：同一张卡片里的图标一样大、一样粗、一样的颜色 */
 .mi-icon { flex: none; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--icoPri); }
-:is(.mi-icon, .trash-item .pg-icon, .crumb-pop-item .pg-icon, .search-item .pg-icon) svg { width: 20px; height: 20px; stroke-width: 1.25; }
-:is(.mi-icon, .trash-item .pg-icon, .crumb-pop-item .pg-icon, .search-item .pg-icon) svg[viewBox="0 0 16 16"] { stroke-width: 1; }
-:is(.mi-icon, .trash-item .pg-icon, .crumb-pop-item .pg-icon, .search-item .pg-icon) svg.lu { width: 18px; height: 18px; stroke-width: 1.65; }
+:is(.mi-icon, .search-item .pg-icon) svg { width: 20px; height: 20px; stroke-width: 1.25; }
+:is(.mi-icon, .search-item .pg-icon) svg[viewBox="0 0 16 16"] { stroke-width: 1; }
+:is(.mi-icon, .search-item .pg-icon) svg.lu { width: 18px; height: 18px; stroke-width: 1.65; }
 .mi-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mi-line { display: block; overflow: hidden; text-overflow: ellipsis; }
-.mi-detail { margin-top: 2px; font-size: 12px; color: var(--texTer); }
-.mi-kbd { flex: none; max-width: 45%; margin-left: 28px; font-size: 12px; color: var(--texTer); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mi-detail { margin-top: 2px; font-size: 12px; color: var(--wb-muted); }
+.mi-kbd { flex: none; max-width: 45%; margin-left: 28px; font-size: 12px; color: var(--wb-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mi-kbd:empty { display: none; } /* 跟着数据变的个数为 0 时（回收区） */
 /* 行尾的 › 和 ✓：16 格画 16px，线 1.25；编辑器的菜单、套件的下拉和显示菜单是同一个大小、同一个粗细
    （一处 20px、一处 16px、一处线 1.7 时，并排看出三种手笔，2026-11-17 合起来看时量过） */
-.mi-arrow { flex: none; width: 16px; height: 16px; margin: 0 -3px 0 4px; color: var(--texTer); }
+.mi-arrow { flex: none; width: 16px; height: 16px; margin: 0 -3px 0 4px; color: var(--wb-muted); }
 .mi-check { flex: none; width: 16px; height: 16px; margin-left: 28px; color: var(--texPri); }
 .mi-arrow svg, .mi-check svg { display: block; width: 16px; height: 16px; stroke-width: 1.25; }
+/* 行尾的 ···（MenuEntry 的 more，批注列表的一行，W6）和它左边的图标按钮（aside：「已完成」一行的恢复为未处理）：指针在这一行上、键盘移到它、
+   它的子菜单开着时才显示；按下时灰底，和图标按钮一样不带线 */
+.mi-more, .mi-aside { flex: none; width: 22px; height: 22px; margin: 0 -4px 0 4px; display: grid; place-items: center; border-radius: 5px; color: var(--icoSec, var(--texTer)); opacity: 0; cursor: pointer; }
+.mi-aside { margin-right: -10px; } /* 和 ··· 隔 2px（行的 gap 8px） */
+.mi-more svg, .mi-aside svg { display: block; width: 16px; height: 16px; }
+.mi-aside svg { stroke-width: 1.55; } /* 20 格画 16px：屏幕上约 1.25，和行里的图标一样粗 */
+.menu-item:hover :is(.mi-more, .mi-aside), .menu-item.active :is(.mi-more, .mi-aside), .menu-item[aria-expanded="true"] :is(.mi-more, .mi-aside) { opacity: 1; }
+.mi-more:hover, .mi-aside:hover { background: var(--fillStrong); }
+@media (hover: none) { .mi-more, .mi-aside { opacity: 1; } }
 /* 开关（菜单里设置的偏好、组件列表、写作偏好、导出对话框的开关都是它；用户 2026-11-17 定的样子）：所有开关一个尺寸 30×18，
    圆钮 14、白色不带影；关着是一层灰（--swTrack），开着是平静的蓝（--ctlBlue，深色里不比关着的暗）；
    圆钮和底色 160ms（--easeSheet）；按住时圆钮向要去的那边宽 3px（像被拉住） */
@@ -64,21 +87,21 @@
 :is(.mi-switch,.g-switch).on { background: var(--ctlBlue); }
 :is(.mi-switch,.g-switch) > span { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 7px; background: #fff; transition: left var(--switchDur) var(--easeSheet), width var(--switchDur) var(--easeSheet); }
 :is(.mi-switch,.g-switch).on > span { left: 14px; }
-:is(.menu-item:not([aria-disabled="true"]), .comp-opt:not([aria-disabled="true"]), .comp-toggle:not([aria-disabled="true"]), .wp-enable:not(:disabled), .hist-marks):active :is(.mi-switch,.g-switch) > span,
-:is(.mi-switch,.g-switch):not(.disabled):active > span { width: 17px; }
-:is(.menu-item:not([aria-disabled="true"]), .comp-opt:not([aria-disabled="true"]), .comp-toggle:not([aria-disabled="true"]), .wp-enable:not(:disabled), .hist-marks):active :is(.mi-switch,.g-switch).on > span,
-:is(.mi-switch,.g-switch).on:not(.disabled):active > span { left: 11px; }
+/* Only the pressed control owns the animation. A label or a disabled switch stays still. */
+:is(.menu-item, button[role="switch"]):not(:disabled, [aria-disabled="true"]):active :is(.mi-switch,.g-switch) > span,
+:is(.mi-switch,.g-switch)[role="switch"]:not(:disabled, .disabled, [aria-disabled="true"]):active > span { width: 17px; }
+:is(.menu-item, button[role="switch"]):not(:disabled, [aria-disabled="true"]):active :is(.mi-switch,.g-switch).on > span,
+:is(.mi-switch,.g-switch).on[role="switch"]:not(:disabled, .disabled, [aria-disabled="true"]):active > span { left: 11px; }
 .menu-sep { height: 1px; margin: 5px 9px; background: var(--bacTerTra); }
-.menu-foot { padding: 4px 9px 2px; font-size: 12px; line-height: 1.6; color: var(--texTer); }
-.menu-note { padding: 4px 9px 8px; font-size: 13px; line-height: 1.6; color: var(--texSec); }
-.menu-empty { padding: 8px 9px; font-size: 13px; color: var(--texTer); }
+.menu-foot { padding: 4px 9px 2px; font-size: 12px; line-height: 1.6; color: var(--wb-muted); }
+.menu-note { padding: 4px 9px 8px; font-size: 13px; line-height: 1.6; color: var(--wb-muted); }
+.menu-empty { padding: 8px 9px; font-size: 13px; color: var(--wb-muted); }
 
 /* 弹出层变体 */
 /* 子菜单和它的几行一样宽：至少 180（菜单的最小宽，编辑器的子菜单也是这样，editor/page/menu.mjs FIT），
-   不用一级菜单的 216；要固定宽度的子菜单自己给（回收区 settings-menu，字体与布局 look-menu） */
+   不用一级菜单的 216；要固定宽度的子菜单自己给（字体与布局 look-menu） */
 .menu-sub { min-width: 180px; }
 .menu-wide { width: 320px; overflow: visible; }
-.settings-menu { width: 240px; }
 .pop-search { padding: 2px 3px 6px; }
 /* 输入框平时：没有边，淡淡的底加一圈 1px 的线（和编辑器的 --ge-field 一样）；点进去是蓝线（里外各 1px）。放不下的字和占位符用 … 收住。
    圆角 8，和旁边的按钮一样 */
@@ -89,11 +112,7 @@
 :is(.pop-input,.g-input)::placeholder { text-overflow: ellipsis; }
 :is(.pop-input,.g-input):focus { box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 1px var(--blue); }
 .pop-list { max-height: 320px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent; }
-/* 回收区（设置的子菜单）的一行：菜单的行一样（圆角 9、行与行贴着、移上 7%），图标也和菜单的一样（上面 .mi-icon 那一条） */
-.trash-item { height: 28px; margin: 0; padding: 0 4px 0 6px; display: flex; align-items: center; gap: 8px; border-radius: var(--r-row); }
-.trash-item:hover { background: var(--fill); }
-.trash-item:active { background: var(--fillStrong); }
-.trash-item .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 
 /* =========================================================
    提示 / Toast
@@ -110,16 +129,21 @@
 .tip.show.instant { transition: none; }
 .tip .sub { color: var(--tooltipSub); font-weight: 400; }
 
-/* 和报告页自己的提示条一样宽（editor/page/notices.mjs）：宽同文字，最宽 640px 且比窗口窄 32px，居中，再长的字换行 */
+/* 和报告页自己的提示条一样宽（editor/page/notices.mjs）：宽同文字，最宽 640px 且比窗口窄 32px，居中，再长的字换行；
+   浅色主题里面多一圈 10% 的白线（--toastRing），压在深色的底上也有边 */
 .toast {
   position: fixed; left: 0; right: 0; bottom: 24px; z-index: 2500;
   width: fit-content; max-width: min(640px, calc(100vw - 32px)); margin: 0 auto;
   display: flex; align-items: center; gap: 10px; padding: 8px 14px;
-  background: var(--tipBg); color: var(--tipTex); border-radius: 8px; box-shadow: var(--shaOutLg);
+  background: var(--tipBg); color: var(--tipTex); border-radius: 8px; box-shadow: var(--shaOutLg), var(--toastRing);
   font-size: 14px;
   opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity .18s, transform .18s;
 }
 .toast.show { opacity: 1; transform: none; }
+/* 主句下面一行小字（3p：删除以后受影响的引用）：同一种颜色淡一些，字小一号 */
+.toast > span { min-width: 0; overflow-wrap: anywhere; }
+.toast-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.toast-detail { font-size: 12px; opacity: .82; }
 /* 通知盖在页面的 iframe 上，页面的菜单在它下面：按下穿过通知，只有它的按钮接住 */
 .toast.show button { pointer-events: auto; }
 .toast:is(.error, .update)::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #ff6b6b; }
@@ -131,19 +155,27 @@
 /* =========================================================
    确认对话框
    ========================================================= */
-.dialog-overlay { align-items: flex-start; padding-top: 18vh; }
+.dialog-overlay { align-items: center; padding: 16px; background: var(--wb-overlay); backdrop-filter: var(--wb-backdrop); }
 /* 压在另一个对话框（写作偏好、导出）上的确认：下面那个已经被它自己的遮罩压暗了，这一层只淡淡地再压一下，免得两层叠成 84%，下面的对话框就读不出来了 */
-body:has(.pref-overlay, .xf-overlay) .dialog-overlay { background: var(--overlayNested); }
+body:has(.pref-overlay, .xf-overlay, .settings-overlay) .dialog-overlay { background: var(--overlayNested); backdrop-filter: none; }
 /* 外壳圆角 16、出现和离开（和暗色一起淡入、淡出）：所有对话框一样，在 styles/base.css */
-.dialog { --ringBase: var(--bacEle); width: min(420px, 100%); padding: 20px 20px 16px; background: var(--bacEle); box-shadow: var(--shaOutScr); }
+.dialog { --ringBase: var(--bacEle); width: min(420px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 20px 20px 16px; background: var(--bacEle); box-shadow: var(--shaOutScr); }
+.dialog[role="alertdialog"] { display: flex; flex-direction: column; }
+.dialog[role="alertdialog"] > :not(.dialog-list) { flex: none; }
 .dialog-title { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--texPri); overflow-wrap: anywhere; }
-.dialog-message { margin-top: 8px; font-size: 14px; line-height: 1.6; color: var(--texSec); overflow-wrap: anywhere; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-/* 弹窗和表单里的按钮（确认对话框、添加在线网页、添加其他 Gallery 项目，导出和写作偏好的按钮同样：transfer.css、preferences.css）：
+.dialog-message { margin-top: 8px; font-size: 14px; line-height: 1.6; color: var(--wb-muted); overflow-wrap: anywhere; }
+.dialog-input { display: block; margin-top: 12px; }
+/* 说明下面的条目（转换为 › 有损时会丢的东西，MF-18a）：小一号的灰字，前面一个圆点，多了在框里滚动 */
+.dialog-list { margin: 8px 0 0; padding: 0 0 0 18px; max-height: min(40dvh, max(70px, 100dvh - 265px)); overflow-y: auto; font-size: 13px; line-height: 1.6; color: var(--wb-muted); list-style: disc; overflow-wrap: anywhere; }
+.dialog-list { min-height: min(1.6em, 12dvh); scrollbar-width: thin; }
+.dialog-list li + li { margin-top: 2px; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dialog-actions .dialog-btn { flex: none; height: auto; min-height: 32px; max-width: 100%; text-align: center; white-space: normal; overflow-wrap: anywhere; padding-block: 5px; }
+/* 弹窗和表单里的按钮（确认对话框、添加文件夹，导出和写作偏好的按钮同样：transfer.css、preferences.css）：
    不带线（没有 border、inset 的 box-shadow、outline），平时没有底色，指针在上面时是工作台的灰（--bacIntTra）；
    主按钮（添加、确认、保存）淡蓝底常显、蓝字，危险的（永久删除）淡红，不用实心的蓝和白字；不能按的淡一些，指针在上面也不变；
    键盘走到它上面时也是底色，不描边（用户 2026-11-09 又说了一次：界面是扁平的，按钮不带边框线）。
-   圆角 8（控件的圆角，不做成胶囊）；移上立刻出现灰底、移走 100ms 淡掉、按下深一档（styles/base.css 的悬停规则），不缩放 */
+   圆角 8（控件的圆角，不做成胶囊）；移上立刻出现灰底、移走立刻消失、按下深一档（styles/base.css 的悬停规则），不缩放 */
 :is(.dialog-btn,.g-btn) { height: 32px; padding: 0 14px; border-radius: var(--r-ctl); font-size: 14px; color: var(--texPri); white-space: nowrap; }
 :is(.dialog-btn,.g-btn):hover:not(:disabled) { background: var(--bacIntTra); }
 :is(.dialog-btn,.g-btn):active:not(:disabled) { background: var(--bacPre); }
@@ -155,5 +187,16 @@ body:has(.pref-overlay, .xf-overlay) .dialog-overlay { background: var(--overlay
 :is(.dialog-btn,.g-btn).danger.primary:hover:not(:disabled), :is(.dialog-btn,.g-btn).danger.primary:focus-visible { background: var(--btnDanBgHi); }
 :is(.dialog-btn,.g-btn).danger.primary:active:not(:disabled) { background: var(--btnDanBgPre); }
 :is(.dialog-btn,.g-btn):disabled { opacity: var(--off); cursor: default; }
-.trash-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.trash-head .trash-clear { height: 26px; padding: 0 8px; font-size: 12px; border: 0; }
+
+@media (max-width: 430px) {
+  .dialog { padding: 16px; }
+  .dialog-actions:has(> :nth-child(3)) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+@media (max-height: 400px) {
+  .dialog-overlay { padding-block: 8px; }
+  .dialog-actions { margin-top: 12px; }
+}
+@media (pointer: coarse) {
+  .menu .menu-item, .dialog-actions .dialog-btn { min-height: 44px; }
+  .toast button { min-height: 36px; }
+}

@@ -7,12 +7,14 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { USERS_MARK } from "../../src/cli/page-check.mjs";
 import { baseOf, readPage, withCardIds } from "../../src/shared/page-cards.mjs";
+import { internalWorkspace } from "../../src/shared/gallery-paths.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { findPreviewServer, portIsFree, processRuns } from "../../src/shared/preview-server.mjs";
+import { layoutOf } from "../../src/shared/places.mjs";
 import { findBrowser } from "../../src/transfer/browser.mjs";
 
 // gallery page try and gallery page check run as a user runs them (src/cli/page-try.mjs, page-check.mjs),
-// in a workspace of their own, its server started by the first command on a port of GALLERY_TEST_PORTS
+// in places of their own, its server started by the first command on a port of GALLERY_TEST_PORTS
 // (else 4200-4260) and stopped in the end, in the machine's Chrome or Edge (none: the test says so and
 // stops). A page desk with Gallery's note and habit and a block of the test's own: words typed in the
 // note through an input method and committed (one write of its data part, said line by line, one Ctrl+Z
@@ -30,18 +32,26 @@ import { findBrowser } from "../../src/transfer/browser.mjs";
 // look itself on a page of its own that asks a server for the workspace's facts (lookWaits): it waits for
 // the answers, a card drawn after one pictured drawn, and says of a card whose read is never answered that
 // its picture shows it before it drew what it reads (a note, no failure).
-
+//
+// The commands run with no workspace: the places one folder's, the asset folder the test's `workspace` folder (its components/ and
+// pages/) and the data folder its .gallery/, 我的文档 a folder of its own, the commands' root the internal workspace (never made).
+// What page try's scratch copies and what page check and try keep of a page are read of layoutOf(home). The test's process given
+// the same places (the server it finds), put back at the end.
 const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-page-try-"));
-const previousData = process.env.GALLERY_DATA_DIR;
-process.env.GALLERY_DATA_DIR = path.join(root, 'data');
 const workspace = path.join(root, "workspace");
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+process.env.GALLERY_ASSETS_DIR = workspace;
+process.env.GALLERY_DATA_DIR = path.join(workspace, ".gallery");
+const home = internalWorkspace(); // the root the commands work on
+const { pageScratch, pageQa } = layoutOf(home); // the asset folder's try/ and the data folder's qa/
 const [low, high] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4200, 4260]).slice(1).map(Number);
-const env = { GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_PACKS: "1" };
+const env = { GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1" };
 const gallery = async (...args) => {
+  const given = { ...process.env, GALLERY_DEFAULT_WORKSPACE: path.join(root, "documents"), ...env };
   try {
-    const { stdout, stderr } = await run(process.execPath, [bin, "--workspace", workspace, ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, ...env }, maxBuffer: 1 << 24, timeout: 300_000 });
+    const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd: root, env: given, maxBuffer: 1 << 24, timeout: 300_000 });
     return { code: 0, stdout, stderr };
   } catch (error) {
     if (typeof error.code !== "number") throw error;
@@ -51,7 +61,7 @@ const gallery = async (...args) => {
 const lines = (text) => text.split(/\r?\n/).filter(Boolean);
 const page = path.join(workspace, "pages", "desk", "page.html");
 const read = () => fs.readFileSync(page, "utf8");
-const scratch = () => fs.readdirSync(path.join(workspace, ".gallery", "try")).filter((name) => name.startsWith("try-"));
+const scratch = () => fs.readdirSync(pageScratch).filter((name) => name.startsWith("try-"));
 let server = null;
 
 // A block of the test's own whose press writes its count and, a moment after, moves card c1 through the
@@ -96,7 +106,6 @@ async function inBrowser() {
   for (let candidate = low; candidate <= high && port === null; candidate++) if (await portIsFree(candidate)) port = candidate;
   assert.ok(port, `a free port in ${low}-${high}`);
   env.GALLERY_PORT = String(port);
-  assert.equal((await gallery("init", workspace)).code, 0);
   for (const name of ["note", "habit"]) assert.equal((await gallery("block", "add", name)).code, 0);
   writeBlock("local/meddler", MEDDLER);
   writeBlock("local/tall", TALL);
@@ -115,7 +124,7 @@ async function inBrowser() {
   assert.ok(said.includes("Undone: one Ctrl+Z, and the copy of page.html is as it was (card ids aside)") && said.some((line) => line.startsWith("Read back: a fresh page of what the typing wrote")), said.join("\n"));
   assert.equal(said.at(-1), "OK   desk: the typing wrote note, one Ctrl+Z took it back, and a fresh page read it back; page.html not written (a scratch copy)");
   const picture = said.find((line) => line.startsWith("Picture of the instance after the typing: ")).match(/: (.*after\.png)/)[1];
-  assert.ok(fs.existsSync(picture) && picture.includes(path.join(".gallery", "qa", "desk", "try")), picture);
+  assert.ok(fs.existsSync(picture) && picture.includes(path.join(pageQa, "desk", "try")), picture);
   assert.equal(read(), made, "page.html as it was, to the byte");
   assert.deepEqual(scratch(), [], "no copy left");
 
@@ -180,11 +189,11 @@ async function inBrowser() {
   assert.ok(checkSaid.includes("  c3  local/meddler  x 8, y 0, 2 × 2  page.html:" + (made.split("\n").findIndex((line) => line.includes('data-card-id="c3"')) + 1)), checkSaid.join("\n"));
   // The page service kept page.html as made before the --keep press wrote it (the test then wrote it back).
   assert.ok(checkSaid.some((line) => /^No change since the page as it was before its last write \(\d{4}-\d\d-\d\d \d\d:\d\d, local time; used because no check has passed yet\): every card where it was, with the data it had\.$/.test(line)), checkSaid.join("\n"));
-  const pictures = path.join(workspace, ".gallery", "qa", "desk", "check");
+  const pictures = path.join(pageQa, "desk", "check");
   assert.deepEqual(fs.readdirSync(pictures).sort(), ["1280-dark.png", "1280-light.png", "1920-dark.png", "1920-light.png", "600-dark.png", "600-light.png"]);
   assert.ok(checkSaid.some((line) => line.startsWith("提示：6 pictures in ") && line.includes("(the whole of it: ") && line.includes("check/1280-light.png") && line.endsWith("none needs opening; open one when you want to see it")), checkSaid.join("\n"));
   assert.equal(checkSaid.at(-1), "OK   desk: its structure, and its 3 cards at 1280, 1920, 600px in light and dark");
-  assert.equal(fs.readFileSync(path.join(workspace, ".gallery", "qa", "desk", "checked.html"), "utf8"), made, "the page kept, for the next check");
+  assert.equal(fs.readFileSync(path.join(pageQa, "desk", "checked.html"), "utf8"), made, "the page kept, for the next check");
   assert.equal(read(), made, "nothing written");
   assert.deepEqual(scratch(), []);
 
@@ -227,7 +236,7 @@ async function inBrowser() {
   assert.ok(failed.some((line) => /^ {2}FAIL page\.html:\d+: card c4: what it holds does not fit it: .*\(at 1280, 1920 and 600px\)$/.test(line)), failed.join("\n"));
   assert.ok(!failed.some((line) => line.includes("<script>")), "its own script: no problem");
   assert.ok(failed.at(-1).startsWith("FAIL desk: "), failed.at(-1));
-  assert.equal(fs.readFileSync(path.join(workspace, ".gallery", "qa", "desk", "checked.html"), "utf8"), afterMove, "a check that found something keeps no baseline");
+  assert.equal(fs.readFileSync(path.join(pageQa, "desk", "checked.html"), "utf8"), afterMove, "a check that found something keeps no baseline");
   assert.equal(read(), wrong, "nothing written");
   assert.deepEqual(scratch(), []);
 }
@@ -298,8 +307,10 @@ try {
       process.kill(server);
     } catch {} // gone meanwhile
   }
-  if (previousData === undefined) delete process.env.GALLERY_DATA_DIR;
-  else process.env.GALLERY_DATA_DIR = previousData;
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(!browser ? "Checked nothing of gallery page try and check: no Chrome, Edge or Chromium on this machine." : "Checked gallery page try and gallery page check in a browser: a note's words typed through an input method, one write of its data part undone by the page's own Ctrl+Z and read back; a habit's steps, two writes and two Ctrl+Z; a press kept with --keep, every other card as it was; page.html never written by a trial on a scratch copy and no copy left; a block whose press moves another card, named, exit 1; a card the page has not and a selector that finds nothing, exit 2; a page checked as it is (six pictures, its changes since the page service's kept version, kept as the baseline), a data part written since (its lines, against the last check, none of it the user's), a card a reader moved since through the page service (marked the user's own), and a page with a script, cards sharing cells, a picture not there and content that does not fit, each at its line; and the look on a page of its own, waiting for the workspace's answers (a card drawn after one pictured drawn) and saying of a card whose read is never answered that its picture shows it before it drew what it reads (a note, no failure).");

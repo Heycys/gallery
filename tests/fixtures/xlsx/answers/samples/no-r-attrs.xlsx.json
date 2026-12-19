@@ -1,0 +1,10 @@
+{"file":"samples/no-r-attrs.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:D5","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"a","t":"string","v":"a","nf":"General"},
+  {"a":"B1","text":"b","t":"string","v":"b","nf":"General"},
+  {"a":"A2","text":"1","t":"number","v":1,"nf":"General"},
+  {"a":"B2","text":"2","t":"number","v":2,"nf":"General"},
+  {"a":"D4","text":"4","t":"number","v":4,"nf":"General"},
+  {"a":"A5","text":"5","t":"number","v":5,"nf":"General"}
+]}
+]}

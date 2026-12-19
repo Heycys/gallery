@@ -50,6 +50,8 @@
   --overlayNested: rgba(15,15,15,.3);
   /* 提示条的底（和编辑器的页面提示条同一个值）：文字的墨色，不比它更黑；气泡提示另有自己的底（明暗相同） */
   --tipBg: #2c2c2b; --tipTex: #f0efed; --tipSub: #a19e99;
+  /* 提示条里面一圈 10% 的白线：浅色主题里它的外圈（--floatOutline）是深色的，压在深色的底上（浏览器自带的 PDF 阅读器、黑底的图片和视频）就没了边（深色主题外圈本来就是浅的 #383836，这一圈不要） */
+  --toastRing: inset 0 0 0 1px rgb(255 255 255 / 10%);
   --tooltipBg: #2c2c2b; --tooltipSub: #ada9a3;
   --scrollThumb: rgba(42,28,0,.14);
   --floatOutline: rgba(42,28,0,.07);
@@ -77,8 +79,6 @@
   --shadowBar: 0 0 0 1px var(--floatOutline), 0 1px 2px rgba(0,0,0,.06), 0 6px 20px rgba(0,0,0,.10);
   /* 动效的曲线：出现、淡出（一开始就动）；整块滑动（侧栏、开关） */
   --easeOut: cubic-bezier(.23,1,.32,1); --easeSheet: cubic-bezier(.32,.72,0,1);
-  /* 悬停的灰底：移上立刻出现，移走 100ms 淡掉（用户：比 140ms 再快一点）；按下立刻深一档，不缩放 */
-  --hoverOut: 100ms;
   /* 菜单从触发它的那个角长出来 140ms、只淡出 90ms；对话框和它的暗色一起淡入 180ms、一起淡出 140ms；开关 160ms */
   --menuIn: 140ms; --menuOut: 90ms; --dialogIn: 180ms; --dialogOut: 140ms; --switchDur: 160ms;
   /* 侧栏收起、展开、停靠：整栏一起滑、一起淡，280ms，--easeSheet；顶栏的展开按钮、页面的宽跟着同一个钟 */
@@ -121,6 +121,7 @@
     --btnDanBg: rgba(255,104,92,.24); --btnDanBgHi: rgba(255,104,92,.34); --btnDanBgPre: rgba(255,104,92,.44); --btnDanTex: #ff9a90;
     --warnTex: #f0a868;
     --tipBg: #2f2f2f; --tipTex: #f0efed; --tipSub: #9b9b9b;
+    --toastRing: 0 0 transparent;
     --tooltipBg: #2c2c2b; --tooltipSub: #ada9a3;
     --scrollThumb: rgba(255,255,243,.14);
     --floatOutline: #383836;
@@ -164,6 +165,7 @@
   --btnDanBg: rgba(255,104,92,.24); --btnDanBgHi: rgba(255,104,92,.34); --btnDanBgPre: rgba(255,104,92,.44); --btnDanTex: #ff9a90;
   --warnTex: #f0a868;
   --tipBg: #2f2f2f; --tipTex: #f0efed; --tipSub: #9b9b9b;
+  --toastRing: 0 0 transparent;
   --tooltipBg: #2c2c2b; --tooltipSub: #ada9a3;
   --scrollThumb: rgba(255,255,243,.14);
   --floatOutline: #383836;

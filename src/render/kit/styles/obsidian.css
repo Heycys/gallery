@@ -1,0 +1,210 @@
+/* An Obsidian vault's own looks (docs/folders.md "Links", "Their looks"): drawn as Obsidian draws them (its reading view as
+   measured, its theme's computed values), in Gallery's words, only on a vault's page (its <html>'s data-ge-obsidian, which the
+   folder's runtime writes as it serves the page: src/server/folder-runtime.mjs vaultLook; "markdown" a Markdown page's,
+   "gallery" a Gallery document's): nothing here reaches a plain folder's page, GitHub's, an export, or a Gallery document but
+   for what a vault's keeps of a note (its wikilinks).
+
+   Its internal links:
+     - a wikilink and an embed of a note (a read-only atom naming its target in data-md-href: a vault's Markdown alone has
+       them, and a Gallery document made of a vault's note keeps them), and
+     - on a vault's Markdown page, a Markdown link whose address names no scheme and is no anchor of the page ([x](Note.md),
+       [x](<My Note.md>), [x](Note.md#小节)), which Obsidian draws as it draws [[Note]]; not one of an HTML block's
+       preview, of a badge, of a picture.
+   Obsidian's accent (--text-accent: light rgb(138 92 245), dark rgb(166 138 249)), the weight of the words around it, underlined (its
+   --link-decoration; the line clear of Chinese characters as Gallery's links have it, .2em under the words); under the
+   pointer its lighter accent (--text-accent-hover), the line kept. A web address keeps Gallery's blue (base.css).
+   One that leads to nothing (the folder's runtime says which, in a sheet of the page's own naming them, never an attribute of
+   the page: served with it, kept by the page as it changes, editor/page/folder-links.mjs paintFolderLinks) at 70%, its line the accent at 30% (Obsidian's --link-unresolved-opacity
+   and --link-unresolved-decoration-color, color-mix in oklch of --interactive-accent: light oklch(0.653792 0.189218
+   293.559 / 0.3), dark oklch(0.603458 0.21722 292.49 / 0.3)); the sheet sets --doc-ob-link-opacity and --doc-ob-link-line
+   on it, which nothing but these rules reads. */
+:root {
+  --doc-ob-unresolved-opacity: .7;
+  --doc-ob-unresolved-line: light-dark(oklch(0.653792 0.189218 293.559 / 0.3), oklch(0.603458 0.21722 292.49 / 0.3));
+}
+:root[data-ge-obsidian] .doc-md-atom:is([data-md-kind="wikilink"], [data-md-kind="embed"])[data-md-href],
+:root[data-ge-obsidian="markdown"] main a[href]:not([href*=":"], [href^="//"], [href^="#"], [href=""]):not(.doc-md-html a, .doc-md-atom a, figure a) {
+  color: light-dark(rgb(138 92 245), rgb(166 138 249));
+  text-decoration: underline;
+  text-decoration-color: var(--doc-ob-link-line, currentColor);
+  text-underline-offset: .2em;
+  opacity: var(--doc-ob-link-opacity, 1);
+}
+:root[data-ge-obsidian] .doc-md-atom:is([data-md-kind="wikilink"], [data-md-kind="embed"])[data-md-href]:hover,
+:root[data-ge-obsidian="markdown"] main a[href]:not([href*=":"], [href^="//"], [href^="#"], [href=""]):not(.doc-md-html a, .doc-md-atom a, figure a):hover {
+  color: light-dark(rgb(166 138 249), rgb(197 182 252));
+  text-decoration: underline;
+  text-decoration-color: var(--doc-ob-link-line, currentColor);
+}
+
+/* A vault's HTML comments (docs/folders.md "Their looks"), as Obsidian's live preview shows them (its reading view hides them):
+   their source in its faint grey (--text-faint: light #ababab, dark #666666), in the words' own font and size. One amid words
+   (an atom, src/formats/markdown/render.mjs), one between blocks (a read-only block of its own, data-md-kind="comment": its source in
+   a <pre>, moved and deleted whole), one amid an HTML block's other HTML that opens with it (`<!-- c --> after`: a span of its
+   preview, .doc-md-comment). Gallery's own note of its tables' looks (`<!-- gallery`) is in no view. Only a vault's Markdown page
+   shows them: the two a vault's view alone has are hidden anywhere else (an export, a file of a vault opened by itself), as the
+   atom is (markdown.css). */
+.doc-md-raw[data-md-kind="comment"], .doc-md-html .doc-md-comment { display: none; }
+:root[data-ge-obsidian="markdown"] .doc-md-raw[data-md-kind="comment"] { display: block; }
+/* A block of them stands as a paragraph does where it is (Obsidian's live preview draws it as one more line of the note), not as a
+   read-only block's room (markdown.css --doc-block-gap): a paragraph's gap under it in the flow, a quote's or a callout's own
+   (--doc-quote-gap, none under the last) in one, a list's (--doc-list-gap above it, none under) in an item. */
+:root[data-ge-obsidian="markdown"] .doc-md-raw[data-md-kind="comment"] { margin: 0 0 var(--doc-paragraph-gap); }
+:root[data-ge-obsidian="markdown"] blockquote > .doc-md-raw[data-md-kind="comment"] { margin: 0 0 var(--doc-quote-gap); }
+:root[data-ge-obsidian="markdown"] blockquote > .doc-md-raw[data-md-kind="comment"]:last-child { margin-bottom: 0; }
+:root[data-ge-obsidian="markdown"] li > .doc-md-raw[data-md-kind="comment"] { margin: var(--doc-list-gap) 0 0; }
+:root[data-ge-obsidian="markdown"] .doc-md-html .doc-md-comment { display: inline; }
+:root[data-ge-obsidian="markdown"] .doc-md-atom[data-md-kind="comment"] { display: inline; font-family: inherit; font-size: inherit; }
+:root[data-ge-obsidian="markdown"] .doc-md-raw[data-md-kind="comment"] > pre {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  white-space: pre-wrap;
+}
+:root[data-ge-obsidian="markdown"] :is(.doc-md-atom[data-md-kind="comment"], .doc-md-raw[data-md-kind="comment"] > pre, .doc-md-html .doc-md-comment) {
+  color: light-dark(#ababab, #666666);
+}
+
+/* A vault's highlights (docs/folders.md "Obsidian's highlights"): ==words== and a file's <mark> (both the kit's highlight span,
+   src/formats/markdown/render.mjs), as Obsidian's reading view draws its <mark>: square, no room around the words, the words
+   the body text's colour wherever the highlight stands (Obsidian's mark sets its own, --text-normal: in a callout's title, a
+   quote, a link as in a paragraph), a fill of 30% of its theme's colour in oklch (--highlight-background:
+   light oklch(0.770907 0.157719 86.6498 / 0.3), dark oklch(0.88004 0.131911 107.863 / 0.3), as measured). A highlight of a
+   colour (==🔴…==, the emoji its mark) takes that colour's --highlight-background-<colour>, 30% of --color-<colour>:
+   red #e93147 / #fb464c, orange #ec7500 / #e9973f, yellow #e0ac00 / #e0de71 (the plain one's), green #08b94e / #44cf6e,
+   blue #086ddd / #027aff, purple #7852ee / #a882ff (light / dark). Inline code in one keeps its own chip, as Obsidian's
+   code in a <mark> does (base.css lets a highlight's fill run through the code elsewhere). */
+:root[data-ge-obsidian="markdown"] main span:is(.doc-highlight-red, .doc-highlight-orange, .doc-highlight-yellow, .doc-highlight-green, .doc-highlight-blue, .doc-highlight-purple) {
+  padding: 0;
+  border-radius: 0;
+  color: var(--doc-text);
+}
+:root[data-ge-obsidian="markdown"] main span:is(.doc-highlight-red, .doc-highlight-orange, .doc-highlight-yellow, .doc-highlight-green, .doc-highlight-blue, .doc-highlight-purple) code { background: var(--doc-code-inline-fill); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-yellow { --doc-mark: light-dark(oklch(0.770907 0.157719 86.6498 / 0.3), oklch(0.88004 0.131911 107.863 / 0.3)); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-red { --doc-mark: light-dark(color-mix(in oklch, #e93147 30%, transparent), color-mix(in oklch, #fb464c 30%, transparent)); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-orange { --doc-mark: light-dark(color-mix(in oklch, #ec7500 30%, transparent), color-mix(in oklch, #e9973f 30%, transparent)); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-green { --doc-mark: light-dark(color-mix(in oklch, #08b94e 30%, transparent), color-mix(in oklch, #44cf6e 30%, transparent)); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-blue { --doc-mark: light-dark(color-mix(in oklch, #086ddd 30%, transparent), color-mix(in oklch, #027aff 30%, transparent)); }
+:root[data-ge-obsidian="markdown"] main span.doc-highlight-purple { --doc-mark: light-dark(color-mix(in oklch, #7852ee 30%, transparent), color-mix(in oklch, #a882ff 30%, transparent)); }
+
+/* A vault's inline HTML (docs/folders.md "The safe preview", S12 of the Obsidian alignment, the audit's D16): what the sanitizer keeps
+   on a vault's Markdown page alone (src/formats/markdown/sanitize.mjs `looks`, in an atom amid words and in an HTML block's preview,
+   each element of a look of its own marked .doc-md-look), drawn as Obsidian 1.15.0's reading view draws it, measured at a 16px body:
+   <small> 13.33px (a step smaller, 1/1.2), <big> 19.2px (1.2), <var> and <cite> italic, <samp> and <tt> the browser's own monospace
+   at the words' size; <abbr> and <q> as the browser draws them (its dotted line under a title, its quotation marks). A <font color>
+   and a style's colour and fill are the element's own style as the sanitizer writes it; <u> and <ins> the page's thin plain
+   underline, <mark> its highlight (above). A <small> and a <big> a line height of 1.5 their size, as Obsidian's unitless 1.5 gives
+   them (20px, 28.8px): the paragraph's 26px (a length, inherited as it is) set a smaller face low in its line, a <small> making it
+   a pixel taller, which Obsidian's never is, and a <big>'s line short of Obsidian's (the S12 check: 27 where Obsidian is 28.8).
+   Not a <big> in a heading: Obsidian's there is unmeasured, and 1.5 of it would make an h2 of one 39.6px high where it is 31; the
+   heading's own is kept (33). */
+:root[data-ge-obsidian="markdown"] main small.doc-md-look { font-size: calc(1em / 1.2); line-height: 1.5; }
+:root[data-ge-obsidian="markdown"] main big.doc-md-look { font-size: 1.2em; line-height: 1.5; }
+:root[data-ge-obsidian="markdown"] main :is(h1, h2, h3, h4, h5, h6) big.doc-md-look { line-height: inherit; }
+:root[data-ge-obsidian="markdown"] main :is(var, cite).doc-md-look { font-style: italic; }
+:root[data-ge-obsidian="markdown"] main :is(samp, tt).doc-md-look { font-family: monospace; font-size: 1em; }
+/* A vault's #tags (docs/folders.md "Obsidian's tags"): a read-only atom of its source (src/formats/markdown/render.mjs), drawn as
+   Obsidian's reading view draws its a.tag, as measured (1.14.5's theme, the numbers 1.15.1 keeps): a pill of .875em (14px on
+   the body's 16), its line 1, .25em .65em of room (3.5px 9.1px), corners of 2em (28px), no line, no border; the words its
+   accent (--text-accent: light rgb(138 92 245), dark rgb(166 138 249)) at the weight around it, on 10% of it in oklch
+   (--tag-background: light oklch(0.653792 0.189218 293.559 / 0.1), dark oklch(0.603458 0.21722 292.49 / 0.1)), 20% under the
+   pointer (--tag-background-hover). On a vault's Markdown page alone: anywhere else (an export) its words as words. */
+:root[data-ge-obsidian="markdown"] .doc-md-atom[data-md-kind="tag"] {
+  padding: .25em .65em;
+  border-radius: 2em;
+  font-size: .875em;
+  line-height: 1;
+  font-weight: inherit;
+  color: light-dark(rgb(138 92 245), rgb(166 138 249));
+  background-color: light-dark(oklch(0.653792 0.189218 293.559 / 0.1), oklch(0.603458 0.21722 292.49 / 0.1));
+  text-decoration: none;
+}
+:root[data-ge-obsidian="markdown"] .doc-md-atom[data-md-kind="tag"]:hover {
+  background-color: light-dark(oklch(0.653792 0.189218 293.559 / 0.2), oklch(0.603458 0.21722 292.49 / 0.2));
+}
+/* In a checked task: struck through as the item's words are (todo.css), its own line, the item's not reaching an atom's words. */
+:root[data-ge-obsidian="markdown"] li[data-md-task][data-checked] .doc-md-atom[data-md-kind="tag"] {
+  text-decoration: line-through color-mix(in srgb, currentColor 50%, transparent);
+}
+
+/* A picture block's width (S8 of the Obsidian alignment, and its check): drawn as Obsidian draws `![[a.png|200]]`, `![alt|200](a.png)`
+   and `<img width="200">`, its pixels whatever the window (its reading view's measure of 1.13.7: a width of 60 is 60 wide in a
+   column of 604), at most the column (max-width: 100%). The view writes that width as a share (--doc-span, sizes.css: the pixels
+   over the kit's reading width), so here the share's pixels at the kit's 712 (shared/media.mjs READING_WIDTH: never the page's
+   own --doc-content-max-width, which a look may change), to a whole pixel (the share's three places hold it within half a pixel
+   of what the file says). Elsewhere (a plain folder's, a Gallery document's, an export's) a share of the reading width, as ever. */
+:root[data-ge-obsidian="markdown"] .doc-image { --doc-span-width: min(100%, calc(var(--doc-span) * 712px)); }
+@supports (width: round(1.5px, 1px)) {
+  :root[data-ge-obsidian="markdown"] .doc-image { --doc-span-width: min(100%, round(calc(var(--doc-span) * 712px), 1px)); }
+}
+
+/* A vault's embeds of notes (docs/folders.md "Embeds of notes", S10 of the Obsidian alignment, E14): an `![[笔记]]`, `![[笔记#小节]]`
+   or `![[笔记#^id]]` its page shows opened (src/editor/page/folder-embeds.mjs: the atom marked data-ge-embed-open, the note's words
+   in nodes of the page's own in it, data-ge-embed="body", its button data-ge-embed="link"), drawn as Obsidian's reading view draws
+   its .markdown-embed, as measured (1.14.5's theme, the numbers 1.15.0 keeps): a box of no fill, no room above or under it, a line
+   of 2px down its left in the accent (--interactive-accent: light rgb(152 115 247), dark rgb(138 92 245)); its title (the atom's
+   own words) the body's size at 600, a line of 24px, 24px in from the line; the note's words 24px in too, in Gallery's own looks
+   of each block (laid out as a column's flow: .doc-column, no outer margin at its top or bottom), at most 4000px high (Obsidian's
+   --embed-max-height), scrolled past that; its button at the box's top right corner, 4px in from each side, 24 × 24 with 4px of room
+   round its 16px icon and corners of 4px, its colour Obsidian's icons' (--icon-color: light rgb(92 92 92), dark rgb(179 179 179))
+   at .85 (--icon-opacity), Gallery's grey under the pointer. A link of the note shown that leads nowhere from that note (the
+   runtime marks it data-ge-missing) paler, as on its own page; none of the page's sheet of its own links reaches it. */
+:root[data-ge-obsidian="markdown"] .doc-md-atom[data-md-kind="embed"][data-ge-embed-open][data-ge-embed-open] {
+  display: block;
+  position: relative;
+  margin: 0;
+  padding: 0 0 0 24px;
+  border: 0;
+  border-left: 2px solid light-dark(rgb(152 115 247), rgb(138 92 245));
+  border-radius: 0;
+  background: none;
+  color: var(--doc-text);
+  font-weight: 600;
+  line-height: 24px;
+  text-decoration: none;
+  opacity: 1;
+  cursor: auto;
+}
+:root[data-ge-obsidian="markdown"] [data-ge-embed="body"] {
+  display: block;
+  max-height: 4000px;
+  overflow: auto;
+  font-weight: 400;
+  line-height: var(--doc-body-line-height);
+  white-space: normal;
+}
+/* The button stands before the title's words, floated to the right of its first line (4px in from the top and the right, 8px from
+   the words, its room under it cut to the line's 24px): a title too long for its line goes on under it, the note's words
+   from the line under the title, as wide as the box (src/editor/page/folder-embeds.mjs puts it first). */
+:root[data-ge-obsidian="markdown"] [data-ge-embed="link"] {
+  float: right;
+  margin: 4px 4px -4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 4px;
+  color: light-dark(rgb(92 92 92), rgb(179 179 179));
+  opacity: .85;
+  cursor: pointer;
+}
+:root[data-ge-obsidian="markdown"] [data-ge-embed="link"]:hover { background: var(--doc-hover); opacity: 1; }
+:root[data-ge-obsidian="markdown"] [data-ge-embed="link"] svg { display: block; width: 16px; height: 16px; }
+:root[data-ge-obsidian="markdown"] [data-ge-embed-note] { color: var(--doc-muted); font-size: 14px; line-height: 24px; }
+:root[data-ge-obsidian="markdown"] [data-ge-embed="body"] :is([data-md-href], a[href]) { --doc-ob-link-opacity: initial; --doc-ob-link-line: initial; }
+:root[data-ge-obsidian="markdown"] [data-ge-embed="body"] :is([data-md-href], a[href])[data-ge-missing] { --doc-ob-link-opacity: var(--doc-ob-unresolved-opacity); --doc-ob-link-line: var(--doc-ob-unresolved-line); }
+/* (A Markdown link of the note shown is in its atom: the page's rule above leaves those of an atom out.) */
+:root[data-ge-obsidian="markdown"] [data-ge-embed="body"] a[href]:not([href*=":"], [href^="//"], [href^="#"], [href=""]):not(.doc-md-html a, figure a) {
+  color: light-dark(rgb(138 92 245), rgb(166 138 249));
+  text-decoration: underline;
+  text-decoration-color: var(--doc-ob-link-line, currentColor);
+  text-underline-offset: .2em;
+  opacity: var(--doc-ob-link-opacity, 1);
+}
+:root[data-ge-obsidian="markdown"] [data-ge-embed="body"] a[href]:not([href*=":"], [href^="//"], [href^="#"], [href=""]):not(.doc-md-html a, figure a):hover {
+  color: light-dark(rgb(166 138 249), rgb(197 182 252));
+}

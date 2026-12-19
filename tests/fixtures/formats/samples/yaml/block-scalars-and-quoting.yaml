@@ -1,0 +1,24 @@
+literal: |
+  line one
+  line two
+folded: >
+  folded text
+  continues here
+
+strip: |-
+  no trailing newline
+keep: |+
+  keeps trailing newlines
+
+
+double: "tab\there \"quoted\" \u00e9 \u4e2d"
+single: 'it''s'
+plain: yes
+bool_like: [yes, no, on, off, y, n, true, false, null, ~]
+number_like: [0o14, 0x1F, 1_000, 1e3, .inf, -.inf, .nan, 012, 0.5, "0.5"]
+date: 2026-12-10
+timestamp: 2026-12-10T08:30:00Z
+multiline plain: this is a
+  plain scalar over two lines
+? complex key
+: complex value

@@ -1,0 +1,50 @@
+/* PDF 的视图（媒体查看 P5a，PdfView.tsx）：框占满顶栏下面的地方；页的底色在框里（render/kit/pdf-frame/reader.css 的 --ground，同 --bacSec） */
+.pdf-view { flex: 1; min-height: 0; position: relative; background: var(--bacSec); }
+.pdf-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+
+/* 顶栏上的工具：页码框（平的，没有边框）、− 比例 ＋、查找 */
+.pdf-page { display: flex; align-items: center; gap: 6px; margin: 0 8px 0 0; font-size: 13px; color: var(--texTer); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pdf-page-field { height: 26px; box-sizing: border-box; padding: 0 4px; border: 0; border-radius: var(--r-ctl); background: var(--fieldBac); color: var(--texPri); font: inherit; text-align: center; outline: none; }
+.pdf-page-field:hover { background: var(--fillQuiet); }
+.pdf-page-field:focus { background: var(--fill); }
+.pdf-zoom { height: 28px; min-width: 52px; padding: 0 6px; border-radius: var(--r-ctl); color: var(--texPri); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+.pdf-zoom:hover { background: var(--fillQuiet); }
+.pdf-zoom.menu-open { background: var(--fill); }
+.pdf-zoom:active { background: var(--fillStrong); }
+.file-view-tools .icon-btn:disabled { opacity: var(--off); background: none; cursor: default; }
+/* 顶栏窄的时候（小窗口；容器 file-bar 是顶栏：preview.css）让开 − ＋ 两个按钮（比例的菜单还在） */
+@container file-bar (max-width: 460px) { .file-view-tools .pdf-page ~ .icon-btn:not(:last-child) { display: none; } }
+/* 分屏很窄时（尤其 Windows 的右栏还要给窗口按钮留位）：页码、缩放留在顶栏，
+   其余按钮收到「···」，见 FileBar.tsx 的 foldedFileTools。 */
+@container file-bar (max-width: 330px) {
+  .tb-split .tb-file-tools .pdf-panels { display: none; }
+}
+@container file-bar (max-width: 260px) {
+  .tb-split .tb-file-tools .pdf-page ~ .icon-btn, .tb-split .pdf-pages { display: none; }
+  .tb-split .pdf-page { margin-right: 0; }
+}
+
+/* 查找条：一行，样子照文本页的查找条（editor/surface 的 .cm-search）：框是平的，箭头挨着框，× 在最右 */
+.pdf-find { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--borSec); }
+.pdf-find-field { width: 260px; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; margin-right: 2px; border: 0; border-radius: var(--r-ctl); background: var(--fieldBac); color: var(--texPri); font: inherit; font-size: 13px; outline: none; }
+.pdf-find-field:focus { background: var(--fill); }
+.pdf-find-field::placeholder { color: var(--texTer); }
+.pdf-find .icon-btn svg { width: 18px; height: 18px; }
+.pdf-find .icon-btn:disabled { opacity: var(--off); background: none; cursor: default; }
+.pdf-find-count { margin-left: 8px; font-size: 13px; color: var(--texTer); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pdf-find-close { margin-left: auto; }
+
+/* 媒体查看 P5b：头一行左边的两个开关（目录、缩略图，开着时和查找一样淡灰底），和页码之间空一点 */
+.pdf-panels { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; }
+/* 没有文字层（扫描件）、改用浏览器自带的阅读器：头一行下面不加一行字，底部的提示条说一次（notices.ts） */
+/* 打开得慢：框还透明的时候，那块地方中间一句灰字 */
+.pdf-wait { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; color: var(--texTer); pointer-events: none; }
+/* 有密码：盖住框的一张页面（和出错页一个样子），密码框整宽、最宽 320px，不对时下面一行红字 */
+.pdf-locked { position: absolute; inset: 0; z-index: 1; background: var(--bacPri); }
+.pdf-locked .file-info-said + .file-info-said { margin-top: 6px; }
+.pdf-password { width: 100%; max-width: 320px; margin-top: 18px; }
+.pdf-password-wrong { min-height: 20px; margin: 6px 0 0; font-size: 13px; line-height: 20px; color: var(--red); }
+.pdf-locked .file-info-actions { margin-top: 10px; }
+/* 浏览器自带的阅读器：一个框占满 */
+.pdf-native { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bacSec); }
+/* 文件已更新 · 刷新：和音视频的同一条，在工作台底部的提示条上（notices.ts），这里没有它的样子 */

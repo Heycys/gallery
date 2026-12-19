@@ -6,7 +6,7 @@ import { ATTRIBUTE, INSTANCE, PACKAGE_ID, SCHEMA, SLOT, schemaAhead } from "../s
 import { packageScript } from "../shared/export-wrap.mjs";
 import { asDocName, kitNamespace } from "../shared/old-names.mjs";
 import { shortSheets } from "../shared/components/sheets.mjs";
-import { DATABASE_CLASS, PAGES_CLASS, databaseProblems, problemSaid, slotRecord } from "../shared/database.mjs";
+import { DATABASE_CLASS, PAGES_CLASS, TEMPLATE_SLOT, bodySlot, databaseProblems, problemSaid } from "../shared/database.mjs";
 import { databaseReading, databaseWarnings, jsonErrorLine, problemPlaces } from "./database-checks.mjs";
 import { attr, curlyQuoted, hasClass, walk } from "../shared/html-tree.mjs";
 import { packageText, packagesOf } from "./package-files.mjs";
@@ -178,11 +178,12 @@ function slotFailures(tree, packages) {
     const name = attr(node, SLOT);
     if (name === undefined) return;
     if (isInstance(node)) return void failures.push(`${SLOT}="${name}"${at(node)} on the instance itself: a slot is an element inside it`);
-    // A record's body: a div straight in a database's pages (src/shared/database.mjs), named record:<id>.
+    // A record's body: a div straight in a database's pages (src/shared/database.mjs), named record:<id>; or its record
+    // template, named template.
     const pages = node.parentNode;
     if (pages?.tagName === "div" && hasClass(pages, PAGES_CLASS) && pages.parentNode?.tagName === "div" && hasClass(pages.parentNode, DATABASE_CLASS)) {
-      if (node.tagName !== "div" || !slotRecord(name)) failures.push(`${SLOT}="${name}"${at(node)}: a slot in a database's div.${PAGES_CLASS} is a record's body, a <div data-doc-slot="record:<id>">, <id> its row's data-record (letters, digits, - and _)`);
-      else if (attr(node, "data-block-id") !== undefined) failures.push(`${SLOT}="${name}"${at(node)}: a record's body is no block: it carries no data-block-id`);
+      if (node.tagName !== "div" || !bodySlot(name)) failures.push(`${SLOT}="${name}"${at(node)}: a slot in a database's div.${PAGES_CLASS} is a record's body, a <div data-doc-slot="record:<id>">, <id> its row's data-record (letters, digits, - and _), or its record template, a <div data-doc-slot="${TEMPLATE_SLOT}">`);
+      else if (attr(node, "data-block-id") !== undefined) failures.push(`${SLOT}="${name}"${at(node)}: a ${name === TEMPLATE_SLOT ? "record template" : "record's body"} is no block: it carries no data-block-id`);
       return;
     }
     if (!isSlot(node)) return void failures.push(`${SLOT}${at(node)} on a <${node.tagName}>: a slot is a block-level <div> or <section>`);
@@ -257,7 +258,7 @@ function instanceNotes(tree) {
     if (found && !schemaAhead(attr(node, SCHEMA), found.schema)) return [];
     if (found) return [`line ${lineOf(node)}: <${node.tagName} ${ATTRIBUTE}="${id}">: ${SCHEMA}="${attr(node, SCHEMA)}" is past the ${found.schema ?? 1} its package's manifest reads (schema): nothing can write it back, and the block shows read-only until the package reads it`];
     const problem = catalog.problems.get(id)?.problem;
-    const why = problem ? `package ${id} does not load (${problemIn("en", problem)})` : `no package ${id} in this workspace (components/${id}/component.json)`;
+    const why = problem ? `package ${id} does not load (${problemIn("en", problem)})` : `no package ${id} in Gallery (components/${id}/component.json of the asset folder, ~/.gallery)`;
     return [`line ${lineOf(node)}: <${node.tagName} ${ATTRIBUTE}="${id}">: ${why}: the block shows what it holds, read-only, and moves, copies and deletes whole`];
   });
 }

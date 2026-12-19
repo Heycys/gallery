@@ -2,6 +2,7 @@ import { editable } from "../caret.mjs";
 import { UNIT } from "../core.mjs";
 import { pageObjects, pageOfUnit } from "../page-objects.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { takesFile } from "../profile.mjs";
 
 // What is dragged in from outside the page (docs/editor.md, "Dropping in from outside"):
 //
@@ -98,7 +99,8 @@ export function createDropIn({ editing, active, blocks, say }) {
   };
 
   // The page object that makes a block of a file (a pasted file's, `acceptsFile`), the first in their order.
-  const pageFor = (file) => pageObjects().find((page) => page.forFile && page.acceptsFile?.(file)) ?? null;
+  // (A file no picture where the page's profile takes one: a Markdown document's takes pictures alone.)
+  const pageFor = (file) => (takesFile(file) ? pageObjects().find((page) => page.forFile && page.acceptsFile?.(file)) ?? null : null);
   const picturePage = () => pageObjects().find((page) => page.forPicture) ?? null;
   // The unit kind of the block `item` makes ({ type } of a file, { address } of a picture), or null.
   function kindOf(item) {
@@ -196,7 +198,7 @@ export function createDropIn({ editing, active, blocks, say }) {
     for (const file of files) {
       if (file === into) continue;
       const page = pageFor(file);
-      const why = page ? page.refusesFile?.(file) : t("很抱歉，不支持该文件类型。");
+      const why = page ? page.refusesFile?.(file) : takesFile(file) ? t("很抱歉，不支持该文件类型。") : t("Markdown 文档里只能放进图片。");
       if (why) refused.push(why);
       else made.push(page.forFile(file));
     }

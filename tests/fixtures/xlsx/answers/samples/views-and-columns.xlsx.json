@@ -1,0 +1,19 @@
+{"file":"samples/views-and-columns.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"冻结","sheets":[
+{"name":"冻结","index":1,"state":-1,"used":"A1:D9","freeze":{"rows":2,"cols":1},"hiddenRows":[3],"hiddenCols":[3],"merges":[],"colWidths":[13.82,8.35,0,8.35],"cells":[
+  {"a":"A1","text":"h1","t":"string","v":"h1","nf":"General"},
+  {"a":"B1","text":"h2","t":"string","v":"h2","nf":"General"},
+  {"a":"C1","text":"h3","t":"string","v":"h3","nf":"General"},
+  {"a":"A2","text":"x","t":"string","v":"x","nf":"General"},
+  {"a":"B2","text":"2","t":"number","v":2,"nf":"General"},
+  {"a":"C2","text":"3","t":"number","v":3,"nf":"General"},
+  {"a":"A3","text":"hidden row","t":"string","v":"hidden row","nf":"General"},
+  {"a":"B3","text":"3","t":"number","v":3,"nf":"General"},
+  {"a":"A4","text":"y","t":"string","v":"y","nf":"General"},
+  {"a":"B4","text":"4","t":"number","v":4,"nf":"General"},
+  {"a":"C4","text":"5","t":"number","v":5,"nf":"General"},
+  {"a":"A5","text":"outlined","t":"string","v":"outlined","nf":"General"}
+]},
+{"name":"split","index":2,"state":-1,"used":"A1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29],"cells":[
+  {"a":"A1","text":"split, not frozen","t":"string","v":"split, not frozen","nf":"General"}
+]}
+]}

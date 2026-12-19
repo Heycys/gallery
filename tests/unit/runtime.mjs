@@ -3,6 +3,7 @@ import { buildKitFile, loadKitFile } from "../../src/render/kit-build.mjs";
 import { EXPORT_CSP, isolateUmd } from "../../src/shared/export-wrap.mjs";
 import { FLOWS, FLOW_BLOCKS } from "../../src/shared/components/index.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -1010,6 +1011,12 @@ near(railValue('--doc-scrollbar-track'), 400 - 45 - 7, 'The track ends where the
 const thumb = 348 * (400 - 45) / (1200 - 45);
 near(railValue('--doc-scrollbar-thumb-size'), thumb, 'The thumb is as long as the rows shown, of those that scroll');
 near(railValue('--doc-scrollbar-travel'), 348 - thumb, 'It travels the track less itself (what a timeline moves it by)');
+// A table long past any frame: its thumb never shorter than 28px, the least of every scrollbar Gallery draws (a data file's
+// and a workbook's rail, its sideways one over a database's whole page, the thumb down their right: src/shared/scrollbar/).
+view.tableHeight = 100000; resized();
+near(railValue('--doc-scrollbar-thumb-size'), 28, 'A very long table: its thumb 28px long, the least');
+view.tableHeight = 1200; resized();
+near(railValue('--doc-scrollbar-thumb-size'), thumb, 'and as long as the rows shown again once the table is as it was');
 assert.equal(railValue('--doc-scrollbar-thumb-at'), 0);
 view.scrollTop = 400; frameWrap.dispatchEvent(new env.w.Event('scroll'));
 assert.equal(railValue('--doc-scrollbar-thumb-at'), 0, 'The scroll event itself writes nothing of the thumb');
@@ -1040,12 +1047,12 @@ frameTarget.classList.remove('doc-table--sticky-first');
   const size = railValue('--doc-scrollbar-thumb-size', xRail);
   push({deltaX:30}); await drawn(20);
   assert.equal(squeezeOf(), 0, 'in the middle, the wheel sideways scrolls and squeezes nothing');
-  // At the end by a gesture of its own (one that comes there gives its bump: scroll-squeeze.js arrive).
+  // At the end by a gesture of its own (one that comes there gives its bump: scroll-squeeze.mjs arrive).
   await drawn(150);
   view.scrollLeft = view.tableWidth - frameWrap.clientWidth; scrolled();
   push({deltaY:120}); await drawn(20);
   assert.equal(squeezeOf(), 0, 'at the end, the wheel up or down squeezes nothing');
-  // A gesture begun at the end (one that came there within itself is taken as coasting there: scroll-squeeze.js).
+  // A gesture begun at the end (one that came there within itself is taken as coasting there: scroll-squeeze.mjs).
   await drawn(150);
   push({deltaX:30}); push({deltaX:30}); await drawn(25);
   const first = squeezeOf();
@@ -2018,6 +2025,31 @@ console.log('Checked detail cards: opened by a link to the dialog or by data-doc
     assert.equal(componentRuntime(entry).find((component) => component.id === 'figure').match, 'figure.edited', 'an edited description is read from disk');
   } finally {
     await fs.rm(root, {recursive: true, force: true});
+  }
+}
+// A kit file is built the same whatever folder the process stands in (kit-build.mjs: the builds' absWorkingDir is the package):
+// from a temporary folder, as a test or `gallery block check` runs, esbuild no longer reads that folder and the ones above it
+// (a file another process holds open there failed the build), and the paths in the comments are the package's, as from its root.
+// esbuild takes the folder the process stood in when it was loaded, so each is a process of its own, started in the folder.
+{
+  const modules = {kit: new URL('../../src/render/kit-build.mjs', import.meta.url).href, descriptions: new URL('../../src/render/component-runtime.mjs', import.meta.url).href};
+  const program = `
+    import {createHash} from 'node:crypto';
+    const {buildKitFile} = await import(${JSON.stringify(modules.kit)});
+    const {componentRuntime} = await import(${JSON.stringify(modules.descriptions)});
+    const hash = (text) => createHash('sha256').update(text).digest('hex');
+    const charts = await buildKitFile('charts.js');
+    process.stdout.write(JSON.stringify({charts: hash(charts), comment: charts.includes('// src/render/kit/charts/'), runtime: hash(await buildKitFile('runtime.js')), descriptions: hash(JSON.stringify(componentRuntime()))}));
+  `;
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'kit-build-cwd-'));
+  try {
+    const builtIn = (cwd) => JSON.parse(execFileSync(process.execPath, ['--max-old-space-size=2048', '--input-type=module'], {cwd, input: program, encoding: 'utf8', maxBuffer: 1 << 20}));
+    const root = builtIn(path.resolve(import.meta.dirname, '..', '..'));
+    const elsewhere = builtIn(folder);
+    assert.equal(root.comment, true, 'the comments name the files of the package by their path from its root');
+    assert.deepEqual(elsewhere, root, 'a bundle, the runtime (the descriptions built into it) and the descriptions read are the same built from a temporary folder');
+  } finally {
+    await fs.rm(folder, {recursive: true, force: true});
   }
 }
 // 图片放大 (runtime/zoom.js, src/shared/zoom.mjs): a picture clicked opens large. Its size: fitted to
@@ -3861,6 +3893,33 @@ console.log('Checked detail cards: opened by a link to the dialog or by data-doc
   page.dom.window.close();
 }
 {
+  // Several cards wait on one library scan. Keep connections available to open a file,
+  // including when a fetch fails, and do not hold unrelated activity behind the scan.
+  const page = environment('<main class="gallery-page"><div data-doc-component="local/home" data-block-id="b"></div></main>');
+  const { DocKit } = page.w;
+  page.w.__galleryWorkspace = '/__gallery/workspace/query';
+  const asked = [];
+  page.w.fetch = (url) => new Promise((resolve, reject) => {
+    const kind = new URL(url, 'http://local/').searchParams.get('kind');
+    asked.push({ kind, reject, answer: () => resolve({ json: async () => ({ ok: true, data: kind }) }) });
+  });
+  let given;
+  DocKit.describe({ id: 'local/home', match: '[data-doc-component="local/home"]', parts: {}, needs: ['workspace'] });
+  DocKit.component({ id: 'local/home', mount(host, context) { given = context; } });
+  await started(page);
+  const results = ['stats', 'todos', 'recent', 'stats', 'activity'].map((kind) => given.workspace.query(kind).then(({ data }) => data, (error) => error.code));
+  assert.deepEqual(asked.map(({ kind }) => kind), ['stats', 'todos', 'activity']);
+  asked[0].reject(new Error('offline'));
+  assert.equal(await results[0], 'offline');
+  assert.equal(asked[3].kind, 'recent');
+  asked[1].answer();
+  await results[1];
+  assert.equal(asked[4].kind, 'stats');
+  for (const request of asked.slice(2)) request.answer();
+  assert.deepEqual(await Promise.all(results), ['offline', 'todos', 'recent', 'stats', 'activity']);
+  page.dom.window.close();
+}
+{
   // document (a document's own facts): asked of the instance's own document where the block names none.
   const page = environment('<main class="doc-page" data-doc-id="plan"><div data-doc-component="local/d" data-block-id="b"></div></main>');
   const { DocKit } = page.w;
@@ -3871,12 +3930,22 @@ console.log('Checked detail cards: opened by a link to the dialog or by data-doc
     return { status: 200, json: async () => ({ ok: true, kind: 'document', data: { slug: 'plan' }, at: '2026-11-08T00:00:00.000Z' }) };
   };
   let given;
+  const told = [];
+  page.w.addEventListener('doc-workspace-asked', (event) => told.push(event.detail));
   DocKit.describe({ id: 'local/d', match: '[data-doc-component="local/d"]', parts: {}, needs: ['workspace'] });
   DocKit.component({ id: 'local/d', mount(host, context) { given = context; } });
   await started(page);
   await given.workspace.query('document');
   await given.workspace.query('document', { slug: 'notes' });
-  assert.deepEqual(asked.map((address) => decodeURIComponent(address.split('options=')[1])), ['{"slug":"plan"}', '{"slug":"notes"}'], 'its own document\'s slug filled in, one named kept');
+  const params = asked.map((address) => new URL(address, 'http://127.0.0.1/').searchParams);
+  assert.deepEqual(params.map((each) => each.get('options')), ['{"slug":"plan"}', '{"slug":"notes"}'], 'its own document\'s slug filled in, one named kept');
+  // A query is a read alone: no document named in it (Astra's security review of 2026-12-12); each one of a document's block
+  // answered is told the page (ASKED_EVENT), whose editor says it to its folder with the token (what its export embeds,
+  // docs/folders.md "Exported").
+  assert.deepEqual(params.map((each) => each.get('doc')), [null, null], 'no document named in the query');
+  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ doc: 'plan', kind: 'document', table: null }, { doc: 'plan', kind: 'document', table: null }], 'each answered query of the document told the page');
+  // And kept on the window, each once, for an editor that starts after the blocks queried (ASKED_GLOBAL).
+  assert.deepEqual(JSON.parse(JSON.stringify(page.w.__galleryAsked)), [{ doc: 'plan', kind: 'document', table: null }], 'what was told kept once for a later editor');
   page.dom.window.close();
 }
 console.log("Checked the kit runtime: instances kept through moves, destroyed and started again when taken out and put back (the parts of a document's own type with what they hold), 100 rounds back to the same counts, a failing draw kept to its chart, Sheet docks with their areas, an embedded PDF shown through a blob: address, an export of the view taking what the kit left off the same every time, pictures opening large (which do, the viewer's size, its ways to close, the keyboard's way in, nothing while editing or printing, nothing written on the page but the marks that offer them to the keyboard).");

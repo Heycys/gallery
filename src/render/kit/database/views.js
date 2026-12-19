@@ -28,8 +28,8 @@ import { createCalendar } from "./views/calendar.js";
 import { createGallery } from "./views/gallery.js";
 import { createList } from "./views/list.js";
 import { layoutLabel } from "./layouts.js";
-import { h } from "./ui/dom.js";
-import { icon } from "./ui/icons.js";
+import { h } from "../../../shared/grid/dom.mjs";
+import { icon } from "../../../shared/grid/icons.mjs";
 import { w } from "./words.js";
 
 /** The layouts drawn so far, by name. */

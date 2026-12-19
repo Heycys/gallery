@@ -6,7 +6,7 @@ import { release, releaseFile } from "../shared/paths.mjs";
 
 // What files are now, as a short stamp (docs/render.md, "Live preview"): the preview names the
 // editor's modules and the kit's files a page loads by it (a browser keeps them for good under that
-// name, never asking again), and keeps a page it served under it (./page-cache.mjs). A stamp is read
+// name, never asking again), and the folder runtime keeps a Markdown page it served under it (./page-cache.mjs). A stamp is read
 // when it is asked for, from the files themselves (each one's modification time and size, every
 // stat at once), never from the watcher: a watcher tells a moment after the write, and a page served
 // in that moment under the name it had would be given the modules a browser kept under it, which

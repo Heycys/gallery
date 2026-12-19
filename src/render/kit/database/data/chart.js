@@ -4,7 +4,7 @@
 // what each category measures (its records counted, or the sum or the average of the numbers of `y`), `color` what
 // it is drawn in (none: each category its option's color, the others in turn; one of the nine: a shade of it each).
 import { COLORS } from '../../../../shared/colors.mjs';
-import { formatNumber, friendlyDate, getValue, optionOf } from './values.js';
+import { formatNumber, formulaNumber, friendlyDate, getValue, optionOf } from '../../../../shared/grid/types.mjs';
 import { groupKeys } from './query.js';
 import { language, w } from '../words.js';
 
@@ -36,7 +36,7 @@ export function chartData(rows, chart, xp, yp, byId) {
 }
 
 /** A value of the chart as its words say it: a count as it is, a number as `yp`'s format says (an average a decimal more), else two decimals at most. */
-export const valueWords = (chart, yp) => (value) => (chart.agg === 'count' ? String(value) : yp?.type === 'number' ? formatNumber(value, yp.numberFormat, chart.agg === 'avg' ? 1 : 0) : String(Math.round(value * 100) / 100));
+export const valueWords = (chart, yp) => (value) => (chart.agg === 'count' ? String(value) : yp?.type === 'number' ? formatNumber(value, yp.numberFormat, chart.agg === 'avg' ? 1 : 0) : yp?.type === 'formula' ? formulaNumber(value, yp.numberFormat, chart.agg === 'avg' ? 1 : 0) : String(Math.round(value * 100) / 100));
 
 /** A value on the axis: 1万, 2.5万 (1k in English). */
 export const tickWords = (t) => (language() === 'en' ? (t >= 1000 ? `${t / 1000}k` : String(t)) : t >= 10000 ? t / 10000 + w('万') : String(t));

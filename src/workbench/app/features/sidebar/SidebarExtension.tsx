@@ -1,22 +1,25 @@
 import { useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { rowGroup } from './rowGroup';
 import { Icon, PageIcon } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { cls } from '../../lib/util';
-import { openExtensionEntry } from '../../state/navigation';
+import { openExtensionEntry, openOwnTab } from '../../state/navigation';
+import { clickIntent, middleOpens, ownTabOnDoubleClick } from '../../state/tabOpen';
 import { setExpandedKey, toggleExpandedKey, treeStore } from '../../state/tree';
 import { columnTitle, workspaceStore } from '../../workspace/store';
 import type { Column, ExtensionEntry, ExtensionMeta } from '../../workspace/types';
 import { extensionKey } from '../../../../shared/extension-sidebar.mjs';
 import { extensionMenuEntries } from './reportMenus';
 import { t, told } from '../../../../shared/i18n/index.mjs';
-import { startRename } from './RenameInput';
+import { secondClick, startRename } from './RenameInput';
 import { deleteExtension } from '../../workspace/commands';
 
 /**
  * 扩展提供的栏（docs/workbench.md「Extension columns」，工作区的 extensions/<id>/sidebar.json，或扩展程序写的 extensions/<id>/columns/<栏目>.json，键是 ~<id>:<栏目>/<条目>）里的条目。栏的位置记在目录里，可以拖它的标题调整；
  * 栏名可用同一个 RenameInput 修改；一级条目排序与删除都写回 sidebar.json。条目不能跨栏、改名、移至回收区。
- * 有网址的条目点开在右边显示（和网页链接共用 LinkView），没有网址的只用来收下级，点它展开或收起；右键菜单：在浏览器中打开、复制网址、在新标签页打开。
+ * 有网址的条目点开在右边显示（LinkView），没有网址的只用来收下级，点它展开或收起（双击就是那一次）；右键菜单：在浏览器中打开、复制网址、在右侧打开（桌面版再有在新窗口中打开，openMenus.ts；
+ * 开新标签的那一项用户 2026-12-16、12-17 让去掉了，Ctrl、⌘+点击、中键和双击开这个窗口的新标签，TB3：state/tabOpen.ts）。
  * 文件读不出来时，栏里只有一行「条目读不出来：<原因>」
  */
 export function ExtensionRows({ extension, expanded, current }: { extension: ExtensionMeta | undefined; expanded: Record<string, true>; current: string | null }) {
@@ -51,7 +54,7 @@ function ExtensionNode({ extension, entry, depth, expanded, current }: {
     e.preventDefault();
     openMenu(e.currentTarget, entries(), { ownerKey, point: { x: e.clientX, y: e.clientY } });
   };
-  const onClick = () => { if (url) void openExtensionEntry(key); else toggleExpandedKey(key); };
+  const onClick = (e?: { ctrlKey: boolean; metaKey: boolean; altKey?: boolean }) => { if (url) void openExtensionEntry(key, { intent: e ? clickIntent(e) : 'replace' }); else toggleExpandedKey(key); };
   // 键盘（焦点在这一行本身上时）：回车、空格和点它一样，→ ← 展开、收起它下面的条目（和文档的行一样，SidebarTree.tsx）
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -64,8 +67,7 @@ function ExtensionNode({ extension, entry, depth, expanded, current }: {
       <div
         ref={rowRef}
         className={cls('row', 'ext-row', hasKids && 'has-kids', key === current && 'selected', menuOpen && 'menu-open')}
-        role="button"
-        tabIndex={0}
+        {...rowGroup(entry.title, url ? 'open' : 'toggle')}
         aria-current={key === current ? 'page' : undefined}
         aria-expanded={hasKids ? open : undefined}
         style={{ '--depth': depth } as CSSProperties}
@@ -74,7 +76,9 @@ function ExtensionNode({ extension, entry, depth, expanded, current }: {
         data-depth={depth}
         data-kind="extension"
         data-extension={extension.id}
-        onClick={onClick}
+        onClick={e => { if (!secondClick(e)) onClick(e); }}
+        {...(url ? middleOpens(how => void openExtensionEntry(key, { intent: how })) : {})}
+        onDoubleClick={url ? e => ownTabOnDoubleClick(e, () => void openOwnTab({ kind: 'extension', slug: key })) : undefined}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >

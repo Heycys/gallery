@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 
 // The 17 acceptance checks the extensions came with, using the smoke test's isolated installed
 // package and data. Portable to Windows; never registers login startup or uses a global CLI.
-export async function extensionsAcceptance({ gallery, origin, token, workspace, temp }) {
+// assets: the folder the user's extensions live in (the unified folders' asset folder, GALLERY_ASSETS_DIR).
+export async function extensionsAcceptance({ gallery, origin, token, workspace, temp, assets = workspace }) {
   const id = 'accept-test', source = path.join(temp, 'accept-extension');
   fs.mkdirSync(source);
   const manifest = { id, name: '验收用扩展', version: '1.0.0', workbench: { script: 'workbench.js' }, server: { command: ['node', 'server.mjs'] } };
@@ -43,14 +44,14 @@ export async function extensionsAcceptance({ gallery, origin, token, workspace, 
   check('CLI disable', (await entry()).enabled, false);
   const listed = JSON.parse(gallery(['extension', 'list', '--json']).stdout);
   check('CLI JSON contains enabled state', listed.extensions.find(item => item.id === id)?.enabled, false);
-  assert.equal(listed.folder, path.join(workspace, 'extensions'), 'CLI JSON names the extensions folder');
+  assert.equal(listed.folder, path.join(assets, 'extensions'), 'CLI JSON names the extensions folder');
   gallery(['extension', 'remove', id]);
   gallery(['extension', 'install', source, '--enable']);
   check('install --enable enables immediately', (await entry()).enabled, true);
   check('old revision/confirmed requests remain compatible', (await api('/__gallery/extensions', { id, enabled: false, revision: 'stale', confirmed: true })).ok, true);
 
   await toggle(true);
-  fs.writeFileSync(path.join(workspace, 'extensions', id, 'extension.json'), '{"server":{"command":"node server.mjs"}}');
+  fs.writeFileSync(path.join(assets, 'extensions', id, 'extension.json'), '{"server":{"command":"node server.mjs"}}');
   check('malformed manifest is not executable', (await entry()).enabled, false);
   check('malformed extension can be disabled', (await toggle(false)).ok, true);
   check('malformed extension cannot be enabled', (await toggle(true)).ok, false);

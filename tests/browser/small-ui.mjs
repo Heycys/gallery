@@ -101,6 +101,7 @@ export const smallUiScenarios = {
     check("editor", editing);
     t.check(editing.bareClass === "doc-section", "the preview shows a bare section as the kit's before any edit (the file is read as the kit's)", editing.bareClass);
     // The exported offline file: the same.
+    const source = await t.read();
     const url = t.exportReport();
     await page.goto(url, { waitUntil: "load" });
     await page.waitForSelector("[data-doc-ready]", { timeout: 15000 });
@@ -108,7 +109,8 @@ export const smallUiScenarios = {
     const exported = await measure(page);
     check("export", exported);
     t.check(exported.bare.join("\n") === editing.bare.join("\n"), "export: the same as the editor's page, element by element", "");
-    t.check(/<section class="doc-section" id="bare"/.test(await t.read()) && /<section class="doc-sheet-shell"/.test(await t.read()), "the export wrote the file as the kit's: the section's class, the Sheet area's shell", "");
+    // The export used to write the file as the kit's; since 2a it writes nothing back.
+    t.check((await t.read()) === source, "the export wrote nothing back into the file (2a)", "");
   },
 
   // A chart's card says nothing of what the page draws (the reader's 2026-12-04: the hint, "图是页面画出来的；要改它的数据或画法，

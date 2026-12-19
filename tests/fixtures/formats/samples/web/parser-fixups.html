@@ -1,0 +1,24 @@
+stray text before the doctype is mended too
+<!doctype html>
+<html>
+<head>
+<title>Parser fixups</title>
+<body>
+<h1>Nodes the parser makes</h1>
+<p>An unclosed paragraph
+<p>whose next paragraph closes it, and a list:
+<ul>
+<li>unclosed item one
+<li>unclosed item two
+</ul>
+<table>
+<tr><td>a cell with no tbody<td>and a second cell
+text that is foster-parented out of the table
+<tr><td>second row
+</table>
+<p>Misnested <b>bold <i>and italic</b> still italic</i> after.
+<p>A paragraph <div>with a div inside it</div> closes first.
+<p><b>formatting reopened
+<p>in the next paragraph by the adoption agency</b>
+</body>
+</html>

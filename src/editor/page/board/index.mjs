@@ -165,8 +165,8 @@ const STYLE = `
   .gallery-board > .gallery-card[data-ge-bare][data-ge-hover] { outline: 1px dashed var(--ge-guide); outline-offset: 2px; }
   /* The card the grip stands in: a head's quiet note in its corner fades (the kit's --gallery-grip-shown, board.css). */
   .gallery-board > .gallery-card[data-ge-hover] { --gallery-grip-shown: 1; }
-  ${gestureLock("data-ge-dragging", { cursor: "grabbing", select: true })}
-  ${gestureLock("data-ge-sizing", { cursor: "nwse-resize", select: true })}
+  ${gestureLock("data-ge-dragging", { cursor: "grabbing", select: true, holder: ".ge-board-grip" })}
+  ${gestureLock("data-ge-sizing", { cursor: "nwse-resize", select: true, holder: ".ge-board-resize" })}
   .gallery-card > .ge-card-note { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 100%; padding: 4px; color: var(--ge-tx3); font-size: 13px; line-height: 1.5; text-align: center; }
 `;
 

@@ -1,6 +1,6 @@
 # 我的待办 (gallery/todos)
 
-A card for a custom page (its places are `page`, its needs `workspace`): the to-dos of every document of the workspace that are not done yet, an item of a to-do list each (`<ul class="doc-todo">`), grouped by document, the one edited last first, each with the headings it stands under. Use it on the home page, or on a page about the user's work.
+A card for a custom page (its places are `page`, its needs `workspace`): the to-dos not done yet of every document of every folder in the sidebar, an item of a to-do list each (`<ul class="doc-todo">`), grouped by document, the one edited last first, each with the headings it stands under. Use it on the home page, or on a page about the user's work.
 
 ## Settings
 

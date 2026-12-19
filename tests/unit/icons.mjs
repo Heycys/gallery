@@ -19,6 +19,7 @@ import { EVERYDAY_EMOJIS } from "../../src/shared/emoji/everyday.mjs";
 import EN from "../../src/shared/i18n/en.mjs";
 import { language } from "../../src/shared/i18n/index.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -33,8 +34,8 @@ const unstamped = (html) => html.replace(new RegExp("[?]v=[0-9a-f]{12}", "g"), "
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-icons-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "alpha", "report.json"), "{}");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.json"), "{}");
 await fs.writeFile(path.join(root, "alpha", "assets", "icon-0123456789ab.png"), PNG);
 
 // Values: an emoji, an icon of a set in one of the colors (MingCute's, the default, or Tabler's), an
@@ -150,7 +151,7 @@ assert.equal(iconMarkup("/icons/airplane_blue.svg"), '<div class="doc-icon" data
 // of its element (the kit's), the image where the server serves it (preview) or inside the file
 // (export). The preview says the value (data-ge-icon); one whose image is missing stays as written.
 const page = (icon) => `<header class="doc-header">${icon}<h1 class="doc-title">T</h1></header>`;
-const shown = (icon, mode) => embedIcon(page(icon), { slug: "alpha", mode, reportsDirectory: root }).match(/<div class="doc-icon"[^>]*>[\s\S]*?<\/div>/)[0];
+const shown = (icon, mode) => embedIcon(page(icon), { ...placed("alpha", root), mode }).match(/<div class="doc-icon"[^>]*>[\s\S]*?<\/div>/)[0];
 assert.match(shown('<div class="doc-icon">🎯</div>', "export"), /^<div class="doc-icon"><img alt="🎯" src="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"><\/div>$/);
 assert.match(shown('<div class="doc-icon" data-block-id="a1b2c3d4">🎯</div>', "preview"), /^<div class="doc-icon" data-block-id="a1b2c3d4" data-ge-icon="🎯"><img alt="🎯" src="data:image\/svg\+xml;base64,/);
 assert.match(shown('<div class="doc-icon" data-icon="/icons/airplane_blue.svg"></div>', "export"), /^<div class="doc-icon" data-icon="\/icons\/airplane_blue.svg"><svg aria-hidden="true" [^>]*fill="currentColor"/);
@@ -159,9 +160,9 @@ assert.match(shown('<div class="doc-icon" data-icon="/icons/tabler/hexagon-numbe
 assert.equal(unstamped(shown('<div class="doc-icon"><img src="assets/icon-0123456789ab.png" alt=""></div>', "preview")), '<div class="doc-icon" data-ge-icon="assets/icon-0123456789ab.png"><img src="/__gallery/edit/asset/alpha/assets/icon-0123456789ab.png" alt=""></div>');
 assert.equal(shown('<div class="doc-icon"><img src="assets/icon-0123456789ab.png" alt=""></div>', "export"), `<div class="doc-icon"><img src="data:image/png;base64,${PNG.toString("base64")}" alt=""></div>`);
 assert.equal(shown('<div class="doc-icon"><img src="assets/icon-ffffffffffff.png" alt=""></div>', "export"), '<div class="doc-icon"><img src="assets/icon-ffffffffffff.png" alt=""></div>');
-const once = embedIcon(page('<div class="doc-icon">🎯</div>'), { slug: "alpha", reportsDirectory: root });
-assert.equal(embedIcon(once, { slug: "alpha", reportsDirectory: root }), once, "an embedded icon is left as it is");
-assert.equal(embedIcon(page(""), { slug: "alpha", reportsDirectory: root }), page(""));
+const once = embedIcon(page('<div class="doc-icon">🎯</div>'), { ...placed("alpha", root) });
+assert.equal(embedIcon(once, { ...placed("alpha", root) }), once, "an embedded icon is left as it is");
+assert.equal(embedIcon(page(""), { ...placed("alpha", root) }), page(""));
 
 // The emoji data (src/shared/emoji/data/README.md), made by src/cli/import-emoji-data.mjs from emojibase-data
 // 18.0.0 for exactly the emojis the Twemoji pack draws. Every emoji offered has its picture, one group, and a
@@ -313,7 +314,7 @@ for (const file of ["src/shared/emoji/data.mjs", "src/shared/emoji/emoji.mjs"]) 
 // dark as the system is. Added once, and not at all without one.
 {
   const whole = (icon, panel = "") => `<html><head>\n<title>T</title>\n</head><body><main class="doc-page" data-doc-id="alpha">${page(icon)}${panel}</main></body></html>`;
-  const tab = (html, mode) => embedIcon(html, { slug: "alpha", mode, reportsDirectory: root }).match(/<link rel="icon" href="([^"]*)" data-doc-tab-icon>/)?.[1].replace(/&amp;/g, "&") ?? null;
+  const tab = (html, mode) => embedIcon(html, { ...placed("alpha", root), mode }).match(/<link rel="icon" href="([^"]*)" data-doc-tab-icon>/)?.[1].replace(/&amp;/g, "&") ?? null;
   assert.equal(tab(whole('<div class="doc-icon">🎯</div>'), "preview"), iconUrl("🎯", "alpha", { tab: true }));
   assert.equal(iconUrl("🎯", "alpha", { tab: true }), "/__gallery/edit/icon?value=%F0%9F%8E%AF&slug=alpha&tab=1");
   assert.match(tab(whole('<div class="doc-icon">🎯</div>'), "export"), /^data:image\/svg\+xml;base64,/);
@@ -322,7 +323,7 @@ for (const file of ["src/shared/emoji/data.mjs", "src/shared/emoji/emoji.mjs"]) 
   assert.match(glyph, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*><style>svg\{color:#337EA9\}@media \(prefers-color-scheme:dark\)\{svg\{color:#2E7CD1\}\}<\/style>/);
   assert.equal(String(iconImage({ value: "/icons/airplane_blue.svg", tab: true }).body), glyph, "the server's image is the same");
   assert.equal(tab(whole("", '<div class="doc-panel"><div class="doc-icon">💡</div><p>x</p></div>'), "export"), null, "a highlight block's icon is not the page's");
-  const twice = embedIcon(embedIcon(whole('<div class="doc-icon">🎯</div>'), { slug: "alpha", mode: "preview", reportsDirectory: root }), { slug: "alpha", mode: "preview", reportsDirectory: root });
+  const twice = embedIcon(embedIcon(whole('<div class="doc-icon">🎯</div>'), { ...placed("alpha", root), mode: "preview" }), { ...placed("alpha", root), mode: "preview" });
   assert.equal(twice.match(/data-doc-tab-icon/g).length, 1, "added once");
 }
 
@@ -333,8 +334,9 @@ assert.match(String(iconImage({ value: "/icons/airplane_blue.svg" }).body), /fil
 assert.match(String(iconImage({ value: "/icons/tabler/plane_blue.svg" }).body), /fill="#000"/);
 assert.match(String(iconImage({ value: "/icons/tabler/circle-number-0_gray.svg" }).body), /fill="#000"/);
 assert.equal(iconImage({ value: "/icons/circle-number-0_gray.svg" }), null, "MingCute has no numbers");
-assert.deepEqual(iconImage({ value: "assets/icon-0123456789ab.png", slug: "alpha", reportsDirectory: root }), { type: "image/png", body: PNG });
-for (const query of [{ value: "assets/icon-0123456789ab.png", reportsDirectory: root }, { value: "assets/icon-0123456789ab.png", slug: "../alpha", reportsDirectory: root }, { value: "x" }, { value: "/icons/nothing-such_blue.svg" }]) assert.equal(iconImage(query), null);
+assert.deepEqual(iconImage({ value: "assets/icon-0123456789ab.png", place: placed("alpha", root).place }), { type: "image/png", body: PNG });
+assert.equal(placed("../alpha", root).place, null, "a slug no document can have has no place");
+for (const query of [{ value: "assets/icon-0123456789ab.png" }, { value: "assets/icon-0123456789ab.png", place: placed("../alpha", root).place }, { value: "x" }, { value: "/icons/nothing-such_blue.svg" }]) assert.equal(iconImage(query), null);
 
 // The check: one icon, holding one, its image in the folder.
 const failuresOf = (icon, after = "") => quickFailures({ slug: "alpha", directory: path.join(root, "alpha"), metadata: {}, html: page(icon) + after }).filter((failure) => /icon/.test(failure));
@@ -390,7 +392,7 @@ assert.match(failuresOf("", '<p>正文</p>\n<div class="doc-icon">💡</div>').j
 
 // Images kept: in the report's folder under their hash (the same image once), images only (in a
 // report whose report.json still says "template": true too); the library's custom emojis (a name once), copied into a report when used.
-const files = createMediaStore({ reportsDirectory: root });
+const files = createMediaStore({ places: documentsOf(root).places });
 const [status, kept] = await files.upload({ slug: "alpha", data: PNG.toString("base64") });
 assert.equal(status, 200);
 assert.match(kept.path, /^assets\/icon-[0-9a-f]{12}\.png$/);
@@ -399,8 +401,8 @@ assert.equal((await files.upload({ slug: "alpha", data: Buffer.from("<html></htm
 assert.equal((await files.upload({ slug: "nobody", data: PNG.toString("base64") }))[0], 404);
 assert.equal((await files.upload({ slug: "../alpha", data: PNG.toString("base64") }))[0], 400);
 await fs.mkdir(path.join(root, "gallery"));
-await fs.writeFile(path.join(root, "gallery", "report.html"), "<main></main>");
-await fs.writeFile(path.join(root, "gallery", "report.json"), JSON.stringify({ template: true }));
+await fs.writeFile(path.join(root, "gallery", "doc.html"), "<main></main>");
+await fs.writeFile(path.join(root, "gallery", "doc.json"), JSON.stringify({ template: true }));
 assert.equal((await files.upload({ slug: "gallery", data: PNG.toString("base64") }))[0], 200, "an old template flag refuses nothing");
 const [, added] = await files.addEmoji({ slug: "alpha", name: "logo", url: kept.path });
 assert.equal(added.entry.name, "logo");

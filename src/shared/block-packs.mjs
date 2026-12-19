@@ -6,7 +6,8 @@ import { refusal, said } from "./i18n/index.mjs";
 import { DEFAULT_PACK, OWN_SCOPE, PACK_FILE, PACK_ID, readPackManifest } from "./pack-manifest.mjs";
 import { packsDirectory } from "./paths.mjs";
 import { filesIn, fingerprintOf, fingerprintOfFiles, followedAlready, isSystemFile, recordOf, shippedBlocks, shippedPackIds, versionAfter, writeRecord, writingOrder } from "./shipped-blocks.mjs";
-import { DEVICE_NAMES, PACKAGE_MANIFEST, layoutOf, markerOf, packageFolders } from "./workspace.mjs";
+import { globalSettings, noteMade } from "./made-defaults.mjs";
+import { DEVICE_NAMES, PACKAGE_MANIFEST, layoutOf, packageFolders, settingsTextOf } from "./places.mjs";
 
 // Block packs (自定义块包, since 2026-11-09; docs/render.md "Block packs"). A pack
 // is a scope of the workspace's custom blocks, components/<id>/, with its pack.json (./pack-manifest.mjs)
@@ -39,8 +40,8 @@ import { DEVICE_NAMES, PACKAGE_MANIFEST, layoutOf, markerOf, packageFolders } fr
 // the custom pages' cards (the user, 2026-11-19), its switch none of theirs, and their ids stay as written.
 //
 // Gallery's own packs (src/packs/<id>/: gallery, Gallery 风格; gallery-soft, 柔光风格) are installed the
-// same way as a workspace's server starts and by gallery init (installOfficialPacks): once each, a pack
-// switched off at first where OFF_AT_FIRST says so (gallery.json's components.packs), and again at each
+// same way as the server starts (installOfficialPacks, into the asset folder): once each, a pack
+// switched off at first where OFF_AT_FIRST says so (the settings' components.packs), and again at each
 // start with the same rule, so that a block as it was installed follows Gallery, a block Gallery's pack
 // has come to hold is added, and one taken away by hand stays away (its record says it was there).
 // A pack's switch (components.packs, { "<id>": { "enabled": false } }, none written on) keeps all its
@@ -51,7 +52,7 @@ import { DEVICE_NAMES, PACKAGE_MANIFEST, layoutOf, markerOf, packageFolders } fr
 export const OFF_AT_FIRST = Object.freeze(["gallery-soft"]);
 
 /**
- * The ids of Gallery's own packs that are off though gallery.json names no switch for them: one off at first
+ * The ids of Gallery's own packs that are off though settings.json names no switch for them: one off at first
  * (OFF_AT_FIRST) that this workspace has not installed yet, which its first install will switch off. A
  * start that installs none (NO_PACKS, a workspace made by hand) has the library offer Gallery's own blocks
  * from the package, and a pack that is off when it comes in is not one of them. `switches` is the catalog
@@ -62,7 +63,18 @@ export function offUntilInstalled(root, switches = {}) {
   return OFF_AT_FIRST.filter((id) => switches?.[id] === undefined && !isTable(installed?.[id]));
 }
 
-/** The environment variable that keeps a start (and gallery init) from installing Gallery's own packs: the tests' workspaces. */
+// Which of the lists of hidden and disabled blocks settings file `file` holds (its components'), read as it is.
+function rawComponents(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    const components = isTable(value?.components) ? value.components : {};
+    return { hidden: Object.hasOwn(components, "hidden"), disabled: Object.hasOwn(components, "disabled") };
+  } catch {
+    return { hidden: false, disabled: false };
+  }
+}
+
+/** The environment variable that keeps a start from installing Gallery's own packs: the tests'. */
 export const NO_PACKS = "GALLERY_NO_PACKS";
 
 /** Whether `env` says to install none of Gallery's own packs (NO_PACKS set, not to "", "0" or "false"). */
@@ -222,7 +234,7 @@ export function installPack(root, given, { official = false, shippedIds = shippe
   const record = recordOf(root);
   const packs = isTable(record.packs) ? record.packs : {};
   const was = isTable(packs[id]) ? packs[id] : null;
-  if (!official && !was && holds(folder)) fail("taken", said("工作区里已经有 components/{0}：这个名字被别的块包或别人写的块用着，换一个 id，或先把那个文件夹挪走", id));
+  if (!official && !was && holds(folder)) fail("taken", said("Gallery 里已经有 components/{0}：这个名字被别的块包或别人写的块用着，换一个 id，或先把那个文件夹挪走", id));
   const done = { id, name: manifest.name, version: manifest.version, from: was?.version ?? null, folder, added: [], updated: [], same: [], kept: [], removed: [], skipped: [], ownKept: false };
   const names = [...blocks.keys()].sort();
   for (const name of names) {
@@ -292,10 +304,10 @@ export function installPack(root, given, { official = false, shippedIds = shippe
 export function removePack(root, id, { shippedIds = shippedPackIds() } = {}) {
   if (shippedIds.includes(id)) fail("official", said("{0} 是 Gallery 自带的块包，不能删除：在 设置 › 组件列表 里把它关掉", id));
   const folder = path.join(layoutOf(root).components, id);
-  if (!PACK_ID.test(id) || !fs.existsSync(folder)) fail("missing", said("工作区里没有块包 {0}", id));
+  if (!PACK_ID.test(id) || !fs.existsSync(folder)) fail("missing", said("Gallery 里没有块包 {0}", id));
   const record = recordOf(root);
   const was = isTable(record.packs) && isTable(record.packs[id]) ? record.packs[id] : null;
-  if (!was) fail("own", said("components/{0} 不是装进来的块包，里面的块是有人在这个工作区写的：要删就自己删掉这个文件夹", id));
+  if (!was) fail("own", said("components/{0} 不是装进来的块包，里面的块是有人自己写的：要删就自己删掉这个文件夹", id));
   fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   for (const key of Object.keys(record)) if (key.startsWith(`${id}/`)) delete record[key];
   const { [id]: _gone, ...rest } = record.packs;
@@ -313,21 +325,23 @@ const both = (problem) => ({ zh: problemIn("zh", problem), en: problemIn("en", p
  * pack.json), description, version, author, homepage, icon (null where it says none), kind ("official":
  * one of Gallery's own; "installed": put there by an install; "own": a scope of blocks someone wrote
  * here), problem ({ zh, en }: why its pack.json does not read, or null), blocks (how many), enabled (its
- * switch, gallery.json's components.packs), changed (of what was installed, the blocks changed since, and
+ * switch, settings.json's components.packs), changed (of what was installed, the blocks changed since, and
  * pack.json where it was), newer (of one of Gallery's own that was changed since, Gallery's version of it
  * when that comes after the one installed, which is not put over it; else null) }]: Gallery's own first,
  * then those installed, then the workspace's own, each by id; and before them all the default pack (local/,
  * OWN_SCOPE: kind "default", named and described by DEFAULT_PACK, its switch as any pack's), whether or
  * not it holds a block yet: where an Agent's block goes when it names no pack, and where Gallery's own
- * blocks for documents count.
+ * blocks for documents count. For the settings list, overviewBlocks gives the catalog's { id, pack }
+ * rows: count those without opening each block again. Only the detail view needs changed and newer.
+ * With inspectPack set, check those only for the named pack. The CLI still checks every pack.
  */
-export function workspacePacks(root, { settings = null, shippedIds = shippedPackIds(), directory = packsDirectory } = {}) {
+export function workspacePacks(root, { settings = null, shippedIds = shippedPackIds(), directory = packsDirectory, overviewBlocks = null, inspectPack = null } = {}) {
   const { components } = layoutOf(root);
   const record = recordOf(root);
   const installed = isTable(record.packs) ? record.packs : {};
   // Each block with the pack it counts in (packOf, by its manifest's places; Gallery's for one that does not read).
   let shippedPlaces;
-  const blocks = packageFolders(root).map((block) => {
+  const blocks = overviewBlocks ?? packageFolders(root).map((block) => {
     let places = placesIn(block.folder);
     if (places === undefined) {
       shippedPlaces ??= new Map(shippedBlocks(directory).map((one) => [one.id, one.places]));
@@ -358,8 +372,9 @@ export function workspacePacks(root, { settings = null, shippedIds = shippedPack
     }
     const was = isTable(installed[id]) ? installed[id] : null;
     const ids = blocks.filter((block) => block.pack === id);
-    const changed = was ? ids.filter((block) => isTable(record[block.id]) && fingerprintOf(block.folder) !== record[block.id].fingerprint).map((block) => block.id) : [];
-    if (was && ownFingerprint(folder) !== was.fingerprint) changed.push(`${id}/${PACK_FILE}`);
+    const inspect = was && !overviewBlocks && (inspectPack === null || inspectPack === id);
+    const changed = inspect ? ids.filter((block) => isTable(record[block.id]) && fingerprintOf(block.folder) !== record[block.id].fingerprint).map((block) => block.id) : [];
+    if (inspect && ownFingerprint(folder) !== was.fingerprint) changed.push(`${id}/${PACK_FILE}`);
     const official = shippedIds.includes(id);
     // One of Gallery's own: what Gallery's pack.json says of it, where the workspace's has none (its blocks
     // put there one by one, gallery block add's, before a start installed the pack).
@@ -408,7 +423,8 @@ export function workspacePacks(root, { settings = null, shippedIds = shippedPack
 // What installOfficialPacks tells the log of one pack, a line each.
 function installedLines(root, made, first) {
   const lines = [];
-  const where = path.resolve(root);
+  // (The folder of the user's blocks, ~/.gallery/components/, or a scratch folder's own: ./places.mjs layoutOf.)
+  const where = layoutOf(root).components;
   if (first) lines.push(`Gallery's pack ${made.id} ${made.version} installed in ${where} (${made.added.length + made.same.length + made.updated.length} blocks)${OFF_AT_FIRST.includes(made.id) ? ", switched off: 设置 › 组件列表 turns it on" : ""}`);
   else {
     if (made.added.length) lines.push(`Gallery's pack ${made.id} in ${where} has new blocks: ${made.added.join(", ")}`);
@@ -419,21 +435,25 @@ function installedLines(root, made, first) {
 }
 
 /**
- * Gallery's own packs (in `directory`, the package's) installed into the workspace at `root`, as
- * installPack installs any, whenever its server starts and by gallery init: one not installed yet is
- * (one of OFF_AT_FIRST switched off first in gallery.json, where it says nothing of it: a gallery.json that
- * cannot be written leaves that pack for the next start), one installed is brought up to Gallery's.
+ * Gallery's own packs (in `directory`, the package's) installed where `root` keeps its blocks (./places.mjs layoutOf: the
+ * asset folder's components/, a scratch folder's own), as installPack installs any, whenever the server starts: one not
+ * installed yet is (one of OFF_AT_FIRST switched off first in the settings, where they say nothing of it: settings that
+ * cannot be written leave that pack for the next start), one installed is brought up to Gallery's.
  * `env`: whose NO_PACKS is read; `log`: told what was done, a line each. Never rejects: { did: "off"
- * (NO_PACKS), "unread" (gallery.json does not read as Gallery's) or "done", packs: [installPack's answer
+ * (NO_PACKS), "unread" (the settings' file does not read as Gallery's) or "done", packs: [installPack's answer
  * with `first`, or { id, failed }] }. The blocks it leaves as Gallery ships them (added, updated or the
  * same) are followShipped's looked at (followedAlready): nothing for it to do of them in this process.
  */
 export async function installOfficialPacks(root, { directory = packsDirectory, env = process.env, log = () => {} } = {}) {
   if (packsSkipped(env)) return { did: "off", packs: [] };
+  // The settings' file (layoutOf's settings: settings.json of the data folder, which a first start has not got, a new user's:
+  // the packs installed, and their switches written into a file made then; a scratch folder's gallery.json).
   let marker = { ours: false };
   try {
-    marker = markerOf(fs.readFileSync(layoutOf(root).marker, "utf8"));
-  } catch {}
+    marker = settingsTextOf(fs.readFileSync(layoutOf(root).settings, "utf8"), root);
+  } catch (error) {
+    if (error.code === "ENOENT") marker = { ours: true };
+  }
   if (!marker.ours) return { did: "unread", packs: [] };
   const ids = shippedPackIds(directory);
   const shipped = shippedBlocks(directory);
@@ -441,14 +461,21 @@ export async function installOfficialPacks(root, { directory = packsDirectory, e
   for (const id of ids) {
     try {
       const first = !isTable(recordOf(root).packs?.[id]);
-      if (first && OFF_AT_FIRST.includes(id) && componentSettings(root).packs[id] === undefined) await writeComponentSettings(root, { pack: id, enabled: false });
+      if (first && OFF_AT_FIRST.includes(id) && componentSettings(root).packs[id] === undefined) {
+        const file = layoutOf(root).settings;
+        const had = rawComponents(file);
+        await writeComponentSettings(root, { pack: id, enabled: false });
+        // Gallery's own values where the user's global things are (the data folder's settings.json): noted as made, so that a
+        // migration takes an old workspace's in their place (shared/made-defaults.mjs).
+        if (globalSettings(file)) await noteMade({ settings: { components: { packs: { [id]: { enabled: false } }, ...(had.hidden ? {} : { hidden: [] }), ...(had.disabled ? {} : { disabled: [] }) } } });
+      }
       const made = installPack(root, folderFiles(path.join(directory, id)), { official: true, shippedIds: ids });
       packs.push({ ...made, first });
       const current = new Set([...made.added, ...made.updated, ...made.same]);
       followedAlready(root, shipped.filter((block) => current.has(block.id)));
       for (const line of installedLines(root, made, first)) log(line);
     } catch (error) {
-      log(`Gallery's pack ${id} could not be installed in ${path.resolve(root)}: ${error?.message ?? error}`);
+      log(`Gallery's pack ${id} could not be installed in ${layoutOf(root).components}: ${error?.message ?? error}`);
       packs.push({ id, failed: error?.message ?? String(error) });
     }
   }

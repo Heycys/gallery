@@ -1,5 +1,5 @@
 import { CHART_SOURCE, TABLE_READERS, cellText, cellValue, cellWords } from "../../../shared/table-chart.mjs";
-import { decoded, pageAddress } from "../../../shared/page-address.mjs";
+import { documentLink, rowLink } from "../../../shared/document-link.mjs";
 
 // How the kit reads a table of the page (docs/render.md, "Charts from a table" and "A custom block on a
 // page"), the one reading of a chart drawn from a table (charts/from-table.js), a view's context.table()
@@ -51,13 +51,13 @@ export function readTable(table, { order = (rows) => rows, cell = cellReading } 
   };
 }
 
-// The links a row's cells hold to documents of the workspace, as a file writes them (shared/page-address.mjs):
-// another's ../<slug>/doc.html, with #<block id> for a block, and #<block id> for one of this document (`own`).
+// The links a row's cells hold to documents, as a file writes them (shared/document-link.mjs, as src/shared/file-table.mjs
+// reads them): another's by its path relative to this one's folder (计划.html, ../x.md: `path`, its slug null), an old
+// workspace's ../<slug>/doc.html, with #<block id> for a block, and #<block id> for one of this document (`own`).
 function linksOf(row, own) {
   return [...row.querySelectorAll("a[href]")].flatMap((link) => {
-    const href = link.getAttribute("href").trim();
-    const place = href.startsWith("#") && href.length > 1 ? (own ? { slug: own, block: decoded(href.slice(1)) } : null) : pageAddress(href);
-    return place ? [{ slug: place.slug, title: cellWords(cellText(link)), block: place.block ?? null }] : [];
+    const place = documentLink(link.getAttribute("href"), own);
+    return place ? [rowLink(place, cellWords(cellText(link)))] : [];
   });
 }
 

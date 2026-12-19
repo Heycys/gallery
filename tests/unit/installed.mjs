@@ -152,11 +152,13 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
   const write = (id, parts) => {
     fs.mkdirSync(path.join(root, "components", id), { recursive: true });
     fs.writeFileSync(path.join(root, "components", id, "component.json"), JSON.stringify({ id, apiVersion: 1, version: "1.0.0", name: { zh: "件", en: "Piece" }, description: { zh: "一件", en: "A piece" }, parts }));
-    forgetCatalog(root);
+    forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
   };
   write("local/bom", { a: { at: ":scope > h3", edit: "text" } });
-  const workspace = process.env.GALLERY_DEFAULT_WORKSPACE;
-  process.env.GALLERY_DEFAULT_WORKSPACE = root;
+  const workspace = process.env.GALLERY_DEFAULT_WORKSPACE, assets = process.env.GALLERY_ASSETS_DIR;
+  process.env.GALLERY_DEFAULT_WORKSPACE = root; // the custom blocks' folder (components/), switch off
+  process.env.GALLERY_ASSETS_DIR = root; // and on (~/.gallery's place)
+  forgetCatalog();
   try {
     assert.deepEqual(packagesOf('<div data-doc-component="local/strip"></div><div data-doc-component=local/gone></div>').map(({ id }) => id), ["local/strip"]);
     assert.deepEqual(packagesOf('<DIV DATA-DOC-COMPONENT=local/strip></DIV>').map(({ id }) => id), ["local/strip"], "HTML reads a tag and a name in any case");
@@ -203,7 +205,7 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
       write("local/moved", {});
       assert.deepEqual(commit(opened).texts.map(({ status, reason }) => [status, reason]), [["conflict", "package"]], "no such part any more");
       fs.rmSync(path.join(root, "components", "local", "moved"), { recursive: true });
-      forgetCatalog(root);
+      forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
       assert.equal(commit(opened).texts[0].reason, "package", "no such package");
       assert.equal(commit(opened.replace("<h3>标题</h3>", "<h3>标题</h3><p>加的</p>")).texts[0].reason, "structure", "the instance changed");
     }
@@ -235,7 +237,7 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
     assert.deepEqual(failures('<div data-doc-component="local/strip"><dl></dl></div>'), ["local/strip (line 9) has no title (h3)"]);
     assert.deepEqual(failures('<div data-doc-component="local/strip"><h3>一</h3><dl></dl></div><section data-doc-component="local/strip"><h3>二</h3></section>'), ["local/strip (line 9) has no metrics (dl)"], "each instance, an optional part left out");
     assert.deepEqual(failures('<div data-doc-component="local/gone"><span>自由的内部</span><pre>x</pre></div>'), [], "an instance of no package is no failure");
-    assert.deepEqual(componentNotes(parseReport(page('<div data-doc-component="local/gone"><p>词</p></div><div data-doc-component="local/strip"><h3>题</h3><dl></dl></div>'))), ['line 9: <div data-doc-component="local/gone">: no package local/gone in this workspace (components/local/gone/component.json): the block shows what it holds, read-only, and moves, copies and deletes whole']);
+    assert.deepEqual(componentNotes(parseReport(page('<div data-doc-component="local/gone"><p>词</p></div><div data-doc-component="local/strip"><h3>题</h3><dl></dl></div>'))), ['line 9: <div data-doc-component="local/gone">: no package local/gone in Gallery (components/local/gone/component.json of the asset folder, ~/.gallery): the block shows what it holds, read-only, and moves, copies and deletes whole']);
     assert.deepEqual(componentNotes(parseReport(page("<p>词</p>"))), []);
     assert.deepEqual(failures('<p data-doc-component="local/strip">词</p>'), ["data-doc-component (line 9) on a <p>: an instance of a component is a block-level <div> or <section>"]);
     assert.deepEqual(failures('<div data-doc-component="kanban"></div>'), ['data-doc-component="kanban" (line 9) names no custom block: write <scope>/<name>, the id of a custom block of the workspace\'s components/ folder']);
@@ -300,7 +302,7 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
 
       // A template's ids it does not name itself go, as a copy's.
       fs.writeFileSync(path.join(root, "components", "local", "bom", "template.html"), '<div data-doc-component="local/bom"><h3 id="own">题</h3></div>');
-      forgetCatalog(root);
+      forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
       assert.ok(made({ type: "installed", package: "local/bom" }).text.includes('data-block-id="abcd1234"><h3>题</h3>'), "an id no one names names nothing twice");
     }
 
@@ -313,6 +315,7 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
     assert.equal(applyEdits({ current: source, edits: [{ id: blocks[1].id, parts: [{ keep: true, html: "一" }, { tag: "p", html: "二" }] }] }).ok, false, "nor split");
   } finally {
     process.env.GALLERY_DEFAULT_WORKSPACE = workspace;
+    process.env.GALLERY_ASSETS_DIR = assets;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -326,11 +329,12 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
   const write = (id, parts) => {
     fs.mkdirSync(path.join(root, "components", id), { recursive: true });
     fs.writeFileSync(path.join(root, "components", id, "component.json"), JSON.stringify({ id, apiVersion: 1, version: "1.0.0", name: { zh: "件", en: "Piece" }, description: { zh: "一件", en: "A piece" }, parts }));
-    forgetCatalog(root);
+    forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
   };
-  const workspace = process.env.GALLERY_DEFAULT_WORKSPACE;
-  process.env.GALLERY_DEFAULT_WORKSPACE = root;
-  forgetCatalog(root);
+  const workspace = process.env.GALLERY_DEFAULT_WORKSPACE, assets = process.env.GALLERY_ASSETS_DIR;
+  process.env.GALLERY_DEFAULT_WORKSPACE = root; // the custom blocks' folder (components/), switch off
+  process.env.GALLERY_ASSETS_DIR = root; // and on (~/.gallery's place)
+  forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
   const brief = (inside, { id = "local/brief", block = "brief001", title = "<h3>要点</h3>", around = "" } = {}) => `<div class="brief" data-doc-component="${id}" data-block-id="${block}">
       ${title}
       <div class="brief-body" data-doc-slot="body">${inside}</div>${around}
@@ -514,7 +518,8 @@ assert.ok(BOXED.has("installed") && COPIED_AS_ITSELF.has("installed") && HOSTS.i
     }
   } finally {
     process.env.GALLERY_DEFAULT_WORKSPACE = workspace;
-    forgetCatalog(root);
+    process.env.GALLERY_ASSETS_DIR = assets;
+    forgetCatalog(root); forgetCatalog(); // the catalog kept by its root, the default one's too (the switch on: <data>/workspace)
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

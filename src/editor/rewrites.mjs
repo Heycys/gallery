@@ -15,11 +15,13 @@ import { writeAtomic } from "../shared/files.mjs";
 const maxKept = 20; // writes kept of each report until a command says them
 const ENTRY = /^\d{8}T\d{6}Z-[a-f0-9]{8}\.json$/; // <time>-<random>.json: by name, oldest first
 
-const folderOf = ({ stateDirectory, slug }) => path.join(stateDirectory, "rewrites", slug);
+// A document's folder of them: `folder` where its state store says (a local folder's file's, documents/<file id>/rewrites), else
+// the workspace's layout's (<state>/rewrites/<slug>).
+const folderOf = ({ folder = null, stateDirectory, slug }) => folder ?? path.join(stateDirectory, "rewrites", slug);
 
 /** Keep a write: `changes` ({ line, rule, note?, key? }, naturalize's), `time` an ISO time. */
-export async function keepRewrite({ stateDirectory, reportsDirectory, slug, time, changes }) {
-  const folder = folderOf({ stateDirectory, reportsDirectory, slug });
+export async function keepRewrite({ folder: given = null, stateDirectory, slug, time, changes }) {
+  const folder = folderOf({ folder: given, stateDirectory, slug });
   await fs.mkdir(folder, { recursive: true });
   const stamp = time.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   await writeAtomic(path.join(folder, `${stamp}-${randomBytes(4).toString("hex")}.json`), JSON.stringify({ time, changes }));
@@ -28,8 +30,8 @@ export async function keepRewrite({ stateDirectory, reportsDirectory, slug, time
 }
 
 /** The writes kept of a report, oldest first ({ time, changes }), taken away: each is said once. */
-export async function takeRewrites({ stateDirectory, reportsDirectory, slug }) {
-  const folder = folderOf({ stateDirectory, reportsDirectory, slug });
+export async function takeRewrites({ folder: given = null, stateDirectory, slug }) {
+  const folder = folderOf({ folder: given, stateDirectory, slug });
   const names = (await fs.readdir(folder).catch(() => [])).filter((name) => ENTRY.test(name)).sort();
   const entries = [];
   for (const name of names) {

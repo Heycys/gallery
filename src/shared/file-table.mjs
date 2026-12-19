@@ -1,7 +1,7 @@
 import { parse } from "parse5";
 import { BODY } from "./components/index.mjs";
 import { attr, elementsOf, walk } from "./html-tree.mjs";
-import { decoded, pageAddress } from "./page-address.mjs";
+import { documentLink, rowLink } from "./document-link.mjs";
 import { CHART_SOURCE, cellWords, tableRows } from "./table-chart.mjs";
 
 // A table of a document's file read as the kit reads it on a page (render/kit/runtime/table-reading.js:
@@ -51,16 +51,15 @@ export function tableCells(table) {
   };
 }
 
-// The links a row's cells hold to documents of the workspace, as a file writes them (shared/page-address.mjs):
-// another's ../<slug>/doc.html, with #<block id> for a block, and #<block id> for one of this document (`own`).
+// The links a row's cells hold to documents, as a file writes them (./document-link.mjs, as the kit's table-reading.js reads
+// them): another's by its path relative to this one's folder (计划.html, ../x.md: `path`, its slug null), an old workspace's
+// ../<slug>/doc.html, with #<block id> for a block, and #<block id> for one of this document (`own`).
 function linksOf(row, own) {
   const links = [];
   walk(row, (node) => {
     if (node.tagName !== "a") return;
-    const href = (attr(node, "href") ?? "").trim();
-    if (!href) return;
-    const place = href.startsWith("#") && href.length > 1 ? (own ? { slug: own, block: decoded(href.slice(1)) } : null) : pageAddress(href);
-    if (place) links.push({ slug: place.slug, title: cellWords(textOf(node)), block: place.block ?? null });
+    const place = documentLink(attr(node, "href"), own);
+    if (place) links.push(rowLink(place, cellWords(textOf(node))));
   });
   return links;
 }

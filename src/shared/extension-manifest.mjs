@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { defaultWorkspace, layoutOf } from "./workspace.mjs";
+import { globalPlaces, internalWorkspace } from "./gallery-paths.mjs";
+import { SETTINGS_MARK, globalFolderFor } from "./places.mjs";
 import { extensionFolders } from "./extensions.mjs";
 import { isExtensionId } from "./outline-shape.mjs";
 import { sha256, writeAtomic } from "./files.mjs";
@@ -8,7 +9,7 @@ import { withOutlineLock } from "./outline.mjs";
 import { refusal, said } from "./i18n/index.mjs";
 import { changesProblem, settingsOf, settingsProblem, settingsValues, storedAfter } from "./extension-settings.mjs";
 
-// The recursive workspace watcher covers imported modules as well as manifest entries.
+// The asset folder's recursive watcher covers imported modules as well as manifest entries.
 // Requests never rescan the whole extension tree just to serve a single asset.
 const generations = new Map();
 let generation = 0;
@@ -16,7 +17,7 @@ export function invalidateExtension(folder) { generations.set(path.resolve(folde
 
 export const extensionDirectory = id => {
   if (!isExtensionId(id)) throw new Error("扩展 ID 不正确");
-  return path.join(layoutOf(defaultWorkspace()).extensions, id);
+  return path.join(globalPlaces().extensions, id);
 };
 
 export function extensionPath(value) {
@@ -77,28 +78,37 @@ export async function readManifest(folder) {
   return { ...value, revision: sha256(JSON.stringify([text, stamps, generations.get(path.resolve(folder)) ?? 0])) };
 }
 
-const configFile = () => path.join(defaultWorkspace(), "gallery.json");
-const configuration = async () => JSON.parse(await fs.readFile(configFile(), "utf8"));
+// The file of the extensions' switches and settings (settings.json of the data folder: ./gallery-paths.mjs globalPlaces, which its
+// first write makes: none yet says nothing of any extension).
+const configFile = () => globalPlaces().settings;
+const configuration = async () => JSON.parse(await fs.readFile(configFile(), "utf8").catch((error) => {
+  if (error.code === "ENOENT") return JSON.stringify(SETTINGS_MARK);
+  throw error;
+}));
+const writeConfiguration = async (config) => {
+  await globalFolderFor(configFile());
+  await writeAtomic(configFile(), JSON.stringify(config, null, 2) + "\n");
+};
 
 /**
  * The file extension `id`'s backend reads its settings from (GALLERY_EXTENSION_SETTINGS): every declared key's
- * value, the defaults filled in, in the default workspace's .gallery/extensions/<id>/settings.json. Not in the
+ * value, the defaults filled in, in the data folder's extensions/<id>/settings.json. Not in the
  * extension's own folder: a file written there is, to the recursive watch of Windows and macOS, a change of
  * that folder, a new revision (its script reloaded, its backend restarted), and an update replaces the folder.
  */
 export const settingsFile = (id) => {
   if (!isExtensionId(id)) throw new Error("扩展 ID 不正确");
-  return path.join(layoutOf(defaultWorkspace()).extensionData, id, "settings.json");
+  return path.join(globalPlaces().extensionData, id, "settings.json");
 };
 
-// The settings files are written one at a time in this process, each from gallery.json as it is when its
+// The settings files are written one at a time in this process, each from settings.json as it is when its
 // turn comes: a backend's start (which writes the file before the backend runs) and a change of a setting
-// (written after gallery.json) cannot leave the older values last. Only the service runs backends, and a
+// (written after settings.json) cannot leave the older values last. Only the service runs backends, and a
 // command changes a setting through it while it runs (gallery extension settings).
 let settingsWrites = Promise.resolve();
 
 /**
- * Write extension `id`'s settings file from gallery.json and `manifest` as they are now (not when unchanged);
+ * Write extension `id`'s settings file from settings.json and `manifest` as they are now (not when unchanged);
  * resolves to its path. A backend's start writes it, so that the file is there, the defaults in it, the
  * first time the backend reads it; so does every change of a setting.
  */
@@ -119,7 +129,7 @@ export function syncSettingsFile(id, manifest) {
 export async function listCapabilities({ ids = null } = {}) {
   const config = await configuration();
   const wantedIds = ids === null ? null : new Set(ids);
-  const folders = await extensionFolders(defaultWorkspace());
+  const folders = await extensionFolders(internalWorkspace());
   return Promise.all(folders.filter(({ id }) => !wantedIds || wantedIds.has(id)).map(async ({ id, folder }) => {
     const wanted = config.extensions?.[id]?.enabled === true;
     const configured = Object.hasOwn(config.extensions ?? {}, id);
@@ -144,21 +154,21 @@ export async function listCapabilities({ ids = null } = {}) {
 export async function setExtensionEnabled({ id, enabled }) {
   const folder = extensionDirectory(id);
   if (typeof enabled !== "boolean") throw new Error("扩展开关的值不正确");
-  return withOutlineLock(defaultWorkspace(), async () => {
+  return withOutlineLock(async () => {
     if (enabled) await readManifest(folder);
     else if (!(await fs.lstat(folder).catch(() => null))) throw new Error("找不到扩展");
     const config = await configuration();
     if ((config.extensions?.[id]?.enabled === true) === enabled) return { changed: false };
     // The switch alone: its settings (and anything else kept of it) stay through a disable and an enable.
     config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
-    await writeAtomic(configFile(), JSON.stringify(config, null, 2) + "\n");
+    await writeConfiguration(config);
     return { changed: true };
   });
 }
 
 /**
  * Set some of extension `id`'s settings (`values`: { key: value }, each declared and of its type), under the
- * outline's lock as its switch is: gallery.json's extensions.<id>.settings (those equal to their default left
+ * outline's lock as its switch is: settings.json's extensions.<id>.settings (those equal to their default left
  * out: storedAfter), then its backend's file (syncSettingsFile), which a running backend reads at its next
  * need, with no restart. Refused (`reason`) for an extension switched off ("disabled": 设置 shows its controls
  * greyed, and a command does what the controls do), one whose extension.json does not read, and a key or a
@@ -166,7 +176,7 @@ export async function setExtensionEnabled({ id, enabled }) {
  */
 export async function setExtensionSettings({ id, values: changes } = {}) {
   const folder = extensionDirectory(id);
-  return withOutlineLock(defaultWorkspace(), async () => {
+  return withOutlineLock(async () => {
     const manifest = await readManifest(folder);
     const config = await configuration();
     if (config.extensions?.[id]?.enabled !== true) throw refusal(said("扩展已停用：先启用它，再改它的设置"), { reason: "disabled" });
@@ -180,19 +190,19 @@ export async function setExtensionSettings({ id, values: changes } = {}) {
     const changed = JSON.stringify(after) !== JSON.stringify(before);
     if (changed) {
       config.extensions = { ...config.extensions, [id]: after };
-      await writeAtomic(configFile(), JSON.stringify(config, null, 2) + "\n");
+      await writeConfiguration(config);
     }
     const file = await syncSettingsFile(id, manifest);
     return { changed, values: settingsValues(declared, stored), file };
   });
 }
 
-/** What Gallery keeps of extension `id` beside its folder, as it is removed: its switch and settings (gallery.json) and its settings file. */
+/** What Gallery keeps of extension `id` beside its folder, as it is removed: its switch and settings (settings.json) and its settings file. */
 export async function forgetExtensionGrant(id) {
   const config = await configuration();
   if (config.extensions?.[id]) {
     delete config.extensions[id];
-    await writeAtomic(configFile(), JSON.stringify(config, null, 2) + "\n");
+    await writeConfiguration(config);
   }
   await fs.rm(path.dirname(settingsFile(id)), { recursive: true, force: true });
 }

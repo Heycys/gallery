@@ -70,24 +70,31 @@ const decodeEntities = (text) => text.replace(/&(#\d+|#x[\da-f]+|[a-z]+\d*);/gi,
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
 });
 
-function tokenKey(raw) {
+const SPACES = /^[ \t\r\n\f]+$/;
+
+// A token's key (above); `spaces`: a run of spaces is itself, as written (a code block's indentation, a tab, a line break).
+function tokenKey(raw, spaces = false) {
   const tag = /^<(\/?)\s*([a-z][\w-]*)([^>]*?)\/?>$/i.exec(raw);
-  if (!tag) return /^[ \t\r\n\f]+$/.test(raw) ? " " : decodeEntities(raw);
+  if (!tag) return SPACES.test(raw) ? (spaces ? raw : " ") : decodeEntities(raw);
   const attributes = [...tag[3].matchAll(/([^\s=/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)]
     .map(([, name, double, single, bare]) => ` ${name.toLowerCase()}=${decodeEntities(double ?? single ?? bare ?? "")}`);
   return `<${tag[1]}${tag[2].toLowerCase()}${attributes.join("")}>`;
 }
 
-const tokensOf = (html) => (html.match(TOKEN) ?? []).map((raw) => ({ raw, key: tokenKey(raw) }));
+const tokensOf = (html, spaces) => (html.match(TOKEN) ?? []).map((raw) => ({ raw, key: tokenKey(raw, spaces), space: SPACES.test(raw) }));
 
 /**
  * Three-way merge of a block's inline HTML: the reader's and the file's changes to the same base
  * text. Changes to different places, with at least one unchanged word, character or tag (not
  * just a space) between them, both go in; two changes to the same or neighbouring places, unless
  * identical, make it a conflict (null). The caller still validates the result like any edit.
+ * `spaces`: a block whose every space is a word (registry.mjs keepsSpaces: a code block, a formula's TeX, an HTML block's
+ * words): a run of spaces is compared as written, so that a change of indentation, a tab or a line break on one side is a
+ * change like any other, never taken for the other side's spaces (GPT's cross-check S2-6, 2026-12-13: a line taken out of
+ * an `if` came back indented when the file changed a word of it). Spaces still anchor nothing.
  */
-export function mergeText(base, mine, theirs) {
-  const [b, m, t] = [base, mine, theirs].map(tokensOf);
+export function mergeText(base, mine, theirs, { spaces = false } = {}) {
+  const [b, m, t] = [base, mine, theirs].map((html) => tokensOf(html, spaces));
   if (b.length + m.length + t.length > 6000) return null; // long enough that a conflict is the better answer
   const keys = (tokens) => tokens.map((token) => token.key);
   const toMine = new Map(commonRun(keys(b), keys(m)));
@@ -99,7 +106,7 @@ export function mergeText(base, mine, theirs) {
   // changed anything.
   for (let at = 0; at <= b.length; at++) {
     const end = at === b.length;
-    if (!end && !(b[at].key !== " " && toMine.has(at) && toTheirs.has(at))) continue;
+    if (!end && !(!b[at].space && toMine.has(at) && toTheirs.has(at))) continue;
     const [nextMine, nextTheirs] = end ? [m.length, t.length] : [toMine.get(at), toTheirs.get(at)];
     const [was, ours, their] = [b.slice(i, at), m.slice(j, nextMine), t.slice(k, nextTheirs)];
     if (same(ours, was)) output.push(...their);

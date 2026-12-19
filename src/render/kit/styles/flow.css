@@ -1,7 +1,7 @@
 /* ---------- body text in flows ----------
    A flow is the page itself, a Sheet panel, the content of a section, the opening
-   summary, a highlight panel, a callout, a disclosure, a dialog, a column or a slot of an instance of a component
-   package (data-doc-slot), and of a plain <div> (no class) grouping blocks inside any of them but the
+   summary, a highlight panel, a callout, a disclosure, a dialog, a column, a slot of an instance of a component
+   package (data-doc-slot) or a Markdown footnote (doc-md-footnote), and of a plain <div> (no class) grouping blocks inside any of them but the
    page and a panel. The text blocks of a flow (its own
    paragraphs, headings, lists, quotes and rules) read the same wherever they sit, and the rules
    stop at them: the inside of a card, table or report widget keeps its own styles, so a
@@ -14,7 +14,12 @@
    of one class on that block too: a report that wants its own room above such a block there says it
    with a selector of more weight. */
 
-:where(.doc-page, .doc-section, .doc-summary, .doc-panel, .doc-callout, .doc-details-content, .doc-dialog-content, [data-doc-sheet], .doc-column, [data-doc-slot], :is(.doc-section, .doc-summary, .doc-panel, .doc-callout, .doc-details-content, .doc-dialog-content, .doc-column, [data-doc-slot]) > div:not([class])) {
+:where(.doc-page, .doc-section, .doc-summary, .doc-panel, .doc-callout, .doc-details-content, .doc-dialog-content, [data-doc-sheet], .doc-column, [data-doc-slot], .doc-md-footnote, :is(.doc-section, .doc-summary, .doc-panel, .doc-callout, .doc-details-content, .doc-dialog-content, .doc-column, [data-doc-slot], .doc-md-footnote) > div:not([class])) {
+  /* (An Obsidian callout's blocks too, blockquote[data-md-callout]: a quote of its type, its blocks straight in it after its
+     title row, no flow of the descriptions; they are laid out as a flow's, as they were in the disclosure's content the
+     callout stood in until ob-callout-shell, markdown.css giving them a callout's own room. Every rule below is the flow's
+     and theirs: & is the flow or such a callout in it.) */
+  :where(&, & :where(blockquote[data-md-callout])) {
   & > :where(p),
   & > :where(ul, ol, blockquote) :where(p) {
     margin: 0 0 var(--doc-paragraph-gap);
@@ -27,9 +32,10 @@
      18px above (the user's measure of 2026-11-17: "可以多留，但不用留太多"), 10, 8 and 8 under an h1, h2 and h3. The h4 is
      the body's own size, set apart by its weight: it stands under as far from what follows as a paragraph does
      (--doc-paragraph-gap), as Notion's smallest heading does (a reader found it closer than a paragraph, 2026-12-04, and a
-     paragraph turned into one pulled what came after it up). */
-  & > :where(h1, h2, h3, h4),
-  & > :where(ul, ol) :where(li) > :where(h1, h2, h3, h4) {
+     paragraph turned into one pulled what came after it up). An author's h5 and h6 in Gallery HTML use the note size,
+     the h6 in muted grey. Markdown uses the body size for both (markdown.css). */
+  & > :where(h1, h2, h3, h4, h5, h6),
+  & > :where(ul, ol) :where(li) > :where(h1, h2, h3, h4, h5, h6) {
     color: var(--doc-text);
     font-weight: 700;
   }
@@ -61,17 +67,28 @@
     line-height: var(--doc-h4-line-height);
     letter-spacing: 0;
   }
+  & > :where(h5, h6),
+  & > :where(ul, ol) :where(li) > :where(h5, h6) {
+    margin: calc(18px * var(--doc-space, 1)) 0 var(--doc-paragraph-gap);
+    font-size: var(--doc-note-font-size);
+    line-height: var(--doc-note-line-height);
+    letter-spacing: 0;
+  }
+  & > :where(h6),
+  & > :where(ul, ol) :where(li) > :where(h6) { color: var(--doc-muted); }
   /* A heading right under a heading of a level above it is its sub-heading, not a new section: 12px above it. */
-  & > :where(h1) + :where(h2, h3, h4),
-  & > :where(h2) + :where(h3, h4),
-  & > :where(h3) + :where(h4) {
+  & > :where(h1) + :where(h2, h3, h4, h5, h6),
+  & > :where(h2) + :where(h3, h4, h5, h6),
+  & > :where(h3) + :where(h4, h5, h6),
+  & > :where(h4) + :where(h5, h6),
+  & > :where(h5) + :where(h6) {
     margin-top: calc(12px * var(--doc-space, 1));
   }
   /* A framed block right under a heading is the heading's own: a paragraph's gap above it, not its own larger one
      (a card stood as far from the heading over it as from the paragraph before that heading). Weighted (:is, a
      class), so that it wins over the block's own margin, whose file comes after this one. A file's row is not
      one: its 10px and its own 4px of padding are that gap already (file.css). */
-  & > :is(h1, h2, h3, h4) + :is(.doc-figure, .doc-table-wrap, .doc-callout, .doc-columns, .doc-sheet-shell, .doc-summary, .doc-panel, .doc-code, .doc-diff, .doc-flow, .doc-image, .doc-bookmark, .doc-embed, blockquote) {
+  & > :is(h1, h2, h3, h4, h5, h6) + :is(.doc-figure, .doc-table-wrap, .doc-callout, .doc-columns, .doc-sheet-shell, .doc-summary, .doc-panel, .doc-code, .doc-diff, .doc-flow, .doc-image, .doc-bookmark, .doc-embed, blockquote) {
     margin-top: var(--doc-paragraph-gap);
   }
   & > :where(ul, ol) {
@@ -86,9 +103,11 @@
   /* The other blocks an item holds after its text (a paragraph,
      a heading, an image, a code block…): under its text, at its left edge (the markers hang outside
      the item), the list's one gap above each and none below; a component's own class keeps its look. */
-  & > :where(ul, ol) :where(li) > :where(p, h1, h2, h3, h4, div, figure, blockquote, details, table, pre, hr) { margin-top: var(--doc-list-gap); margin-bottom: 0; }
-  & > :where(ul, ol):where(:has(+ :is(ul, ol))) { margin-bottom: 0; }
-  & > :where(ul, ol) + :where(ul, ol) { margin-top: var(--doc-list-gap); }
+  & > :where(ul, ol) :where(li) > :where(p, h1, h2, h3, h4, h5, h6, div, figure, blockquote, details, table, pre, hr) { margin-top: var(--doc-list-gap); margin-bottom: 0; }
+  /* The second list's top margin takes the first's bottom one (--doc-block-gap, above) back to the list gap (no
+     sibling :has(): code.css); after a flowchart (an ol whose own margins flowchart.css gives) the list's gap alone. */
+  & > :where(ul, ol) + :where(ul, ol) { margin-top: calc(var(--doc-list-gap) - var(--doc-block-gap)); }
+  & > :where(ol.doc-flow) + :where(ul, ol) { margin-top: var(--doc-list-gap); }
   /* The lists the kit draws the markers of (& in the rules inside): a list without a class of its own
      straight in the flow, or straight in a flowchart's step (what a step holds after its title is its
      content, a list there counted from the first depth again, as in a highlight block: flowchart.css),
@@ -141,7 +160,7 @@
     :where(&:is(ol):has(> li[value]), & li > ol:has(> li[value])) > li::marker { color: var(--doc-list-marker); }
   }
 
-  & > :where(p, ul, ol, blockquote, h1, h2, h3, h4) :where(strong) { font-weight: 700; }
+  & > :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) :where(strong) { font-weight: 700; }
 
   /* A picture amid a text block's words (an <img> in a paragraph, a heading, an item, a quote, or in a link
      there: the preview keeps it as written, read-only) is never wider than the block, so it never widens the
@@ -149,10 +168,10 @@
      its ratio where its width is written (a height written alone kept), as a cell's picture (table.css). Of no
      weight: what a component or the document sizes its pictures by wins; a component's own (an icon in its
      box) is no picture amid words. */
-  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(img),
-  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(a) > :where(img) { max-width: 100%; }
-  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(img[width]),
-  & :where(p, h1, h2, h3, h4, li, dt, dd, blockquote) > :where(a) > :where(img[width]) { height: auto; }
+  & :where(p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote) > :where(img),
+  & :where(p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote) > :where(a) > :where(img) { max-width: 100%; }
+  & :where(p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote) > :where(img[width]),
+  & :where(p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote) > :where(a) > :where(img[width]) { height: auto; }
 
   /* A quote and a divider (in the flow, or held by one of its list items: the same look, there the
      list's one gap above it and none below, as any block an item holds, none at its sides). */
@@ -166,11 +185,16 @@
     color: var(--doc-muted);
   }
 
+  /* What a quote holds stands compact, a paragraph as far from the next as a line from the next (--doc-quote-gap); its
+     framed blocks (markdown.css: a code block, a table) keep their room. */
+  & > :where(blockquote) :where(p),
+  & > :where(ul, ol) :where(li) > :where(blockquote) :where(p) { margin-bottom: var(--doc-quote-gap); }
   & > :where(blockquote) > :where(:last-child),
   & > :where(ul, ol) :where(li) > :where(blockquote) > :where(:last-child) { margin-bottom: 0; }
   & > :where(hr) { margin: var(--doc-component-gap) 0; }
   & > :where(hr),
   & > :where(ul, ol) :where(li) > :where(hr) { margin-inline: 0; border: 0; border-top: 1px solid var(--doc-border); }
+  }
 }
 
 /* The edges of a container of blocks: a column's, a disclosure's content's and a detail card's first
@@ -183,15 +207,15 @@
 :is(.doc-column, .doc-details-content, .doc-dialog-content) > :first-child { margin-top: 0; }
 :is(.doc-column, .doc-details-content, .doc-dialog-content, [data-doc-sheet]) > :last-child { margin-bottom: 0; }
 /* A text block the reader left empty (a line of space) is one line high: a disclosure's
-   title too, and a callout the file has empty (an empty one of the editor's before 2026-11-07). */
-.doc-page :where(p, h1, h2, h3, h4, li, .doc-callout, .doc-details-summary-label):empty::after { content: "\200b"; }
+   title too, an Obsidian callout's (markdown.css), and a callout the file has empty (an empty one of the editor's before 2026-11-07). */
+.doc-page :where(p, h1, h2, h3, h4, h5, h6, li, .doc-callout, .doc-details-summary-label, .doc-md-callout-label):empty::after { content: "\200b"; }
 
 /* A paragraph's or a heading's alignment and indent (对齐与缩进 in the page editor's block
    menu): centred or at the right (left is neither), and moved in by levels of two body characters,
    whatever the block's own size, its background with it (a margin, so its fill keeps to its words). */
-:is(p, h1, h2, h3, h4).doc-align-center { text-align: center; }
-:is(p, h1, h2, h3, h4).doc-align-right { text-align: right; }
-:is(p, h1, h2, h3, h4):is(.doc-indent-1, .doc-indent-2, .doc-indent-3, .doc-indent-4, .doc-indent-5, .doc-indent-6, .doc-indent-7, .doc-indent-8) { margin-inline-start: calc(var(--doc-indent-level) * 2 * var(--doc-body-font-size)); }
+:is(p, h1, h2, h3, h4, h5, h6).doc-align-center { text-align: center; }
+:is(p, h1, h2, h3, h4, h5, h6).doc-align-right { text-align: right; }
+:is(p, h1, h2, h3, h4, h5, h6):is(.doc-indent-1, .doc-indent-2, .doc-indent-3, .doc-indent-4, .doc-indent-5, .doc-indent-6, .doc-indent-7, .doc-indent-8) { margin-inline-start: calc(var(--doc-indent-level) * 2 * var(--doc-body-font-size)); }
 .doc-indent-1 { --doc-indent-level: 1; }
 .doc-indent-2 { --doc-indent-level: 2; }
 .doc-indent-3 { --doc-indent-level: 3; }

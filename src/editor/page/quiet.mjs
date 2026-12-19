@@ -1,3 +1,4 @@
+import { preference } from "../../shared/preferences.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
 // What 减少通知 leaves out (the workbench's 设置: shared/preferences.mjs quietNotices; notices.mjs
@@ -26,8 +27,12 @@ const ROUTINE = () => [
   t("{0} · Ctrl+Z 撤销"), // whatever was just done
   t("已新建分区 · 标题、分割线都可以按需加"),
   t("已复制 {0} · 在要放的块里按 Ctrl+V 粘贴到它后面"), t("已复制 {0} 格"),
+  t("批注已挂到新的位置"), t("列宽已按内容调整，无需再调。"), t("页面上的图片已经都是这个宽度。"),
+  t("这一列已经是这个顺序。"), t("已取消这一列的排序。"),
+  t("已同步所有文件夹的源码和纯文本字号"), t("已删除公式列「{0}」"), t("已删除「{0}」这一列"),
+  t("已撤销"), t("正在换图…"), t("已换图"), t("已改链接"),
   t("已保存"), t("标题已更新"),
-  t("已取消调整"), t("已取消移动"), t("位置没有变化"),
+  t("已取消调整"), t("已取消移动"), t("已取消重新指定位置"), t("位置没有变化"),
   t("已选中 {0} 块 · Delete 删除 · 拖动手柄一起移动 · Esc 取消"), t("已选中{0} · Delete 删除{1} · Esc 取消"),
   t("已选中{0} · Delete 删除 · Esc 取消{1}"), t("已选中这一块的文字 · 再按 {0} 选中{1}"), t("已选中这一块的文字"), // Ctrl+A (select-all/)
   t("正在移动{0} · 拖到要放的位置后松开 · 停在选项卡上切换，停在折叠块标题上展开 · Esc 取消"),
@@ -44,4 +49,10 @@ let patterns = null;
 export function routine(text) {
   patterns ??= { told: TOLD().map(patternOf), routine: ROUTINE().map(patternOf) };
   return !patterns.told.some((pattern) => pattern.test(text)) && patterns.routine.some((pattern) => pattern.test(text));
+}
+
+// The editor, embedded file views and plain HTML use different outlets. A notice with a
+// recovery action or text to take away must still be offered by the caller.
+export function muted(text, kind) {
+  return Boolean(text) && kind !== "error" && preference("quietNotices") && (kind === "hint" || routine(text));
 }

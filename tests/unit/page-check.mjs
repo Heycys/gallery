@@ -18,7 +18,8 @@ import { readCatalog } from "../../src/shared/component-catalog.mjs";
 import { cardsChanged, cardsOf as cardsOfHome, withCardIds } from "../../src/shared/page-cards.mjs";
 import { pageFiles } from "../../src/shared/pages.mjs";
 import { addShipped, shippedBlocks } from "../../src/shared/shipped-blocks.mjs";
-import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
+import { internalWorkspace } from "../../src/shared/gallery-paths.mjs";
+import { layoutOf, settingsMark } from "../../src/shared/places.mjs";
 
 // gallery page check and gallery page try without a browser (src/cli/page-check.mjs, page-try.mjs; decided
 // 2026-11-07): the structure a custom page is held to,
@@ -44,22 +45,36 @@ import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
 // what a page try says of a write outside the card's data parts (the card's place, another card, its
 // own frame, the page's head) and of one inside them; and the addresses of a page's own files as the
 // page is served (withPageAssets) and as a block's write brings them back (withOwnAssets).
-
-const root = mkdtempSync(path.join(tmpdir(), "page-check-"));
+//
+// The places one folder's (placesOf: the asset folder the test's folder, its components/ and pages/ the blocks' and the custom
+// pages'; the data folder its .gallery/). The functions run on the root the app host and the commands give them, the internal
+// workspace of the data folder (never made), the settings the data folder's settings.json and what the page service and page check
+// keep of a page (layoutOf's pageState and pageQa) the data folder's. The second set of places (the default home page) is named by
+// placesOf in its turn, and the first again after it. Put back at the end.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+const placesOf = (folder) => {
+  process.env.GALLERY_ASSETS_DIR = folder;
+  process.env.GALLERY_DATA_DIR = path.join(folder, ".gallery");
+  return internalWorkspace();
+};
+// The places made: the data folder made for the files the test writes into it.
+const prepared = (folder) => fs.mkdirSync(path.join(folder, ".gallery"), { recursive: true });
+const folder = mkdtempSync(path.join(tmpdir(), "page-check-"));
+const root = placesOf(folder);
 try {
-  await ensureWorkspace(root);
-  const at = (...parts) => path.join(root, ...parts);
+  prepared(folder);
+  const at = (...parts) => path.join(folder, ...parts);
   // Gallery's note and habit, as gallery block add puts them in; a block of documents alone; one turned off.
   for (const block of shippedBlocks().filter(({ pack, name }) => pack === "gallery" && ["note", "habit"].includes(name))) addShipped(root, block);
   const writeBlock = (id, manifest) => {
-    const folder = at("components", ...id.split("/"));
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, "component.json"), JSON.stringify({ id, apiVersion: 1, version: "1.0.0", name: { zh: "块", en: "Block" }, description: { zh: "块", en: "Block" }, parts: {}, ...manifest }));
-    fs.writeFileSync(path.join(folder, "template.html"), `<div data-doc-component="${id}"><p>x</p></div>\n`);
+    const block = at("components", ...id.split("/"));
+    fs.mkdirSync(block, { recursive: true });
+    fs.writeFileSync(path.join(block, "component.json"), JSON.stringify({ id, apiVersion: 1, version: "1.0.0", name: { zh: "块", en: "Block" }, description: { zh: "块", en: "Block" }, parts: {}, ...manifest }));
+    fs.writeFileSync(path.join(block, "template.html"), `<div data-doc-component="${id}"><p>x</p></div>\n`);
   };
   writeBlock("local/doc-only", {});
   writeBlock("local/off", { places: ["page"] });
-  fs.writeFileSync(at("gallery.json"), `${JSON.stringify({ gallery: "workspace", version: 1, components: { disabled: ["local/off"] } }, null, 2)}\n`);
+  fs.writeFileSync(layoutOf(root).settings, `${JSON.stringify({ ...settingsMark(root), components: { disabled: ["local/off"] } }, null, 2)}\n`);
   const catalog = readCatalog(root);
   assert.ok(catalog.packages.has("gallery/note") && catalog.packages.has("gallery/habit") && catalog.packages.has("local/doc-only"), [...catalog.packages.keys()].join());
 
@@ -134,7 +149,7 @@ ${cards.map((card) => `      ${card}`).join("\n")}
   // Blocks: not there, one of Gallery's own not added, turned off, of documents alone.
   const blocks = page({ cards: ["local/none", "gallery/today", "local/off", "local/doc-only"].map((id, index) => card(`data-card-id="c${index + 1}" data-x="${index * 3}" data-y="0" data-w="3" data-h="2"`, `<div data-doc-component="${id}"></div>`)) });
   const blocksSaid = check(blocks).map(({ what }) => what);
-  for (const want of [/^card c1's block local\/none: no custom block of that id in this workspace/, /^card c2's block gallery\/today: one of Gallery's own blocks, not yet in this workspace: gallery block add today/, /^card c3's block local\/off: turned off in 设置 › 组件列表/, /^card c4's block local\/doc-only: a block of documents \(its manifest's places has no "page"\)/]) {
+  for (const want of [/^card c1's block local\/none: no custom block of that id among yours/, /^card c2's block gallery\/today: one of Gallery's own blocks, not added yet: gallery block add today/, /^card c3's block local\/off: turned off in 设置 › 组件列表/, /^card c4's block local\/doc-only: a block of documents \(its manifest's places has no "page"\)/]) {
     assert.ok(blocksSaid.some((what) => want.test(what)), `${want}: ${blocksSaid.join("\n")}`);
   }
 
@@ -215,33 +230,36 @@ ${cards.map((card) => `      ${card}`).join("\n")}
   // The baseline: none; the page service's newest kept version; the last check that found nothing,
   // each with its time, which the page's writes since are told by.
   assert.equal(await baselineOf(root, "desk"), null);
-  const kept = at(".gallery", "state", "pages", "desk");
+  // (Both in the data folder: state/pages/<slug>/ and qa/<slug>/.)
+  const { pageState, pageQa } = layoutOf(root);
+  const kept = path.join(pageState, "pages", "desk");
   fs.mkdirSync(kept, { recursive: true });
   fs.writeFileSync(path.join(kept, "001762500000000-0001.html"), "older");
   fs.writeFileSync(path.join(kept, "001762500000001-0002.html"), "newer");
   const fromService = await baselineOf(root, "desk");
   assert.ok(fromService.text === "newer" && fromService.at === 1762500000001 && /^the page as it was before its last write \(\d{4}-\d\d-\d\d \d\d:\d\d, local time; used because no check has passed yet\)$/.test(fromService.since), JSON.stringify(fromService));
-  fs.mkdirSync(at(".gallery", "qa", "desk"), { recursive: true });
-  fs.writeFileSync(at(".gallery", "qa", "desk", "checked.html"), "checked");
-  fs.utimesSync(at(".gallery", "qa", "desk", "checked.html"), new Date(1762600000000), new Date(1762600000000));
+  fs.mkdirSync(path.join(pageQa, "desk"), { recursive: true });
+  fs.writeFileSync(path.join(pageQa, "desk", "checked.html"), "checked");
+  fs.utimesSync(path.join(pageQa, "desk", "checked.html"), new Date(1762600000000), new Date(1762600000000));
   const fromCheck = await baselineOf(root, "desk");
   assert.ok(fromCheck.text === "checked" && fromCheck.at === 1762600000000 && fromCheck.since.startsWith("the last check that found nothing ("), JSON.stringify(fromCheck));
   // The page service's writes since a time, as it tells them (a line it cannot read skipped).
   fs.writeFileSync(path.join(kept, WRITES_FILE), `${JSON.stringify({ at: 1762599999999, op: "place", by: "page", cards: { c1: ["cells"] } })}\nnot json\n${JSON.stringify({ at: 1762600000000, op: "edit", by: "page", cards: { c2: ["content"] } })}\n`);
-  assert.deepEqual((await pageWritesSince(at(".gallery", "state"), "desk", fromCheck.at)).map(({ op }) => op), ["edit"], "at the baseline's time or after");
-  assert.deepEqual(await pageWritesSince(at(".gallery", "state"), "none", 0), [], "a page the service never wrote");
+  assert.deepEqual((await pageWritesSince(pageState, "desk", fromCheck.at)).map(({ op }) => op), ["edit"], "at the baseline's time or after");
+  assert.deepEqual(await pageWritesSince(pageState, "none", 0), [], "a page the service never wrote");
 
   // The cards Gallery put on the default home page are its own, neither the user's nor the Agent's: an
-  // Agent's first check of a new workspace's home page (the page as it was before the write that put
+  // Agent's first check of a first start's home page (the page as it was before the write that put
   // them there is its baseline: no check has found nothing yet) tells them marked GALLERYS_MARK, and a
   // reader's own 恢复默认卡片 from the sidebar, a write by the page, stays the user's.
   {
-    const fresh = mkdtempSync(path.join(tmpdir(), "page-check-home-"));
+    const freshFolder = mkdtempSync(path.join(tmpdir(), "page-check-home-"));
+    const fresh = placesOf(freshFolder);
     try {
-      await ensureWorkspace(fresh);
+      prepared(freshFolder);
       const made = await makeDefaultHome(fresh, { env: {} });
       assert.equal(made.did, "made", JSON.stringify(made));
-      const state = layoutOf(fresh).state;
+      const state = layoutOf(fresh).pageState; // (the data folder's state/)
       const homeText = fs.readFileSync(pageFiles("home", fresh).html, "utf8");
       const first = await baselineOf(fresh, "home");
       assert.ok(first && first.since.startsWith("the page as it was before its last write ("), JSON.stringify(first));
@@ -266,7 +284,7 @@ ${cards.map((card) => `      ${card}`).join("\n")}
       const [, taken] = await service.apply("home", { op: "remove", card: "c2", base: base("c2") });
       assert.ok(taken.ok, JSON.stringify(taken));
       await new Promise((resolve) => setTimeout(resolve, 20));
-      const checkedHome = path.join(layoutOf(fresh).qa, "home", "checked.html");
+      const checkedHome = path.join(layoutOf(fresh).pageQa, "home", "checked.html");
       fs.mkdirSync(path.dirname(checkedHome), { recursive: true });
       fs.writeFileSync(checkedHome, fs.readFileSync(pageFiles("home", fresh).html, "utf8"));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -280,7 +298,8 @@ ${cards.map((card) => `      ${card}`).join("\n")}
       assert.ok(laterSaid.includes(`  added    c2 (gallery/weather) at x 4, y 0, 4 × 2 ${USERS_MARK}`), laterSaid.join("\n"));
       assert.ok(!laterSaid.join("\n").includes(GALLERYS_MARK), "a reader's own restore is the user's, not Gallery's");
     } finally {
-      rmSync(fresh, { recursive: true, force: true });
+      placesOf(folder); // the first places again
+      rmSync(freshFolder, { recursive: true, force: true });
     }
   }
 
@@ -308,11 +327,11 @@ ${cards.map((card) => `      ${card}`).join("\n")}
   assert.ok(outSaid.lines.includes("  FAIL page.html:12: the press changed page.html outside card c1's data parts: card c2 (gallery/habit)'s place, x 4, y 0, w 4, h 2 then x 4, y 2, w 4, h 2, where a reader's gesture on the card is to change its data parts alone") && outSaid.code === 1, outSaid.lines.join("\n"));
 
   // ---------- a page's own files' addresses ----------
-  const served = withPageAssets('<img src="assets/cover.png" srcset="assets/cover.png 1x, ./assets/big.png 2x"><i style="background: url(assets/cover.png#x)"></i><a href="assets/doc.pdf?v=1">a</a><img src="assets/sub/a.png"><img src="cover.png"><style>.a { background: url("assets/b.png") }</style>', "desk");
+  const served = withPageAssets('<img src="assets/cover.png" srcset="assets/cover.png 1x, ./assets/big.png 2x"><i style="background: url(assets/cover.png#x)"></i><a href="assets/doc.pdf?v=1">a</a><img src="assets/sub/a.png"><img src="cover.png"><style>.a { background: url("assets/b.png") }</style>', "desk", at(".gallery", "pages", "desk"));
   assert.equal(served, '<img src="/pages/desk/assets/cover.png" srcset="/pages/desk/assets/cover.png 1x, /pages/desk/assets/big.png 2x"><i style="background: url(/pages/desk/assets/cover.png#x)"></i><a href="/pages/desk/assets/doc.pdf?v=1">a</a><img src="assets/sub/a.png"><img src="cover.png"><style>.a { background: url("/pages/desk/assets/b.png") }</style>', "each file of assets/ where the server serves it; what it serves none of as written");
-  assert.equal(withPageAssets("<p>no files</p>", "desk"), "<p>no files</p>");
+  assert.equal(withPageAssets("<p>no files</p>", "desk", at(".gallery", "pages", "desk")), "<p>no files</p>");
   assert.equal(withOwnAssets('<img src="/pages/desk/assets/cover.png" srcset="/pages/desk/assets/a.png 1x,/pages/desk/assets/b.png 2x"><i style="background:url(/pages/desk/assets/c.png)"></i><img src="/pages/other/assets/d.png">', "desk"), '<img src="assets/cover.png" srcset="assets/a.png 1x,assets/b.png 2x"><i style="background:url(assets/c.png)"></i><img src="/pages/other/assets/d.png">', "a block's write brings its page's own addresses back as the folder's");
-  assert.equal(layoutOf(root).scratch, at(".gallery", "try"));
+  assert.equal(layoutOf(root).pageScratch, at("try"), "page try's and page check's scratch copies: the asset folder's try/");
 
   // ---------- a look waits for what the page reads of the workspace ----------
   // The page a look pictures is given watchQueries' script (watching): each fetch of the query route is
@@ -457,7 +476,7 @@ ${cards.map((card) => `      ${card}`).join("\n")}
     const run = async (options, limits = quick) => {
       const { log, browser } = browserOf(options);
       const began = Date.now();
-      const seen = await look(browser, { address: "http://127.0.0.1:4317/pages/try-x", out: path.join(root, "pictures"), limits });
+      const seen = await look(browser, { address: "http://127.0.0.1:4317/pages/try-x", out: at("pictures"), limits });
       return { seen, log, ms: Date.now() - began };
     };
 
@@ -515,6 +534,10 @@ ${cards.map((card) => `      ${card}`).join("\n")}
     assert.deepEqual([seconds(30_000), seconds(300), seconds(1500), seconds(120_000)], ["30 s", "0.3 s", "1.5 s", "120 s"]);
   }
 } finally {
-  rmSync(root, { recursive: true, force: true });
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(folder, { recursive: true, force: true });
 }
 console.log("Checked gallery page check and page try without a browser: a page's structure, each problem at its line (a page's own scripts, frames and stylesheets none of them, no main where it has a board, ids missing, bad or twice, a card outside a board, with no instance or two, cells off the board, past its row or shared, blocks not there, not added, turned off or of documents alone, its own files not there, named as the route serves none, or written relative elsewhere; nothing of a link or a data part's script); its changes since a version (added, taken out, moved, resized, data with its lines, a card's own markup, the page's own HTML; the ids the service gives and the blanks a card takes with it aside) and the baseline they are told against; what page try says of a write outside the card's data parts and inside them; and a page's own files addressed where the server serves them, and back; a look counting the page's reads of the workspace while they wait (with the block whose kit.js asked) and drawn not calling the page still while one does, for the wait it is given and no longer; and that a look never waits without a bound (a step, a whole look, a tab, a context or a browser that does not answer, open or close: a problem naming what it waited for).");

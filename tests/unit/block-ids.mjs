@@ -1,25 +1,23 @@
-import "./workspace-env.mjs";
+import { galleryText, openFolder, openPage } from "./folder-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import { createEditService } from "../../src/editor/service.mjs";
-import { addBlockIds, applyEdits, commitEdits, findBlocks, findUnits, hashOf, pendingBlockIds, randomBlockId as serverBlockId } from "../../src/editor/source.mjs";
+import { addBlockIds, applyEdits, commitEdits, exportedSource, findBlocks, findUnits, hashOf, pendingBlockIds, randomBlockId as serverBlockId, shownSource } from "../../src/editor/source.mjs";
 import { blocksWithoutIds, placeGivenIds, startTagLabel } from "../../src/editor/source/ids.mjs";
 import { BLOCK_ID, REQUEST_ID, randomBlockId, randomId, randomRequestId } from "../../src/shared/ids.mjs";
 import { checkReports } from "../../src/render/pipeline.mjs";
 import { loadReports } from "../../src/render/reports.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 import { locate } from "../../src/editor/source/locate.mjs";
 import { unitHash } from "../../src/editor/source/units.mjs";
 import { newNames } from "../../src/shared/new-names.mjs";
 
 // Block ids (data-block-id): the identity the preview editor's commits find a block by (commitEdits;
-// a block that has none yet is found by what it said when the page opened); given lazily, and once to existing reports by the
-// migration (add-block-ids.mjs). See "Block ids" in docs/editor.md.
+// a block that has none yet is found by what it said when the page opened); given lazily, at the first commit that names a block, and
+// in memory to every block of an export. See "Block ids" in docs/editor.md.
 
 const page = (body) => `<!doctype html>\n<html><head><title>t</title></head><body>\n<main>\n${body}</main>\n</body></html>\n`;
-const SRC = page(`  <section class="doc-section" aria-labelledby="a" data-block-id="sa000001">
+const SRC_BODY = `  <section class="doc-section" aria-labelledby="a" data-block-id="sa000001">
     <h2 id="a">第一章</h2>
     <p data-block-id="pa000001">甲段：我们先理解材料，再选择组件。</p>
     <p data-block-id="pa000002">重复的一段。</p>
@@ -33,7 +31,8 @@ const SRC = page(`  <section class="doc-section" aria-labelledby="a" data-block-
     <h2 id="b">第二章</h2>
     <p data-block-id="pb000001">乙段。</p>
   </section>
-`);
+`;
+const SRC = page(SRC_BODY);
 const strip = (html) => html.replace(/ data-block-id="[^"]*"/g, "");
 const blockOf = (source, text) => findBlocks(source).find((block) => source.slice(block.innerStart, block.innerEnd).includes(text));
 const unitOf = (source, text) => findUnits(source).units.find((unit) => unit.text !== undefined && source.slice(unit.elStart, unit.end).includes(text));
@@ -181,7 +180,7 @@ const commitText = (current, source, unit, html) => {
   assert.equal(locate(capital, shouted, first), findUnits(shouted).units[0].start, "found where it was");
 }
 
-// The migration: every unit gets an id, a repeated one is replaced (the first keeps it), the file
+// addBlockIds (what the export and an import give): every unit gets an id, a repeated one is replaced (the first keeps it), the file
 // changes nowhere else, and a second run finds nothing to do. What was given is listed in the file's
 // order, each block by its start tag (as gallery check listed it before: blocksWithoutIds), and found
 // at its line (placeGivenIds: what gallery export prints).
@@ -250,7 +249,7 @@ const commitText = (current, source, unit, html) => {
 // the checks, and so it does with a report.json that still says "template": true (templates are
 // gone: the flag means nothing).
 {
-  const [gallery] = (await loadReports(["component-catalog"], { directory: path.join(import.meta.dirname, "..", "fixtures") })).reports; // tests/fixtures/component-catalog/
+  const [gallery] = (await loadReports(["component-catalog"], documentsOf(path.join(import.meta.dirname, "..", "fixtures")))).reports; // tests/fixtures/component-catalog/
   gallery.html = newNames(gallery.html); // as the tools read it: the Component Catalog is the user's, written in the kit's old names
   assert.equal(gallery.metadata.template, undefined, "the Component Catalog is no template");
   const migrated = addBlockIds(gallery.html).text;
@@ -263,104 +262,52 @@ const commitText = (current, source, unit, html) => {
   assert.ok(failures.some((message) => message.startsWith("data-block-id repeats")), failures.join("\n"));
 }
 
-// Through the commit endpoint (ids on, as the preview server has them): the first commit of a
-// block names it, a later commit from the same page leaves that id alone.
+// Through a folder runtime's commit route (a Gallery document whose blocks have no ids): the first commit of a block names it, a later
+// commit from the same page leaves that id alone.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-ids-"));
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
-  const source = strip(SRC);
-  await fs.writeFile(file, source);
-  const service = createEditService({ reportsDirectory: root, ids: sequence("e") });
-  const map = JSON.parse(service.preview("demo", source).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
-  const server = http.createServer((request, response) => service.commit(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = (body, route = "commit") => fetch(`http://${host}/__gallery/edit/${route}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-    body: JSON.stringify({ slug: "demo", opening: map.version, ...body }),
-  }).then((response) => response.json());
-  // A paragraph's text, named as the page names it before it has an id.
-  const commitText = (words, html) => {
-    const entry = map.blocks.find((candidate) => candidate.inner.includes(words));
-    const unit = { key: entry.unit, open: entry.unit, hash: map.units[entry.unit].hash };
-    return { texts: [{ key: "t", block: { unit, self: true, before: entry.inner }, parts: [{ keep: true, html }] }] };
-  };
+  const folder = await openFolder({ files: { "demo.html": await galleryText("示例", { body: strip(SRC_BODY) }) } });
   try {
-    assert.ok((await post(commitText("甲段", "甲段（人改）"))).ok);
-    assert.ok((await fs.readFile(file, "utf8")).includes(`<p data-block-id="e0000001">甲段（人改）</p>`));
-    assert.ok((await post(commitText("乙段", "乙段（人改）"))).ok, "a second commit from the page opened before");
-    const text = await fs.readFile(file, "utf8");
-    assert.ok(text.includes(`<p data-block-id="e0000001">甲段（人改）</p>`) && text.includes(`<p data-block-id="e0000002">乙段（人改）</p>`));
-    assert.equal(strip(text), source.replace("甲段：我们先理解材料，再选择组件。", "甲段（人改）").replace("乙段。", "乙段（人改）"));
-
-    // No endpoint takes ids out of a file again (templates, which kept none, are gone), and no page
-    // is told it shows one.
-    assert.equal(service.clean, undefined);
-    assert.equal(JSON.parse(service.preview("demo", text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]).template, undefined);
+    const before = await folder.file("demo.html");
+    const page = await openPage(folder, folder.idOf("demo.html"));
+    const idOf = (file, words) => new RegExp(`<p data-block-id="([a-z][a-z0-9]{7})">${words}</p>`).exec(file)?.[1];
+    page.type("甲段：我们先理解材料，再选择组件。", "（人改）");
+    assert.equal((await page.commit()).status, 200);
+    const first = await folder.file("demo.html");
+    const named = idOf(first, "甲段：我们先理解材料，再选择组件。（人改）");
+    assert.ok(named, "the first commit named the block it changed");
+    page.type("乙段。", "（人改）"); // a second commit from the page opened before
+    assert.equal((await page.commit()).status, 200);
+    const text = await folder.file("demo.html");
+    const second = idOf(text, "乙段。（人改）");
+    assert.ok(second && second !== named, "the second block named");
+    assert.equal(idOf(text, "甲段：我们先理解材料，再选择组件。（人改）"), named, "a later commit leaves the first id alone");
+    assert.equal(strip(text), strip(before).replace("甲段：我们先理解材料，再选择组件。", "甲段：我们先理解材料，再选择组件。（人改）").replace("乙段。", "乙段。（人改）"));
   } finally {
-    server.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
   }
 }
 
-// The hand-in (an export's write of the file, POST /__gallery/edit/hand-in while a preview server runs,
-// edits.handIn for the workbench's 导出): the file as its pages see it, every block given an id; asked
-// again, nothing left to do. A report whose ids repeat is left as it is (the export's check names them,
-// never renamed), and one whose report.json still says "template": true is handed in as any; a
-// command of another directory of reports is refused (the state directory it found this server by
-// may be another checkout's).
+// What an export is made of (exportedSource, since 2a — it writes nothing
+// of the file): the file as its pages see it with every block given an id, worked out in memory, the same ids at every hand-in
+// of the same file (stableBlockIds). A document whose ids repeat answers them (the export's check names them, never renamed).
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-hand-in-"));
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
   const natural = strip(SRC).replace("乙段。", "乙段<mark>标记</mark>。");
-  await fs.writeFile(file, natural);
   const finish = (text) => text.replace("</head>", "<script data-kit-tag></script></head>");
-  const service = createEditService({ reportsDirectory: root, ids: sequence("h"), finish });
-  const server = http.createServer(service.handInRequest);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = (body) => fetch(`http://${host}/__gallery/edit/hand-in`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-    body: JSON.stringify(body),
-  }).then(async (response) => ({ status: response.status, body: await response.json() }));
-  try {
-    const shown = (await service.read("demo")).text;
-    assert.ok(shown.includes('乙段<span class="doc-highlight-yellow">标记</span>。') && shown.includes("data-kit-tag") && (await fs.readFile(file, "utf8")) === natural, "read: the page's text, the file as written");
-    const elsewhere = await post({ slug: "demo", workspace: path.join(root, "other") });
-    assert.ok(elsewhere.status === 409 && elsewhere.body.reason === "elsewhere" && (await fs.readFile(file, "utf8")) === natural, "another directory's command is refused");
-    const handed = await post({ slug: "demo", workspace: root });
-    const text = await fs.readFile(file, "utf8");
-    assert.ok(handed.body.ok && handed.body.written && handed.body.changes.map((change) => change.rule).join() === "mark", JSON.stringify(handed.body));
-    assert.equal(handed.body.added, findUnits(shown).units.length, "every block given an id");
-    assert.deepEqual(findUnits(text).units.filter((unit) => !unit.blockId), [], "none without one");
-    assert.equal(strip(text), shown, "the page's text, the ids aside");
-    // Each block given an id said with its line in the file written, its start tag and its id.
-    const lines = text.split("\n");
-    assert.equal(handed.body.given.length, handed.body.added);
-    for (const { id, line, tag } of handed.body.given) assert.ok(lines[line - 1].includes(`data-block-id="${id}"`) && lines[line - 1].includes(tag.slice(0, -1).split(" ")[0]), `${id} on line ${line}: ${lines[line - 1]}`);
-    assert.deepEqual(handed.body.given.map(({ id }) => id), handed.body.given.map(({ id }) => id).sort(), "in the file's order (the ids made in it)");
-    assert.deepEqual((await post({ slug: "demo", workspace: root })).body, { ok: true, changes: [], added: 0, given: [], repeated: [], written: false, title: null, icon: null }, "a second hand-in: nothing to do");
-    assert.equal(await fs.readFile(file, "utf8"), text);
-    // A copy that kept its id: nothing written, the repeated id named.
-    const copied = natural.replace("<p>乙段", '<p data-block-id="twice">一</p><p data-block-id="twice">乙段');
-    await fs.writeFile(file, copied);
-    const repeated = await service.handIn("demo");
-    assert.ok(repeated.ok && !repeated.written && repeated.repeated[0]?.id === "twice" && (await fs.readFile(file, "utf8")) === copied, JSON.stringify(repeated));
-    // A report.json that still says "template": true is an ordinary report's: its page shows its
-    // natural HTML as the kit's, and its hand-in gives every block an id.
-    await fs.writeFile(path.join(root, "demo", "report.json"), JSON.stringify({ title: "t", template: true }));
-    await fs.writeFile(file, natural);
-    assert.notEqual((await service.read("demo")).text, natural, "its page shows the kit's markup");
-    const old = await service.handIn("demo");
-    assert.ok(old.written && old.added > 0 && findUnits(await fs.readFile(file, "utf8")).units.every((unit) => unit.blockId), JSON.stringify(old));
-  } finally {
-    server.close();
-    await fs.rm(root, { recursive: true, force: true });
-  }
+  const shown = shownSource(natural, { finish }).text;
+  assert.ok(shown.includes('乙段<span class="doc-highlight-yellow">标记</span>。') && shown.includes("data-kit-tag"), "the page's text: the kit's markup");
+  const handed = exportedSource(natural, { finish });
+  assert.ok(handed.changes.map((change) => change.rule).join() === "mark", JSON.stringify(handed.changes));
+  assert.equal(handed.added, findUnits(shown).units.length, "every block given an id, in memory");
+  assert.deepEqual(findUnits(handed.text).units.filter((unit) => !unit.blockId), [], "none without one");
+  assert.equal(strip(handed.text), shown, "the page's text, the ids aside");
+  const lines = handed.text.split("\n");
+  assert.equal(handed.given.length, handed.added);
+  for (const { id, line, tag } of handed.given) assert.ok(lines[line - 1].includes(`data-block-id="${id}"`) && lines[line - 1].includes(tag.slice(0, -1).split(" ")[0]), `${id} on line ${line}: ${lines[line - 1]}`);
+  assert.equal(exportedSource(natural, { finish }).text, handed.text, "a second hand-in: the same text, the same ids");
+  // A copy that kept its id: nothing given, the repeated id named.
+  const copied = natural.replace("<p>乙段", '<p data-block-id="twice">一</p><p data-block-id="twice">乙段');
+  const repeated = exportedSource(copied, { finish });
+  assert.ok(repeated.added === 0 && repeated.text === copied && repeated.repeated[0]?.id === "twice", JSON.stringify(repeated.repeated));
 }
 
 // The random ids are made in one place (src/shared/ids.mjs) for the page and the server, and the format
@@ -378,4 +325,4 @@ const commitText = (current, source, unit, html) => {
   assert.ok(new Set(Array.from({ length: 500 }, randomBlockId)).size > 490, "ids do not repeat");
 }
 
-console.log("Checked block ids: no binding, found by id when moved and changed (a card's text through its card), duplicates told apart, a repeated id a conflict and a dropped one found as the page opened the block, deletions around an edit as conflicts, ids given lazily (edits, card text, splits, moves, sizes, new sections; kept on conversion; none without edits), the migration and its idempotence (what it gave listed by line and start tag, as the check lists what an export will give beforehand), the repeated-id check (an old template flag nothing), the commit endpoint, a unit's hash without its ids (start tags ending in whitespace, ids in capitals too), and the hand-in (every block given an id, once, each said at its line; repeated ids left as they are, an old template flag nothing).");
+console.log("Checked block ids: no binding, found by id when moved and changed (a card's text through its card), duplicates told apart, a repeated id a conflict and a dropped one found as the page opened the block, deletions around an edit as conflicts, ids given lazily (edits, card text, splits, moves, sizes, new sections; kept on conversion; none without edits), addBlockIds and its idempotence (what it gave listed by line and start tag, as the check lists what an export will give beforehand), the repeated-id check (an old template flag nothing), a folder runtime's commit route, a unit's hash without its ids (start tags ending in whitespace, ids in capitals too), and the hand-in (every block given an id, once, each said at its line; repeated ids left as they are, an old template flag nothing).");

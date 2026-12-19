@@ -1,0 +1,857 @@
+import { parseFragment } from "parse5";
+import { codeSpan, delimiterCan, destination, escapeWords } from "./escape.mjs";
+import { linkOf, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
+import { WORD } from "../../shared/inline-spacing.mjs";
+import { formulaSource } from "./math-text.mjs";
+import { HIGHLIGHT_EMOJI, colourAt } from "./obsidian-marks.mjs";
+import { wholeTag } from "../../shared/obsidian-tags.mjs";
+import { hashText, parseTree } from "./parse.mjs";
+
+// A text block's words written back into Markdown ("块内三层"). The
+// view's words and the engine's are read as flat runs of tokens (inline.mjs: a character with its formats, an atom, a
+// line break) and lined up (the longest run they share); what differs falls into hunks. Each hunk is written at the
+// narrowest place of the Markdown that can hold it: within the one text node it changes (layer 1: only those words),
+// else within the inline element around it or in its place (layer 2: an element whose range stays keeps its marks,
+// what did not change is copied from the source), else the whole block's words anew (layer 3), always copying the
+// source of what did not change (an escape, a reference, a soft line break, an atom stay as written). New words are
+// escaped by tier (escape.mjs); a format's marks follow the ones the document uses nearest, and where CommonMark would
+// not read them as a format (beside Chinese punctuation) its HTML tags are written instead.
+
+const SEP = String.fromCharCode(1);
+/** A line break in written words: the line ending and the prefix of the block's next line go there. */
+export const LB = String.fromCharCode(2);
+const shortHash = (text) => hashText(text).slice(0, 8);
+
+/**
+ * The address words of a bare address (GFM's autolink literal) or one in <…> say, as GFM reads them written where
+ * the first attempt writes them, alone (bare: as they are; in <…>: <words>): the address of the one link they make
+ * whole, of a scheme the view lets through (render.mjs safeAddress: http, https, mailto), which GFM makes of them as
+ * a link of the view's is made (verify.mjs derived: the words, or them under http:// or mailto:); else null. So an end
+ * GFM leaves out of a bare address (a period, a ], an e-mail address's - or _), a domain it does not take
+ * (www.a_b.c_d), words that are no address or no address of those schemes make none. Read alone, at a paragraph's
+ * start and unescaped: in the block, what stands before the words (`：`, `，`, a quote, `-`, `[`, `\_`) or the escapes
+ * of the first attempt's tiers 1 and 2 (`mailto\:c\@d.example`) may have GFM read them otherwise (mdast's autolink
+ * transform, not micromark's tokenizer: an end ~ * _ kept, www. before an e-mail address), so a change written alone
+ * (the first attempt) and the same change beside an address run on (the angle attempt) may give two addresses, each
+ * read back right (docs/folders.md "Not yet").
+ */
+export function addressRead(text, form) {
+  const url = linkRead(form === "angle" ? `<${text}>` : text, text);
+  return url !== null && /^(?:https?|mailto):/i.test(url) ? url : null;
+}
+
+// The address of Markdown that GFM reads, alone, as one link over `text` and nothing else; else null.
+function linkRead(source, text) {
+  const tree = parseTree(source);
+  const block = tree.children.length === 1 ? tree.children[0] : null;
+  const link = block?.type === "paragraph" && block.children.length === 1 ? block.children[0] : null;
+  if (link?.type !== "link" || link.children.length !== 1 || link.children[0].type !== "text" || link.children[0].value !== text) return null;
+  return link.url;
+}
+
+// An address written <words>: one of a scheme, its words, none of white space, < and > in them.
+const angled = (url, text) => /^[a-z][a-z0-9+.-]*:/i.test(url) && url === text && !/[\s<>]/.test(text);
+
+// A link to `url` over `text` as the angle attempt writes it: <words>, else [words](address).
+const linkTo = (url, text, cell) => (angled(url, text) ? `<${text}>` : `[${escapeWords(text, { tier: 1, cell })}](${destination(url)})`);
+
+const noHref = (style) => style.replace(/a\[href=[^\]]*\]/g, "a");
+const HTML_ONLY = new Set(["sup", "sub", "mark"]); // and an underline (u[…]): formats only HTML writes (a vault writes a highlight ==…==)
+// A highlight's style name (inline.mjs: "mark", a vault's colour's "mark-<colour>"), and its colour (yellow the plain one).
+const HIGHLIGHT = /^mark(?:-(red|orange|green|blue|purple))?$/;
+const keyOf = (token) => {
+  if (token.t === "c") return `c${token.ch}${SEP}${noHref(token.style)}`;
+  if (token.t === "a") return `a${token.html}${SEP}${noHref(token.style)}`;
+  if (token.t === "br") return `b${SEP}${noHref(token.style)}`;
+  return `x${token.html}`;
+};
+const fits = (style, base) => base === "" || style === base || style.startsWith(`${base}/`);
+const isSpace = (token) => token?.t === "c" && token.ch === " ";
+
+/**
+ * The view's tokens of a text block (`inner`, its inner HTML) with their sources (render.mjs's map `mapped`): each
+ * character's [from, to), node and innermost element (within), each atom's and line break's source; the page's pads
+ * (inline.mjs) marked. Null when the map does not line up with them.
+ */
+export function oldTokens(inner, mapped) {
+  const raw = tokensOf(inner, { pad: true });
+  let chars = 0;
+  let items = 0;
+  for (const token of raw) {
+    if (token.t === "c" && !token.pad) {
+      if (chars >= mapped.from.length) return null;
+      Object.assign(token, { from: mapped.from[chars], to: mapped.to[chars], node: mapped.node[chars], within: mapped.within?.[chars] ?? -1, index: chars, last: chars });
+      chars++;
+    } else if (token.t === "a" || token.t === "br") {
+      const at = mapped.atomAt?.[items++];
+      if (!at) return null;
+      Object.assign(token, { from: at.start, to: at.end, within: at.within, kind: at.kind, node: -1 });
+    } else Object.assign(token, { from: -1, to: -1, node: -1, within: -1 });
+  }
+  if (chars !== mapped.from.length || items !== (mapped.atomAt?.length ?? 0)) return null;
+  const tokens = spacedTokens(raw);
+  const elements = mapped.elements ?? [];
+  // A pad stands in the deepest element of a neighbour's whose style it has.
+  tokens.forEach((token, index) => {
+    if (!token.pad) return;
+    for (const near of [tokens[index - 1], tokens[index + 1]]) {
+      if (!near || near.pad) continue;
+      for (let at = near.within; at >= 0; at = elements[at].parent) {
+        if (elements[at].style === token.style) {
+          token.within = at;
+          return;
+        }
+      }
+    }
+  });
+  // Each element's span of tokens.
+  const spans = elements.map(() => [Infinity, -Infinity]);
+  tokens.forEach((token, index) => {
+    for (let at = token.within; at >= 0; at = elements[at].parent) {
+      spans[at][0] = Math.min(spans[at][0], index);
+      spans[at][1] = Math.max(spans[at][1], index + 1);
+    }
+  });
+  return { tokens, elements, spans };
+}
+
+/**
+ * The engine's tokens of a text block: for words, its spaces the page's (a non-breaking space with the spaces beside it one
+ * space), none at its edges, a line ending a space; for code (a code block's, a formula block's, an HTML block's words:
+ * `code`) its spaces the page's too, its edges and line endings as they are; for a code block's alone (`exact`) its
+ * characters as they are, a non-breaking space, a run of spaces and U+E000 among them. The page writes a code block's text
+ * as it shows it (its own inner), a formula block's TeX and an HTML block's words as any text block's (a non-breaking space
+ * with the spaces beside it one space): compared exactly, the file's own non-breaking spaces there, which no reader
+ * touched, would be written as spaces.
+ */
+export function newTokens(inner, { code = false, exact = false } = {}) {
+  if (exact) return tokensOf(inner);
+  const spaced = spacedTokens(tokensOf(inner));
+  if (code) return spaced;
+  const tokens = spaced.map((token) => (token.t === "c" && (token.ch === "\n" || token.ch === "\r") ? { ...token, ch: " " } : token));
+  let start = 0;
+  let end = tokens.length;
+  while (start < end && isSpace(tokens[start])) start++;
+  while (end > start && isSpace(tokens[end - 1])) end--;
+  return tokens.slice(start, end);
+}
+
+// The longest common subsequence of two token runs, by key: { matchOld, matchNew } (-1 for a token of neither).
+function lineUp(was, now) {
+  const matchOld = new Array(was.length).fill(-1);
+  const matchNew = new Array(now.length).fill(-1);
+  const a = was.map(keyOf);
+  const b = now.map(keyOf);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) {
+    matchOld[head] = head;
+    matchNew[head] = head;
+    head++;
+  }
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) {
+    matchOld[a.length - 1 - tail] = b.length - 1 - tail;
+    matchNew[b.length - 1 - tail] = a.length - 1 - tail;
+    tail++;
+  }
+  const n = a.length - head - tail;
+  const m = b.length - head - tail;
+  if (n > 0 && m > 0 && n * m <= 4_000_000 && n < 65535 && m < 65535) {
+    const width = m + 1;
+    const table = new Uint16Array((n + 1) * width);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        table[i * width + j] = a[head + i] === b[head + j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[head + i] === b[head + j]) {
+        matchOld[head + i] = head + j;
+        matchNew[head + j] = head + i;
+        i++;
+        j++;
+      } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i++;
+      else j++;
+    }
+  }
+  return { matchOld, matchNew };
+}
+
+/**
+ * Lines the view's words of a block up with the engine's: { matchOld, matchNew, hunks: [{ oa, ob, na, nb }], links:
+ * [{ element, url }] (a link whose address alone changed, its words the same) }.
+ */
+export function compare(old, now) {
+  const { matchOld, matchNew } = lineUp(old.tokens, now);
+  // A pair matched by its words whose styles differ in a link's address: the link's address changed when every token
+  // of it says the same new address; any other such pair is no match.
+  const links = new Map();
+  const unmatch = (i) => {
+    if (matchOld[i] >= 0) matchNew[matchOld[i]] = -1;
+    matchOld[i] = -1;
+  };
+  for (let i = 0; i < old.tokens.length; i++) {
+    const j = matchOld[i];
+    if (j < 0 || old.tokens[i].style === now[j].style) continue;
+    const was = styleParts(old.tokens[i].style);
+    const is = styleParts(now[j].style);
+    let element = null;
+    for (let depth = 0; depth < was.length; depth++) {
+      if (was[depth] === is[depth]) continue;
+      const from = linkOf(was[depth]);
+      const to = linkOf(is[depth] ?? "");
+      // The element of that depth around the token.
+      let at = old.tokens[i].within;
+      while (at >= 0 && styleParts(old.elements[at].style).length > depth + 1) at = old.elements[at].parent;
+      if (from === null || to === null || at < 0 || element !== null) {
+        element = -1;
+        break;
+      }
+      element = { at, url: to };
+    }
+    if (!element || element === -1) {
+      unmatch(i);
+      continue;
+    }
+    const seen = links.get(element.at);
+    if (seen === undefined) links.set(element.at, element.url);
+    else if (seen !== element.url) links.set(element.at, null);
+  }
+  const changed = [];
+  for (const [at, url] of links) {
+    const [t0, t1] = old.spans[at];
+    let whole = url !== null;
+    for (let i = t0; i < t1 && whole; i++) if (matchOld[i] < 0 || linkOf(styleParts(now[matchOld[i]].style)[styleParts(old.elements[at].style).length - 1] ?? "") !== url) whole = false;
+    if (whole) changed.push({ element: at, url });
+    else for (let i = t0; i < t1; i++) if (matchOld[i] >= 0 && old.tokens[i].style !== now[matchOld[i]].style) unmatch(i);
+  }
+  const hunks = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.tokens.length || j < now.length) {
+    if (i < old.tokens.length && j < now.length && matchOld[i] === j) {
+      i++;
+      j++;
+      continue;
+    }
+    const hunk = { oa: i, ob: i, na: j, nb: j };
+    while (i < old.tokens.length && matchOld[i] < 0) i++;
+    while (j < now.length && matchNew[j] < 0) j++;
+    hunk.ob = i;
+    hunk.nb = j;
+    // A run that only drops the page's pads changes nothing.
+    if (hunk.nb === hunk.na && old.tokens.slice(hunk.oa, hunk.ob).every((token) => token.pad)) continue;
+    if (hunk.ob > hunk.oa || hunk.nb > hunk.na) hunks.push(hunk);
+  }
+  return { matchOld, matchNew, hunks, links: changed };
+}
+
+/**
+ * Words of another block's that came into this one (a block joined to the one before it, the part of a block split
+ * off): the engine's tokens that none of the block's own lines up with, lined up with the tokens of `donor`
+ * (oldTokens' result for that block); each one that lines up is written as that block's source (`compared.donor`).
+ */
+export function borrow(now, compared, donor) {
+  const free = [];
+  now.forEach((token, j) => {
+    if ((compared.matchNew[j] ?? -1) < 0 && !compared.donor?.has(j)) free.push(j);
+  });
+  if (!free.length || !donor) return;
+  const { matchNew } = lineUp(donor.tokens, free.map((j) => now[j]));
+  compared.donor ??= new Map();
+  matchNew.forEach((i, k) => {
+    if (i >= 0 && donor.tokens[i].from >= 0 && !donor.tokens[i].pad) compared.donor.set(free[k], donor.tokens[i]);
+  });
+}
+
+// The chain of elements around an old token, innermost first.
+const chainOf = (old, token) => {
+  const chain = [];
+  for (let at = token.within; at >= 0; at = old.elements[at].parent) chain.push(at);
+  return chain;
+};
+const parentStyle = (old, at) => (old.elements[at].parent >= 0 ? old.elements[old.elements[at].parent].style : "");
+
+/**
+ * Where each hunk of a block is written (`layer` 2: as narrow as it can be; 3: the whole block's words): regions
+ * [{ from, to, style, ns, ne, pads }] (the source range replaced, the style around it, the span of the engine's
+ * tokens written there, spaces for the page's pads passed on the way), none overlapping. `edges`: the block's words'
+ * source range [start, end) (for a block of no words, where they would go).
+ */
+export function regionsOf(old, now, compared, { layer = 2, edges }) {
+  const { matchOld, matchNew, hunks } = compared;
+  const spanOf = (t0, t1) => {
+    // The engine's tokens of the old span [t0, t1) and of the hunks touching it.
+    let ns = null;
+    let ne = null;
+    for (let i = t0; i < t1; i++) if (matchOld[i] >= 0) {
+      ns ??= matchOld[i];
+      ne = matchOld[i] + 1;
+    }
+    for (const hunk of hunks) {
+      if (hunk.oa < t1 && hunk.ob > t0 || (hunk.oa === hunk.ob && hunk.oa > t0 && hunk.oa < t1) || (hunk.oa >= t0 && hunk.ob <= t1 && hunk.ob > hunk.oa)) {
+        ns = ns === null ? hunk.na : Math.min(ns, hunk.na);
+        ne = ne === null ? hunk.nb : Math.max(ne, hunk.nb);
+      }
+    }
+    return [ns ?? 0, ne ?? 0];
+  };
+  const runFits = (ns, ne, style) => now.slice(ns, ne).every((token) => fits(token.style, style));
+  const whole = () => ({ from: edges[0], to: edges[1], style: "", ns: 0, ne: now.length, os: 0, oe: old.tokens.length, element: -1 });
+  if (layer >= 3) return [whole()];
+  const regions = [];
+  for (const hunk of hunks) {
+    const gone = old.tokens.slice(hunk.oa, hunk.ob).filter((token) => !token.pad);
+    const added = now.slice(hunk.na, hunk.nb);
+    let region = null;
+    if (gone.length > 0) {
+      const [first] = gone;
+      const style = first.style;
+      if (gone.every((token) => token.t === "c" && token.node >= 0 && token.node === first.node && token.from >= 0) && added.every((token) => token.t === "c" && token.style === style)) {
+        region = { from: first.from, to: gone.at(-1).to, style, ns: hunk.na, ne: hunk.nb, os: hunk.oa, oe: hunk.ob, element: first.within, text: true };
+      }
+    } else {
+      // Words put in where nothing was: beside a neighbour of the same style, else at an element's edge.
+      let left = hunk.oa - 1;
+      let padsLeft = 0;
+      while (left >= 0 && old.tokens[left].pad) {
+        left--;
+        padsLeft++;
+      }
+      let right = hunk.ob;
+      let padsRight = 0;
+      while (right < old.tokens.length && old.tokens[right].pad) {
+        right++;
+        padsRight++;
+      }
+      const candidates = [];
+      const L = old.tokens[left];
+      const R = old.tokens[right];
+      if (L && L.from >= 0) candidates.push({ at: L.to, style: L.style, pads: padsLeft, side: -1, plain: L.t === "c" });
+      if (R && R.from >= 0) candidates.push({ at: R.from, style: R.style, pads: padsRight, side: 1, plain: R.t === "c" });
+      if (L) for (const at of chainOf(old, L)) {
+        if (old.spans[at][1] - 1 !== left) break;
+        candidates.push({ at: old.elements[at].end, style: parentStyle(old, at), pads: padsLeft, side: -1 });
+      }
+      if (R) for (const at of chainOf(old, R)) {
+        if (old.spans[at][0] !== right) break;
+        candidates.push({ at: old.elements[at].start, style: parentStyle(old, at), pads: padsRight, side: 1 });
+      }
+      if (!L) candidates.push({ at: edges[0], style: "", pads: padsLeft, side: -1 });
+      if (!R) candidates.push({ at: edges[1], style: "", pads: padsRight, side: 1 });
+      const plainIn = (style) => added.every((token) => token.t === "c" && token.style === style);
+      const exact = candidates.find((candidate) => candidate.plain && plainIn(candidate.style)) ?? candidates.find((candidate) => plainIn(candidate.style));
+      const deepest = [...candidates].filter((candidate) => runFits(hunk.na, hunk.nb, candidate.style)).sort((a, b) => styleParts(b.style).length - styleParts(a.style).length)[0];
+      const chosen = exact ?? deepest;
+      if (chosen) region = { from: chosen.at, to: chosen.at, style: chosen.style, ns: hunk.na, ne: hunk.nb, os: hunk.oa, oe: hunk.ob, element: null, pads: { left: chosen.side < 0 ? chosen.pads : 0, right: chosen.side > 0 ? chosen.pads : 0 }, text: plainIn(chosen.style) };
+    }
+    if (!region) {
+      // Wider: the lowest element holding all the hunk's tokens (both neighbours of words put in), its inside, else its whole.
+      const near = gone.length > 0 ? gone : [old.tokens[hunk.oa - 1], old.tokens[hunk.ob]].filter(Boolean);
+      const chains = near.map((token) => chainOf(old, token));
+      let common = chains.length ? chains[0].find((at) => chains.every((chain) => chain.includes(at))) ?? -1 : -1;
+      for (; common >= 0 && !region; common = old.elements[common].parent) {
+        const element = old.elements[common];
+        const [t0, t1] = old.spans[common];
+        const [ns, ne] = spanOf(t0, t1);
+        if (element.open[1] <= element.close[0] && runFits(ns, ne, element.style)) region = { from: element.open[1], to: element.close[0], style: element.style, ns, ne, os: t0, oe: t1, element: common };
+        else if (runFits(ns, ne, parentStyle(old, common))) region = { from: element.start, to: element.end, style: parentStyle(old, common), ns, ne, os: t0, oe: t1, element: common, outer: true };
+      }
+      if (!region) return [whole()];
+    }
+    regions.push(region);
+  }
+  // Regions that overlap (or touch inside one source range) become the whole block's: rare, and safe.
+  regions.sort((a, b) => a.from - b.from || a.to - b.to);
+  for (let index = 1; index < regions.length; index++) {
+    const [a, b] = [regions[index - 1], regions[index]];
+    if (b.from < a.to || (b.from === a.to && (a.to > a.from || b.to > b.from) && a.ne > b.ns)) return [whole()];
+    if (b.ns < a.ne) return [whole()];
+  }
+  return regions;
+}
+
+/**
+ * The Markdown written for the engine's tokens now[ns, ne) in a place whose style is `style` (`region`), copying the
+ * source of what lines up with the view's (old: oldTokens' result, compared: compare's; either may be null for words
+ * that are all new). Options: `md` (the source), `tier` (escapes), `html` (formats as their HTML tags), `mode`
+ * ("splice": soft line breaks kept as written, a new line break the eol and `prefix`; "lines": every line break LB;
+ * "single": on one line, a soft break a space), `cell`, `breaks` (the dialect writes a line break as a plain one), `obsidian`
+ * (the dialect is Obsidian's: escapeWords; `tagsAsWords`, a #tag typed escaped at tier 2 as any words),
+ * `markers` (what each format is written with: { strong, em, s }), `atoms` (data-md hash -> source of an atom of the
+ * file's), `before`/`after` (the source around the place), `lineStart`. Returns the text, or { reason }.
+ */
+export function writeWords(now, region, old, compared, options) {
+  const { md = "", tier = 0, fresh: anew = false, angle = false, mode = "splice", cell = false, breaks = false, eol = "\n", prefix = "", markers = {}, atoms = new Map(), obsidian = false } = options;
+  const matchNew = compared?.matchNew ?? [];
+  const pieces = [];
+  let failure = null;
+  const fail = (reason) => {
+    failure ??= reason;
+  };
+  const raw = (text) => pieces.push({ k: "raw", s: text });
+  const fresh = (text) => pieces.push({ k: "new", s: text });
+  const lineBreak = () => pieces.push({ k: "lb" });
+  // A source written in this mode: its line endings (and the prefixes after them) the mode's.
+  const sourceText = (text, soft) => {
+    if (mode === "splice" || !/[\r\n]/.test(text)) return raw(text);
+    if (mode === "single") return raw(soft ? " " : text.replace(/[ \t]*(?:\\)?(?:\r\n|\n|\r)[\s\S]*$/, "<br>"));
+    const head = text.replace(/(?:\r\n|\n|\r)[\s\S]*$/, "");
+    if (head) raw(head);
+    lineBreak();
+  };
+  const oldOf = (j) => (matchNew[j] >= 0 && old ? old.tokens[matchNew[j]] : null);
+
+  const emitToken = (token, j) => {
+    const was = oldOf(j) ?? compared?.donor?.get(j) ?? null;
+    if (token.t === "c") {
+      // A pad the page put in: none in the file, while the page would put it there again (a word beside the inline
+      // code or formula); else the space the reader now has there.
+      if (was?.pad) {
+        const isItem = (near) => near && (near.t === "a" || (near.t === "c" && /\/code$/.test(near.style)));
+        const [left, right] = [now[j - 1], now[j + 1]];
+        const other = isItem(left) ? right : isItem(right) ? left : null;
+        if (other && other.t === "c" && WORD.test(other.ch)) return;
+        if (!other) return;
+        return raw(" ");
+      }
+      if (was && was.from >= 0 && !anew) return sourceText(md.slice(was.from, was.to), was.ch === " ");
+      if (was && was.from >= 0 && /[\r\n]/.test(md.slice(was.from, was.to))) return sourceText(md.slice(was.from, was.to), true);
+      return fresh(token.ch);
+    }
+    if (token.t === "a") {
+      if (was && was.from >= 0) {
+        // A formula of the file's written `$…$`: as written, unless what now follows it would leave it words (assemble).
+        const source = md.slice(was.from, was.to);
+        if (/doc-math-inline/.test(token.html) && /^\$[^$][\s\S]*\$$/.test(source)) return pieces.push({ k: "raw", s: source, formula: source.slice(1, -1) });
+        return raw(source);
+      }
+      return newAtom(token);
+    }
+    if (token.t === "br") {
+      if (was && was.from >= 0) return sourceText(md.slice(was.from, was.to), false);
+      if (cell || mode === "single") return raw("<br>");
+      if (!breaks) raw("\\");
+      return lineBreak();
+    }
+    fail("unsupported");
+  };
+  const newAtom = (token) => {
+    const fragment = parseFragment(token.html);
+    const span = fragment.childNodes[0];
+    const classes = (span?.attrs?.find((entry) => entry.name === "class")?.value ?? "").split(/\s+/);
+    const text = (node) => (node.nodeName === "#text" ? node.value : (node.childNodes ?? []).map(text).join(""));
+    if (classes.includes("doc-math-inline")) {
+      const tex = text(span).replace(/^\\\(/, "").replace(/\\\)$/, "");
+      if (!tex.trim()) return fail("unsupported");
+      return pieces.push({ k: "raw", s: formulaSource(tex), formula: tex });
+    }
+    const hash = span?.attrs?.find((entry) => entry.name === "data-md")?.value;
+    // A vault's #tag the file holds no more where the engine has it (one the page still shows where the file now reads the words
+    // next to it otherwise: `#abc` with an x typed after it, `#abcx` in the file), or one of another note's (pasted, into a vault's
+    // page or a plain folder's): its words, which are its source (render.mjs), when they are one tag whole and data-md is their
+    // hash (as the view writes one: editor/components/markdown/index.mjs lets the commit through so); read back as a tag in a
+    // vault, as words elsewhere (verify.mjs compares the two alike). Any other is refused.
+    if (classes.includes("doc-md-atom") && span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value === "tag") {
+      const tag = text(span);
+      return wholeTag(tag) && hash === shortHash(tag) ? raw(tag) : fail("unsupported");
+    }
+    if (classes.includes("doc-md-atom") && hash && atoms.has(hash)) return raw(atoms.get(hash));
+    // A footnote's reference the page made ("/" 脚注): [^label], its label the identifier it names.
+    const label = span?.attrs?.find((entry) => entry.name === "data-md-fn")?.value;
+    if (classes.includes("doc-md-atom") && span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value === "footnote" && label && !/[\s\]\\^[]/.test(label)) return raw(`[^${label}]`);
+    // A wikilink the page made ("/" 子页面 in a vault: src/server/subpage-link.mjs wikiAtom): [[inside]], its inside its data-md-href,
+    // its hash that source's (a chip of another's, or one changed, none of it). The view of what is written draws it again as this
+    // very chip, or the write is refused (verify.mjs): a dialect of no wikilinks, a "!" written right before it (an embed).
+    const inside = span?.attrs?.find((entry) => entry.name === "data-md-href")?.value;
+    if (classes.includes("doc-md-atom") && span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value === "wikilink" && inside && inside.trim() === inside && !/[#^|[\]\n\r]/.test(inside) && hash === hashText(`[[${inside}]]`).slice(0, 8)) return raw(`[[${inside}]]`);
+    fail("unsupported");
+  };
+  // The view's element the engine's tokens now[j, k) in `inner` (a style) stand for, when they keep its range.
+  const counterpart = (j, k, inner) => {
+    if (!old) return null;
+    let at = null;
+    for (let index = j; index < k && at === null; index++) {
+      const was = oldOf(index);
+      if (!was || was.pad) continue;
+      for (let e = was.within; e >= 0; e = old.elements[e].parent) {
+        if (old.elements[e].style === inner) {
+          at = e;
+          break;
+        }
+      }
+      if (at === null) return null;
+    }
+    if (at === null) return null;
+    const [t0, t1] = old.spans[at];
+    for (let i = t0; i < t1; i++) {
+      const match = compared.matchOld[i];
+      if (match >= 0 && (match < j || match >= k)) return null;
+    }
+    for (let index = j; index < k; index++) {
+      const match = matchNew[index];
+      if (match >= 0 && !old.tokens[match].pad && (match < t0 || match >= t1)) return null;
+    }
+    let intact = k - j === t1 - t0;
+    for (let index = j; index < k && intact; index++) if (matchNew[index] !== t0 + index - j || now[index].style !== old.tokens[matchNew[index]].style) intact = false;
+    return { at, intact };
+  };
+  // Whether the engine's tokens around now[j, k), the words of the view's element `at`, are the view's around it as
+  // they were: the one before it, and what follows it up to a space, a line break or what is no character (or the
+  // block's end; an e-mail address's up to the first character no address of one holds), the page's pads passed on
+  // either side (the view's pad; the engine's space the page put there, lined up with it). A bare address so is read
+  // no further than it was.
+  const bounded = (at, j, k) => {
+    const [t0, t1] = old.spans[at];
+    const padded = (n) => matchNew[n] >= 0 && old.tokens[matchNew[n]].pad;
+    const mail = /^mailto:/i.test(old.elements[at].url ?? "");
+    let before = t0 - 1;
+    while (before >= 0 && old.tokens[before].pad) before--;
+    let previous = j - 1;
+    while (previous >= 0 && padded(previous)) previous--;
+    if (previous < 0 ? before >= 0 : before < 0 || matchNew[previous] !== before) return false;
+    for (let n = k, o = t1; ; n++, o++) {
+      while (n < now.length && padded(n)) n++;
+      while (o < old.tokens.length && old.tokens[o].pad) o++;
+      if (n >= now.length) return o >= old.tokens.length;
+      if (o >= old.tokens.length || matchNew[n] !== o) return false;
+      if (now[n].t !== "c" || /\s/.test(now[n].ch) || (mail && !/[\w.+-]/.test(now[n].ch))) return true;
+    }
+  };
+  const emitRange = (j0, j1, base) => {
+    const depth = styleParts(base).length;
+    let j = j0;
+    while (j < j1 && !failure) {
+      const parts = styleParts(now[j].style);
+      if (parts.length <= depth) {
+        emitToken(now[j], j);
+        j++;
+        continue;
+      }
+      const part = parts[depth];
+      let k = j + 1;
+      while (k < j1 && styleParts(now[k].style)[depth] === part && styleParts(now[k].style).length > depth) k++;
+      emitElement(part, j, k, `${base}/${part}`);
+      j = k;
+    }
+  };
+  // The engine's tokens now[j, k), one style `inner`, cut where they pass from one of the view's elements of that style to the next
+  // (each token of the file's in the element it was in, a new one in that of the token before it, or after it when only that one
+  // has its style: a word typed in the second's italic), each part its element's counterpart: two or more highlights of a vault
+  // side by side (`==甲====丙==`, the words between them taken away), each written with its own marks. Else null (one element,
+  // or a part that keeps none). Not on the attempt written afresh, which writes them as one, as before.
+  const sideBySide = (j, k, inner) => {
+    if (!old || anew) return null;
+    const own = [];
+    for (let index = j; index < k; index++) {
+      const was = oldOf(index);
+      let at = null;
+      if (was && !was.pad) for (let e = was.within; e >= 0 && at === null; e = old.elements[e].parent) if (old.elements[e].style === inner) at = e;
+      own.push(at);
+    }
+    const near = (index, step) => {
+      for (let at = index + step; at >= 0 && at < own.length; at += step) if (own[at] !== null) return at;
+      return -1;
+    };
+    const style = (at) => now[j + at].style;
+    const parts = [];
+    for (let index = 0; index < own.length; index++) {
+      let at = own[index];
+      if (at === null) {
+        const [before, after] = [near(index, -1), near(index, 1)];
+        const pick = after >= 0 && (before < 0 || (style(after) === style(index) && style(before) !== style(index))) ? after : before;
+        if (pick < 0) return null;
+        at = own[pick];
+      }
+      if (at !== parts.at(-1)?.at) parts.push({ at, j: j + index, k: j + index + 1 });
+      else parts.at(-1).k = j + index + 1;
+    }
+    if (parts.length < 2 || parts.some((each) => !counterpart(each.j, each.k, inner))) return null;
+    return parts;
+  };
+  const emitElement = (part, j, k, inner) => {
+    const found = counterpart(j, k, inner);
+    if (!found && obsidian && HIGHLIGHT.test(part)) {
+      const parts = sideBySide(j, k, inner);
+      if (parts) {
+        for (const each of parts) emitElement(part, each.j, each.k, inner);
+        return;
+      }
+    }
+    if (found) {
+      const element = old.elements[found.at];
+      // A format written with marks (** _ ~~): its marks kept, checked again where what stands beside them changed
+      // (words typed against them may stop them opening or closing: then its HTML tags).
+      // (A vault's ==highlight== too: its marks, an emoji of its colour and all, kept; checked by Obsidian's rule, assemble.)
+      if (["strong", "em", "s", "mark"].includes(element.type) && !element.html && element.open[1] > element.open[0]) {
+        const pair = { colour: element.type === "mark" && Boolean(element.color) };
+        const side = (at) => md[at] ?? "";
+        // (`held`: it opened, or closed, where it stood by CommonMark's rule too, as GitHub reads it: assemble.)
+        const held = (from, to, opening) => {
+          const ch = md[from];
+          while (from > 0 && md[from - 1] === ch) from--;
+          while (to < md.length && md[to] === ch) to++;
+          const can = delimiterCan(ch, md[from - 1], md[to]);
+          return opening ? can.open : can.close;
+        };
+        pieces.push({ k: "mark", type: element.type, s: md.slice(element.open[0], element.open[1]), open: true, pair, was: [side(element.open[0] - 1), side(element.open[1])], held: held(element.open[0], element.open[1], true) });
+        if (found.intact && !anew) raw(md.slice(element.open[1], element.close[0]));
+        else emitRange(j, k, inner);
+        pieces.push({ k: "mark", type: element.type, s: md.slice(element.close[0], element.close[1]), open: false, pair, was: [side(element.close[0] - 1), side(element.close[1])], held: held(element.close[0], element.close[1], false) });
+        return;
+      }
+      // A bare address (GFM's autolink literal) runs on into the words after it where nothing stops it: written <…>
+      // (an address of a scheme) or as a link (www., an e-mail address) when the attempt asks; one whose words and
+      // what stands around it are as they were (another address of the block) stays as written. An address (bare or
+      // in <…>) whose words the reader changed, one text node of the engine's, goes where GFM reads its words, as the
+      // first attempt writes them (addressRead): <words> (a scheme's), [words](http://words) (www.),
+      // [words](mailto:words); words GFM reads as no one address keep the address, [words](address), as words of two
+      // links run into one (a link to the address pasted against it) do.
+      if (angle && element.type === "a" && (element.form === "literal" || element.form === "angle")) {
+        if (found.intact && !anew && (element.form === "angle" || bounded(found.at, j, k))) return raw(md.slice(element.start, element.end));
+        const words = now.slice(j, k).map((token) => (token.t === "c" ? token.ch : null));
+        if (words.includes(null)) return fail("verify");
+        const text = words.join("");
+        // (Where GFM reads them so: addressRead. Not in a cell when they hold a |, which <…> and (…) would leave bare,
+        // ending the cell; nor where that link, written, does not read back alone as itself: a control character no <…>
+        // or (…) holds (DEL; an & that would start an entity, &amp; or &#38;, is written \& by destination, so it reads
+        // back as itself); nor where the address is one the words spell, the reader having changed
+        // no more than its scheme (https:// taken off www.a.example/x or c@d.example.com; HTTPS:// as https://): its
+        // address stays, as the check asks (inline.mjs spells, verify.mjs sameLinks). Other words keep the view's
+        // address, the engine's.)
+        let url = element.url;
+        if (!found.intact && !spells(url, text) && new Set(now.slice(j, k).map((token) => token.text)).size === 1 && !(cell && text.includes("|"))) {
+          const read = addressRead(text, element.form);
+          if (read !== null && linkRead(linkTo(read, text, false), text) === read) url = read;
+        }
+        return raw(linkTo(url, text, cell));
+      }
+      if (found.intact && !anew) return raw(md.slice(element.start, element.end));
+      const shortcut = element.type === "a" && (element.form === "collapsed" || element.form === "shortcut");
+      raw(md.slice(element.open[0], element.open[1]));
+      // (Inline code written as HTML, <kbd> or <code>: its words are Markdown's, escaped as any.)
+      if (element.type === "code" && !element.html) {
+        const words = now.slice(j, k).map((token) => (token.t === "c" ? token.ch : null));
+        if (words.includes(null)) return fail("unsupported");
+        const text = words.join("");
+        const fence = md.slice(element.open[0], element.open[1]).replace(/ $/, "");
+        if (text.includes(fence) || /^`|`$/.test(text)) return fail("verify");
+        raw(cell ? text.replaceAll("|", "\\|") : text);
+      } else emitRange(j, k, inner);
+      if (shortcut) return raw(`][${md.slice(element.open[1], element.close[0])}]`);
+      return raw(md.slice(element.close[0], element.close[1]));
+    }
+    const url = linkOf(part);
+    if (url !== null) {
+      // A link whose words are its address (of a scheme): <address>, as one writes it.
+      const words = now.slice(j, k).map((token) => (token.t === "c" && token.style === inner ? token.ch : null));
+      if (!words.includes(null) && words.join("") === url && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/[\s<>\\]/.test(url)) return raw(`<${url}>`);
+      raw("[");
+      emitRange(j, k, inner);
+      return raw(`](${destination(url)})`);
+    }
+    if (part === "code") {
+      const words = now.slice(j, k).map((token) => (token.t === "c" ? token.ch : null));
+      if (words.includes(null)) return fail("unsupported");
+      return raw(codeSpan(words.join(""), { cell }));
+    }
+    if (part === "strong" || part === "em" || part === "s") {
+      const pair = {};
+      const marker = markers[part] ?? { strong: "**", em: "*", s: "~~" }[part];
+      pieces.push({ k: "mark", type: part, s: marker, open: true, pair });
+      emitRange(j, k, inner);
+      pieces.push({ k: "mark", type: part, s: marker, open: false, pair });
+      return;
+    }
+    // A highlight in a vault: ==…== (a colour's emoji after the opening ==, as Obsidian writes it), else <mark> where == would
+    // not read back (assemble).
+    const highlight = obsidian ? HIGHLIGHT.exec(part) : null;
+    if (highlight) {
+      const pair = { colour: Boolean(highlight[1]) };
+      pieces.push({ k: "mark", type: "mark", s: `==${highlight[1] ? HIGHLIGHT_EMOJI[highlight[1]] : ""}`, open: true, pair });
+      emitRange(j, k, inner);
+      pieces.push({ k: "mark", type: "mark", s: "==", open: false, pair });
+      return;
+    }
+    // A format Markdown writes as HTML alone (the file's own: no page makes one, but a split or a join carries one into
+    // words of no element of the view's): its tags (an underline <u>, a highlight <mark>).
+    const tags = /^u(?:\[|$)/.test(part) ? "u" : HTML_ONLY.has(part) ? part : null;
+    if (tags) {
+      raw(`<${tags}>`);
+      emitRange(j, k, inner);
+      return raw(`</${tags}>`);
+    }
+    fail("unsupported");
+  };
+
+  const { ns, ne, style } = region;
+  if (region.pads?.left) raw(" ".repeat(region.pads.left));
+  emitRange(ns, ne, style);
+  if (region.pads?.right) raw(" ".repeat(region.pads.right));
+  if (failure) return { reason: failure };
+  return assemble(pieces, options);
+}
+
+const TAGS = { strong: ["<strong>", "</strong>"], em: ["<em>", "</em>"], s: ["<del>", "</del>"], mark: ["<mark>", "</mark>"] };
+// Whether a vault's == mark (`s`, at [start, end) of `text`, the pieces `previous` and `next` beside it) reads as one where it
+// stands (obsidian-marks.mjs's rule): an opening one after no `=` and before what is no white space nor `=` nor one of the
+// colours' emoji (a plain `==` before 🔴 would open a red one; a colour's emoji, if it has one, is its next character), a closing
+// one before no `=` and after what is no white space nor `=`. An escaped `\=` beside it is a character, and a pair's close
+// right before the next pair's opening one run of `=` that closes with its first two and opens with its last two, as
+// `==甲====乙==` reads.
+const escapedAt = (text, at) => {
+  let slashes = 0;
+  while (text[at - 1 - slashes] === "\\") slashes++;
+  return slashes % 2 === 1;
+};
+const highlightHolds = (text, start, end, opening, previous, next) => {
+  const [before, after] = [text[start - 1], text[end]];
+  const beside = (piece) => piece?.k === "mark" && piece.type === "mark" && !piece.pair.html && piece.open !== opening;
+  if (opening) {
+    if (before === "=" && !escapedAt(text, start - 1) && !beside(previous)) return false;
+    return text.slice(start, end) !== "==" || (after !== undefined && after !== "=" && !/\s/.test(after) && !colourAt(text, end));
+  }
+  if (after === "=" && !beside(next)) return false;
+  return before !== undefined && (before !== "=" || escapedAt(text, start - 1)) && !/\s/.test(before);
+};
+// The piece nearest `index` of `pieces` going `step` (-1, 1) that writes something (the escaped words' run leaves empty ones).
+const nearby = (pieces, index, step) => {
+  let at = index + step;
+  while (pieces[at]?.k === "raw" && pieces[at].s === "") at += step;
+  return pieces[at];
+};
+// A pair of a colour's (its emoji a mark of its own: a <mark> has no colour) that would not stand where it is: what stops it
+// written so that it reads the same and the pair stands, where that is a character of the words beside it (`piece` the
+// mark at [start, end) of `text`, `index` its place in `pieces`): white space just inside its close as a character reference
+// (`&#32;`), an `=` beside it escaped (`\=`). Whether it was.
+function keepColour(pieces, index, text, start, end) {
+  const piece = pieces[index];
+  const [previous, next] = [nearby(pieces, index, -1), nearby(pieces, index, 1)];
+  const rewrite = (other, from, to) => {
+    if (other?.k !== "raw") return false;
+    other.s = other.s.slice(0, from) + to + other.s.slice(from + 1);
+    return true;
+  };
+  const [before, after] = [text[start - 1], text[end]];
+  if (!piece.open && before !== undefined && /\s/.test(before) && !/[\r\n]/.test(before) && previous?.k === "raw" && previous.s.endsWith(before)) return rewrite(previous, previous.s.length - 1, `&#${before.codePointAt(0)};`);
+  if (!piece.open && after === "=" && next?.k === "raw" && next.s.startsWith("=")) return rewrite(next, 0, "\\=");
+  if (piece.open && before === "=" && !escapedAt(text, start - 1) && previous?.k === "raw" && previous.s.endsWith("=")) return rewrite(previous, previous.s.length - 1, "\\=");
+  return false;
+}
+// The character (a whole code point: a plane-2 ideograph is two units) before `at` and at `at` of `text`; undefined at an edge.
+const pointBefore = (text, at) => {
+  if (at <= 0) return undefined;
+  const unit = text.charCodeAt(at - 1);
+  const high = at >= 2 ? text.charCodeAt(at - 2) : 0;
+  return unit >= 0xdc00 && unit <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? text.slice(at - 2, at) : text[at - 1];
+};
+const pointAt = (text, at) => (at < text.length ? String.fromCodePoint(text.codePointAt(at)) : undefined);
+
+// The pieces as text: new words escaped where they stand, each format's marks checked against CommonMark's rules for
+// where they open and close (else its HTML tags), line breaks as the mode writes them.
+function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n", prefix = "", before = "", after = "", following = after, lineStart = false, html = false, obsidian = false, tagsAsWords = false }) {
+  const lineText = mode === "splice" ? eol + prefix : LB;
+  // Formats as their HTML tags, when the attempt asks: the new ones (the file's own marks are checked where they stand).
+  if (html) for (const piece of pieces) if (piece.k === "mark" && !piece.was) piece.pair.html = true;
+  const textOf = (piece) => (piece.k === "lb" ? lineText : piece.k === "mark" ? (piece.pair.html ? TAGS[piece.type][piece.open ? 0 : 1] : piece.s) : piece.s);
+  // Escape the new words, run by run.
+  const out = [];
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index];
+    if (piece.k !== "new") continue;
+    let end = index;
+    let text = "";
+    while (end < pieces.length && pieces[end].k === "new") text += pieces[end++].s;
+    const left = pieces.slice(0, index).map(textOf).join("");
+    const startsLine = (left === "" && lineStart) || pieces[index - 1]?.k === "lb";
+    const next = pieces.slice(end).map(textOf).join("");
+    pieces[index] = { k: "raw", s: escapeWords(text, { tier, before: (before + left).slice(-2), after: (next + after).slice(0, 2), following: next + following, lineStart: startsLine, cell, obsidian, tagsAsWords }) };
+    for (let drop = index + 1; drop < end; drop++) pieces[drop] = { k: "raw", s: "" };
+  }
+  // The formulas: `$…$`, or `$$…$$` where what follows would leave `$…$` words (a digit: math-text.mjs formulaSource).
+  pieces.forEach((piece, index) => {
+    if (piece.formula === undefined) return;
+    let next = "";
+    for (let at = index + 1; !next && at < pieces.length; at++) next = textOf(pieces[at]);
+    next ||= after;
+    piece.s = formulaSource(piece.formula, next ? String.fromCodePoint(next.codePointAt(0)) : "");
+  });
+  // The marks: each run of them read as CommonMark reads a run of delimiters, from the characters around it; a vault's
+  // highlights by Obsidian's rule, one after another, the text laid out again after each one changed (a pair now its tags is no
+  // `=` beside the next).
+  // (A line break of the lines mode reads as one: a line's end is whitespace to a delimiter run.)
+  const layout = () => {
+    let text = before;
+    const at = [];
+    for (const piece of pieces) {
+      at.push(text.length);
+      text += piece.k === "lb" ? "\n".padEnd(lineText.length, " ").slice(0, lineText.length) : textOf(piece);
+    }
+    return { text: text + after, at };
+  };
+  for (let round = 0; round < 8; round++) {
+    let { text, at } = layout();
+    let changed = false;
+    pieces.forEach((piece, index) => {
+      if (piece.k !== "mark" || piece.pair.html) return;
+      const ch = piece.s[0];
+      let start = at[index];
+      let end = start + piece.s.length;
+      // A mark of the file's whose neighbours are the ones it had: it stood, and stands (a plain opening == now before a colour's
+      // emoji aside, which the same character before it, the emoji's first half, does not tell).
+      if (piece.was && text[start - 1] === (piece.was[0] || undefined) && text[end] === (piece.was[1] || undefined) && !(piece.type === "mark" && piece.open && piece.s === "==" && colourAt(text, end))) return;
+      if (piece.type === "mark") {
+        if (!highlightHolds(text, start, end, piece.open, nearby(pieces, index, -1), nearby(pieces, index, 1))) {
+          if (!(piece.pair.colour && keepColour(pieces, index, text, start, end))) piece.pair.html = true;
+          changed = true;
+          ({ text, at } = layout());
+        }
+        return;
+      }
+      while (start > 0 && text[start - 1] === ch) start--;
+      while (end < text.length && text[end] === ch) end++;
+      // A mark of the file's that held only by the rule the file is read with (CJK-friendly: `**粗体。**` before 接着 stays as
+      // written) by that rule, a run of two or more; one that held by CommonMark's too (GitHub's bold: `**注意**` with ： typed at
+      // its end, the review of md-syntax) and a new one by CommonMark's alone, so that GitHub reads it as the page does (else its
+      // HTML tags). (micromark's own reads UTF-16 units, the amended rule whole code points.)
+      const amended = piece.was && !piece.held && end - start >= 2;
+      const can = amended ? delimiterCan(ch, pointBefore(text, start), pointAt(text, end), { cjk: true }) : delimiterCan(ch, text[start - 1], text[end]);
+      if (piece.open ? !can.open : !can.close) {
+        piece.pair.html = true;
+        changed = true;
+      }
+    });
+    if (!changed) break;
+  }
+  void out;
+  return pieces.map(textOf).join("");
+}
+
+/** The source of each atom of the file's, by the hash its view gives it (data-md), from every text block of `view`. */
+export function atomSources(view) {
+  const found = new Map();
+  for (const block of view.blocks) {
+    for (const at of block.atomAt ?? []) {
+      if (at.start < 0 || at.kind === "break" || at.kind === "soft" || at.kind === "html-break" || at.kind === "math") continue;
+      const text = view.md.slice(at.start, at.end);
+      found.set(shortHash(text), text);
+    }
+  }
+  return found;
+}
+
+/** The marks the document writes each format with, nearest `at` first: { strong, em, s } (** * ~~ where it writes none). */
+export function markersNear(view, at) {
+  const best = {};
+  for (const block of view.blocks) {
+    for (const element of block.elements ?? []) {
+      if (element.html || !["strong", "em", "s"].includes(element.type)) continue;
+      const distance = Math.abs(element.start - at);
+      const mark = view.md.slice(element.open[0], element.open[1]);
+      if (!best[element.type] || distance < best[element.type].distance) best[element.type] = { distance, mark };
+    }
+  }
+  return { strong: best.strong?.mark ?? "**", em: best.em?.mark ?? "*", s: best.s?.mark ?? "~~" };
+}

@@ -1,0 +1,76 @@
+/* A local folder's Markdown footnotes (docs/folders.md "The page"; src/shared/components/footnote.mjs; the user's
+   2026-12-06: 角标按引用顺序编号，脚注统一放到文档的最后), as GitHub draws them:
+     a reference         a raised number in the link's blue (its ::before: the editor fills a chip by its ::after,
+                         page/chip-fills.mjs), the pointer's hand over it (its label where no script numbers it)
+     .doc-md-footnotes   the footnotes' area at the page's end: a thin line above it 96px under the body (48px until the
+                         user's 2026-12-13: 这个脚注列表距离前面的固定距离要变大两倍), its words a step smaller and in
+                         the muted grey, its footnotes one under another in their numbers' order
+     .doc-md-footnote    a footnote: its number before it in a narrow column of its own (its label where no script runs),
+                         its blocks the flow's at the area's size, ↩ after its last paragraph back to its reference
+   The numbers, their order (the area is a column whose footnotes take an order of their own), "没有被引用" and ↩ are the
+   page's script's: a sheet of its own it writes again as the references change, and data-ge-footnotes on the root
+   (src/editor/components/footnote/page.mjs). None of it is in the view, which a renumbering leaves as it is. */
+
+.doc-md-atom[data-md-kind="footnote"] { cursor: pointer; }
+.doc-md-atom[data-md-kind="footnote"] > sup { display: none; }
+.doc-md-atom[data-md-kind="footnote"]::before {
+  content: attr(data-md-fn);
+  margin-left: .08em;
+  color: var(--doc-link);
+  font-size: .75em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 0;
+  vertical-align: super;
+}
+.doc-md-atom[data-md-kind="footnote"]:hover::before { text-decoration: underline 1px; text-underline-offset: .15em; }
+/* An Obsidian vault's Markdown page (its <html> data-ge-obsidian="markdown": src/server/folder-runtime.mjs vaultLook) draws a
+   reference in brackets, as Obsidian's reading view does ([1]: its footnote-link's words), its size and colour as above (the
+   user's 2026-12-06: 角标按引用顺序编号): the number in them is the script's sheet's (src/shared/footnote-numbers.mjs numberRules
+   writes a vault's own rule of it), the label where no script numbers it. */
+:root[data-ge-obsidian="markdown"] .doc-md-atom[data-md-kind="footnote"]::before { content: "[" attr(data-md-fn) "]"; }
+
+.doc-md-footnotes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 96px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--doc-border);
+  color: var(--doc-muted);
+  font-size: var(--doc-note-font-size);
+  line-height: var(--doc-note-line-height);
+}
+.doc-md-footnote { position: relative; min-width: 0; padding-left: 28px; }
+.doc-md-footnote::before {
+  content: attr(data-md-footnote);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  overflow: hidden;
+  color: var(--doc-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+:root[data-ge-footnotes] .doc-md-footnote::before { content: ""; cursor: pointer; }
+/* Its blocks: a flow's (styles/flow.css), their gaps at the area's size; its words the muted grey but for links and code. */
+.doc-md-footnote > p { margin: 0 0 4px; }
+.doc-md-footnote > :last-child { margin-bottom: 0; }
+.doc-md-footnote > :first-child { margin-top: 0; }
+.doc-md-footnote > :is(ul, ol) { margin: 0 0 4px; }
+/* ↩: back to the reference, after its last paragraph (none after a last block that is no paragraph: its number goes back
+   as well). One referred to by no one has none: "没有被引用" there instead (the script's sheet). */
+:root[data-ge-footnotes] .doc-md-footnote > p:last-child::after {
+  content: "\21A9\FE0E";
+  margin-left: .3em;
+  color: var(--doc-link);
+  cursor: pointer;
+  user-select: none;
+}
+@media print {
+  .doc-md-footnotes { break-inside: auto; }
+}

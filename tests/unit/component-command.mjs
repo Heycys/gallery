@@ -14,7 +14,8 @@ import { diagnoseScript } from "../../src/render/typecheck.mjs";
 import { componentSettings, forgetCatalog } from "../../src/shared/component-catalog.mjs";
 import { fingerprintOf, recipeFiles, shippedBlock, writingOrder } from "../../src/shared/shipped-blocks.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
-import { shallowPackages } from "../../src/shared/workspace.mjs";
+import { internalWorkspace } from "../../src/shared/gallery-paths.mjs";
+import { layoutOf, shallowPackages } from "../../src/shared/places.mjs";
 import { findBrowser, startBrowser } from "../../src/transfer/browser.mjs";
 
 // gallery block (src/cli/component.mjs, docs/internals.md), and gallery component, its other name, which
@@ -43,11 +44,25 @@ const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-component-"));
 const workspace = path.join(root, "workspace");
+// The places of one folder's (./places.mjs layoutOf): the asset folder the workspace (its components/), the data folder its
+// .gallery/. The commands name no workspace (--workspace is retired). Put back at the end.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+process.env.GALLERY_ASSETS_DIR = workspace;
+process.env.GALLERY_DATA_DIR = path.join(workspace, ".gallery");
+// The catalog is kept by root: the workspace's, and the default root's (internalWorkspace(), the data folder's workspace,
+// never made), which the in-process checks (currentCatalog) read: both forgotten.
+const forgetCatalogs = () => {
+  forgetCatalog(workspace);
+  forgetCatalog();
+};
+// The root gallery block check reads with: the default root (the command's: gallery.mjs names it), which keeps the catalog it
+// read where the checks run in the same process (currentCatalog) find it.
+const checkRoot = () => internalWorkspace();
 // The last argument may be what the command runs with beside the test's environment: { env }.
 const gallery = async (...args) => {
   const { env = {} } = typeof args.at(-1) === "object" ? args.pop() : {};
   try {
-    const { stdout, stderr } = await run(process.execPath, [bin, "--workspace", workspace, "component", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, ...env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1" }, maxBuffer: 1 << 24 });
+    const { stdout, stderr } = await run(process.execPath, [bin, "component", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, ...env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1" }, maxBuffer: 1 << 24 });
     return { code: 0, stdout, stderr };
   } catch (error) {
     if (typeof error.code !== "number") throw error;
@@ -59,13 +74,13 @@ const filesIn = (id) => fs.readdirSync(folderOf(id)).sort();
 const fixture = (id) => path.join(projectRoot, "tests", "fixtures", "components", ...id.split("/"));
 // The problems of what reads files alone, each as "file:line: what", one section's or all of them.
 const problemsOf = (id, section = null) => {
-  forgetCatalog(workspace);
-  const { sections } = readSections(workspace, id);
+  forgetCatalogs();
+  const { sections } = readSections(checkRoot(), id);
   return sections.filter((_, index) => section === null || index === section - 1).flatMap(({ problems = [] }) => problems).map(({ file, line, what }) => `${file}${line ? `:${line}` : ""}: ${what}`);
 };
 const notesOf = (id, section) => {
-  forgetCatalog(workspace);
-  return (readSections(workspace, id).sections[section - 1].notes ?? []).map(({ file, line, what }) => `${file}${line ? `:${line}` : ""}: ${what}`);
+  forgetCatalogs();
+  return (readSections(checkRoot(), id).sections[section - 1].notes ?? []).map(({ file, line, what }) => `${file}${line ? `:${line}` : ""}: ${what}`);
 };
 
 try {
@@ -96,7 +111,7 @@ try {
   assert.equal(nothing.code, 0);
   assert.match(nothing.stdout, /No custom blocks yet\..*gallery block add <name>.*gallery block new <id>/);
   assert.match(nothing.stdout, /Gallery's own blocks, to add as they are \(no check or try needed\):\n(?:.*\n)*?gallery\/metric  指标 \/ Metric  \d+\.\d+\.\d+  \(documents\)\n  说明：.*\n  gallery block add metric\n/, "and Gallery's own, each with its line");
-  assert.ok(nothing.stdout.startsWith(`工作区：${path.resolve(workspace)}`), nothing.stdout);
+  assert.ok(nothing.stdout.startsWith(`Gallery 资产：${path.resolve(workspace)}`), nothing.stdout);
 
   // new, with the default scope; what it says next names the check.
   const made = await gallery("new", "strip");
@@ -131,7 +146,8 @@ try {
   const ledgerManifest = JSON.parse(fs.readFileSync(path.join(folderOf("team/ledger"), "component.json"), "utf8"));
   assert.deepEqual([ledgerManifest.parts.items, ledgerManifest.places, ledgerManifest.card, ledgerManifest.runtime], [{ at: ":scope > script", edit: "data" }, undefined, undefined, { generated: [".component-drawn"] }]);
   assert.match(dataMade.stdout, /It keeps a list of lines \(the part items, a script of JSON on one line, as context\.editJSON writes it\)/);
-  assert.match(dataMade.stdout, /gallery block try <slug> --type \.component-field "words" --then Enter/);
+  // The way to try it names the document by its file (5a-H).
+  assert.match(dataMade.stdout, /gallery block try <file\.html> --type \.component-field "words" --then Enter/);
   assert.equal((await gallery("show", "team/ledger")).code, 0, "a --data block loads");
   const pageMade = await gallery("new", "--page", "team/glance");
   assert.equal(pageMade.code, 0, pageMade.stderr);
@@ -176,8 +192,8 @@ try {
   assert.deepEqual(shallowPackages(workspace).map(({ name }) => name), ["flat"]);
   assert.equal((await gallery("new", "hidden-one")).code, 0);
   assert.equal((await gallery("new", "off")).code, 0);
-  const marker = path.join(workspace, "gallery.json");
-  const settings = JSON.parse(fs.readFileSync(marker, "utf8"));
+  const marker = layoutOf(workspace).settings; // the data folder's settings.json (none made yet then)
+  const settings = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, "utf8")) : {};
   fs.writeFileSync(marker, JSON.stringify({ ...settings, components: { hidden: ["local/hidden-one", "callout", "paragraph", "divider", "nothing", 3], disabled: ["local/off"] } }));
   assert.deepEqual(componentSettings(workspace), { hidden: ["local/hidden-one", "callout", "paragraph", "divider", "nothing"], disabled: ["local/off"], shown: [], unlisted: [], listed: [], net: {}, packs: {}, packsOff: [] }, "what is no id is left out");
   // A block of a custom page's alone, and one of both places: each in its group, one of both said whole once.
@@ -236,12 +252,12 @@ try {
   assert.match(unaddedCheck.stderr, /^No block gallery\/card in .*: it is one of Gallery's own, which gallery block add card puts in\./);
   const unadded = await gallery("show", "gallery/habit");
   assert.equal(unadded.code, 0, unadded.stderr);
-  assert.ok(unadded.stdout.startsWith("gallery/habit  习惯打卡 / Habit tracker\n  版本：2.0.0（Gallery's own, not in this workspace yet）\n  说明：") && unadded.stdout.includes("  用在：custom pages\n"), unadded.stdout);
+  assert.ok(unadded.stdout.startsWith("gallery/habit  习惯打卡 / Habit tracker\n  版本：2.0.0（Gallery's own, not added yet）\n  说明：") && unadded.stdout.includes("  用在：custom pages\n"), unadded.stdout);
   assert.ok(unadded.stdout.includes("  habit  :scope > script  data\n") && unadded.stdout.includes("How to write it (writing.md):\n# 习惯打卡 (gallery/habit)") && unadded.stdout.includes('The example (example.html):\n<div data-doc-component="gallery/habit">'), unadded.stdout);
-  assert.ok(unadded.stdout.trimEnd().split("\n").at(-1) === "Not in this workspace yet: gallery block add habit puts it in as it ships (no check, no try), and gallery page add <slug> habit puts a card of it on a custom page.", unadded.stdout);
+  assert.ok(unadded.stdout.trimEnd().split("\n").at(-1) === "Not added yet: gallery block add habit puts it in as it ships (no check, no try), and gallery page add <slug> habit puts a card of it on a custom page.", unadded.stdout);
   const unaddedCard = await gallery("show", "gallery/card");
   assert.equal(unaddedCard.code, 0, unaddedCard.stderr);
-  assert.ok(unaddedCard.stdout.trimEnd().split("\n").at(-1).startsWith("Not in this workspace yet: gallery block add card puts it in as it ships (no check, no try), and a document writes it as the example above does"), unaddedCard.stdout);
+  assert.ok(unaddedCard.stdout.trimEnd().split("\n").at(-1).startsWith("Not added yet: gallery block add card puts it in as it ships (no check, no try), and a document writes it as the example above does"), unaddedCard.stdout);
   assert.ok(!fs.existsSync(folderOf("gallery/habit")) && !fs.existsSync(folderOf("gallery/card")), "show adds nothing");
   // A <name> alone that no block of local's is and one of Gallery's own is, is Gallery's, as add takes it (show and check):
   // testing the skill with Agents, 2026-11-09, had `show heatmap` refused, "No block local/heatmap", while `add heatmap` took it.
@@ -305,16 +321,18 @@ try {
   // taken away; never in gallery.json.
   {
     const keys = path.join(workspace, ".gallery", "keys.json");
-    const settings = fs.readFileSync(path.join(workspace, "gallery.json"), "utf8");
+    const settings = fs.readFileSync(layoutOf(workspace).settings, "utf8");
     assert.match((await gallery("key")).stdout, /^No key kept/);
     const kept = await gallery("key", "api.example.com", "s3cret key");
     assert.equal(kept.code, 0, kept.stderr);
     assert.ok(kept.stdout.startsWith("Kept the key for api.example.com in ") && !kept.stdout.includes("s3cret"), kept.stdout);
     assert.deepEqual(JSON.parse(fs.readFileSync(keys, "utf8")), { "api.example.com": "s3cret key" }, "kept by host");
-    assert.equal(fs.readFileSync(path.join(workspace, "gallery.json"), "utf8"), settings, "gallery.json as it was");
+    assert.equal(fs.readFileSync(layoutOf(workspace).settings, "utf8"), settings, "gallery.json (settings.json) as it was");
     const said = await gallery("key", "api.example.com");
     assert.ok(said.stdout.startsWith("A key is kept for api.example.com (never printed)") && !said.stdout.includes("s3cret"), said.stdout);
-    assert.match((await gallery("key")).stdout, /^Keys kept \(\.gallery\/keys\.json\), by host: api\.example\.com\./);
+    // Where they are kept: the data folder's keys.json, by its whole path.
+    const keptList = (await gallery("key")).stdout;
+    assert.ok(keptList.startsWith(`Keys kept (${keys}), by host: api.example.com.`), keptList);
     assert.match((await gallery("key", "api.example.com", "--remove")).stdout, /^Took away the key for api\.example\.com\./);
     assert.deepEqual(JSON.parse(fs.readFileSync(keys, "utf8")), {}, "taken away");
     assert.match((await gallery("key", "api.example.com", "--remove")).stdout, /^No key kept for api\.example\.com: nothing to take away\./);
@@ -336,7 +354,7 @@ try {
     assert.deepEqual([again.code, again.stdout.trim()], [0, `gallery/metric 1.3.0 is in already, as Gallery ships it: ${folderOf("gallery/metric")}`], "by its id too");
     const listedNow = (await gallery("list")).stdout;
     assert.ok(listedNow.includes("gallery/metric  指标 / Metric\n  版本：1.3.0（available）\n") && !listedNow.includes("gallery block add metric") && listedNow.includes("gallery block add countdown"), listedNow);
-    assert.equal((await run(process.execPath, [bin, "--workspace", workspace, "block", "show", "gallery/metric"], { env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1" } })).stdout, (await gallery("show", "gallery/metric")).stdout, "gallery block and gallery component say the same");
+    assert.equal((await run(process.execPath, [bin, "block", "show", "gallery/metric"], { env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1" } })).stdout, (await gallery("show", "gallery/metric")).stdout, "gallery block and gallery component say the same");
     // As an older Gallery added it: updated, a file the new one has not taken out.
     const older = JSON.stringify({ ...record, "gallery/metric": { version: "0.9.0", fingerprint: "" } });
     fs.writeFileSync(path.join(folderOf("gallery/metric"), "old.css"), "/* 0.9.0 */\n");
@@ -345,7 +363,7 @@ try {
     // on a Mac, ._ files beside each on a disk of another format, Explorer's Thumbs.db) is nobody's change.
     const systemFiles = [".DS_Store", "._style.css", "Thumbs.db", "desktop.ini"];
     for (const name of systemFiles) fs.writeFileSync(path.join(folderOf("gallery/metric"), name), "the system's");
-    assert.match((await gallery("list")).stdout, /gallery\/metric  指标 \/ Metric  1.3.0  \(documents\)\n.*\n  gallery block add metric   \(the workspace has 1.3.0: this updates it\)/, "list says one behind");
+    assert.match((await gallery("list")).stdout, /gallery\/metric  指标 \/ Metric  1.3.0  \(documents\)\n.*\n  gallery block add metric   \(yours is 1.3.0: this updates it\)/, "list says one behind");
     const updated = await gallery("add", "metric");
     assert.ok(updated.code === 0 && updated.stdout.startsWith("Updated gallery/metric from 1.3.0 to 1.3.0"), updated.stdout + updated.stderr);
     assert.ok(!fs.existsSync(path.join(folderOf("gallery/metric"), "old.css")) && fingerprintOf(folderOf("gallery/metric")) === fingerprintOf(shippedSample), "the copy is Gallery's again");
@@ -363,7 +381,7 @@ try {
     // only a copy as it was added), and list says so with how to take Gallery's.
     const changedManifest = path.join(folderOf("gallery/metric"), "component.json");
     fs.writeFileSync(changedManifest, fs.readFileSync(changedManifest, "utf8").replace('"version": "1.3.0"', '"version": "0.9.0"'));
-    assert.match((await gallery("list")).stdout, /\ngallery\/metric  指标 \/ Metric  1.3.0  \(documents\)\n  说明：[^\n]*\n  the workspace's copy \(0\.9\.0\) was changed after it was added, so it is not updated: to take Gallery's 1.3.0, delete [^\n]*metric and run gallery block add metric \(to keep the changes, gallery block new <id> --recipe metric and move them into it\)\n/, "list: a changed copy Gallery has a newer version of");
+    assert.match((await gallery("list")).stdout, /\ngallery\/metric  指标 \/ Metric  1.3.0  \(documents\)\n  说明：[^\n]*\n  your copy \(0\.9\.0\) was changed after it was added, so it is not updated: to take Gallery's 1.3.0, delete [^\n]*metric and run gallery block add metric \(to keep the changes, gallery block new <id> --recipe metric and move them into it\)\n/, "list: a changed copy Gallery has a newer version of");
     fs.rmSync(folderOf("gallery/metric"), { recursive: true });
     // A folder of its name no add put there: as changed.
     fs.mkdirSync(folderOf("gallery/chart-card"), { recursive: true });
@@ -439,7 +457,7 @@ try {
     assert.deepEqual(problemsOf("local/good"), [], "a scaffold with a script");
     assert.equal((await gallery("new", "plain")).code, 0);
     assert.deepEqual(problemsOf("local/plain"), [], "a static scaffold");
-    assert.equal(readSections(workspace, "local/plain").sections[1].none, "none: a static block");
+    assert.equal(readSections(checkRoot(), "local/plain").sections[1].none, "none: a static block");
     assert.equal((await gallery("new", "--flow", "slotted")).code, 0);
     assert.deepEqual(problemsOf("local/slotted"), [], "a scaffold with a slot");
     assert.deepEqual(notesOf("local/slotted", 3), [], "its style reaches into no slot");
@@ -520,12 +538,12 @@ try {
     }
     utf16("component.json");
     assert.deepEqual(problemsOf("local/good", 1), ["component.json: component.json is not UTF-8: save it as UTF-8"]);
-    forgetCatalog(workspace);
+    forgetCatalogs();
     assert.match((await gallery("list")).stdout, /local\/good {2}does not load: component\.json is not UTF-8: save it as UTF-8\n/, "said wherever it is read");
     reset();
     remove("template.html");
     assert.deepEqual(problemsOf("local/good"), ['template.html: there is none, and it is what "/" puts in a document: with none, no menu offers the block: write one <div data-doc-component="local/good"> with what a new instance holds']);
-    forgetCatalog(workspace);
+    forgetCatalogs();
     const NOT_IN_MENUS = "  模板：the menus cannot insert it, and a document can still write it: ";
     assert.ok((await gallery("list")).stdout.includes(`local/good  good\n  版本：0.1.0（available）\n  说明：一个可以反复使用的块 / A block to use again\n${NOT_IN_MENUS}it has no template.html\n`), "the list says the menus cannot insert it");
     write("template.html", '<div data-doc-component="local/good"><h3>一</h3>');
@@ -564,9 +582,9 @@ try {
     const settingsBefore = fs.readFileSync(marker, "utf8");
     fs.writeFileSync(marker, JSON.stringify({ ...JSON.parse(settingsBefore), components: { hidden: [], disabled: ["local/good"] } }));
     assert.deepEqual(problemsOf("local/good"), [], "turned off, nothing to mend");
-    assert.ok(notesOf("local/good", 1).some((note) => note.startsWith("gallery.json: the user turned it off in 设置 › 组件列表")), notesOf("local/good", 1).join("\n"));
-    forgetCatalog(workspace);
-    assert.ok(readSections(workspace, "local/good").found, "and it can run");
+    assert.ok(notesOf("local/good", 1).some((note) => note.startsWith(`${marker}: the user turned it off in 设置 › 组件列表`)), notesOf("local/good", 1).join("\n"));
+    forgetCatalogs();
+    assert.ok(readSections(checkRoot(), "local/good").found, "and it can run");
     write("example.html", '<div data-doc-component="local/good"></div>\n');
     assert.ok(problemsOf("local/good", 4).some((said) => said.startsWith("example.html") && said.includes("title")), `its parts checked: ${problemsOf("local/good", 4).join("\n")}`);
     reset();
@@ -704,12 +722,12 @@ try {
     // One that does not load is taken as far as it goes.
     write("component.json", "{");
     write("style.css", ".a { top: 0 }\n");
-    const unloaded = readSections(workspace, "local/good").sections;
+    const unloaded = readSections(checkRoot(), "local/good").sections;
     assert.equal(unloaded[0].problems.length, 1);
     assert.equal(unloaded[2].problems.length, 1, "its style is read all the same");
     assert.equal(unloaded[3].skipped, "its manifest does not load");
     reset();
-    assert.equal(readSections(workspace, "local/nothing"), null);
+    assert.equal(readSections(checkRoot(), "local/nothing"), null);
 
     // The broken fixture, one thing wrong in each that can be read, each at its line; nothing runs then.
     const take = (id) => fs.cpSync(path.join(projectRoot, "tests", "fixtures", "component-check", ...id.split("/")), folderOf(id), { recursive: true });
@@ -736,7 +754,7 @@ try {
     assert.match(unseen.stdout, /5\. in a browser, under the export's policy: UNVERIFIED the browser .*no-browser\.exe did not start, twice, each time with a fresh profile/);
     assert.match(unseen.stdout, /UNVERIFIED local\/plain: the rest passed, and no browser ran it: .*\n$/);
     assert.ok(unseen.stdout.startsWith(`local/plain: ${folderOf("local/plain")}\n`), unseen.stdout);
-    const none = await lookAtPackage(workspace, readSections(workspace, "local/plain").found, { example: files["example.html"], template: files["template.html"] }, { find: () => null });
+    const none = await lookAtPackage(workspace, readSections(checkRoot(), "local/plain").found, { example: files["example.html"], template: files["template.html"] }, { find: () => null });
     assert.equal(sectionLines(none, 5)[0], "5. in a browser, under the export's policy: UNVERIFIED no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one)");
     write("style.css", ".a { top: 0 }\n");
     const failed = await gallery("check", "good", { env: noBrowser });
@@ -971,7 +989,7 @@ try {
       has(/^the page: it opens a dialog \(alert\), which stops a reader's page until it is answered/);
       has(/^the page: it opens a window, which takes a reader away from the page/);
       has(/^kit\.js:16: the export's policy blocks code made from words \(eval, new Function, a string given to setTimeout\): an export runs none$/);
-      has(/^example\.html:18: the page is \d+px wide in a 360px window, \d+px wide in a 736px window, \d+px wide in a 1024px window: a reader scrolls the whole page sideways, and gallery qa fails it: /);
+      has(/^example\.html:18: the page is \d+px wide in a 360px window, \d+px wide in a 736px window, \d+px wide in a 1024px window: a reader scrolls the whole page sideways: let it fit the window \(max-width: 100%\), or put what is wider in a frame of its own that scrolls$/);
       has(/^the page: the export's policy blocks logo\.png \(img-src\): a picture of an instance is a data: address, or a file its style names$/);
       assert.ok(!zooFailing.some((line) => /policy blocks (?:file|eval) |from a frame/.test(line) || line.startsWith("example.html:12:") || line.startsWith("example.html:13:")), zoo.stdout);
 
@@ -1009,7 +1027,7 @@ try {
       fs.writeFileSync(marker, settingsNow);
       assert.equal(turnedOff.code, 0, turnedOff.stdout);
       assert.match(turnedOff.stdout, /5\. in a browser, under the export's policy: ok/);
-      assert.match(turnedOff.stdout, /note gallery\.json: the user turned it off/);
+      assert.ok(new RegExp(`note ${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: the user turned it off`).test(turnedOff.stdout), turnedOff.stdout);
       assert.match(turnedOff.stdout, /OK {3}local\/good\n$/);
 
       // A package no one can write to is checked as any, and the files stay as they were.
@@ -1033,8 +1051,8 @@ try {
       // what the look waits for a load that never comes, a minute as a command runs it.
       const look = async (code) => {
         write("kit.js", code);
-        forgetCatalog(workspace);
-        const section = await lookAtPackage(workspace, readSections(workspace, "local/good").found, { example: files["example.html"], template: files["template.html"] }, { loading: 6000 });
+        forgetCatalogs();
+        const section = await lookAtPackage(workspace, readSections(checkRoot(), "local/good").found, { example: files["example.html"], template: files["template.html"] }, { loading: 6000 });
         reset();
         return (section.problems ?? []).map(({ file, line, what }) => `${file}${line ? `:${line}` : ""}: ${what}`);
       };
@@ -1066,8 +1084,8 @@ try {
       const STUCK_ON_SOURCE = 'DocKit.component({\n  id: "local/good",\n  on: ["source"],\n  mount() { return { update() { for (;;) {} } }; },\n});\n';
       for (const [code, after] of [[files["kit.js"], 300], [files["kit.js"], 1500], [files["kit.js"], 4000], [STUCK_ON_SOURCE, 8000]]) {
         write("kit.js", code);
-        forgetCatalog(workspace);
-        const section = await lookAtPackage(workspace, readSections(workspace, "local/good").found, { example: files["example.html"], template: files["template.html"] }, {
+        forgetCatalogs();
+        const section = await lookAtPackage(workspace, readSections(checkRoot(), "local/good").found, { example: files["example.html"], template: files["template.html"] }, {
           start: async (options) => {
             const running = await startBrowser(options);
             setTimeout(() => running.browser.close().catch(() => {}), after);
@@ -1083,11 +1101,11 @@ try {
       // testing the skill with Agents, 2026-11-09: a check that waited 15 minutes). \`answer\` is the bound, 0.3 s here.
       for (const [hang, waited] of [["createBrowserContext", "a browser context opened"], ["newPage", "a tab opened"]]) {
         write("kit.js", files["kit.js"]);
-        forgetCatalog(workspace);
+        forgetCatalogs();
         const closing = { count: 0 };
         const context = { newPage: () => new Promise(() => {}) };
         const browser = { connected: true, once() {}, createBrowserContext: () => (hang === "createBrowserContext" ? new Promise(() => {}) : Promise.resolve(context)) };
-        const section = await lookAtPackage(workspace, readSections(workspace, "local/good").found, { example: files["example.html"], template: files["template.html"] }, {
+        const section = await lookAtPackage(workspace, readSections(checkRoot(), "local/good").found, { example: files["example.html"], template: files["template.html"] }, {
           find: () => "a-browser-that-does-not-answer", start: async () => ({ browser, close: async () => { closing.count += 1; } }), answer: 300,
         });
         reset();
@@ -1100,6 +1118,10 @@ try {
     process.env.GALLERY_DEFAULT_WORKSPACE = home;
   }
 } finally {
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 

@@ -1,6 +1,7 @@
 import { FILE_ICONS } from "./icons.mjs";
 import { escapeText } from "../../../shared/escape.mjs";
-import { assetFile, formatSize } from "../../../shared/media.mjs";
+import { formatSize } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { captionHolding, captionNode, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, shownFile, writtenCaption } from "../media/parts.mjs";
 import { barMarkup } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -81,8 +82,8 @@ export default {
         // None for one whose link is to no file of the folder (an Agent's of a web address): its data would
         // say an empty file block (as an image's: image/index.mjs).
         data: (node, { serializeInner }) => (node.querySelector(":scope > a") && !linkOf(node) ? null : { type: "file", ...fileNode(node, serializeInner) }),
-        files: (block) => (assetFile(block.href) ? [{ path: block.href, kind: "file" }] : []),
-        check: (block, { string }) => string(block.caption, 20000) && ((block.href === "" && block.name === "") || (assetFile(block.href) && plainName(block.name)))
+        files: (block) => (refs().file(block.href, "file") ? [{ path: block.href, kind: "file" }] : []),
+        check: (block, { string }) => string(block.caption, 20000) && ((block.href === "" && block.name === "") || (refs().file(block.href, "file") && plainName(block.name)))
           && (block.size === undefined || (typeof block.size === "string" && SIZE.test(block.size))),
         build({ doc, block, inline, fileHere, served }) {
           const figure = newFile(doc);

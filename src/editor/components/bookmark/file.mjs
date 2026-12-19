@@ -1,5 +1,5 @@
 import { escapeMarkup } from "../../../shared/escape.mjs";
-import { imageFile } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { emptyFigure } from "../media/write.mjs";
 
 // 网页书签 in report.html (the server's, source/): a new bookmark is written as the kit writes one,
@@ -10,7 +10,7 @@ import { emptyFigure } from "../media/write.mjs";
 const webAddress = (value) => typeof value === "string" && value.length <= 2000 && /^https?:\/\/[^\s"<>]+$/.test(value);
 const plain = (value, max) => typeof value === "string" && value.length <= max && !/[\u0000-\u001f]/.test(value);
 const empty = (node) => node.href === "" && !node.title && !node.description && !node.icon && !node.cover && node.caption === "";
-const picture = (value) => value === null || value === undefined || imageFile(value);
+const picture = (value) => value === null || value === undefined || refs().file(value, "picture");
 
 export default {
   bookmark: {

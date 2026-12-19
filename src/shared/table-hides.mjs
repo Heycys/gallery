@@ -12,6 +12,11 @@
 // it. The first column that stays as the frame scrolls (a sticky first column, a header column:
 // tables/sticky.js) never hides. A row (of the body's, those a filter hides aside) is shown when its
 // words end above the frame's bottom edge.
+//
+// A table no wider than the frame's inside (to the pixel the edges above allow) has every cell's box
+// within its own, so that no cell reaches past the edge: its cells are not measured one by one, and
+// it hides no column; one no taller has every row shown. (A page of 1,463 tables measured each of its
+// 77,540 cells for nothing, again after every layout.)
 
 /**
  * The column each cell of `table` ends in, by the HTML table model's slots as src/shared/table-slots.mjs
@@ -82,7 +87,7 @@ export function tableHides(wrapper, table) {
   const past = new Set(); // columns some of whose words reach past it
   const names = [];
   let reach = 0;
-  for (const row of table.rows) {
+  for (const row of box.width <= width + 1 ? [] : table.rows) {
     if (row.getClientRects().length === 0) continue;
     for (const cell of row.cells) {
       const column = columnOf.get(cell);
@@ -107,7 +112,7 @@ export function tableHides(wrapper, table) {
   const quoted = (list) => `${list.slice(0, 4).map(({ column, name }) => (name ? `"${name.length > 16 ? `${name.slice(0, 15)}…` : name}"` : `column ${column + 1}`)).join(", ")}${list.length > 4 ? ", …" : ""}`;
   const parts = [cut.length && `${cut.length} cut at the frame's edge (${quoted(cut)})`, away.length && `${away.length} out of sight (${quoted(away)})`].filter(Boolean);
   const rows = [...table.tBodies].flatMap((body) => [...body.rows]).filter((row) => row.getClientRects().length > 0);
-  const shown = rows.filter((row) => {
+  const shown = box.height <= height + 1 ? rows.length : rows.filter((row) => {
     const { top, bottom } = row.getBoundingClientRect();
     if (bottom - box.top <= height + 1) return true;
     if (top - box.top >= height - 1) return false;

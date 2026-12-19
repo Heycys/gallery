@@ -32,11 +32,11 @@ const onDevice = (value) => {
   return Math.round(value * ratio) / ratio;
 };
 
-/** The drawing `app` of the database `host` placed for views that take `wanted` px (none: as wide as the text). */
-export function placeAcross(host, app, wanted) {
+/** The drawing `app` of the database `host` placed for views that take `wanted` px (none: as wide as the text); `across` false: in the text whatever its look says (over the whole page: full.js). */
+export function placeAcross(host, app, wanted, { across = true } = {}) {
   const said = String(Math.round(wanted));
   if (app.getAttribute(VIEWS_WIDTH) !== said) app.setAttribute(VIEWS_WIDTH, said);
-  if (!wanted || !wideDatabase(host) || globalThis.matchMedia?.(NARROW_PAGE).matches || !inBody(host)) return clearAcross(app);
+  if (!across || !wanted || !wideDatabase(host) || globalThis.matchMedia?.(NARROW_PAGE).matches || !inBody(host)) return clearAcross(app);
   const line = contentBox(host);
   const room = wanted > line.width + 0.5 ? areaOf() : null;
   if (!room) return clearAcross(app);

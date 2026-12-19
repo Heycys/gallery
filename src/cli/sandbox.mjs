@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { commandArguments, UsageError } from "./arguments.mjs";
 import { browserSaid, openBrowser } from "./browser-open.mjs";
-import { DEVICE_NAMES, ensureWorkspace, slugTaken } from "../shared/workspace.mjs";
+import { DEVICE_NAMES, oldWorkspaceAt } from "../shared/places.mjs";
 
 const validName = name => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(name) && !DEVICE_NAMES.has(name);
 const samePath = (a, b) => path.relative(a, b) === "";
@@ -64,9 +64,11 @@ async function readSandbox(root, name) {
   return box;
 }
 
+// 5a: a sandbox is a data folder, an assets folder and 我的文档 of its own (box.home: what --from copied, GALLERY_DEFAULT_WORKSPACE),
+// no workspace.
 const environment = box => ({
-  GALLERY_SANDBOX: box.name, GALLERY_WORKSPACE: box.home, GALLERY_DEFAULT_WORKSPACE: box.home,
-  GALLERY_DATA_DIR: box.data, GALLERY_CACHE_DIR: box.cache, GALLERY_VITE_CACHE_DIR: path.join(box.cache, "vite"),
+  GALLERY_SANDBOX: box.name, GALLERY_DEFAULT_WORKSPACE: box.home,
+  GALLERY_DATA_DIR: box.data, GALLERY_ASSETS_DIR: path.join(box.data, "assets"), GALLERY_CACHE_DIR: box.cache, GALLERY_VITE_CACHE_DIR: path.join(box.cache, "vite"),
   GALLERY_NO_AUTOSTART: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1",
   CLAUDE_CONFIG_DIR: path.join(box.dir, "claude"), CODEX_HOME: path.join(box.dir, "codex"),
 });
@@ -76,8 +78,10 @@ async function running(box) {
   if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink > 1) return null;
   Object.assign(process.env, environment(box));
   const { readAnnouncement, answerOf } = await import("../shared/preview-server.mjs");
-  const server = await readAnnouncement();
-  if (!server || server.port < 1 || server.port > 65535 || server.pid <= 0 || !samePath(server.home, box.home)) return null;
+  const server = await readAnnouncement({ ask: false }); // answerOf asks its port, below
+  // Its server's home: the app host's, the sandbox's data folder's workspace (5a-A: never made).
+  const { internalWorkspace } = await import("../shared/gallery-paths.mjs");
+  if (!server || server.port < 1 || server.port > 65535 || server.pid <= 0 || !samePath(server.home, internalWorkspace())) return null;
   const answer = await answerOf(server, 2500);
   if (answer === "busy") throw new Error(`沙盒 ${box.name} 暂时无法响应，请稍后再试`);
   return answer === "yes" ? server : null;
@@ -92,17 +96,12 @@ function printEnvironment(box) {
   console.log(windows ? `Set-Location -LiteralPath ${quote(box.home)}` : `cd -- ${quote(box.home)}`);
 }
 
+// Gallery documents that are one .html each, in 我的文档 (src/server/gallery-starter.mjs: the starter, its text written in).
 async function demo(home) {
-  const { createReportFromStarter } = await import("../render/reports.mjs");
-  for (const [base, title, text] of [
-    ["sandbox-notes", "沙盒笔记", "在这里试试编辑、批注和拖动文档。"],
-    ["sandbox-checklist", "测试清单", "在设置里打开或关闭扩展，然后返回这篇文档。"],
-  ]) {
-    let slug = base;
-    for (let suffix = 2; slugTaken(slug, home); suffix++) slug = `${base}-${suffix}`;
-    const { directory } = await createReportFromStarter(slug, title, text, { directory: home, blank: true });
-    const file = path.join(directory, "doc.html");
-    await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("<p></p>", `<p>${text}</p>`));
+  const { galleryStarter } = await import("../server/gallery-starter.mjs");
+  for (const [title, text] of [["沙盒笔记", "在这里试试编辑、批注和拖动文档。"], ["测试清单", "在设置里打开或关闭扩展，然后返回这篇文档。"]]) {
+    const starter = await galleryStarter({ title, lang: "zh-CN" });
+    await fs.writeFile(path.join(home, title + ".html"), starter.includes("<p></p>") ? starter.replace("<p></p>", "<p>" + text + "</p>") : starter, { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
   }
 }
 
@@ -128,7 +127,7 @@ async function start(box, options, values, version) {
     source = await fs.realpath(source);
     const relative = path.relative(source, box.dir);
     if (!relative || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))) {
-      throw new Error("源工作区不能包含沙盒目录");
+      throw new Error("复制来源不能包含沙盒目录");
     }
   }
   try { await fs.mkdir(box.dir, { mode: 0o700 }); }
@@ -145,12 +144,19 @@ async function start(box, options, values, version) {
     const browserEnv = { ...process.env };
     Object.assign(process.env, environment(box));
     if (source) {
-      const { copySandboxWorkspace } = await import("./sandbox-copy.mjs");
-      const ignored = await copySandboxWorkspace(source, box.home);
+      const { copySandboxFolder, copySandboxWorkspace } = await import("./sandbox-copy.mjs");
+      // Any folder copied into 我的文档 (an old workspace as copySandboxWorkspace copies it: to try gallery migrate on).
+      const ignored = oldWorkspaceAt(source) ? await copySandboxWorkspace(source, box.home) : await copySandboxFolder(source, box.home);
       if (ignored) console.log(`副本跳过了 ${ignored} 个符号链接或特殊文件`);
     }
-    await ensureWorkspace(box.home);
     if (options.has("--demo")) await demo(box.home);
+    // 我的文档 registered as the sandbox's first folder (its server makes none in a sandbox: src/server/default-folder.mjs
+    // ensureDefaultFolder), unless --from copied an old workspace or old documents there, left to gallery migrate (its card).
+    const { oldLayoutOf } = await import("../server/default-folder.mjs");
+    if (!oldLayoutOf(box.home)) {
+      const { addFolder } = await import("../shared/folders.mjs");
+      await addFolder(box.home).catch(error => console.error(`我的文档没有放进侧栏：${error.refusal?.reason ?? error.message}`));
+    } else console.log("我的文档是旧版 Gallery 的工作区（--from 复制来的）：侧栏里有迁移卡片，也可以 gallery migrate 它。");
     const { release, projectRoot, workbenchDirectory } = await import("../shared/paths.mjs");
     let web = workbenchDirectory;
     if (!release && !interrupted) {
@@ -164,7 +170,9 @@ async function start(box, options, values, version) {
     if (interrupted) return;
     await fs.writeFile(metadata(box.dir), JSON.stringify({ version: 1, name: box.name }) + "\n", { flag: "wx", mode: 0o600 });
     const { startProductionServer } = await import("../server/production.mjs");
-    service = await startProductionServer({ reportsDirectory: box.home, port: 0, web, kind: "cli", signals: false, exit: ended });
+    // The server is the app host, as gallery serve's is (its home the sandbox's data folder's workspace, never made), never
+    // 我的文档 made a workspace.
+    service = await startProductionServer({ port: 0, web, kind: "cli", signals: false, exit: ended });
     if (interrupted) return;
     const { throughService } = await import("../server/extension-install.mjs");
     const installed = new Set();
@@ -180,7 +188,7 @@ async function start(box, options, values, version) {
     }
     ready = true;
     const url = urlOf(service.port);
-    console.log(`沙盒：${box.name}\n地址：${url}\n工作区：${box.home}\nGallery ${version}`);
+    console.log(`沙盒：${box.name}\n地址：${url}\n我的文档：${box.home}\nGallery ${version}`);
     console.log(options.has("--keep") ? "Ctrl+C 停止服务并保留文件。" : "Ctrl+C 停止服务并清理临时文件。");
     if (options.has("--open")) console.log(browserSaid(await openBrowser(url, { env: browserEnv })));
     await finished;
@@ -198,8 +206,9 @@ async function start(box, options, values, version) {
   }
 }
 
-export async function run(argv, { flag, version }) {
-  if (flag !== null) throw new UsageError("沙盒使用自己的工作区。请用 --from <workspace> 复制现有工作区。");
+// (--workspace is refused before this, for every command: gallery.mjs, one line, exit 1; a sandbox's 我的文档 is its own, --from
+// copies a folder into it.)
+export async function run(argv, { version }) {
   const action = argv[0] && !argv[0].startsWith("-") ? argv[0] : "start";
   const args = argv[0] === action ? argv.slice(1) : argv;
   if (!["start", "list", "env", "stop"].includes(action)) throw new UsageError(`未知的沙盒命令：${action}`);

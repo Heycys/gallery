@@ -24,8 +24,9 @@ const third = path.join(linked, "third");
 const env = {
   ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, GALLERY_SANDBOX: "",
   GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1",
-  GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: source, GALLERY_WORKSPACE: source,
+  GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: source,
   GALLERY_DATA_DIR: realData, GALLERY_CACHE_DIR: realData,
+  GALLERY_ASSETS_DIR: path.join(scratch, "assets"), GALLERY_SYSTEM_TRASH: path.join(scratch, "system-trash"),
 };
 const commands = (args, override = {}) => spawnSync(process.execPath, [cli, ...args], {
   cwd: source, env: { ...env, ...override }, encoding: "utf8", windowsHide: true, timeout: 20_000,
@@ -99,9 +100,13 @@ try {
   assert.equal(await exists(path.join(sandboxes, "linked-folder")), false);
 
   assert.equal(commands(["sandbox", "stop", "../outside"]).status, 2);
-  assert.equal(commands(["sandbox", "--workspace", source]).status, 2);
+  // --workspace: gallery.mjs retires it for every command (one line, exit 1: 5a-C) before sandbox's own usage error (exit 2)
+  // is ever reached.
+  assert.equal(commands(["sandbox", "--workspace", source]).status, 1);
   assert.equal(commands(["sandbox", "--name", "con"]).status, 2);
-  assert.equal(commands(["sandbox", "--name", "invalid-copy", "--from", outside]).status, 1);
+  // A copy that cannot be made: refused, no sandbox left (any folder is copied into the sandbox's 我的文档,
+  // src/cli/sandbox.mjs copySandboxFolder, so a folder that is not there).
+  assert.equal(commands(["sandbox", "--name", "invalid-copy", "--from", path.join(scratch, "not-there")]).status, 1);
   assert.equal(await exists(path.join(sandboxes, "invalid-copy")), false);
   await fs.symlink(outside, path.join(sandboxes, "unsafe"), junction);
   assert.equal(commands(["sandbox", "stop", "unsafe"]).status, 1);
@@ -112,6 +117,9 @@ try {
   assert.equal(await exists(path.join(outside, "unsafe")), false);
   assert.equal(await fs.readFile(path.join(outside, "sentinel"), "utf8"), "outside");
 
+  // The sandbox's server is the app host, whose home is the data folder's workspace (never made), its extensions in the
+  // sandbox's asset folder, --demo's documents one .html each in 我的文档; the old workspace --from copied there as
+  // copySandboxWorkspace copies it (to try gallery migrate on).
   const name = "isolated";
   const box = path.join(sandboxes, name), home = path.join(box, "home"), data = path.join(box, "data");
   const { url, done } = await start(name, ["--from", source, "--demo", "--extension", first, "--extension=" + second, "--extension", third]);
@@ -122,15 +130,16 @@ try {
     body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
   });
   assert.equal(info.server.sandbox, name);
-  assert.equal(path.relative(home, info.server.home), "");
+  assert.equal(path.relative(path.join(data, "workspace"), info.server.home), "");
   assert.equal(path.relative(data, info.server.data), "");
   assert.equal((await get("/__gallery/startup")).available, false);
   assert.equal((await post("/__gallery/startup", { enabled: true })).status, 400);
-  assert.equal((await post("/__gallery/workspace/draft-add", { path: outside, confirm: true })).status, 403);
+  assert.equal((await post("/__gallery/workspace/draft-add", { path: outside, confirm: true })).status, 404);
   assert.equal(await exists(path.join(outside, "gallery.json")), false);
   const outline = await get("/__gallery/workspace/outline");
   assert.equal(outline.sandbox, name);
-  assert.ok(outline.reports.sample && outline.reports["sandbox-notes"] && outline.reports["sandbox-checklist"]);
+  for (const file of [path.join("sample", "doc.html"), "沙盒笔记.html", "测试清单.html"]) assert.equal(await exists(path.join(home, file)), true, file);
+  assert.ok(!(await fs.readFile(path.join(home, ".gallery", "outline.json"), "utf8")).includes("ws-abcdef"), "the copied outline: no other workspace's");
   assert.ok(!JSON.stringify(outline).includes("ws-abcdef"));
   assert.equal(await exists(path.join(home, "sample", "assets")), false);
   assert.equal(await exists(path.join(home, ".gallery", "state", "sentinel")), false);
@@ -145,9 +154,9 @@ try {
   assert.ok(exports.includes(process.platform === "win32" ? "Set-Location -LiteralPath" : "cd --"), exports);
   assert.ok(exports.includes(process.platform === "win32" ? "test''s" : "test'\\''s"), exports);
   assert.ok(exports.includes(process.platform === "win32" ? "‘‘directory’’" : "‘directory’"), exports);
-  const isolatedEnv = { GALLERY_SANDBOX: name, GALLERY_WORKSPACE: home, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_DATA_DIR: data, GALLERY_CACHE_DIR: path.join(box, "cache") };
+  const isolatedEnv = { GALLERY_SANDBOX: name, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_DATA_DIR: data, GALLERY_CACHE_DIR: path.join(box, "cache") };
   assert.ok(run(["open", "--no-browser"], isolatedEnv).includes(url));
-  assert.equal(commands(["new", "unexpected", "Outside", "--workspace", outside, "--no-preview"], isolatedEnv).status, 2);
+  assert.equal(commands(["new", "unexpected", "Outside", "--workspace", outside, "--no-preview"], isolatedEnv).status, 1);
   assert.equal(await exists(path.join(outside, "unexpected")), false);
 
   const capabilities = async () => (await get("/__gallery/extensions")).extensions;
@@ -156,7 +165,7 @@ try {
   assert.equal((await post("/__gallery/extensions", { id: "first", enabled: false })).status, 200);
   const edited = "export function activate() { return () => {}; }\n";
   await fs.writeFile(path.join(first, "index.mjs"), edited);
-  const installed = path.join(home, "extensions", "first", "index.mjs");
+  const installed = path.join(data, "assets", "extensions", "first", "index.mjs");
   await until(() => fs.readFile(installed, "utf8").then(text => text === edited, () => false), () => "the extension copy did not update");
   assert.equal((await capabilities()).find(item => item.id === "first").enabled, false);
   assert.equal((await read(marker)).extensions.copied.enabled, true);
@@ -169,7 +178,7 @@ try {
   if (process.platform === "win32") run(["sandbox", "stop", "kept"]);
   else kept.child.kill("SIGINT");
   assert.equal(await kept.done, 0, kept.output.text);
-  assert.equal(await exists(path.join(sandboxes, "kept", "home", "gallery.json")), true);
+  assert.equal(await exists(path.join(sandboxes, "kept", "home")), true);
   assert.equal(await exists(path.join(sandboxes, "kept", "data", "server.json")), false);
   assert.match(run(["sandbox", "list"]), /kept\s+（已停止）/);
   assert.equal(await fs.readFile(path.join(outside, "sentinel"), "utf8"), "outside");

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="300">
+<base href="https://example.com/base/">
+<title>Active content</title>
+<script>
+  // the author's script: "</p>" and "<!--" inside it are script text, not markup
+  document.title = "set by script: </p> <!-- not a comment";
+  window.addEventListener("load", () => { document.body.dataset.ready = "1"; });
+</script>
+</head>
+<body onload="console.log('onload handler')">
+<h1 onclick="alert('clicked')">Heading with a handler</h1>
+<p>Text with a <a href="javascript:alert(1)">javascript link</a> and a <a href="page.html" onmouseover="x()">normal link with a handler</a>.</p>
+<form action="https://example.com/post" method="post"><input name="q" value="a"><button>Send</button></form>
+<object data="movie.swf" type="application/x-shockwave-flash"><param name="a" value="b"></object>
+<embed src="movie.swf" type="application/x-shockwave-flash">
+<img src="missing.png" alt="a picture" onerror="x()">
+<script src="https://example.com/remote.js"></script>
+<script type="module">import "./local.js";</script>
+<p>Last paragraph, after all of it.</p>
+</body>
+</html>

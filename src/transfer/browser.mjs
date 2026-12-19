@@ -3,8 +3,14 @@ import { existsSync } from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { cardDrawnBox } from "../editor/components/figure/index.mjs";
 import { APART } from "../editor/components/registry.mjs";
 import { encodePicture } from "../shared/export-pictures.mjs";
+import { OFFLINE_POLICY, policyText } from "../core/security.mjs";
+import { EXPORT_CSP } from "../shared/export-wrap.mjs";
+import { parseReport } from "../render/report-tree.mjs";
+import { attr, elementsOf } from "../shared/html-tree.mjs";
+import { PICTURE_HEADER } from "../server/picture-pages.mjs";
 
 // A headless Chrome (Edge, Chromium) for what only a browser can make of a report: a PDF of it
 // (the system's browser makes it, headless, with the paper and scale asked for, no print dialog),
@@ -13,9 +19,13 @@ import { encodePicture } from "../shared/export-pictures.mjs";
 // when first needed, closed when idle for a minute. puppeteer-core drives the browser installed on
 // the system (findBrowser); without one, a PDF says so and charts go without pictures. gallery qa
 // (src/cli/qa.mjs) and the browser tests find the browser, and wait for a page, as this does.
+// What a PDF runs in its page (the waits of settle, SHOW_EVERYTHING, SCROLLBAR, NO_WEBRTC) and its sizes are exported: the desktop
+// app prints a PDF the same way where no Chrome or Edge is found (desktop/main/pdf.cjs holds copies of them, which
+// tests/unit/desktop-pdf.mjs keeps equal to these).
 
 const IDLE = 60_000;
-const CHANGING = 600; // how long the PDF waits for the page to stop changing (settle)
+/** How long the PDF waits for the page to stop changing (settle). */
+export const CHANGING = 600;
 /** The paper sizes an export offers, as Chrome names them. */
 export const PAPERS = ["A4", "A3", "Letter", "Legal", "Tabloid"];
 
@@ -57,6 +67,44 @@ export const sandboxArguments = () => (process.getuid?.() === 0 ? ["--no-sandbox
 export const lookingArguments = () => ["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--lang=zh-CN", ...sandboxArguments()];
 
 /**
+ * What a browser that runs a document's own scripts on Gallery's behalf (the PDF's and the chart pictures' page, gallery
+ * qa's and gallery check's look: an offline file, its scripts inline) is started with besides, so that nothing of it
+ * reaches any computer, this one's services or the web, by any road a page's policy and its request interception do not
+ * see (docs/render.md "The trusted page", Elsewhere): no WebRTC but through a proxy (no UDP of its own: a STUN request), a
+ * proxy that answers nothing (every connection of the browser, a preconnect, a TURN server's over TCP, a WebSocket, made
+ * to 127.0.0.1:9, where nothing listens), this computer's own addresses not left out of it (<-loopback>: Chrome would
+ * connect to 127.0.0.1 itself), no name resolved (a DNS lookup carries what its name holds), no background requests of
+ * the browser's, no pings. What a page is answered by its request interception (the file a look answers with, a data:
+ * address) goes to no proxy. A popup it opens is closed as it opens (keepOffline), the default --disable-popup-blocking
+ * left out (OFFLINE_DROPPED).
+ */
+export const OFFLINE_ARGUMENTS = Object.freeze(["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-background-networking", "--no-pings"]);
+export const OFFLINE_DROPPED = Object.freeze(["--disable-popup-blocking"]);
+
+/**
+ * Browser `browser` (puppeteer's) kept from opening a page of a document's: every page a page opens (window.open, a link
+ * with target=_blank, a form to a new window) closed as it opens, before it loads anything (popups are blocked besides).
+ */
+export function keepOffline(browser) {
+  browser.on("targetcreated", (target) => {
+    if (target.type() !== "page" || !target.opener()) return;
+    target.page().then((page) => page?.close().catch(() => {}), () => {});
+  });
+  return browser;
+}
+
+// What every frame of a page that runs a document's scripts loses before they run: WebRTC (its peer connections reach
+// a STUN or TURN server by no request of the page's), beacons and the like stay requests and are refused besides.
+export const NO_WEBRTC = () => {
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCIceCandidate", "RTCSessionDescription"]) {
+    try {
+      delete globalThis[name];
+      Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
+    } catch {}
+  }
+};
+
+/**
  * Whether a console message of the page at `address` is the page's own word, for what looks at a page:
  * not the browser's on a request or on the policy, which are heard apart, and not another page's in a
  * frame (an embed block's, online). `also`: what else a script of the page may say it is (sourceURL).
@@ -73,6 +121,72 @@ export const keepViolations = (page) => page.evaluateOnNewDocument(() => {
     globalThis.__qaViolations.push({ url: event.blockedURI, directive: event.effectiveDirective || event.violatedDirective, source: event.sourceFile, line: event.lineNumber });
   });
 });
+
+/**
+ * The policy of a page Gallery's own browser runs a document's scripts in (a PDF, a chart's picture, gallery check's picture,
+ * gallery qa's look: src/core/security.mjs OFFLINE_POLICY): the page an export makes, its scripts inline, on no origin of
+ * Gallery's (about:blank, file:), and nothing of it reaching the network or this computer's services whatever the file
+ * says (the export's own policy is the file's, which a file written by someone else may leave out).
+ */
+export const OFFLINE_PAGE_POLICY = policyText(OFFLINE_POLICY);
+/** `html` with OFFLINE_PAGE_POLICY as its first element (right after its doctype: before anything of its own can run). */
+export function withOfflinePolicy(html) {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_PAGE_POLICY}">`;
+  const doctype = /^﻿?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(html);
+  return doctype ? `${doctype[0]}${meta}${html.slice(doctype[0].length)}` : `${meta}${html}`;
+}
+// Whether a page's text holds the export's own policy where it governs all of it (EXPORT_CSP, the same reach as
+// OFFLINE_POLICY: render/pipeline.mjs withExportPolicy puts it first in the head, only metas before it).
+function holdsExportPolicy(text) {
+  const html = elementsOf(parseReport(text)).find((node) => node.tagName === "html");
+  for (const node of elementsOf(elementsOf(html ?? {}).find((each) => each.tagName === "head") ?? {})) {
+    if (node.tagName !== "meta") return false;
+    if (/^content-security-policy$/i.test(attr(node, "http-equiv") ?? "")) return attr(node, "content") === EXPORT_CSP;
+  }
+  return false;
+}
+// What a page whose document's scripts run in Gallery's own browser may ask besides its file (an offline file: everything
+// it shows is in it): data: and blob: addresses, and a file of this computer (a picture an offline file names beside it,
+// which a check reports when it is not there); never the network (http:, https:, ws:…), which a script of the document's
+// would send what it reads to (a workspace's snapshot, the page), nor a navigation away (a policy does not govern the
+// page's own navigation: location.href = … takes it, and everything in its address, anywhere).
+const OFFLINE_ASKS = /^(?:data|blob|file):/i;
+
+/**
+ * The file at `address` (file:) answered to `page`'s navigation as it is, with OFFLINE_PAGE_POLICY as its header unless the
+ * export's own policy already governs it (two policies would say each refusal twice), once: every other navigation of the
+ * page or of a frame of it is refused, and a request of anything but OFFLINE_ASKS too.
+ */
+export async function answerOffline(page, address, bytes) {
+  const headers = holdsExportPolicy(bytes.toString("utf8")) ? {} : { "Content-Security-Policy": OFFLINE_PAGE_POLICY };
+  let answered = false;
+  page.on("popup", (popup) => popup?.close().catch(() => {}));
+  await page.evaluateOnNewDocument(NO_WEBRTC);
+  await page.setRequestInterception(true);
+  page.on("request", (request) => {
+    if (request.isInterceptResolutionHandled()) return;
+    if (!answered && request.url() === address && request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      answered = true;
+      request.respond({ status: 200, contentType: "text/html; charset=utf-8", headers, body: bytes }).catch(() => {});
+    } else if (request.isNavigationRequest() && !request.url().startsWith("data:") && !request.url().startsWith("about:")) request.abort().catch(() => {});
+    else if (OFFLINE_ASKS.test(request.url())) request.continue().catch(() => {});
+    else request.abort().catch(() => {});
+  });
+}
+
+// A page the shared browser loads an offline file's text into (setContent: no address of its own), its document's scripts
+// running: data: and blob: alone, never a navigation (the PDF's and the chart pictures' page).
+async function keepToItself(page) {
+  page.on("popup", (popup) => popup?.close().catch(() => {}));
+  await page.evaluateOnNewDocument(NO_WEBRTC);
+  await page.evaluate(NO_WEBRTC); // the blank page setContent writes into: it keeps its window
+  await page.setRequestInterception(true);
+  page.on("request", (request) => {
+    if (request.isInterceptResolutionHandled()) return;
+    if (/^(?:data|blob):/i.test(request.url()) && !(request.isNavigationRequest() && request.frame() === page.mainFrame())) request.continue().catch(() => {});
+    else request.abort().catch(() => {});
+  });
+}
 
 const STARTING = 30_000; // how long a browser may take to open its DevTools port, and to answer once it has
 /** How long a tab, a browser context or a browser has to close before a look goes on without it (closed). */
@@ -111,13 +225,14 @@ const lastWords = (said) => {
  * first", which an Agent cannot act on), most often starts the second time. `start`: what starts one
  * ({ executablePath, args, profile } -> { browser, stop }), startChromium, or a test's.
  */
-export async function startBrowser({ executablePath, args = [], attempts = 2, start = startChromium }) {
+export async function startBrowser({ executablePath, args = [], attempts = 2, start = startChromium, offline = false }) {
   const failures = [];
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const profile = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-browser-"));
     const removed = () => fsp.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
     try {
-      const { browser, stop } = await start({ executablePath, args, profile });
+      const { browser, stop } = await start({ executablePath, args: offline ? [...args, ...OFFLINE_ARGUMENTS] : args, profile, ...(offline ? { dropped: OFFLINE_DROPPED } : {}) });
+      if (offline) keepOffline(browser);
       return { browser, failures, close: async () => {
         await stop().catch(() => {});
         await removed();
@@ -142,9 +257,9 @@ export async function startBrowser({ executablePath, args = [], attempts = 2, st
  * silent), and killed as well if this process exits before (`exit`). Rejects when it exits, or says
  * nothing in STARTING ms, before its port opens: with its last words.
  */
-export async function startChromium({ executablePath, args, profile, starting = STARTING }) {
+export async function startChromium({ executablePath, args, profile, starting = STARTING, dropped = [] }) {
   const { default: puppeteer } = await import("puppeteer-core");
-  const argv = await puppeteer.defaultArgs({ headless: true, userDataDir: profile, args: [...args, "--remote-debugging-port=0"] });
+  const argv = (await puppeteer.defaultArgs({ headless: true, userDataDir: profile, args: [...args, "--remote-debugging-port=0"] })).filter((arg) => !dropped.includes(arg));
   const posix = process.platform !== "win32";
   const child = spawn(executablePath, argv, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, detached: posix });
   let unstarted = false; // no process at all (no such file, not executable): it never exits
@@ -207,15 +322,24 @@ export async function startChromium({ executablePath, args, profile, starting = 
   };
 }
 
-let browser = null; // a promise of it
+let browser = null; // a promise of it: the offline one (OFFLINE_ARGUMENTS), where a document's scripts run (the PDF, the chart pictures)
 let timer = 0;
 let users = 0;
+// The one that takes 下载为图片's pictures of the trusted page, which runs Gallery's scripts alone and loads the kit's
+// files from Gallery's server and the chart frames from its sandbox (this computer's services: the offline one reaches none).
+let trusted = null;
+let trustedTimer = 0;
+let trustedUsers = 0;
 
-async function launch() {
+async function launch({ offline = true } = {}) {
+  // A GALLERY_BROWSER that is not there is none, as encodePictures and pictureCopies below take it (the desktop app prints the PDF
+  // itself on "browser": docs/desktop.md "A PDF with no Chrome or Edge").
   const executablePath = findBrowser();
-  if (!executablePath) throw Object.assign(new Error("没有找到 Chrome 或 Edge：导出 PDF 需要电脑上装有其中一个浏览器"), { reason: "browser" });
+  if (!executablePath || !existsSync(executablePath)) throw Object.assign(new Error("没有找到 Chrome 或 Edge：导出 PDF 需要电脑上装有其中一个浏览器"), { reason: "browser" });
   const { default: puppeteer } = await import("puppeteer-core");
-  return puppeteer.launch({ executablePath, headless: true, args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions", ...sandboxArguments()] });
+  const args = ["--no-first-run", "--no-default-browser-check", "--disable-extensions", ...sandboxArguments(), ...(offline ? OFFLINE_ARGUMENTS : [])];
+  const launched = await puppeteer.launch({ executablePath, headless: true, args, ...(offline ? { ignoreDefaultArgs: [...OFFLINE_DROPPED] } : {}) });
+  return offline ? keepOffline(launched) : launched;
 }
 
 /**
@@ -223,6 +347,12 @@ async function launch() {
  * wait, a gallery export of a PDF would run a minute longer, the timer and the browser keeping the process).
  */
 export async function closeSharedBrowser() {
+  if (trustedUsers === 0) {
+    clearTimeout(trustedTimer);
+    const closing = trusted;
+    trusted = null;
+    (await closing?.catch(() => null))?.close().catch(() => {});
+  }
   if (users > 0) return;
   clearTimeout(timer);
   const closing = browser;
@@ -235,7 +365,8 @@ function withPage(html, use) {
   return withSharedPage(async (page) => {
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "light" }]);
     await page.setViewport({ width: 1200, height: 900 });
-    await page.setContent(html, { waitUntil: "load", timeout: 60_000 });
+    await keepToItself(page);
+    await page.setContent(withOfflinePolicy(html), { waitUntil: "load", timeout: 60_000 });
     await settle(page, { changing: CHANGING });
   }, use);
 }
@@ -259,7 +390,10 @@ export function pictureCopies() {
  * and the workbench's export). Three at once. No Chrome or Edge on the machine: an error, `reason` "browser".
  */
 export async function encodePictures(pictures) {
-  if (!findBrowser()) throw Object.assign(new Error("no Chrome or Edge on this machine"), { reason: "browser" });
+  // A GALLERY_BROWSER that is not there is none, as pictureCopies above and so gallery check say it (5a-Z: the export tried to start
+  // it and said its start failing, the check "no Chrome or Edge").
+  const found = findBrowser();
+  if (!found || !existsSync(found)) throw Object.assign(new Error("no Chrome or Edge on this machine"), { reason: "browser" });
   return withSharedPage(async (page) => {
     await page.goto("about:blank");
     await page.evaluate(`globalThis.encodePicture = ${encodePicture}`);
@@ -292,7 +426,8 @@ export async function encodePictures(pictures) {
 
 // A page of the shared browser, made ready by `open(page)`, given to `use`; closed after. `isolated`: in a
 // browser context of its own (its storage, cookies and cache its alone), closed with it.
-async function withSharedPage(open, use, { isolated = false } = {}) {
+async function withSharedPage(open, use, { isolated = false, ofTrusted = false } = {}) {
+  if (ofTrusted) return withTrustedPage(open, use, { isolated });
   clearTimeout(timer);
   users += 1;
   browser ??= launch().catch((error) => {
@@ -321,6 +456,36 @@ async function withSharedPage(open, use, { isolated = false } = {}) {
   }
 }
 
+// A page of the browser that takes the trusted page's pictures (`trusted`), as withSharedPage gives the offline one's.
+async function withTrustedPage(open, use, { isolated = false } = {}) {
+  clearTimeout(trustedTimer);
+  trustedUsers += 1;
+  trusted ??= launch({ offline: false }).catch((error) => {
+    trusted = null;
+    throw error;
+  });
+  let page = null;
+  let context = null;
+  try {
+    const shared = await trusted;
+    if (isolated) context = await shared.createBrowserContext();
+    page = await (context ?? shared).newPage();
+    await open(page);
+    return await use(page);
+  } finally {
+    await page?.close().catch(() => {});
+    if (context) await closed(context.close());
+    trustedUsers -= 1;
+    if (trustedUsers === 0) {
+      trustedTimer = setTimeout(async () => {
+        const closing = trusted;
+        trusted = null;
+        (await closing?.catch(() => null))?.close().catch(() => {});
+      }, IDLE);
+    }
+  }
+}
+
 /**
  * Wait until the report `page` shows is drawn: its fonts in, the kit's first drawing done
  * (html[data-doc-drawn], on a page with the kit's runtime), then the page the same in three
@@ -339,88 +504,101 @@ export async function settle(page, { timeout = 15_000, changing = timeout } = {}
     if (done !== true) late.push(`${what} (${done === false ? `not in ${ms / 1000}s` : done})`);
   };
   const within = (wait, ms = timeout) => page.evaluate(wait, ms).catch((error) => error.message);
-  reached("the fonts loaded", await within((ms) => Promise.race([
-    Promise.resolve(document.fonts?.ready).then(() => true),
-    new Promise((resolve) => setTimeout(() => resolve(false), ms)),
-  ])));
-  reached("the kit's first drawing done (data-doc-drawn)", await within((ms) => new Promise((resolve) => {
-    const started = Date.now();
-    const check = () => {
-      if (!globalThis.DocKit || document.documentElement.hasAttribute("data-doc-drawn")) {
-        globalThis.DocCode?.colorAll?.(); // its code blocks colored too, which the kit does once the page is idle (code.js)
-        resolve(true);
-      }
-      else if (Date.now() - started > ms) resolve(false);
-      else setTimeout(check, 50);
-    };
-    check();
-  })));
-  reached("the page done changing", await within((ms) => new Promise((resolve) => {
-    const look = () => [
-      document.documentElement.scrollHeight,
-      ...[...document.querySelectorAll("[style]")].map((element) => element.getAttribute("style")),
-      // The stylesheets the page's scripts made and adopted, which no element shows: the kit lays its
-      // flowcharts out in one (their rows, widths and arrows), worked out again as their width changes.
-      ...[...(document.adoptedStyleSheets ?? [])].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
-      ...[...document.querySelectorAll("svg, canvas")].map((drawing) => drawing.outerHTML.length),
-      [...document.images].filter((image) => image.complete).length,
-    ].join("|");
-    const started = Date.now();
-    let last = look();
-    let same = 0;
-    const check = () => {
-      const now = look();
-      same = now === last ? same + 1 : 0;
-      last = now;
-      if (same >= 3) resolve(true);
-      else if (Date.now() - started > ms) resolve(false);
-      else setTimeout(check, 100);
-    };
-    setTimeout(check, 100);
-  }), changing), changing);
+  reached("the fonts loaded", await within(FONTS_LOADED));
+  reached("the kit's first drawing done (data-doc-drawn)", await within(KIT_DRAWN));
+  reached("the page done changing", await within(DONE_CHANGING, changing), changing);
   return late;
 }
+
+// settle's three waits, each run in the page with its time in ms, true when it got there, false when too late.
+/** The page's fonts loaded. */
+export const FONTS_LOADED = (ms) => Promise.race([
+  Promise.resolve(document.fonts?.ready).then(() => true),
+  new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+]);
+/** The kit's first drawing done (html[data-doc-drawn]), on a page with the kit's runtime. */
+export const KIT_DRAWN = (ms) => new Promise((resolve) => {
+  const started = Date.now();
+  const check = () => {
+    if (!globalThis.DocKit || document.documentElement.hasAttribute("data-doc-drawn")) {
+      globalThis.DocCode?.colorAll?.(); // its code blocks colored too, which the kit does once the page is idle (code.js)
+      resolve(true);
+    }
+    else if (Date.now() - started > ms) resolve(false);
+    else setTimeout(check, 50);
+  };
+  check();
+});
+/** The page the same in three looks 100ms apart. */
+export const DONE_CHANGING = (ms) => new Promise((resolve) => {
+  const look = () => [
+    document.documentElement.scrollHeight,
+    ...[...document.querySelectorAll("[style]")].map((element) => element.getAttribute("style")),
+    // The stylesheets the page's scripts made and adopted, which no element shows: the kit lays its
+    // flowcharts out in one (their rows, widths and arrows), worked out again as their width changes.
+    ...[...(document.adoptedStyleSheets ?? [])].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
+    ...[...document.querySelectorAll("svg, canvas")].map((drawing) => drawing.outerHTML.length),
+    [...document.images].filter((image) => image.complete).length,
+  ].join("|");
+  const started = Date.now();
+  let last = look();
+  let same = 0;
+  const check = () => {
+    const now = look();
+    same = now === last ? same + 1 : 0;
+    last = now;
+    if (same >= 3) resolve(true);
+    else if (Date.now() - started > ms) resolve(false);
+    else setTimeout(check, 100);
+  };
+  setTimeout(check, 100);
+});
 
 // Everything of the page in sight, as a document read in full: in the light theme (paper is light,
 // whatever the system says), each Sheet panel shown under its own tab (a copy of the tab row
 // holding that tab alone, as the page shows the one selected: the same pill, not a heading), the
 // tab row itself gone; each disclosure open; then drawn again.
 async function showEverything(page) {
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-doc-theme", "light");
-    for (const area of document.querySelectorAll("[data-doc-sheets]")) {
-      const row = area.querySelector(":scope > .doc-sheet-tabs");
-      if (!row) continue;
-      for (const tab of row.querySelectorAll(":scope > .doc-sheet-tab")) {
-        const key = tab.getAttribute("data-sheet-tab");
-        const panel = [...area.querySelectorAll(":scope > [data-doc-sheet]")].find((each) => each.getAttribute("data-doc-sheet") === key);
-        if (!panel) continue;
-        panel.hidden = false;
-        panel.removeAttribute("aria-hidden");
-        panel.style.setProperty("display", "block", "important");
-        const label = row.cloneNode(false);
-        label.removeAttribute("id");
-        label.removeAttribute("role");
-        label.style.setProperty("break-after", "avoid");
-        const pill = tab.cloneNode(true);
-        pill.removeAttribute("id");
-        pill.setAttribute("aria-selected", "true");
-        pill.classList.add("is-active");
-        label.append(pill);
-        panel.before(label);
-      }
-      row.style.setProperty("display", "none", "important");
-    }
-    for (const details of document.querySelectorAll("details")) details.open = true;
-    window.dispatchEvent(new Event("resize"));
-  });
+  await page.evaluate(SHOW_EVERYTHING);
   await settle(page, { changing: CHANGING });
 }
 
+/** showEverything's part in the page. */
+export const SHOW_EVERYTHING = () => {
+  document.documentElement.setAttribute("data-doc-theme", "light");
+  for (const area of document.querySelectorAll("[data-doc-sheets]")) {
+    const row = area.querySelector(":scope > .doc-sheet-tabs");
+    if (!row) continue;
+    for (const tab of row.querySelectorAll(":scope > .doc-sheet-tab")) {
+      const key = tab.getAttribute("data-sheet-tab");
+      const panel = [...area.querySelectorAll(":scope > [data-doc-sheet]")].find((each) => each.getAttribute("data-doc-sheet") === key);
+      if (!panel) continue;
+      panel.hidden = false;
+      panel.removeAttribute("aria-hidden");
+      panel.style.setProperty("display", "block", "important");
+      const label = row.cloneNode(false);
+      label.removeAttribute("id");
+      label.removeAttribute("role");
+      label.style.setProperty("break-after", "avoid");
+      const pill = tab.cloneNode(true);
+      pill.removeAttribute("id");
+      pill.setAttribute("aria-selected", "true");
+      pill.classList.add("is-active");
+      label.append(pill);
+      panel.before(label);
+    }
+    row.style.setProperty("display", "none", "important");
+  }
+  for (const details of document.querySelectorAll("details")) details.open = true;
+  window.dispatchEvent(new Event("resize"));
+};
+
 // Each paper's width in CSS pixels (96 to the inch: A4 210mm, A3 297mm, Letter and Legal 8.5in,
 // Tabloid 11in), and the margin on either side of it (1 inch).
-const PAPER_WIDTH = { A4: 793.7, A3: 1122.5, Letter: 816, Legal: 816, Tabloid: 1056 };
-const MARGIN = 96;
+export const PAPER_WIDTH = Object.freeze({ A4: 793.7, A3: 1122.5, Letter: 816, Legal: 816, Tabloid: 1056 });
+export const MARGIN = 96;
+/** The window's scrollbar's width, in the page (layOutForPrint). */
+export const SCROLLBAR = () => Math.max(0, innerWidth - document.documentElement.clientWidth);
 
 // The page laid out as it will print before it is printed: the print media's rules on, and the window
 // as wide as what the paper prints across at the scale asked for (`width`, CSS px), so that what the
@@ -437,7 +615,7 @@ const MARGIN = 96;
 // added, so the page is that wide.
 async function layOutForPrint(page, width) {
   await page.emulateMediaType("print");
-  const bar = await page.evaluate(() => Math.max(0, innerWidth - document.documentElement.clientWidth));
+  const bar = await page.evaluate(SCROLLBAR);
   await page.setViewport({ width: Math.floor(width) + bar, height: 900 });
   await settle(page, { changing: CHANGING });
 }
@@ -458,14 +636,21 @@ export function pdfOf(html, { paper = "A4", scale = 1 } = {}) {
   });
 }
 
-/** Pictures (PNG) of the chart cards of report `html`, in their order (main figure.doc-figure); null for one that cannot be taken. */
-export function chartPictures(html) {
+// The room of a card's ground round what it draws, in its picture (cardDrawnBox of the figure's component).
+const CARD_ROOM = 8;
+
+/**
+ * Pictures (PNG) of the chart cards of report `html`, in their order (main figure.doc-figure; the first `most`, none more taken once
+ * `deadline`, a Date.now(), is past), each of what the card draws alone (cardDrawnBox); null for one that cannot be taken.
+ */
+export function chartPictures(html, { most = Infinity, deadline = Infinity } = {}) {
   return withPage(html, async (page) => {
     await showEverything(page);
     const window = page.viewport();
-    const cards = await page.$$("main figure.doc-figure");
+    const cards = (await page.$$("main figure.doc-figure")).slice(0, most);
     const pictures = [];
     for (const card of cards) {
+      if (Date.now() > deadline) break;
       let taller = 0;
       try {
         // One that opens apart from the page's flow as that shows it: open, drawn at its width, and what
@@ -489,7 +674,8 @@ export function chartPictures(html) {
           await settle(page, { changing: CHANGING });
         }
         await card.evaluate((node) => node.scrollIntoView({ block: "center" }));
-        pictures.push(Buffer.from(await card.screenshot({ type: "png" })));
+        const clip = await card.evaluate(cardDrawnBox, CARD_ROOM);
+        pictures.push(Buffer.from(await card.screenshot({ type: "png", ...(clip ? { clip } : {}) })));
       } catch {
         pictures.push(null);
       }
@@ -516,9 +702,14 @@ const ROOM = 16;
 
 /**
  * A picture (a PNG, a Buffer) of one block of a document as its reader's page shows it (the block menu's
- * 下载为图片: ./picture.mjs marks it, `selector` finding it): `html`, the document's page as a reader sees it,
- * served at `address`, in a browser context of its own: its own requests (the kit's files, its pictures,
- * what its blocks read of the workspace) go to the server there, and its window goes to no other page.
+ * 下载为图片: ./picture.mjs marks it, `selector` finding it): the document's page as a reader sees it (the trusted page: its
+ * scripts Gallery's alone, by its nonce and policy: src/server/trusted-page.mjs), which Gallery's server answers at `address`
+ * (http://127.0.0.1:<port>/…, the document's page's own) to the one request that carries the key `pageKey()` gives
+ * (src/server/picture-pages.mjs: one-time, issued as the browser goes there, sent in PICTURE_HEADER on that navigation of the
+ * main frame alone), in a browser context of its own: its own requests (the kit's files, its pictures, what its blocks read of
+ * the workspace, its charts' frames of the chart sandbox) go to the server there as a reader's page's do, from a page this
+ * computer served (never one the request interception answered: Chrome's Local Network Access checks take such a page for one
+ * of the public internet and refuse its frames of 127.0.0.1), and its window goes to no other page.
  * `state`: [key, value]s of what the reader chose of its reading in their browser (render/kit/state.js),
  * in its storage before the page runs; `theme`, "light" or "dark", asked of the page as the workbench asks
  * it, the system's the same. The window `width` × `height` (CSS px) as the reader's page has it, then made
@@ -526,9 +717,11 @@ const ROOM = 16;
  * the editor's rooms may have its column narrower than a reader's); what hides the block opened
  * (DocKit.reveal: a disclosure, a Sheet's tab, a detail card); the window as tall as the block where it is
  * taller. Taken at `density` device pixels to a CSS pixel, the page's ground under what the block leaves
- * clear. Throws with `reason` "hidden" when the block is not on the page or takes no room there.
+ * clear; with `body`, a card's of what it draws alone (cardDrawnBox: a chart of a selection copied as rich text, its title and caption
+ * the copy's words). Throws with `reason` "hidden" when the block is not on the page or takes no room there.
  */
-export function blockPicture({ address, html, selector, theme = "light", width = 1200, height = 900, blockWidth = null, state = [], density = 2 }) {
+export function blockPicture({ address, pageKey, selector, theme = "light", width = 1200, height = 900, blockWidth = null, state = [], density = 2, body = false }) {
+  if (typeof pageKey !== "function") throw new Error("a block's picture is taken of the trusted page its server answers by a key (src/server/picture-pages.mjs)");
   const hidden = () => Object.assign(new Error("the block takes no room on the page"), { reason: "hidden" });
   const viewport = (page, size) => page.setViewport({ ...size, deviceScaleFactor: density });
   return withSharedPage(async (page) => {
@@ -540,12 +733,22 @@ export function blockPicture({ address, html, selector, theme = "light", width =
       } catch {} // no storage: the reading the file says
       document.addEventListener("DOMContentLoaded", () => dispatchEvent(new CustomEvent("doc-theme-request", { detail: { theme } })), { once: true });
     }, state, theme);
+    // The page's own navigation, once, carries the key; any other of the main frame goes nowhere.
+    let sent = false;
     await page.setRequestInterception(true);
     page.on("request", (request) => {
       if (request.isInterceptResolutionHandled()) return;
       if (request.frame() !== page.mainFrame() || !request.isNavigationRequest()) request.continue().catch(() => {});
-      else if (request.url() === address) request.respond({ status: 200, contentType: "text/html; charset=utf-8", body: html }).catch(() => {});
-      else request.abort().catch(() => {});
+      else if (!sent && request.url() === address) {
+        sent = true;
+        let key;
+        try {
+          key = pageKey();
+        } catch {
+          return void request.abort().catch(() => {});
+        }
+        request.continue({ headers: { ...request.headers(), [PICTURE_HEADER]: key } }).catch(() => {});
+      } else request.abort().catch(() => {});
     });
     await page.goto(address, { waitUntil: "load", timeout: 60_000 });
     await settle(page, { changing: CHANGING });
@@ -588,6 +791,136 @@ export function blockPicture({ address, html, selector, theme = "light", width =
       await settle(page, { changing: CHANGING });
     }
     await target.evaluate((node) => node.scrollIntoView({ block: "center", inline: "nearest" }));
-    return Buffer.from(await target.screenshot({ type: "png" }));
-  }, { isolated: true });
+    const clip = body ? await target.evaluate(cardDrawnBox, CARD_ROOM) : null;
+    return Buffer.from(await target.screenshot({ type: "png", ...(clip ? { clip } : {}) }));
+  }, { isolated: true, ofTrusted: true });
+}
+
+// ---------- 复制为富文本's pictures (src/transfer/rich/materialize.mjs) ----------
+
+// The tallest a picture made again is (CSS px, its width scaled with it): a canvas no browser refuses. And the widest and the tallest
+// a formula is taken (CSS px): one past it is its TeX.
+const RECODED_TALLEST = 10_000;
+const FORMULA_SIDE = 4000;
+
+/**
+ * Pictures every program a copy is pasted into reads (复制为富文本: an SVG, a WebP, an AVIF, an icon; one wider than it needs):
+ * each of `pictures` ([{ bytes, type, widest, lossy }]) drawn in a blank page of the shared browser (the offline one: its address
+ * about:blank, nothing it may fetch but its own data: address) at `widest` CSS px at most (RECODED_TALLEST high), and written
+ * again as a PNG, a JPEG of quality 0.9 on white where `lossy` (a photo). For each { bytes, type, width, height } (its pixels),
+ * null where the browser cannot draw it (a picture it does not read, an SVG of no size it says), an Error where it failed. Two at
+ * once. No Chrome or Edge on the machine: an error, `reason` "browser".
+ */
+export async function recodedPictures(pictures) {
+  const found = findBrowser();
+  if (!found || !existsSync(found)) throw Object.assign(new Error("no Chrome or Edge on this machine"), { reason: "browser" });
+  return withSharedPage(async (page) => {
+    await page.goto("about:blank");
+  }, async (page) => {
+    const made = new Array(pictures.length).fill(null);
+    let next = 0;
+    const work = async () => {
+      for (let at = next++; at < pictures.length; at = next++) {
+        const { bytes, type, widest = 2000, lossy = false } = pictures[at];
+        try {
+          const drawn = await page.evaluate(async (url, widest, tallest, lossy) => {
+            const image = new Image();
+            image.src = url;
+            try {
+              await image.decode();
+            } catch {
+              return null;
+            }
+            const width = image.naturalWidth;
+            const height = image.naturalHeight;
+            if (!width || !height) return null;
+            const scale = Math.min(1, widest / width, tallest / height);
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(width * scale));
+            canvas.height = Math.max(1, Math.round(height * scale));
+            const context = canvas.getContext("2d");
+            if (lossy) {
+              context.fillStyle = "#ffffff";
+              context.fillRect(0, 0, canvas.width, canvas.height);
+            }
+            context.imageSmoothingQuality = "high";
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const type = lossy ? "image/jpeg" : "image/png";
+            const blob = await new Promise((done) => canvas.toBlob(done, type, 0.9));
+            if (!blob) return null;
+            const data = await new Promise((done) => {
+              const reader = new FileReader();
+              reader.onload = () => done(String(reader.result).split(",")[1] ?? null);
+              reader.readAsDataURL(blob);
+            });
+            return data ? { data, type, width: canvas.width, height: canvas.height } : null;
+          }, `data:${type};base64,${Buffer.from(bytes).toString("base64")}`, widest, RECODED_TALLEST, Boolean(lossy));
+          made[at] = drawn ? { bytes: Buffer.from(drawn.data, "base64"), type: drawn.type, width: drawn.width, height: drawn.height } : null;
+        } catch (error) {
+          made[at] = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+    };
+    await Promise.all([work(), work()]);
+    return made;
+  });
+}
+
+/**
+ * Pictures of formulas (复制为富文本's, where the program a copy is pasted into reads no formula): each of `formulas` ([{ html,
+ * display }]: KaTeX's markup of it, the conversion worker's) laid out at once in a blank page of the shared browser (offline,
+ * its text given, KaTeX's stylesheet `css` with its fonts inside: nothing fetched), dark on white at 16 px, and taken twice its
+ * size: for each { bytes (a PNG), width, height (CSS px: what it is shown at, an inline one as high as its TeX), depth
+ * (CSS px below the words' baseline) }, null for one that cannot be taken (past FORMULA_SIDE either way too). `deadline`: the time
+ * (Date.now()) after which none more is taken (null each). No Chrome or Edge: an error, `reason` "browser".
+ */
+export async function formulaPictures(formulas, { css = "", deadline = Infinity } = {}) {
+  const found = findBrowser();
+  if (!found || !existsSync(found)) throw Object.assign(new Error("no Chrome or Edge on this machine"), { reason: "browser" });
+  if (formulas.length === 0) return [];
+  const rows = formulas.map(({ html, display }, at) => `<div class="row"><span class="formula${display ? " display" : ""}" data-at="${at}">${typeof html === "string" ? html : ""}</span><span class="base"></span></div>`).join("");
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${String(css).replace(/<\/style/gi, "<\\/style")}
+html, body { margin: 0; background: #ffffff; color: #2d2d2d; }
+body { font: 16px/1.5 serif; padding: 8px; }
+.row { white-space: nowrap; margin: 0 0 8px; }
+.formula { display: inline-block; padding: 1px 2px; background: #ffffff; }
+.formula.display .katex-display { margin: 0; }
+.formula.display { padding: 4px 6px; }
+.base { display: inline-block; width: 0; height: 0; }
+</style></head><body>${rows}</body></html>`;
+  return withSharedPage(async (opened) => {
+    await opened.setViewport({ width: 1200, height: 900, deviceScaleFactor: 2 });
+    await keepToItself(opened);
+    await opened.setContent(withOfflinePolicy(page), { waitUntil: "load", timeout: 60_000 });
+    await opened.evaluate(() => document.fonts.ready.then(() => undefined));
+  }, async (opened) => {
+    // Each formula's box and the baseline of its line (the empty box beside it stands on it), in the page's coordinates: an inline
+    // one as high as its TeX (KaTeX's struts: the height and depth of each of its parts, a pixel over and under them), none of the
+    // line's leading, which made it a line and a half high, its words small and high in it (the user's of 2026-12-17).
+    const boxes = await opened.evaluate((side) => [...document.querySelectorAll(".formula")].map((node) => {
+      const whole = node.getBoundingClientRect();
+      const base = node.nextElementSibling.getBoundingClientRect().top;
+      const empty = !node.querySelector(".katex");
+      const struts = node.classList.contains("display") ? [] : [...node.querySelectorAll(".katex-html .katex-strut, .katex-html .strut")].map((strut) => strut.getBoundingClientRect()).filter((box) => box.height > 0);
+      const top = struts.length ? Math.max(whole.top, Math.min(...struts.map((box) => box.top)) - 1) : whole.top;
+      const bottom = struts.length ? Math.min(whole.bottom, Math.max(...struts.map((box) => box.bottom)) + 1) : whole.bottom;
+      const box = { left: whole.left, width: whole.width, top, height: bottom - top, bottom };
+      return empty || !box.width || !box.height || box.width > side || box.height > side ? null : { x: box.left + scrollX, y: box.top + scrollY, width: box.width, height: box.height, base: base + scrollY };
+    }), FORMULA_SIDE);
+    const made = [];
+    for (const box of boxes) {
+      if (!box || Date.now() > deadline) {
+        made.push(null);
+        continue;
+      }
+      try {
+        const clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.x + box.width) - Math.floor(box.x), height: Math.ceil(box.y + box.height) - Math.floor(box.y) };
+        const bytes = Buffer.from(await opened.screenshot({ type: "png", clip, captureBeyondViewport: true }));
+        made.push({ bytes, width: clip.width, height: clip.height, depth: Math.round(Math.max(0, clip.y + clip.height - box.base) * 10) / 10 });
+      } catch {
+        made.push(null);
+      }
+    }
+    return made;
+  });
 }

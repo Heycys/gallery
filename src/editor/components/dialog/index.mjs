@@ -60,7 +60,7 @@ export default {
   types: {
     dialog: { // its box is the content region
       tag: "dialog", className: "doc-dialog", kind: "dialog", box: "dialog",
-      fromSelection: { label: t("详情卡片"), icon: DIALOG_ICON },
+      fromSelection: { label: t("详情卡片"), icon: DIALOG_ICON, rank: 2 }, // after 脚注 (the user's 2026-12-16)
       glance: { row: 16, name: "详情卡片", write: "`<a href=\"#x\">` in the text, `<dialog id=\"x\"><h3>…</h3>…</dialog>`", rule: "Kit blocks" },
       // What the save engines need of it (core.mjs nodeOf, commit.mjs adoptKeyed): no unit but known
       // by its id (`keyed`), its content region; written only while something opens it.

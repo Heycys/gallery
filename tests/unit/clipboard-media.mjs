@@ -45,7 +45,14 @@ assert.equal(unmadeCopy(null, [image]), null, "cut: made of its data, no longer 
 assert.equal(unmadeCopy(document, [elsewhere(image)]), null, "in another report too");
 assert.deepEqual(filesOf(document, [image]), [], "in its own document while its unit is there: no file to copy (the file copies its source)");
 assert.deepEqual(filesOf(document, [elsewhere(image), { type: "highlight", blocks: [elsewhere(image)] }]), [{ path: "assets/photo.png", kind: "image" }], "elsewhere its picture's file, once");
-for (const [what, wrong] of [["a file out of the folder", { src: "assets/../x.png" }], ["no picture", { src: "assets/notes.pdf" }], ["a class of no side", { classes: ["evil"] }], ["a width past the reading width", { span: 5 }], ["words of more than a line", { alt: "a\nb" }], ["a crop of nothing", { original: "assets/a.png", crop: "no" }]]) {
+// As narrow as a file writes a picture (a vault's `![[a.png|50]]`: 0.07, below the least a drag gives): its data all the same, so
+// that it is cut and pasted as itself (S8's check of the Obsidian alignment: none, it was refused a cut).
+{
+  const narrow = { ...image, data: { ...image.data, span: 0.07 } };
+  assert.deepEqual(parse(data([narrow])), [narrow], "a picture 0.07 wide: its data read back");
+  assert.equal(unmadeCopy(null, [narrow]), null, "and cut as itself");
+}
+for (const [what, wrong] of [["a file out of the folder", { src: "assets/../x.png" }], ["a width of none", { span: 0 }], ["no picture", { src: "assets/notes.pdf" }], ["a class of no side", { classes: ["evil"] }], ["a width past the reading width", { span: 5 }], ["words of more than a line", { alt: "a\nb" }], ["a crop of nothing", { original: "assets/a.png", crop: "no" }]]) {
   assert.equal(parse(data([{ ...image, data: { ...image.data, ...wrong } }])), null, `the clipboard is not trusted: ${what}`);
 }
 // Made anew in another document: its picture the copy the paste made, shown where the page serves it, as the file writes one.
@@ -147,6 +154,9 @@ assert.equal(embedWriter.embed.check({ src: "https://example.com/", span: "7", c
   asked.length = 0;
   await carryFiles([{ path: "assets/a.png", kind: "image" }], { from: "other", project: "/~ws-abc123", upload, say });
   assert.deepEqual(asked, ["/~ws-abc123/__gallery/edit/file/other/assets/a.png"], "another workspace's document: read in that workspace");
+  asked.length = 0;
+  const relative = await carryFiles([{ path: "../figures/x.png", kind: "image" }], { from: "abcdefghijklmnopqrstuvwxyz", project: "", upload, say });
+  assert.deepEqual([asked, [...relative]], [["/__gallery/edit/file/abcdefghijklmnopqrstuvwxyz?src=..%2Ffigures%2Fx.png"], [["../figures/x.png", "assets/image-0123456789ab.png"]]], "a folder's document's file by a path from it (2a): read by the file route's query, copied in as any");
   assert.equal(await carryFiles([{ path: "assets/a.png", kind: "image" }], { from: "../x", project: "", upload, say }), null, "no document's name: nothing");
   assert.equal(await carryFiles([{ path: "assets/../a.png", kind: "image" }], { from: "other", project: "", upload, say }), null, "no file of a folder: nothing");
   assert.equal(await carryFiles([{ path: "assets/a.png", kind: "image" }, { path: "assets/missing.png", kind: "image" }], { from: "other", project: "", upload, say }), null, "one missing: nothing");
@@ -292,7 +302,11 @@ assert.equal(embedWriter.embed.check({ src: "https://example.com/", span: "7", c
 // copy events say one made on it, the focus leaving it one made in the workbench, another document or program.
 {
   const { createPictures } = await import("../../src/editor/page/clipboard/picture.mjs");
-  const keep = { navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"), ClipboardItem: globalThis.ClipboardItem, hasFocus: document.hasFocus };
+  const keep = { navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"), window: Object.getOwnPropertyDescriptor(globalThis, "window"), ClipboardItem: globalThis.ClipboardItem, hasFocus: document.hasFocus };
+  // The page's window is this document's, as in a browser: the copy events are heard on it (picture.mjs listens on window, else
+  // document). In kit:check's one process an earlier file can leave another jsdom's window global (database.mjs: gallery read's
+  // view, src/transfer/dom.mjs, sets its window's globals), whose events this document's copy never reaches.
+  Object.defineProperty(globalThis, "window", { value: dom.window, configurable: true, writable: true });
   let focus = true;
   document.hasFocus = () => focus;
   const written = [];
@@ -320,6 +334,8 @@ assert.equal(embedWriter.embed.check({ src: "https://example.com/", span: "7", c
   assert.equal(await again, false, "a copy of the page meanwhile: it does not go");
   assert.equal(written.length, 1, "one PNG written");
   if (keep.navigator) Object.defineProperty(globalThis, "navigator", keep.navigator);
+  if (keep.window) Object.defineProperty(globalThis, "window", keep.window);
+  else delete globalThis.window;
   globalThis.ClipboardItem = keep.ClipboardItem;
   document.hasFocus = keep.hasFocus;
 }

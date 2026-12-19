@@ -1,6 +1,6 @@
 # 最近编辑 (gallery/recent)
 
-A card for a custom page (its places are `page`, its needs `workspace`): the documents of the workspace edited last, the last first, each with its page icon, its title and when it was edited (刚刚, 5 分钟前, 昨天, 11月2日). Use it on the home page, for the user to go back to what they were working on.
+A card for a custom page (its places are `page`, its needs `workspace`): the documents of every folder in the sidebar edited last, the last first, each with its page icon, its title and when it was edited (刚刚, 5 分钟前, 昨天, 11月2日). Use it on the home page, for the user to go back to what they were working on.
 
 ## How to write it
 

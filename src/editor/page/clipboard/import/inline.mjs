@@ -33,6 +33,7 @@
 // styled) as the page's nearest (colors.mjs: Yuque's colors are meant, as Word's are).
 
 import { addressOf } from "../../links/address.mjs";
+import { inlineFormulaAt } from "../../../../shared/inline-formula.mjs";
 import { backgroundColor, textColor } from "./colors.mjs";
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -41,17 +42,29 @@ const TRAILING = /[.,:;!?'")\]}>，。：；！？、）】」』]+$/u;
 /** CommonMark's backslash escapes: \ and ASCII punctuation is that punctuation (ChatGPT escapes \_ \* \\). */
 export const unescapeMarkdown = (text) => text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
-// [pattern, result, what the character before must be]; a result is [its text, its annotation (null:
-// plain text; or several), whether its text is parsed again, the length it takes when not the match's].
+// [pattern, result, what the character before must be (given it, the text and the place)]; a result is
+// [its text, its annotation (null: plain text; or several), whether its text is parsed again, the length
+// it takes when not the match's].
 const notWordBefore = (previous) => !previous || !WORD.test(previous);
+// A formula of one $ each side by the rule a Markdown file's is read by (src/shared/inline-formula.mjs,
+// md-syntax 2026-12-13: Pandoc's, and a price's before a formula, "$0.28 到 $0.20 的价钱……：$E=mc^2$"
+// a price and a formula), matched where the walk stands: [the formula's source, its TeX].
+const SINGLE_FORMULA = {
+  [Symbol.match](rest) {
+    const found = inlineFormulaAt(rest, 0);
+    return found ? [rest.slice(0, found.end), found.tex] : null;
+  },
+};
+// No formula opens right after a $ that is not escaped (micromark's: "US$$5$" none).
+const notAfterDollar = (previous, text, at) => previous !== "$" || /(?:^|[^\\])\\(?:\\\\)*$/.test(text.slice(0, at - 1));
 const RULES = [
   // Inline formulas: \\( … \\) escaped Markdown (ChatGPT's copies; unescaped inside), \( … \) LaTeX's
-  // as it is, $$ … $$, and $ … $ (Pandoc's rule: no space after the opening $ or before the closing
-  // one, no digit after it, so that "$5 and $6" stays prices; nor a $ before it: "US$6 or $$").
+  // as it is, $$ … $$, and $ … $ (SINGLE_FORMULA: Pandoc's rule, no space after the opening $ or before
+  // the closing one, no digit after it, so that "$5 and $6" stays prices; a price's before a formula).
   [/^\\\\\(([\s\S]+?)\\\\\)/, (m) => ["⁍", ["e", unescapeMarkdown(m[1]).trim()], false]],
   [/^\\\(([\s\S]+?)\\\)/, (m) => ["⁍", ["e", m[1].trim()], false]],
   [/^\$\$(.+?)\$\$/, (m) => ["⁍", ["e", m[1].trim()], false]],
-  [/^\$(?=\S)([^$\n]*?[^\s$])\$(?!\d)/, (m) => ["⁍", ["e", m[1]], false]],
+  [SINGLE_FORMULA, (m) => ["⁍", ["e", m[1]], false], notAfterDollar],
   [/^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/, (m) => [m[2].length > 2 && m[2][0] === " " && m[2].at(-1) === " " ? m[2].slice(1, -1) : m[2], ["c"], false]],
   [/^\\([!-/:-@[-`{-~])/, (m) => [m[1], null, false]],
   [/^\*\*\*(?!\s)(.+?)(?<!\s)\*\*\*/, (m) => [m[1], [["b"], ["i"]], true]],
@@ -237,7 +250,7 @@ function parseInline(source, rules) {
       let hit = null;
       for (const [pattern, result, before] of rules) {
         const match = rest.match(pattern);
-        if (!match || (before && !before(text[i - 1]))) continue;
+        if (!match || (before && !before(text[i - 1], text, i))) continue;
         const made = result(match);
         if (made) {
           hit = [match, made];

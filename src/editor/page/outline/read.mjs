@@ -1,6 +1,6 @@
 import { RECORD_BODY, SHEETS } from "../../components/kit.mjs";
 
-// What the outline lists, read from the page (outline/tree.mjs's entries): the heading blocks (h1-h4
+// What the outline lists, read from the page (outline/tree.mjs's entries): the heading blocks (h1–h4, also h5 and h6 in Markdown
 // the editor knows as headings, data-ge-unit-kind="heading", in the file or made on the page) in the
 // page's flows: sections, plain boxes, highlight panels, rows of columns, disclosures, tab panels. Not
 // the report's title (the header's: the page's name), a detail card's headings (a dialog, not on the
@@ -9,9 +9,9 @@ import { RECORD_BODY, SHEETS } from "../../components/kit.mjs";
 // headings to themselves (tree.mjs "scope"); a tabs area lists its tabs in their row's order, the hidden
 // ones too, each with its panel's headings. A heading with no text (just made) has no row yet.
 
-export const HEADING = ':is(h1, h2, h3, h4)[data-ge-unit-kind="heading"]';
+export const HEADING = ':is(h1, h2, h3, h4, [data-md-page] h5, [data-md-page] h6)[data-ge-unit-kind="heading"]';
 export const LEFT_OUT = `dialog, figure, table, li, .doc-header, template, [data-doc-dev], ${RECORD_BODY}`; // a record's body: its record's details'
-const SCOPES = ".doc-columns, details";
+const SCOPES = ".doc-columns, details, blockquote[data-md-callout]"; // an Obsidian callout is one as a disclosure is (it folds)
 
 // ---------- a formula as a row reads it ----------
 

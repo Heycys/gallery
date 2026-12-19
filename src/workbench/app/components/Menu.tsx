@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { pushLayer } from '../lib/layers';
 import { growFrom, useFadesOut } from '../lib/menuMotion';
 import { clamp, cls } from '../lib/util';
 import { Icon } from './Icon';
 import type { IconName } from './icons';
+import { t } from '../../../shared/i18n/index.mjs';
 
 /** 菜单条目的声明式描述；侧栏菜单、块菜单共用同一套样式（条目高 28、间距 1px） */
 export type MenuEntry =
@@ -21,37 +22,58 @@ export type MenuEntry =
       tip?: string;
       check?: boolean;
       arrow?: boolean;
+      /** 危险的一行：指针移上或键盘选中时图标和文字变红。 */
       danger?: boolean;
       /** 灰着、点了没反应、键盘也跳过它（例如还没有批注时的复制批注） */
       disabled?: boolean;
-      /** 字灰着但照样能点（批注列表里已处理的那些） */
+      /** 字灰着但照样能点（批注列表里已完成的那些） */
       muted?: boolean;
+      /** 点了这一行菜单不关 */
+      stay?: boolean;
+      /** 子菜单从行尾的 ··· 打开（指针在这一行上、或它开着时才显示），点这一行本身照常执行 onSelect（批注列表的一行：点它定位，··· 里是这一条的操作，W6） */
+      more?: boolean;
+      /**
+       * 行尾 ··· 左边的一个图标按钮（和 ··· 一样：指针在这一行上、键盘移到它时才显示，按下时灰底），点它只做它的事，这一行的 onSelect 不执行、菜单不关
+       * （批注列表「已完成」一栏的一行：恢复为未处理，2026-12-16 视觉检查：恢复原来只在 ··· 的子菜单里）；label 是它的提示和读屏的名字
+       */
+      aside?: { icon: IconName; label: string; onPress: () => void };
+      /** 同一位置的另一种操作。只切换本次菜单的这一行，不执行命令。 */
+      alternate?: { icon: IconName; label: string; tip?: string; onSelect: () => void };
       onSelect?: () => void;
       /** 子菜单的内容（这一行右边显示 ›，见 MenuList）；submenuClass 加在子菜单的外壳上（例如 menu-wide） */
-      submenu?: () => ReactNode;
+      submenu?: (back: () => void) => ReactNode;
       submenuClass?: string;
     }
   | { kind: 'switch'; key?: string; icon?: IconName | ReactNode; label: string; tip?: string; value: () => boolean; onChange: (on: boolean) => void | Promise<void>;
       /** Optional shared asynchronous state; local preference switches keep their existing behavior. */
       subscribe?: (listener: () => void) => () => void; snapshot?: () => { enabled: boolean; busy: boolean } }
+  /**
+   * 原地换的一行（文件夹那一栏的「全部折叠」⇄「全部展开」，用户 2026-12-13：点了以后菜单不关，这一行原地变成另一项）：value 是现在的状态，
+   * 为真时显示 on 的图标和字、点了 onChange(false)，为假时显示 off 的、点了 onChange(true)
+   */
+  | { kind: 'flip'; key?: string; tip?: string; value: () => boolean; on: { icon: IconName; label: string }; off: { icon: IconName; label: string }; onChange: (now: boolean) => void | Promise<void> }
   | { kind: 'sep' }
   | { kind: 'head'; label: string }
   | { kind: 'foot'; content: ReactNode }
-  | { kind: 'note'; content: ReactNode }
+  /** key：这一项是谁（列表变了也认得出，React 不重建它，W7b 的评审） */
+  | { kind: 'note'; key?: string; content: ReactNode }
   | { kind: 'empty'; label: string };
 
 export type MenuItemEntry = Extract<MenuEntry, { label: string; kind?: 'item' }>;
 type SwitchEntry = Extract<MenuEntry, { kind: 'switch' }>;
+type FlipEntry = Extract<MenuEntry, { kind: 'flip' }>;
 
 const renderIcon = (icon: MenuItemEntry['icon']) =>
   typeof icon === 'string' ? <Icon name={icon as IconName} /> : icon;
 
-export function MenuItem({ entry, active, open, onClick, onMouseMove, onMouseLeave, rowRef }: {
+export function MenuItem({ entry, active, open, onClick, onMore, onMouseMove, onMouseLeave, rowRef }: {
   entry: MenuItemEntry;
   active?: boolean;
   /** 它的子菜单开着 */
   open?: boolean;
   onClick?: () => void;
+  /** 行尾的 ··· 按下（entry.more） */
+  onMore?: () => void;
   onMouseMove?: () => void;
   onMouseLeave?: () => void;
   rowRef?: Ref<HTMLDivElement>;
@@ -60,7 +82,8 @@ export function MenuItem({ entry, active, open, onClick, onMouseMove, onMouseLea
     <div
       ref={rowRef}
       className={cls('menu-item', entry.icon == null && 'noicon', entry.danger && 'danger', entry.disabled && 'off', entry.muted && 'muted', active && !entry.disabled && 'active')}
-      role="menuitem"
+      role={entry.check == null ? 'menuitem' : 'menuitemradio'}
+      aria-checked={entry.check}
       aria-disabled={entry.disabled || undefined}
       aria-haspopup={entry.submenu ? 'menu' : undefined}
       aria-expanded={entry.submenu ? Boolean(open) : undefined}
@@ -76,10 +99,31 @@ export function MenuItem({ entry, active, open, onClick, onMouseMove, onMouseLea
         ? <span className="mi-label"><span className="mi-line">{entry.label}</span><span className="mi-line mi-detail">{entry.detail}</span></span>
         : <span className="mi-label">{entry.label}</span>}
       {entry.kbd != null && entry.kbd !== '' && <span className="mi-kbd">{entry.kbd}</span>}
-      {(entry.arrow || entry.submenu) && <span className="mi-arrow"><Icon name="chevron" /></span>}
+      {(entry.arrow || (entry.submenu && !entry.more)) && <span className="mi-arrow"><Icon name="chevron" /></span>}
+      {entry.aside && <span className="mi-aside" role="button" aria-label={entry.aside.label} data-tip={entry.aside.label} onClick={e => { e.stopPropagation(); entry.aside!.onPress(); }}><Icon name={entry.aside.icon} /></span>}
+      {entry.more && entry.submenu && <span className="mi-more" aria-hidden="true" onClick={e => { e.stopPropagation(); onMore?.(); }}><Icon name="more" /></span>}
       {entry.check && <span className="mi-check"><Icon name="check" /></span>}
     </div>
   );
+}
+
+function PairedItem({ entry, onDone, ...row }: {
+  entry: MenuItemEntry; onDone: () => void; active: boolean; rowRef: Ref<HTMLDivElement>;
+  onMouseMove: () => void; onMouseLeave: () => void;
+}) {
+  const [swapped, setSwapped] = useState(false);
+  const current = swapped ? entry.alternate! : entry;
+  const other = swapped ? entry : entry.alternate!;
+  const hint = t('点击切换为{0}', other.label);
+  return <div className="mi-pair" role="none" onMouseMove={row.onMouseMove} onMouseLeave={row.onMouseLeave}>
+    <MenuItem entry={current} active={row.active} rowRef={row.rowRef}
+      onClick={() => { if (!entry.disabled) { onDone(); current.onSelect?.(); } }} />
+    <button type="button" className="mi-swap" role="menuitem" tabIndex={-1} disabled={entry.disabled}
+      data-tip={hint} aria-label={hint} aria-keyshortcuts="ArrowLeft ArrowRight"
+      onMouseDown={event => event.preventDefault()} onClick={() => setSwapped(value => !value)}>
+      <Icon name="menuAlternate" />
+    </button>
+  </div>;
 }
 
 export function MenuEntryView({ entry, children }: { entry: MenuEntry; children?: ReactNode }) {
@@ -126,9 +170,25 @@ function SwitchItem({ entry, active, onMouseMove, onMouseLeave, rowRef }: {
   );
 }
 
+/** 原地换的一行（kind flip）：和普通的一行一个样子，点它菜单不关，图标和字换成另一项的 */
+function FlipItem({ entry, active, onMouseMove, onMouseLeave, rowRef }: {
+  entry: FlipEntry;
+  active?: boolean;
+  onMouseMove?: () => void;
+  onMouseLeave?: () => void;
+  rowRef?: Ref<HTMLDivElement>;
+}) {
+  const [now, setNow] = useState(entry.value);
+  const look = now ? entry.on : entry.off;
+  const flip = () => { setNow(!now); void entry.onChange(!now); };
+  return <MenuItem entry={{ key: entry.key, icon: look.icon, label: look.label, tip: entry.tip }} active={active} rowRef={rowRef} onClick={flip} onMouseMove={onMouseMove} onMouseLeave={onMouseLeave} />;
+}
+
 const TYPING = 'input, textarea, select, [contenteditable="true"]';
-const isRow = (entry: MenuEntry): entry is MenuItemEntry | SwitchEntry => (entry.kind === undefined || entry.kind === 'item' || entry.kind === 'switch') && !(entry.kind !== 'switch' && entry.disabled);
-const opensSub = (entry: MenuEntry | undefined) => Boolean(entry && (entry.kind === undefined || entry.kind === 'item') && entry.submenu);
+const isRow = (entry: MenuEntry): entry is MenuItemEntry | SwitchEntry | FlipEntry => (entry.kind === undefined || entry.kind === 'item' || entry.kind === 'switch' || entry.kind === 'flip') && !((entry.kind === undefined || entry.kind === 'item') && entry.disabled);
+const opensSub = (entry: MenuEntry | undefined) => Boolean(entry && (entry.kind === undefined || entry.kind === 'item') && entry.submenu && !entry.more);
+// 子菜单从行尾的 ··· 打开的一行（more）：悬停不打开，键盘 → 打开
+const hasMore = (entry: MenuEntry | undefined) => Boolean(entry && (entry.kind === undefined || entry.kind === 'item') && entry.submenu && entry.more);
 
 /**
  * 子菜单贴在它那一行的右边（那一行在菜单里缩进 4px，看起来和主菜单重叠 4px）、和那一行顶部对齐；右边放不下就放到左边，
@@ -160,7 +220,7 @@ function focusOwnKeys(el: HTMLElement | null) {
  * 子菜单的外壳（.menu-sub：在它里面按下不算点在菜单外面，见 PopoverHost）；内容变了（例如回收区恢复了一项）就重新摆。
  * 在它里面按下不拿走焦点（mousedown 时 preventDefault），键盘还归菜单；输入框除外
  */
-function Submenu({ entry, row, onEnter, elRef: ref, keyboard, menu }: { entry: MenuItemEntry; row: HTMLElement; onEnter: () => void; elRef: MutableRefObject<HTMLDivElement | null>; keyboard: boolean; menu: () => HTMLElement | null }) {
+function Submenu({ entry, row, back, onEnter, elRef: ref, keyboard, menu }: { entry: MenuItemEntry; row: HTMLElement; back: () => void; onEnter: () => void; elRef: MutableRefObject<HTMLDivElement | null>; keyboard: boolean; menu: () => HTMLElement | null }) {
   useFadesOut(ref);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -190,7 +250,7 @@ function Submenu({ entry, row, onEnter, elRef: ref, keyboard, menu }: { entry: M
       onMouseEnter={onEnter}
       onMouseDown={e => { if (!(e.target as Element).closest(TYPING)) e.preventDefault(); }}
     >
-      {entry.submenu?.()}
+      {entry.submenu?.(back)}
     </div>,
     document.body,
   );
@@ -205,25 +265,46 @@ function Submenu({ entry, row, onEnter, elRef: ref, keyboard, menu }: { entry: M
  * 键盘归拿着焦点的菜单（菜单自己拿焦点收键盘）：打开时菜单拿焦点，按键落在菜单或它的子菜单里才算，
  * 所以从子菜单打开的对话框（永久删除）按键归对话框；关上时焦点还给打开前拿着它的地方（例如导出对话框的下拉框）。
  * scrolled：前这么多条在一个自己滚动的框里（.menu-scroll，批注列表的各行），后面的留在它下面不动。
+ * first：打开时第一行就是焦点行（新建菜单的第一项「新建 Gallery 文档」，回车直接建；鼠标移进菜单、上下键都照常接着走）。
  */
-export function MenuList({ entries, onDone, scrolled = 0 }: { entries: MenuEntry[]; onDone: () => void; scrolled?: number }) {
-  const [active, setActive] = useState(-1);
-  const [sub, setSub] = useState<number | null>(null);
+export function MenuList({ entries, onDone, scrolled = 0, first = false }: { entries: MenuEntry[]; onDone: () => void; scrolled?: number; first?: boolean }) {
+  // 每一行认它是谁（identities）：有 key 的认 key，没有的认位置。焦点行、开着的子菜单、指针停着的一行都按它记，
+  // 不按位置：列表在开着时变了（批注列表每秒重读，Agent 交了一条，后面的行往上挪一格），开着的子菜单和焦点还在原来那一行上，
+  // 不会落到挪上来的下一行（W7b 的评审）；那一行没了，子菜单就关上
+  const ids = identities(entries);
+  const at = (id: string | null) => (id === null ? -1 : ids.indexOf(id));
+  const [activeId, setActiveId] = useState<string | null>(() => { const index = first ? entries.findIndex(isRow) : -1; return index >= 0 ? ids[index] : null; });
+  const [subId, setSubId] = useState<string | null>(null);
+  const active = at(activeId);
+  const subAt = at(subId);
+  const sub = subAt >= 0 ? subAt : null;
+  const setActive = (index: number) => setActiveId(index >= 0 ? ids[index] ?? null : null);
   const rows = useRef<(HTMLDivElement | null)[]>([]);
+  // 各行的元素按它是谁记着（子菜单贴着的那一行：渲染时就要，行挪了位置也认得出）
+  const rowEls = useRef(new Map<string, HTMLDivElement>());
   const timer = useRef(0);
-  const hovered = useRef(-1);
+  const hovered = useRef<string | null>(null);
   const subEl = useRef<HTMLDivElement | null>(null);
   const state = useRef({ active });
   state.current = { active };
   // 开着的子菜单在改的那一刻就记下（不等重画）：关的计时器刚到、还没重画时指针回到这一行，也要再打开
-  const opened = useRef<number | null>(null);
+  const opened = useRef<string | null>(null);
   // 子菜单是不是用键盘打开的（→、回车）：是的话焦点进它里面自己收键盘的控件（Submenu）
   const byKeyboard = useRef(false);
-  const showSub = (index: number | null, keyboard = false) => { opened.current = index; byKeyboard.current = keyboard; setSub(index); };
+  const showSub = (index: number | null, keyboard = false) => {
+    const id = index === null ? null : ids[index] ?? null;
+    opened.current = id;
+    byKeyboard.current = keyboard;
+    setSubId(id);
+  };
 
   useEffect(() => () => clearTimeout(timer.current), []);
+  // 子菜单那一行离开了列表：子菜单关上（不落到别的行上）
+  useEffect(() => {
+    if (subId !== null && sub === null) { opened.current = null; setSubId(null); }
+  }, [subId, sub]);
   // 子菜单开着时 Esc 先关它
-  useEffect(() => (sub === null ? undefined : pushLayer(() => showSub(null))), [sub]);
+  useEffect(() => (subId === null ? undefined : pushLayer(() => showSub(null))), [subId]);
 
   const openSub = (index: number, keyboard = false) => {
     clearTimeout(timer.current);
@@ -233,24 +314,28 @@ export function MenuList({ entries, onDone, scrolled = 0 }: { entries: MenuEntry
   const hover = (index: number) => {
     setActive(index);
     clearTimeout(timer.current);
-    if (opened.current === index) return;
+    if (opened.current === ids[index]) return;
     const opens = opensSub(entries[index]);
     timer.current = window.setTimeout(() => showSub(opens ? index : null), opens ? 120 : 100);
   };
   const rowProps = (index: number) => ({
     active: active === index,
-    rowRef: (el: HTMLDivElement | null) => { rows.current[index] = el; },
-    onMouseMove: () => { if (hovered.current !== index) { hovered.current = index; hover(index); } },
+    rowRef: (el: HTMLDivElement | null) => {
+      rows.current[index] = el;
+      if (el) rowEls.current.set(ids[index], el);
+    },
+    onMouseMove: () => { if (hovered.current !== ids[index]) { hovered.current = ids[index]; hover(index); } },
     onMouseLeave: () => {
-      if (hovered.current !== index) return;
-      hovered.current = -1;
-      if (!opensSub(entries[index])) setActive(at => (at === index ? -1 : at));
+      if (hovered.current !== ids[index]) return;
+      hovered.current = null;
+      if (!opensSub(entries[index])) setActiveId(id => (id === ids[index] ? null : id));
     },
   });
 
   // 菜单（PopoverHost 的 .menu）打开时拿焦点，记下打开前拿着它的元素。焦点在报告页里时（只有脚本的点击会这样打开菜单）
   // 留在那里：它的按键归报告页，也不在关上时还给 iframe（那会让工作台失去焦点、关掉随后打开的浮层）
   const menuEl = useRef<HTMLElement | null>(null);
+  const optionId = useId();
   const returnTo = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const root = rows.current.find(Boolean)?.closest<HTMLElement>('.menu');
@@ -262,6 +347,20 @@ export function MenuList({ entries, onDone, scrolled = 0 }: { entries: MenuEntry
     root.tabIndex = -1;
     root.focus({ preventScroll: true });
   }, []);
+  // Keyboard focus stays on the popover. Expose the highlighted row even as the list changes.
+  useLayoutEffect(() => {
+    const menu = menuEl.current;
+    const row = rows.current[active];
+    if (!menu || !row || !menu.contains(row)) return;
+    const id = row.id || optionId + '-' + active;
+    const assigned = !row.id;
+    if (assigned) row.id = id;
+    menu.setAttribute('aria-activedescendant', id);
+    return () => {
+      if (assigned && row.id === id) row.removeAttribute('id');
+      if (menu.getAttribute('aria-activedescendant') === id) menu.removeAttribute('aria-activedescendant');
+    };
+  }, [active, entries, optionId]);
   // 真关上时（菜单已经不在页面里；开发时 React 模拟的卸载不算）焦点还在菜单里、掉到了 body，就还回去（例如导出对话框的下拉框）。
   // 打开它的按钮这时看不见了（侧栏一行的 ···：指针不在那一行上就收起）：焦点给那一行（它能拿焦点；一栏的标题给它的名字那个按钮），不掉到页面上
   useEffect(() => () => {
@@ -279,28 +378,38 @@ export function MenuList({ entries, onDone, scrolled = 0 }: { entries: MenuEntry
   useEffect(() => {
     const focusable = entries.map((entry, index) => (isRow(entry) ? index : -1)).filter(index => index >= 0);
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || !focusable.length) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !focusable.length) return;
       const target = e.target as Element | null;
       const root = rows.current.find(Boolean)?.closest('.menu');
       if (!target || !(root?.contains(target) || subEl.current?.contains(target))) return; // 焦点不在菜单里（例如对话框）：不是给菜单的
       if (target.closest?.(TYPING)) return; // 在输入框里打字的键归输入框
-      if (subEl.current?.contains(target) && target.closest?.('[data-own-keys]')) return; // 子菜单里自己收键盘的控件（字体与布局）：它的键归它，Esc 照旧关子菜单
+      // A nested list focuses its own menu container. Left returns to the parent row.
+      // Embedded controls such as the font picker still own both horizontal arrows.
+      if (subEl.current?.contains(target) && target.closest?.('[data-own-keys]') &&
+          !(target === subEl.current && e.key === 'ArrowLeft')) return;
       const { active: at } = state.current;
-      const open = opened.current;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const open = opened.current === null ? null : ids.indexOf(opened.current);
+      const select = e.key === 'Enter' || e.key === ' ';
+      const swap = rows.current[at]?.parentElement?.querySelector<HTMLButtonElement>(':scope > .mi-swap');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
         const step = e.key === 'ArrowDown' ? 1 : -1;
         const from = focusable.indexOf(at);
-        const next = focusable[from < 0 ? (step > 0 ? 0 : focusable.length - 1) : (from + step + focusable.length) % focusable.length];
+        const next = e.key === 'Home' ? focusable[0] : e.key === 'End' ? focusable[focusable.length - 1]
+          : focusable[from < 0 ? (step > 0 ? 0 : focusable.length - 1) : (from + step + focusable.length) % focusable.length];
         clearTimeout(timer.current);
         setActive(next);
         if (open !== null && open !== next) showSub(null);
         rows.current[next]?.scrollIntoView({ block: 'nearest' });
-      } else if ((e.key === 'ArrowRight' || e.key === 'Enter') && at >= 0 && opensSub(entries[at])) {
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && swap) {
+        if (!e.repeat) swap.click();
+      } else if ((e.key === 'ArrowRight' || select) && at >= 0 && opensSub(entries[at])) {
         // 子菜单已经开着（指针停在那一行、点了它打开的）：焦点进它里面自己收键盘的控件；没有那种控件，→ 什么也不做
         if (open !== at) openSub(at, true);
         else if (!focusOwnKeys(subEl.current) && e.key === 'ArrowRight') return;
+      } else if (e.key === 'ArrowRight' && at >= 0 && hasMore(entries[at])) {
+        if (open !== at) openSub(at, true);
       } else if (e.key === 'ArrowLeft' && open !== null) showSub(null);
-      else if (e.key === 'Enter' && at >= 0) rows.current[at]?.click();
+      else if (select && at >= 0) rows.current[at]?.click();
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -310,22 +419,51 @@ export function MenuList({ entries, onDone, scrolled = 0 }: { entries: MenuEntry
   }, [entries]);
 
   const shown = sub !== null ? entries[sub] : undefined;
+  const subRow = subId !== null ? rowEls.current.get(subId) ?? rows.current[sub ?? -1] : undefined;
   const views = entries.map((entry, i) =>
-    entry.kind === undefined || entry.kind === 'item' ? (
-      <MenuItem key={i} entry={entry} open={sub === i} {...rowProps(i)} onClick={() => { if (entry.disabled) return; if (entry.submenu) openSub(i); else { onDone(); entry.onSelect?.(); } }} />
+    (entry.kind === undefined || entry.kind === 'item') && entry.alternate ? (
+      <PairedItem key={ids[i]} entry={entry} onDone={onDone} {...rowProps(i)} />
+    ) : entry.kind === undefined || entry.kind === 'item' ? (
+      <MenuItem key={ids[i]} entry={entry} open={sub === i} {...rowProps(i)} onMore={() => openSub(i)}
+        onClick={() => {
+          if (entry.disabled) return;
+          if (entry.submenu && !entry.more) {
+            openSub(i);
+            // Clicking a search submenu allows typing. Hover alone keeps the parent focused.
+            requestAnimationFrame(() => {
+              if (opened.current === ids[i]) subEl.current?.querySelector<HTMLInputElement>('input[data-menu-focus]')?.focus({ preventScroll: true });
+            });
+          } else {
+            if (!entry.stay) onDone();
+            entry.onSelect?.();
+          }
+        }} />
     ) : entry.kind === 'switch' ? (
-      <SwitchItem key={i} entry={entry} {...rowProps(i)} />
+      <SwitchItem key={ids[i]} entry={entry} {...rowProps(i)} />
+    ) : entry.kind === 'flip' ? (
+      <FlipItem key={ids[i]} entry={entry} {...rowProps(i)} />
     ) : (
-      <MenuEntryView key={i} entry={entry} />
+      <MenuEntryView key={ids[i]} entry={entry} />
     ),
   );
   return (
     <>
       {scrolled > 0 && <div className="menu-scroll">{views.slice(0, scrolled)}</div>}
       {views.slice(scrolled)}
-      {shown && (shown.kind === undefined || shown.kind === 'item') && rows.current[sub!] && (
-        <Submenu key={sub} entry={shown} row={rows.current[sub!]!} elRef={subEl} keyboard={byKeyboard.current} menu={() => menuEl.current} onEnter={() => { clearTimeout(timer.current); setActive(sub!); }} />
+      {shown && (shown.kind === undefined || shown.kind === 'item') && subRow && (
+        <Submenu key={subId!} entry={shown} row={subRow} back={() => showSub(null)} elRef={subEl} keyboard={byKeyboard.current} menu={() => menuEl.current} onEnter={() => { clearTimeout(timer.current); setActiveId(subId); }} />
       )}
     </>
   );
+}
+
+/** 每一行是谁：有 key 的是 k:key（同一个 key 只认第一行），没有的是它的位置 i:N */
+function identities(entries: MenuEntry[]) {
+  const seen = new Set<string>();
+  return entries.map((entry, i) => {
+    const key = (entry as { key?: unknown }).key;
+    const id = typeof key === 'string' && key ? `k:${key}` : '';
+    if (id && !seen.has(id)) { seen.add(id); return id; }
+    return `i:${i}`;
+  });
 }

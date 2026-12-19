@@ -1,10 +1,10 @@
 // A list: a line per record, its title at the left and the values the view shows (its `hidden`) at the right, a
 // record done drawn faded. A line pressed opens the record, a right click its menu where the page takes edits, and
 // the round + past the last line a new record, opened.
-import { getValue, isEmpty, isRowDone, titleOf } from "../data/values.js";
-import { h, kids } from "../ui/dom.js";
-import { icon } from "../ui/icons.js";
-import { valueView } from "../ui/values.js";
+import { getValue, isEmpty, isRowDone, titleOf } from "../../../../shared/grid/types.mjs";
+import { h, kids } from "../../../../shared/grid/dom.mjs";
+import { icon } from "../../../../shared/grid/icons.mjs";
+import { valueView } from "../../../../shared/grid/values.mjs";
 import { w } from "../words.js";
 import { cardProps, endPlus } from "./cards.js";
 

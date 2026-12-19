@@ -1,4 +1,7 @@
+import { pageNonce } from "../../page/ui.mjs";
+import { postAnswer } from "../../page/post.mjs";
 import { ARRIVING, ATTRIBUTE, DATA_MOST, DATA_SHOWN, FALLBACK, FIELDS, INSTANCE, TEXT_TYPED, NO_TEXT, PACKAGE_MARK, SCHEMA, SLOT, SLOT_PART, componentAt, heldBy, instanceMatch, schemaAhead, slotsIn } from "../../../shared/components/installed.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 import { referencedIds } from "../../../shared/copy-ids.mjs";
 import { jsonIn } from "../../../shared/json-layout.mjs";
 import { CHART_SOURCE, VIEW_FROM } from "../../../shared/table-chart.mjs";
@@ -14,6 +17,7 @@ import { firstHost, newHost, unitElement } from "../../page/core.mjs";
 import { openSettings } from "../../page/board/settings.mjs";
 import { bindAbove, keyOf, tableChoices } from "../../page/table/binding.mjs";
 import { addStyle } from "../../page/ui.mjs";
+import { bringKit, onPage, putTag, tagFrom } from "../../page/kit.mjs";
 import { accepts, capsFor } from "../registry.mjs";
 import { draftedParts } from "../data-parts.mjs";
 import { SETTINGS_ICON } from "../icons.mjs";
@@ -94,28 +98,10 @@ const writtenTogether = (instance) => {
   }
 };
 
-// A tag of a package's as an element that will run: what a template's content holds never does.
-function tagFrom(html) {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  const written = template.content.firstElementChild;
-  const tag = document.createElement(written.localName);
-  for (const { name, value } of written.attributes) tag.setAttribute(name, value);
-  tag.textContent = written.textContent;
-  if (written.localName === "script") tag.async = false; // in the order they are put in
-  return tag;
-}
-
-// Right after the last of the kit's and the packages' of its kind, as a page is served (render/assets.mjs afterKitTags).
-function put(tag) {
-  const kind = tag.localName;
-  const last = [...document.querySelectorAll(`${kind}[data-doc-kit], ${kind}[data-doc-vendor], ${kind}[${PACKAGE_MARK}]`)].at(-1);
-  if (last) last.after(tag);
-  else (kind === "link" ? document.head : document.body).append(tag);
-}
-
-// The kit's file a tag loads is on the page already (by another package, or as the page was served).
-const onPage = (tag) => ["data-doc-kit", "data-doc-vendor"].some((mark) => tag.hasAttribute(mark) && document.querySelector(`[${mark}="${tag.getAttribute(mark)}"]`));
+// A tag of a package's as an element that will run, and where it goes: right after the last of the kit's and the packages' of
+// its kind, as a page is served (page/kit.mjs: tagFrom, putTag). The kit's file a tag loads may be on the page already (by
+// another package, as the page was served, or as the editor loaded it since: onPage, by its mark or its path).
+const put = (tag) => putTag(tag, PACKAGE_MARK);
 
 // The instances of a package start, or show why they do not, now that its files are in.
 const started = (id) => document.querySelectorAll(instanceMatch(id)).forEach((host) => globalThis.DocKit?.mount(host));
@@ -125,7 +111,7 @@ const started = (id) => document.querySelectorAll(instanceMatch(id)).forEach((ho
 function bring({ id, stamp, definition, kit = [], tags }) {
   if (brought.has(id)) return;
   brought.set(id, { stamp, definition });
-  const all = [...kit, ...tags.styles, ...tags.scripts].map(tagFrom).filter((tag) => !onPage(tag));
+  const all = [...kit, ...tags.styles, ...tags.scripts].map((html) => tagFrom(html)).filter((tag) => !onPage(tag, document));
   const script = all.find((tag) => tag.localName === "script" && tag.src && tag.hasAttribute(PACKAGE_MARK));
   const done = () => {
     script?.removeAttribute(ARRIVING);
@@ -182,6 +168,7 @@ function drafted(detail, instance) {
   const id = instance.getAttribute(ATTRIBUTE);
   return draftedParts(detail, instance, id, (changed) => {
     instance.setAttribute(WRITTEN_BY, brought.get(id)?.definition ?? "");
+    bringKit(instance); // what it wrote may use a file of the kit the page lacks, which the server now serves it with (page/kit.mjs)
     if (changed.length > 1) {
       const names = new Set(changed.map(([, , , name]) => name));
       const groups = writtenTogether(instance);
@@ -268,14 +255,14 @@ let reads = 0; // the reads of the list begun
 
 // The list as a load of the page would give it, read from the page's own address: nothing of the page
 // changes. Reads may cross: the last one begun is what the server last did, whichever answers last.
+// Asked of the server with the page's token (POST /__gallery/edit/menu: what the map's `components` would say now), never
+// the page read again and parsed, where a document's markup could stand in for the map.
 async function readList() {
   const read = ++reads;
   listed = false;
-  const answer = await fetch(location.href, { cache: "no-store" }).catch(() => null);
-  const text = answer?.ok ? await answer.text().catch(() => null) : null;
-  const map = text && new DOMParser().parseFromString(text, "text/html").getElementById("doc-edit-map");
-  if (read !== reads || !map) return;
-  held.components = JSON.parse(map.textContent).components ?? [];
+  const answer = await postAnswer("/__gallery/edit/menu", held.token, { slug: held.slug });
+  if (read !== reads || !answer?.ok || !Array.isArray(answer.components)) return;
+  held.components = answer.components;
   listed = true;
 }
 
@@ -332,7 +319,8 @@ export function create({ map, newParagraph, active, sourceStep, struct, look }) 
   // otherwise undo another field's words, so the page's undo goes on there as from the drawing around them.
   const pageUndo = (node, event) => {
     const key = event?.key?.toLowerCase();
-    const field = node.matches(FIELDS) && !(node.matches("[data-doc-text]") && !node.hasAttribute(TEXT_TYPED));
+    // (A table's own field, where an input method composes before a cell opens, is no field: shared/type-catch.mjs.)
+    const field = node.matches(FIELDS) && !isTypeCatch(node) && !(node.matches("[data-doc-text]") && !node.hasAttribute(TEXT_TYPED));
     return Boolean(event?.ctrlKey || event?.metaKey) && !event.altKey && (key === "z" || key === "y") && !field;
   };
   // What a component asks to write (`detail` of doc-component-edit: drafted), one `source` step of its own:
@@ -561,6 +549,7 @@ export function create({ map, newParagraph, active, sourceStep, struct, look }) 
     packageOf: (id) => ({ markdown: entryOf(id)?.markdown, parts: globalThis.DocKit?.description(id)?.parts }),
     install() {
       for (const tag of document.querySelectorAll(`script[${PACKAGE_MARK}]`)) {
+        if (!pageNonce() || tag.nonce !== pageNonce()) continue; // a package's tag of Gallery's: one a document wrote brings nothing
         const id = tag.getAttribute(PACKAGE_MARK);
         brought.set(id, { stamp: entryOf(id)?.stamp ?? null, definition: entryOf(id)?.definition });
       }

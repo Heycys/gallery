@@ -16,6 +16,7 @@ import { own } from "../overlays.mjs";
 import { hideTooltip, tooltip } from "../tooltip.mjs";
 import { MENU_WIDTH } from "../type-grid.mjs";
 import { addStyle, element } from "../ui.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 import { alignItems, alignLook } from "./aligns.mjs";
 import { clearCells, createCells } from "./cells.mjs";
 import { createCellPictures } from "./pictures.mjs";
@@ -23,6 +24,7 @@ import { TABLE_ICONS } from "./icons.mjs";
 import { createViews } from "./views.mjs";
 import { createColumnWidths } from "./widths.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../profile.mjs";
 import { placeInRow } from "../../../shared/drag-place.mjs";
 import { ACROSS, WIDE, acrossLook, contentBox, inBody, wideTable } from "../../../shared/table-across.mjs";
 
@@ -82,7 +84,7 @@ const STYLE = `
   .ge-tplus:hover > i { width: 18px; height: 18px; background: var(--ge-accent); box-shadow: 0 0 0 2px light-dark(#ffffff, #191919); }
   .ge-tplus:hover > i > svg { display: block; }
   .ge-tline { border-radius: 1px; background: var(--ge-accent); pointer-events: none; }
-  .ge-tgrow { box-sizing: border-box; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ge-bg); color: var(--ge-tx3); box-shadow: 0 1px 3px light-dark(rgb(25 25 25 / 18%), rgb(0 0 0 / 45%)); cursor: nwse-resize; pointer-events: auto; transition: background 80ms, color 80ms; }
+  .ge-tgrow { box-sizing: border-box; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ge-bg); color: var(--ge-tx3); box-shadow: 0 1px 3px light-dark(rgb(25 25 25 / 18%), rgb(0 0 0 / 45%)); cursor: nwse-resize; pointer-events: auto; }
   .ge-tgrow:hover, .ge-tgrow[data-on] { background: light-dark(#f1f1ef, #2f2f2f); color: light-dark(#55534e, #c4c1bb); }
   .ge-tgrow > svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
   .ge-tframe { box-sizing: border-box; border: 2px solid var(--ge-accent); border-radius: 2px; background: color-mix(in srgb, var(--ge-accent) 9%, transparent); pointer-events: none; }
@@ -365,6 +367,9 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      // The grip the menu open stands at (the selection's first row or column): let go without moving, it stays closed (the
+      // user's of 2026-12-16: a second press closes what the first opened).
+      const again = menu.isOpen && sel?.type === axis && sel.unit === unit && grips[axis] === node;
       menu.close();
       hideTooltip();
       // The rows or columns selected, no caret left in text, nor the focus (which would bring the
@@ -374,7 +379,7 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
       getSelection().removeAllRanges();
       if (axis === "row") tools.selectRows(unit, index);
       else tools.selectColumns(unit, index);
-      drag = { unit, axis, from: index, to: index, x: event.clientX, y: event.clientY, moved: false };
+      drag = { unit, axis, from: index, to: index, x: event.clientX, y: event.clientY, moved: false, again };
       document.documentElement.setPointerCapture?.(event.pointerId);
     });
   }
@@ -530,19 +535,21 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
     const count = type === "row" ? state.rows.length : state.columns;
     const targets = selectedCells();
     const items = [];
-    // 标题行 / 标题列: switched in place, the menu stays.
-    if (type === "row" && from === 0 && to === 0) items.push({ label: t("标题行"), icon: ICONS.headerRow, checked: state.headerRow, run: () => { headerRow(unit, state); reopen(); } });
-    if (type === "column" && from === 0 && to === 0) items.push({ label: t("标题列"), icon: ICONS.headerColumn, checked: state.headerColumn, run: () => { change(unit, () => setHeaderColumn(unit, !state.headerColumn), state.headerColumn ? t("已取消标题列") : t("已设为标题列")); reopen(); } });
-    items.push({ label: t("颜色"), icon: COLOR_ICON, width: COLOR_WIDTH, submenu: () => colorItems(targets, (cells, color) => look(cells, colorLook(color, { only: true })), () => menu.close(), { recent: false }) });
+    // 标题行 / 标题列: switched in place, the menu stays. On a page whose profile has no such switch (a Markdown
+    // document's header row: always on, profile.mjs), none of that row.
+    if (type === "row" && from === 0 && to === 0 && allows("tableHeaderRow")) items.push({ label: t("标题行"), icon: ICONS.headerRow, checked: state.headerRow, run: () => { headerRow(unit, state); reopen(); } });
+    if (type === "column" && from === 0 && to === 0 && allows("tableHeaderColumn")) items.push({ label: t("标题列"), icon: ICONS.headerColumn, checked: state.headerColumn, run: () => { change(unit, () => setHeaderColumn(unit, !state.headerColumn), state.headerColumn ? t("已取消标题列") : t("已设为标题列")); reopen(); } });
+    if (allows("tableColor")) items.push({ label: t("颜色"), icon: COLOR_ICON, width: COLOR_WIDTH, submenu: () => colorItems(targets, (cells, color) => look(cells, colorLook(color, { only: true })), () => menu.close(), { recent: false }) });
     if (type === "column") {
       // The three alignments, then the three vertical ones (aligns.mjs): each the cells' own class of its kind.
       const alignments = alignItems(targets, (name) => look(targets, alignLook(name)));
-      items.push({ label: t("对齐"), icon: ICONS["doc-align-left"], submenu: () => [...alignments.filter((item) => !item.vertical), { separator: true }, ...alignments.filter((item) => item.vertical)] });
+      const vertical = allows("tableCellLooks") ? alignments.filter((item) => item.vertical) : [];
+      items.push({ label: t("对齐"), icon: ICONS["doc-align-left"], submenu: () => [...alignments.filter((item) => !item.vertical), ...(vertical.length ? [{ separator: true }, ...vertical] : [])] });
     }
-    items.push({ separator: true });
+    if (items.length > 0) items.push({ separator: true });
     if (type === "row") items.push({ label: t("在上方插入"), icon: ICONS.above, run: () => insert(unit, "row", from) }, { label: t("在下方插入"), icon: ICONS.below, run: () => insert(unit, "row", to + 1) });
     else items.push({ label: t("在左侧插入"), icon: ICONS.left, run: () => insert(unit, "column", from) }, { label: t("在右侧插入"), icon: ICONS.right, run: () => insert(unit, "column", to + 1) });
-    if (type === "column") {
+    if (type === "column" && allows("tableWidths")) {
       // The columns' widths: shared out equally (several selected); the kit's own, or fixed as they are.
       if (to > from) items.push({ label: t("均分列宽"), icon: ICONS.even, run: () => widths.even(unit, from, to) });
       items.push({ label: t("自动调整列宽"), icon: ICONS.autoWidth, run: () => widths.fit(unit) });
@@ -898,7 +905,7 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
       return draw();
     }
     if (cancel) return draw();
-    if (!done.moved) return openMenu();
+    if (!done.moved) return done.again ? draw() : openMenu();
     if (done.to !== done.from) {
       // [first, last] where they are now (with the rows or columns a merged cell ties them to).
       const moved = change(done.unit, () => (done.axis === "column" ? moveColumn(done.unit, done.from, done.to) : moveRow(done.unit, done.from, done.to)), done.axis === "column" ? t("已移动列") : t("已移动行"));
@@ -919,9 +926,9 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
 
   // The menu's keys, before the page's (window, capturing): ↑/↓ move through it, → opens a submenu
   // (颜色 ›, 对齐 ›) and ← leaves it, Enter runs a row, Esc closes it (the selection stays). A field
-  // in it (a submenu's) keeps its own.
+  // in it (a submenu's) keeps its own (the table's own field, cells.mjs, is none).
   addEventListener("keydown", (event) => {
-    if (!menu.isOpen || event.defaultPrevented || event.target?.closest?.("input, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!menu.isOpen || event.defaultPrevented || (!isTypeCatch(event.target) && event.target?.closest?.("input, textarea")) || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Escape") menu.close();
     else if (event.key === "ArrowLeft" || event.key === "ArrowRight") menu.move(event.key === "ArrowRight" ? 1 : -1, true);
     else if (event.key === "Enter") menu.choose();
@@ -939,17 +946,18 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
   // opens two of its parts to run alone, 自动调整列宽 and 识别数字列 (the user's, 2026-11-07).
   function toolRows(unit) {
     const state = tableState(unit);
+    // Each where the page has it (profile.mjs: a Markdown document's header row is always on, so no 标题行 there).
     return [
-      { label: t("标题行"), icon: ICONS.headerRow, checked: state.headerRow, run: () => headerRow(unit, state) },
-      { label: t("标题列"), icon: ICONS.headerColumn, checked: state.headerColumn, run: () => change(unit, () => setHeaderColumn(unit, !state.headerColumn), state.headerColumn ? t("已取消标题列") : t("已设为标题列")) },
-      {
+      ...(allows("tableHeaderRow") ? [{ label: t("标题行"), icon: ICONS.headerRow, checked: state.headerRow, run: () => headerRow(unit, state) }] : []),
+      ...(allows("tableHeaderColumn") ? [{ label: t("标题列"), icon: ICONS.headerColumn, checked: state.headerColumn, run: () => change(unit, () => setHeaderColumn(unit, !state.headerColumn), state.headerColumn ? t("已取消标题列") : t("已设为标题列")) }] : []),
+      ...(!allows("tableWidths") ? [] : [{
         label: t("一键优化"), icon: ICONS.magic, run: () => optimize(unit),
         submenu: () => [
           { label: t("自动调整列宽"), icon: ICONS.autoWidth, run: () => widths.fit(unit) },
           { label: t("识别数字列"), icon: ICONS.numbers, run: () => numbers(unit) },
         ],
       },
-      { label: t("均分列宽"), icon: ICONS.even, run: () => widths.even(unit) },
+      { label: t("均分列宽"), icon: ICONS.even, run: () => widths.even(unit) }]),
     ];
   }
 
@@ -963,6 +971,7 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
   // 放到对齐的上面), not among its size's.
   const NARROW_PAGE = "(max-width: 760px)"; // the kit's narrow layout (its tables/across.js)
   function offersWide(unit) {
+    if (!allows("tableWidths")) return false; // (the page's profile: a Markdown document's tables are as wide as their words make them)
     if (unit.style.getPropertyValue(SPAN).trim() !== "" || matchMedia(NARROW_PAGE).matches || !inBody(unit)) return false;
     if (unit.hasAttribute(ACROSS)) return true;
     const table = tableOf(unit);
@@ -978,7 +987,7 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
   // A table's size: the reading width (in a column 铺满这一栏), and back to the default size once a width or a scroll
   // height is set (resize/ drags both by the table's edges).
   function layoutRows(unit) {
-    if (!unit.matches(TABLE.frame)) return [];
+    if (!unit.matches(TABLE.frame) || !allows("tableSize")) return [];
     const row = (options) => lookRow({ look, say }, unit, options);
     const span = unit.style.getPropertyValue(SPAN).trim();
     const rows = [row({ label: unit.parentElement?.matches(".doc-column") ? t("铺满这一栏") : t("铺满正文宽度"), icon: MENU_ICONS.full, change: { sizes: { [SPAN]: "1" } }, done: t("表格已铺满") })];

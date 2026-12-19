@@ -6,7 +6,7 @@
 // is described in geometry.mjs.
 
 import { MAX_COLUMNS } from "../../components/columns/index.mjs";
-import { BLOCK_TYPES, firstBlockOf, isLead } from "../../components/registry.mjs";
+import { BLOCK_TYPES, firstBlockOf, isLead, staysLast } from "../../components/registry.mjs";
 import { ADD, HANDLE } from "../handle-sizes.mjs";
 
 const STEP = 12; // past edges that coincide, each step this far out leaves one more container
@@ -39,6 +39,10 @@ const headOf = (box, units) => {
   const first = firstBlockOf(box.kind);
   return lead + (first && units[lead]?.kind === BLOCK_TYPES[first]?.kind ? 1 : 0);
 };
+
+// How many of a box's units come after its places: a block that stays last (`staysLast`: a Markdown page's
+// footnotes' area) has none after it, so a place after it is the place before it.
+const tailOf = (units) => (units.length > 0 && staysLast(units.at(-1).kind) ? 1 : 0);
 
 // Where a list's items start (their text; the markers stand left of it).
 const itemsLeft = (list) => Math.min(list.rect.left + NEST, ...list.children.filter((child) => child.type === "unit").map((item) => item.start));
@@ -169,6 +173,7 @@ export function resolveDrop(tree, x, y, { takes, dragged = () => false, count = 
     }
   }
   if (!box) return null;
+  slot = Math.min(slot, units(box).length - tailOf(units(box)));
 
   // At a list's end, left of its markers (past where its items start, by LEAVE): the list around it, after the item holding it
   // (on the path: that list, the item, the item's own box for lists, this list). Having left it,

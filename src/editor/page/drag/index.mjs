@@ -3,9 +3,11 @@ import { gestureLock } from "../gesture.mjs";
 import { nestedBlocks, newContainer, placeBefore, removalTarget, unitsOf, withLeads } from "../core.mjs";
 import { accepts, isLead, isSelectable, refusedWithin } from "../../components/registry.mjs";
 import { columnOps } from "../page-objects.mjs";
-import { DIALOG, SHEETS } from "../../components/kit.mjs";
+import { allows } from "../profile.mjs";
+import { DIALOG, MD_CALLOUT, SHEETS } from "../../components/kit.mjs";
+import { CALLOUT } from "../../../shared/components/markdown.mjs";
 import { heldListType, listType } from "../../components/list/index.mjs";
-import { extentOf, measure } from "../geometry.mjs";
+import { clipOf, extentOf, measure, undrawn } from "../geometry.mjs";
 import { edgeScroll } from "../edge-scroll.mjs";
 import { alive, ordered } from "../block-info.mjs";
 import { resolveDrop } from "./drop.mjs";
@@ -14,6 +16,14 @@ import { drawBox, layerOf } from "../overlay-layer.mjs";
 import { createPreview } from "./preview.mjs";
 import { addStyle, element } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+
+// What resting on while dragging opens (restsIn: a closed disclosure's title, a folded Obsidian callout's title row), opened and
+// closed again the way each opens: a disclosure's open, a callout's fold (the kit's runtime/callout.js, on the page alone).
+function setOpen(node, open) {
+  if (!node.hasAttribute(CALLOUT)) node.open = open;
+  else if (globalThis.DocCallouts?.set) globalThis.DocCallouts.set(node, !open);
+  else node.toggleAttribute("data-md-folded", !open);
+}
 
 // Moving blocks (docs/editor.md, "Moving blocks"). Dragging a block's handle (handle/ starts it once
 // the press has moved a few pixels) moves it, with the others selected when it is one of them,
@@ -30,14 +40,14 @@ import { t } from "../../../shared/i18n/index.mjs";
 // the line, tint and copy belong to their drag (overlays.mjs). Ctrl+Shift+arrows move selected blocks standing next to each other by one place (moveBy).
 // A folded heading goes with what it hides, or as the section it covers whole (fold/ takenWith); its
 // copy shows what is in sight, and Ctrl+Shift+↑/↓ take it a section of its level at a time.
-// What is dragged in from outside the page (files of this computer, a picture of another page: drop-in/)
-// is shown the same way (`outside`): no blocks of the page go with it and no copy follows the pointer,
+// What is dragged in from outside the page (files of this computer, a picture of another page: drop-in/;
+// a page of the workbench's sidebar, a paragraph holding its page block: page-drop/) is shown the same way (`outside`): no blocks of the page go with it and no copy follows the pointer,
 // the line says where the blocks it makes go (the kinds it makes, as dragged blocks of those kinds would
 // go), or the empty placeholder it would fill is tinted (`onto`); it ends with no move, and `put` puts the
 // new blocks there, one undo step.
 
 const STYLE = `
-  ${gestureLock("data-ge-drag", { cursor: "grabbing", select: true })}
+  ${gestureLock("data-ge-drag", { cursor: "grabbing", select: true, holder: ".ge-grip, .ge-section-bar" })}
   [data-ge-dragging] { opacity: .5; }
   .ge-drop-line { position: absolute; left: 0; top: 0; z-index: ${IN_LAYER.drop}; border-radius: 2px; background: light-dark(rgb(151 197 241), rgb(29 70 111)); pointer-events: none; }
   /* The container the dragged blocks would go into (not the page itself). */
@@ -58,7 +68,7 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
   addStyle(STYLE);
   const { addColumn, columnsOf, rowAround } = columnOps() ?? {};
   const { kindOf, nameOf, named, fixedText, boxKindOf } = info;
-  let drag = null; // blocks being dragged: { targets, target (the one pressed), from (their container), x, y, line, tint, preview, drop: { container, slot } | null, rest, opened, tree, measured }
+  let drag = null; // blocks being dragged: { targets, target (the one pressed), from (their container), x, y, line, tint, preview, drop: { container, slot } | null, rest, opened, tree, rests, measured }
 
   // The containers moving `targets` out leaves empty, which go with them (as when the last block of one
   // is deleted), except those holding `place` (where they go) or being targets themselves.
@@ -206,7 +216,7 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
       line: element("div", { class: "ge-drop-line", hidden: "" }),
       tint: element("div", { class: "ge-drop-tint", hidden: "" }),
       preview: null,
-      tree: null, measured: 0,
+      tree: null, rests: [], measured: 0,
       at: target.getBoundingClientRect(), // where the pressed block stood (window coordinates): where its copy starts
     };
     const alive = () => drag === session;
@@ -224,16 +234,37 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
     return true;
   }
 
-  // Where dragged blocks go (drop.mjs resolveDrop), from the page's boxes as they are: measured
-  // again at most every 100ms (resting on a tab or a disclosure's title changes them), in an open
-  // modal dialog from its content. The tree is in page coordinates, so scrolling leaves it valid.
-  function dropAt(x, y) {
+  // The page's boxes as they are (drop.mjs resolveDrop's tree) and what resting on it opens (restOn):
+  // measured again at most every 100ms (resting on a tab or a disclosure's title changes them), in an
+  // open modal dialog from its content. Both in page coordinates, so scrolling leaves them valid.
+  function measured() {
     const now = performance.now();
-    if (!drag.tree || now - drag.measured > 100) {
-      const root = drag.target?.closest(`${DIALOG.openContent}[data-ge-box]`) ?? document.querySelector(`${DIALOG.openContent}[data-ge-box]`) ?? document.querySelector("main");
-      drag.tree = root && measure(root);
-      drag.measured = now;
-    }
+    if (drag.tree && now - drag.measured <= 100) return;
+    const root = drag.target?.closest(`${DIALOG.openContent}[data-ge-box]`) ?? document.querySelector(`${DIALOG.openContent}[data-ge-box]`) ?? document.querySelector("main");
+    drag.tree = root && measure(root);
+    drag.rests = root ? restsIn(root) : [];
+    drag.measured = now;
+  }
+
+  // What resting on it while dragging opens (restOn), where it shows (page coordinates, cut to what
+  // shows it: a tab row scrolled across): a Sheet's tabs (none while tabs are dragged), then the titles of
+  // closed disclosures that are not dragged. Read with the tree: the pointer hit-tested instead, each move
+  // and each frame, took 10ms a time on a page of 750 formulas (the user's of 2026-12-07), most of a drag's.
+  function restsIn(root) {
+    const tabs = drag.targets.some((target) => kindOf(target) === "tab") ? [] : [...root.querySelectorAll(SHEETS.tabIn)].map((el) => ({ el, switching: true, at: el }));
+    const closed = [...root.querySelectorAll(`details:not([open]) > summary, ${MD_CALLOUT.foldedHead}`)].map((at) => ({ el: at.parentElement, switching: false, at })).filter(({ el }) => !drag.targets.some((target) => target.contains(el)));
+    return [...tabs, ...closed].flatMap((rest) => {
+      const box = rest.at.getBoundingClientRect();
+      if ((box.width === 0 && box.height === 0) || undrawn(rest.at)) return [];
+      const clip = clipOf(rest.at) ?? box;
+      const rect = { left: Math.max(box.left, clip.left) + scrollX, top: Math.max(box.top, clip.top) + scrollY, right: Math.min(box.right, clip.right) + scrollX, bottom: Math.min(box.bottom, clip.bottom) + scrollY };
+      return rect.right > rect.left && rect.bottom > rect.top ? [{ ...rest, rect }] : [];
+    });
+  }
+
+  // Where dragged blocks go (drop.mjs resolveDrop), from the page's boxes as they are (measured()).
+  function dropAt(x, y) {
+    measured();
     if (!drag.tree) return null;
     const { targets } = drag;
     const kinds = drag.outside ? drag.kinds : new Set(targets.map(kindOf));
@@ -244,23 +275,28 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
     // node or under an item (nodes never nest); anything else goes where its box takes every one of them.
     const items = [...kinds].every((kind) => kind === "item");
     const steps = [...kinds].every((kind) => kind === "step");
-    const takes = (box) => (tabs ? kinds.size === 1 && targets.every((target) => target.parentElement === box.el)
+    // From outside, `header` false: never among the header's lines (the box of role "lines" under the title): over the title the place
+    // is before the page's first block (a page of the workbench's sidebar: page-drop/).
+    const lines = (box) => drag.outside && drag.header === false && box.role === "lines";
+    const takes = (box) => (lines(box) ? false : tabs ? kinds.size === 1 && targets.every((target) => target.parentElement === box.el)
       : items ? accepts(box.kind, "item") || accepts(box.kind, "list")
       : steps ? accepts(box.kind, "step") || (accepts(box.kind, "flowchart") && box.kind !== "nest" && !box.el.closest("ol.doc-flow"))
       : [...kinds].every((kind) => accepts(box.kind, kind) && !refusedWithin(box.el, kind))); // none a box around it refuses, however far in (except)
     // Blocks a column takes may go beside a block, into a column (分栏); beside a folded heading when a
     // column takes what it hides too, which goes into its column with it (besideTo).
-    const aside = !tabs && [...kinds].every((kind) => accepts("column", kind)) && ((unit) => folds.withHidden(unit.el).every((node) => accepts("column", kindOf(node))));
+    // None on a page whose profile has no columns (a Markdown document's): a drag to a block's edge goes above or below it.
+    const aside = !tabs && (!drag.outside || drag.beside) && allows("columns") && [...kinds].every((kind) => accepts("column", kind)) && ((unit) => folds.withHidden(unit.el).every((node) => accepts("column", kindOf(node))));
     return resolveDrop(drag.tree, x + scrollX, y + scrollY, { takes, dragged: (unit) => targets.includes(unit.el), count: Math.max(1, targets.length), items, aside, edge: scrollX });
   }
 
   // Resting on a Sheet tab while dragging switches to that Sheet; resting on the title of a
-  // closed disclosure opens it, so the block can go in (end() closes it again if it did not).
+  // closed disclosure (or a folded callout's title row) opens it, so the block can go in (end() closes it again if it did not).
   function restOn(x, y) {
-    const hit = document.elementFromPoint(x, y);
-    const tab = drag.targets.some((target) => kindOf(target) === "tab") ? null : hit?.closest(SHEETS.tabIn) ?? null;
-    const closed = tab ? null : hit?.closest("details:not([open]) > summary")?.parentElement ?? null;
-    const node = tab ?? (closed && !drag.targets.some((target) => target.contains(closed)) ? closed : null);
+    measured();
+    const [left, top] = [x + scrollX, y + scrollY];
+    const found = drag.rests.find(({ rect }) => left >= rect.left && left < rect.right && top >= rect.top && top < rect.bottom);
+    const node = found?.el ?? null;
+    const tab = found?.switching ? node : null; // a Sheet's tab, which switches to its Sheet; else a disclosure, which opens
     if (node === (drag.rest?.node ?? null)) return;
     clearTimeout(drag.rest?.timer);
     if (!node || (tab && tab.getAttribute("aria-selected") === "true")) {
@@ -272,7 +308,7 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
       timer: setTimeout(() => {
         if (tab) tab.click();
         else {
-          node.open = true;
+          setOpen(node, true);
           drag.opened.add(node);
         }
       }, 450),
@@ -329,7 +365,7 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
     const lands = commit && drop && !drop.same && targets.every(alive) && drop.container.isConnected && (!drop.aside || (drop.aside.row ?? drop.aside.target).isConnected);
     note("drag", lands ? "dropped" : commit ? "released in place" : "cancelled");
     // Disclosures opened on the way close again, unless the blocks went into one of them.
-    for (const details of opened) if (!(lands && details.contains(drop.container))) details.open = false;
+    for (const details of opened) if (!(lands && details.contains(drop.container))) setOpen(details, false);
     if (!lands) {
       selection.select(targets.filter(alive), { quiet: true });
       say(!commit ? t("已取消移动") : t("位置没有变化"));
@@ -358,8 +394,10 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
   // kinds of the blocks it would make, go where blocks of those kinds dragged would (the line, the
   // container tinted; resting on a Sheet tab or a closed disclosure's title opens it, the page scrolls
   // by the window's edges); `onto(x, y)`, an empty placeholder there that would take it instead, or
-  // null. Returns whether it is shown (not while blocks of the page are dragged).
-  function over(kinds, x, y, onto = () => null) {
+  // null; `beside`: false where it never goes beside a block in a new row of columns, `header`: false where
+  // it never goes among the header's lines (a page of the workbench's sidebar: page-drop/, its line always
+  // across the page's body). Returns whether it is shown (not while blocks of the page are dragged).
+  function over(kinds, x, y, onto = () => null, { beside = true, header = true } = {}) {
     if (drag && !drag.outside) return false;
     if (!drag) {
       closeMenu();
@@ -367,14 +405,14 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
         outside: true, targets: [], target: null, kinds: new Set(kinds), onto, x, y, drop: null, rest: null, opened: new Set(),
         line: element("div", { class: "ge-drop-line", hidden: "" }),
         tint: element("div", { class: "ge-drop-tint", hidden: "" }),
-        preview: null, tree: null, measured: 0,
+        preview: null, tree: null, rests: [], measured: 0,
       };
       const alive = () => drag === session;
       for (const kind of ["line", "tint"]) own(session[kind], `drop ${kind}`, { alive });
       drag = session;
       note("drag", `outside ${kinds.join(", ")}`);
     }
-    Object.assign(drag, { x, y, kinds: new Set(kinds), onto });
+    Object.assign(drag, { x, y, kinds: new Set(kinds), onto, beside, header });
     update();
     schedule();
     return true;
@@ -390,7 +428,7 @@ export function createDrag({ info, selection, struct, say, closeMenu, schedule, 
     line.remove();
     tint.remove();
     note("drag", "outside over");
-    for (const details of opened) if (!(kept && details.contains(kept))) details.open = false;
+    for (const details of opened) if (!(kept && details.contains(kept))) setOpen(details, false);
   }
 
   /**

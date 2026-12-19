@@ -109,7 +109,7 @@ A chart of the document's own keeps to these in its code.
 - Name the specific metric, and label each axis with its quantity and unit.
 - Keep visible chart text at least 13px. When labels need more room, make the geometry or margins larger; never shrink the text to fit.
 - Derive padded domains from every visible observation and reference, so that no uncertainty band or end label is cropped.
-- Leave room for the longest tick, category, direct label and value. At 360px, show at most four ticks along a dense continuous x-axis, with `tickValues` (the domain's ends and middle): `ticks(n)` is only a hint to d3, which may draw more (on 0–8,000, `ticks(3)` draws five). `gallery qa` warns `ticks` where an axis's labels stand closer than a character's width.
+- Leave room for the longest tick, category, direct label and value. At 360px, show at most four ticks along a dense continuous x-axis, with `tickValues` (the domain's ends and middle): `ticks(n)` is only a hint to d3, which may draw more (on 0–8,000, `ticks(3)` draws five). the look of `gallery check` warns `ticks` where an axis's labels stand closer than a character's width.
 - Treat a vertical axis title, its formatted tick labels and the plot as separate lanes: measure the rendered tick strings, prefixes and suffixes included, and narrow the plot until they no longer overlap.
 - Prefer direct labels; add a compact legend, centered below the plot, only when series cannot be labeled directly.
 - One measure is one color; more colors only for a category or series the reader follows across the page. Pair color with text, shape or line style, and keep axes, grids and structural paths neutral.

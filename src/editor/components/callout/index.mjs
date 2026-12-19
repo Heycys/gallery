@@ -34,8 +34,11 @@ export default {
       boxed: true,
       removedEmpty: true, // Backspace on its one empty block deletes it whole (typing/)
       colors: ["background"], colorDefaults: { background: "blue" },
-      // gallery read (../read-rows.mjs): boxed with its blocks; the export's Markdown writes it as a highlight block.
-      read: { name: "提示块", rows: (node, view) => boxed(node, `提示块${view.tools.looks(node.el)}`, flowRows(node.children, view)), lost: () => "提示块 {n} 个（和高亮块一样写成 <aside>）" },
+      // gallery read (../read-rows.mjs): boxed with its blocks; the export's Markdown writes it as GitHub's alert, a note
+      // (`> [!NOTE]`; in an Obsidian vault its callout, `> [!note]`), its color none.
+      // `quoted`: its blocks' words written as Markdown's under its mark, a quote's (转换为 › Markdown escapes them so and looks
+      // for them after: src/transfer/convert/documents.mjs).
+      read: { name: "提示块", rows: (node, view) => boxed(node, `提示块${view.tools.looks(node.el)}`, flowRows(node.children, view)), lost: () => "提示块 {n} 个（写成 [!NOTE]）", quoted: true },
     },
   },
   boxes: {
@@ -58,7 +61,8 @@ export default {
       nests: false, // none inside another (a drop or a file may still nest one)
       joins: false, // a block turned into one is one of its own, never another's
       // Its blocks, one with words straight in it a paragraph of them (set-apart.mjs, the highlight block's rule too).
-      clipboard: { kind: "aside", claims: CALLOUT.match, ...setApart("callout", CALLOUT.match) },
+      // Copied as Markdown `> [!NOTE]` (clipboard/own/writers.mjs `callout`).
+      clipboard: { kind: "callout", claims: CALLOUT.match, ...setApart("callout", CALLOUT.match) },
       label: t("提示块"), icon: CALLOUT_ICON,
       words: "提示块 提示框 提示 注意 警告 tishi zhuyi jinggao tsk ts callout tip warning notice",
       glance: { row: 12, name: "提示块", write: "`div.doc-callout` holding `<p>`", rule: "Kit blocks" },

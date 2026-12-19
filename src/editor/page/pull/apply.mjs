@@ -1,9 +1,13 @@
 import { HOSTS, SEALED, UNIT_CATEGORY } from "../../components/registry.mjs";
 import { elementOf, placeIn } from "../../../shared/reading-place.mjs";
 import { editable } from "../caret.mjs";
+import { answerNonce } from "../ui.mjs";
 import { isHost, withLeads } from "../core.mjs";
 import { provide, settle } from "../overlays.mjs";
+import { kitLacking, kitLoaded } from "../kit.mjs";
 import { ordersIn, planPull } from "./plan.mjs";
+import { prepareAll } from "../later.mjs";
+import { unpackMap } from "../../../shared/edit-map.mjs";
 
 // The page's pull (docs/editor.md "Someone else's writes"; since 2026-11-12):
 // someone else's write shown where the page stands, without loading it anew, when all it did is change
@@ -34,11 +38,13 @@ export function pullOn() {
 // The page as it is served now: its own address, read past every cache, and given up after READ_FOR (a
 // server busy or gone: asked again later, the commits waiting for it meanwhile).
 const READ_FOR = 10000;
+// Its text and the nonce its answer's policy names (the map taken is the one of that nonce alone: a document's element of
+// the map's id is never it).
 const served = async (win) => {
   const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(READ_FOR) : undefined;
   const response = await win.fetch(win.location.pathname + win.location.search, { cache: "no-store", credentials: "same-origin", ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`status ${response.status}`);
-  return response.text();
+  return { text: await response.text(), nonce: answerNonce(response) };
 };
 
 /**
@@ -70,15 +76,20 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
   };
 
   async function pull({ accept, ready, store }) {
+    prepareAll(); // a long page's text blocks that wait (later.mjs): the write is shown on every block as the file had it
     let text;
+    let nonce;
     try {
-      text = await read(win);
+      const got = await read(win);
+      // A test's reader gives the text alone (a page served with no policy: its first map); the page's own, its nonce too.
+      ({ text, nonce } = typeof got === "string" ? { text: got, nonce: null } : got);
     } catch (error) {
       return said({ outcome: "unread", reason: String(error?.message ?? error) });
     }
     const doc = new win.DOMParser().parseFromString(text, "text/html");
-    const node = doc.getElementById("doc-edit-map");
-    const map = node ? JSON.parse(node.textContent) : null;
+    const maps = [...doc.querySelectorAll("script#doc-edit-map")];
+    const node = nonce === null ? maps[0] : nonce ? maps.find((each) => each.getAttribute("nonce") === nonce) : null;
+    const map = node ? unpackMap(JSON.parse(node.textContent)) : null; // sent packed (shared/edit-map.mjs)
     const list = commits();
     if (!map || !list) return said({ outcome: "structure", reason: "map" });
     // What no pull shows, whichever version it read: the document otherwise than the page knows it besides its units
@@ -111,7 +122,7 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
     if ((list.givenUpUnits?.() ?? 0) > 0 || win.document.querySelector("main [data-ge-convert]")) return { outcome: "structure", reason: "given-up" };
     if (before.idless) return { outcome: "idless" };
     const view = list.pullView();
-    const file = { version: map.version, frame: map.frame, units: map.units, boxes: map.boxes, blocks: map.blocks, orders: ordersIn(doc) };
+    const file = { version: map.version, frame: map.frame, units: map.units, boxes: map.boxes, blocks: map.blocks, orders: ordersIn(doc), guessed: map.guessed };
     // A unit whose words, shell or blocks the page cannot show in place is replaced, whole (taken out and the
     // file's put in, as a load makes it), but one holding a block the page found a script had changed as it loaded
     // (locked "script": what a load of the file would make of it again, no pull can tell).
@@ -161,7 +172,8 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
       for (const host of result.hosts) merged(host);
       // Undo steps recorded before it go by the page as it stands now (history.mjs pulled): what was put in is in
       // their lists, what was taken out is not, what moved stands where it moved; a step of words in a block taken out,
-      // or in one whose words it showed of a unit paired by place alone (`unsure`: plan.mjs guessed), is refused.
+      // or in one whose words it showed of a unit paired by place alone or by an id the server matched by its words
+      // (`unsure`: plan.mjs guessed), is refused.
       const unitOfBlock = new Map(view.blocks.map((block) => [block.id, block.unit]));
       const unsure = shown.filter(({ id }) => plan.guessed.has(unitOfBlock.get(id))).map(({ id }) => list.hostOfBlock(id)).filter(Boolean);
       if (plan.structural || unsure.length > 0) rebased({ removed: result.removed, placed: result.placed, unsure });
@@ -205,8 +217,10 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
   // selection is in, or a unit moved that a selection runs across into: later (`held`, the page behind meanwhile).
   function arrangeable(list, plan, map, doc, before, ends, across, orders) {
     const no = (reason) => ({ outcome: "structure", reason });
-    // A block made on the page and not committed yet: committed first (nothing waiting to go, shown anew as before).
-    if (win.document.querySelector("main [data-ge-new], [data-ge-box] [data-ge-new]")) return { outcome: "busy", reason: "draft" };
+    // A block made on the page and not committed yet: committed first (nothing waiting to go, shown anew as before). But
+    // an empty paragraph a Markdown page holds until it has words (commit.mjs `quiet`): no block of the file, it stands
+    // among the units the plan puts in, takes out and moves as it stood.
+    if ([...win.document.querySelectorAll("main [data-ge-new], [data-ge-box] [data-ge-new]")].some((node) => !list.quiet?.(node))) return { outcome: "busy", reason: "draft" };
     // What of a unit taken out is its own: not what stands in a unit in it that the plan keeps (moved into the one put
     // in its place, the reader's words and caret with it).
     const kept = new Set([...plan.units.keys()].map((unit) => list.unitElementOf(unit)).filter(Boolean));
@@ -266,22 +280,12 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
  * than it opened with, which no frame tells (source/units.mjs frameShell is the file's). The kit draws only what a
  * component it loaded knows, and no script runs for what a pull puts in: a Sheet area put in so showed every panel at
  * once and no tab chosen (the user's 2026-11-14). A file the editor loaded since (a code block made on the page: its
- * script by its address, `ui.mjs` loadScript; a Sheet area made: `ensureSheetsKit`) is loaded; one a load would
- * bring besides is not.
+ * script by its address, `ui.mjs` loadScript; a Sheet area made: `ensureSheetsKit`; what anything that came onto the
+ * page uses: `kit.mjs` bringKit, by the render's rule, 5a-Y) is loaded, by its mark or its path (`kit.mjs` kitLoaded); one
+ * a load would bring besides is not.
  */
 export function kitMissing(served, shown) {
-  const marks = ["data-doc-kit", "data-doc-vendor"];
-  const markOf = (node) => marks.filter((name) => node.hasAttribute(name)).map((name) => `${name}=${node.getAttribute(name)}`)[0];
-  const pathOf = (node) => (node.getAttribute("src") ?? node.getAttribute("href") ?? "").split(/[?#]/)[0];
-  const loaded = new Set();
-  for (const node of shown.querySelectorAll("[data-doc-kit], [data-doc-vendor], script[src], link[href]")) {
-    const mark = markOf(node);
-    if (mark) loaded.add(mark);
-    if (pathOf(node)) loaded.add(pathOf(node));
-  }
-  return [...served.querySelectorAll("[data-doc-kit], [data-doc-vendor]")]
-    .filter((node) => !loaded.has(markOf(node)) && !(pathOf(node) && loaded.has(pathOf(node))))
-    .map((node) => markOf(node).split("=")[1]);
+  return kitLacking([...served.querySelectorAll("[data-doc-kit], [data-doc-vendor]")], kitLoaded(shown));
 }
 
 // Whether a text block the page shows (`host`) can show the file's words for it (`fileBlock`) in place: a

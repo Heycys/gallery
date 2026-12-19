@@ -1,6 +1,6 @@
 import { constants as bufferConstants } from "node:buffer";
 import fs from "node:fs";
-import { Transform } from "node:stream";
+import { Transform, pipeline as pipelineCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
 import { refusal, said } from "../shared/i18n/index.mjs";
@@ -29,6 +29,14 @@ function dosTime(at = new Date()) {
   const date = ((Math.max(1980, at.getFullYear()) - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate();
   return [time, date];
 }
+
+/**
+ * Whether `name` is an entry's name every extractor writes where it says, inside the folder it extracts to: parts of a path with
+ * "/" between them, none empty, "." or "..", no backslash (Windows' extractors take it for a folder's mark), no NUL, none from a
+ * root or a drive ("/a", "C:a"). What an export writes from the names of a folder's files is held to it (src/server/subpages-export.mjs);
+ * createZip itself writes any name (the tests make the bad zips the import refuses with it).
+ */
+export const entryNameSafe = (name) => typeof name === "string" && name !== "" && !/[\\\u0000]/.test(name) && !/^(?:\/|[a-z]:)/i.test(name) && name.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
 /**
  * A zip of `files` ([{ name, data }]: a path with "/" between folders, a Buffer or a string), as a
@@ -200,7 +208,7 @@ export function readZip(bytes) {
 
 /**
  * A zip file on disk, read a file at a time: { entries ([{ name, size }]), read(entry) (its bytes),
- * extract(entry, file) (written to `file`, streamed: a file of any size), close() }.
+ * extract(entry, file) (written to `file`, streamed: a file of any size), stream(entry) (its bytes as they inflate), close() }.
  */
 export function openZip(file) {
   const fd = fs.openSync(file, "r");
@@ -247,6 +255,29 @@ export function openZip(file) {
         await pipeline(...(entry.method === 0 ? [source] : [source, zlib.createInflateRaw()]), held, fs.createWriteStream(to));
       }
       if ((await fs.promises.stat(to)).size !== entry.size) throw sizeRefused(entry);
+    },
+    // An entry's bytes as they inflate, never held whole (a workbook's sheet of hundreds of MB: src/server/sheet-worker.mjs):
+    // a readable stream of chunks, by the same rule as extract: past the declared size it stops, refused (code "size"), and so
+    // does one that ends short of it. Destroying it stops the reading.
+    stream(entry, { chunk = 1 << 16 } = {}) {
+      const start = dataStart(read, entry);
+      let count = 0;
+      const held = new Transform({
+        transform(piece, encoding, done) {
+          count += piece.length;
+          done(count > entry.size ? sizeRefused(entry) : null, piece);
+        },
+        flush(done) {
+          done(count !== entry.size ? sizeRefused(entry) : null);
+        },
+      });
+      if (entry.packedSize === 0) {
+        held.end();
+        return held;
+      }
+      const source = fs.createReadStream(file, { start, end: start + entry.packedSize - 1, highWaterMark: chunk });
+      pipelineCallback(...(entry.method === 0 ? [source] : [source, zlib.createInflateRaw({ chunkSize: chunk })]), held, () => {});
+      return held;
     },
     close: () => fs.closeSync(fd),
   };

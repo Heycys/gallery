@@ -1,5 +1,8 @@
 import { escapeAttribute } from "../../../shared/escape.mjs";
-import { SPAN, SPAN_SIZE, embedFile } from "../../../shared/media.mjs";
+import { SPAN, SPAN_SIZE } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
+
+const embedFile = (value) => refs().file(value, "embed"); // a file of its folder by the place's rule (shared/document-refs.mjs)
 import { emptyFigure } from "../media/write.mjs";
 import { FILE_SANDBOX, WEB_SANDBOX } from "./index.mjs";
 

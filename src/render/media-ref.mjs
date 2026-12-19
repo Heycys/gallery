@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import { diskFiles } from "../shared/disk-files.mjs";
+import { escapeAttribute } from "../shared/escape.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
-import { MEDIA_ROUTES, assetFile, mediaTypeOf, mediaUrl } from "../shared/media.mjs";
-import { documentDirectory } from "../shared/workspace.mjs";
+import { MEDIA_ROUTES, mediaAddress, mediaTypeOf, withStamp } from "../shared/media.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { parseReport } from "./report-tree.mjs";
+import { PURPOSE, ROUTE_PURPOSES, resolveResource } from "../core/resources.mjs";
 
 // ---------- what a file of the folder is now ----------
 //
@@ -30,26 +33,43 @@ export function fileStamp(at) {
 }
 
 /**
- * The address the preview shows a file of the report's folder at (`file`, assets/<name>, of the folder
- * `directory`) by `route` (shared/media.mjs mediaUrl), with the file's stamp, ?v=<stamp> (none when the
- * file is not there, what the checks say, or no folder is given).
+ * The address the preview shows reference `ref` of the document at `place` at (src/core/resources.mjs resolveResource,
+ * for `purpose`, the route's by default: its file, its real path held to the root, and its address by `route`), with
+ * the file's stamp, ?v=<stamp> (none when the file is not there, what the checks say); null for a reference it may not
+ * name (the rule refuses it, or its real path leaves the root: the reference then stays as written).
  */
-export function servedUrl(route, slug, file, directory) {
-  const stamp = directory ? fileStamp(path.join(directory, file)) : null;
-  return stamp ? `${mediaUrl(route, slug, file)}?v=${stamp}` : mediaUrl(route, slug, file);
+export function servedUrl(route, place, ref, purpose = ROUTE_PURPOSES[route]) {
+  const resource = resolveResource(place, ref, purpose, diskFiles);
+  if (!resource.allowed) return null;
+  const stamp = fileStamp(resource.path);
+  return stamp ? withStamp(resource.url(route), stamp) : resource.url(route);
 }
+
+// A media address of the page with its stamp (servedUrl's): the old rule's path, ?v=, or the query's src, &v=.
+const STAMPED = /\/__gallery\/edit\/[a-z]+\/[^/?#"'\s]+(?:\/assets\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\?v=|\?src=[^&#"'\s]*&v=)([0-9a-f]{12})(?![0-9a-f])/g;
 
 /**
  * The stamps a page of document `slug` as rendered (`html`, the preview's) names the files of its folder by
- * (servedUrl's ?v=<stamp>, whatever the route), { "assets/<name>": stamp }: what its live script is told it
- * shows (src/server/routes.mjs), read off the page, no file looked at again; a file the page names nowhere,
+ * (servedUrl's ?v=<stamp>, whatever the route), { <reference>: stamp } (assets/<name> of the old rule; the query's src
+ * of the relative one): what its live script is told it shows (src/server/routes.mjs), read off the page by the one
+ * reader of media addresses (shared/media.mjs mediaAddress), no file looked at again; a file the page names nowhere,
  * or by no stamp (one not there), is none of it.
  */
 export function servedStamps(html, slug) {
   const stamps = {};
-  const routes = Object.keys(MEDIA_ROUTES).join("|");
-  const named = new RegExp(`/__gallery/edit/(?:${routes})/${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(assets/[A-Za-z0-9][A-Za-z0-9._-]{0,80})\\?v=([0-9a-f]{12})(?![0-9a-f])`, "g");
-  for (const [, file, stamp] of String(html).matchAll(named)) if (assetFile(file)) stamps[file] = stamp;
+  const routes = Object.keys(MEDIA_ROUTES);
+  const take = (text) => {
+    for (const [address, stamp] of String(text).matchAll(STAMPED)) {
+      const read = mediaAddress(address, { routes, whole: true });
+      if (read && read.id === slug) stamps[read.value] = stamp;
+    }
+  };
+  // Read where the page names a file, as the tree holds it (an attribute's value, a <style>'s rules): never the page's
+  // words, where a document may write anything that looks like an address (docs/render.md "The trusted page").
+  walk(parseReport(String(html)), (node) => {
+    for (const { value } of node.attrs ?? []) if (value.includes("/__gallery/edit/")) take(value);
+    if (node.tagName === "style") take(node.childNodes.map((child) => child.value ?? "").join(""));
+  });
   return stamps;
 }
 
@@ -80,29 +100,61 @@ export function firstElement(root, tagName, name) {
 }
 
 /**
- * A file of the report's folder (`file`, assets/<name>, of the folder `directory`) as an export holds
- * it, a data: URL of its media type; or null when no such file is there.
+ * The bytes of the file reference `ref` of the document at `place` names for `purpose`, or null (none there, or one it may
+ * not name): resolved with the disk (its real path held to the root), opened, and read through that one handle only once
+ * the reference, resolved again, names the very file the handle holds (its device and inode), so that a folder swapped
+ * for a link to one outside the root between the check and the read hands nothing out of it.
  */
-export function dataUrlOf(directory, file) {
-  const at = path.join(directory, file);
-  return fs.statSync(at, { throwIfNoEntry: false })?.isFile() ? `data:${mediaTypeOf(file)};base64,${fs.readFileSync(at).toString("base64")}` : null;
+export function readResource(place, ref, purpose = PURPOSE.file) {
+  const at = resolveResource(place, ref, purpose, diskFiles).path;
+  if (!at) return null;
+  let handle = null;
+  try {
+    handle = fs.openSync(at, "r");
+    const ours = fs.fstatSync(handle, { bigint: true });
+    if (!ours.isFile()) return null;
+    const now = resolveResource(place, ref, purpose, diskFiles).path;
+    const theirs = now ? fs.statSync(now, { bigint: true, throwIfNoEntry: false }) : null;
+    if (!theirs || theirs.dev !== ours.dev || theirs.ino !== ours.ino) return null;
+    return fs.readFileSync(handle);
+  } catch {
+    return null;
+  } finally {
+    if (handle !== null) fs.closeSync(handle);
+  }
+}
+
+/**
+ * The file reference `ref` of the document at `place` names (for `purpose`: its route's, a file's by default) as an export
+ * holds it, a data: URL of its media type (its name's: never a link's target's); or null when no such file is there, or
+ * the reference names none it may. Read as readResource reads it.
+ */
+export function dataUrlOf(place, ref, purpose = PURPOSE.file) {
+  const bytes = readResource(place, ref, purpose);
+  return bytes ? `data:${mediaTypeOf(resolveResource(place, ref, purpose).target)};base64,${bytes.toString("base64")}` : null;
 }
 
 // The attribute shown: the preview's address and the file, or an export's data: URL; or null, when it
-// stays as it is.
-function shownAttribute(value, { attribute, route, slug, mode, reportsDirectory }) {
-  if (!MEDIA_ROUTES[route](value)) return null;
-  if (mode === "preview") return `${attribute}="${servedUrl(route, slug, value, documentDirectory(slug, reportsDirectory))}" data-ge-${attribute}="${value}"`;
-  const url = dataUrlOf(documentDirectory(slug, reportsDirectory), value);
+// stays as it is. `place`: the document's (src/core/documents/place.mjs), its fileId the route's, its references resolved
+// there for the route's purpose (src/core/resources.mjs ROUTE_PURPOSES: a picture, a file, an embed's).
+function shownAttribute(value, { attribute, route, place, mode }) {
+  if (!resolveResource(place, value, ROUTE_PURPOSES[route]).allowed) return null;
+  if (mode === "preview") {
+    const url = servedUrl(route, place, value);
+    return url && `${attribute}="${escapeAttribute(url)}" data-ge-${attribute}="${escapeAttribute(value)}"`;
+  }
+  const url = dataUrlOf(place, value, ROUTE_PURPOSES[route]);
   return url && `${attribute}="${url}"`;
 }
 
 /**
  * `html` with the `attribute` ("src" or "href") of each of `elements` (elements of its parse tree)
  * shown, the rest of its text as it is. `route`: which of the preview's routes serves it (MEDIA_ROUTES
- * in shared/media.mjs, which also says what it takes). The text is put together once, in its order.
+ * in shared/media.mjs, which also says what it takes). `place`: the document's (src/core/documents/place.mjs: an
+ * error without one). The text is put together once, in its order.
  */
-export function showReferences(html, elements, { attribute, route, slug, mode, reportsDirectory }) {
+export function showReferences(html, elements, { attribute, route, place: document, mode }) {
+  needPlace(document, "showReferences");
   const places = elements
     .map((element) => ({ place: element.sourceCodeLocation?.attrs?.[attribute], value: attr(element, attribute) }))
     .filter(({ place }) => place)
@@ -110,7 +162,7 @@ export function showReferences(html, elements, { attribute, route, slug, mode, r
   const pieces = [];
   let cursor = 0;
   for (const { place, value } of places) {
-    const shown = shownAttribute(value, { attribute, route, slug, mode, reportsDirectory });
+    const shown = shownAttribute(value, { attribute, route, place: document, mode });
     if (shown === null || place.startOffset < cursor) continue;
     pieces.push(html.slice(cursor, place.startOffset), shown);
     cursor = place.endOffset;

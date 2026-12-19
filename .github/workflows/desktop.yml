@@ -1,0 +1,993 @@
+# Gallery's desktop installers (docs/desktop.md): the Windows installer and the macOS disk images, built on GitHub's own machines from
+# one commit of this repository, tried once (Windows: installed silently, started, uninstalled; macOS: the disk image mounted, the app
+# started), and kept as workflow artifacts. A run for a release also puts them on that release.
+#
+# How it starts:
+#   - a release is published (`release: published`): the installers are built from the release's tag and put on that release;
+#   - by hand (`workflow_dispatch`, which GitHub offers once this file is on the default branch):
+#       ref          empty: the branch or tag the run is made from ("Use workflow from"); else a branch or a tag of this repository,
+#                    or the full SHA of the commit at the tip of one. Never a pull request's (refs/pull/...): only commits that are
+#                    this repository's own are built. The installers are kept as artifacts only.
+#       sign_test    rehearse signing from a version tag, without a Release. Leave all other inputs empty or off.
+#       release_tag  a tag like v0.5.0: the installers are built from that tag (ref must then be empty or refs/tags/<it>) and put on
+#                    its release, what is not on it yet (a release's file is never replaced unless `replace` is ticked).
+# The plan resolves what to build to one commit, which all three machines check out. A fix in the code is a new patch version with a
+# tag of its own; a run that failed for another reason (the machine, the network, an approval) is run again with "Re-run failed jobs",
+# which keeps the artifacts of the machines that passed.
+# It never starts on a pull request: the repository is public, and a run could be given a token that writes.
+#
+# Signing the macOS app on clean runners, separate from building and running it:
+#   the repository variable MAC_SIGNING=required turns it on for the runs that put installers on a release (published, or run by hand
+#   from the tag itself) and sign_test. The five secrets are those of the environment `mac-signing` (deployments from v* tags only, a reviewer
+#   approves each), never repository secrets:
+#   CSC_LINK, CSC_KEY_PASSWORD            the Developer ID Application certificate (.p12 as base64 text) and its password
+#   APPLE_API_KEY, APPLE_API_KEY_ID,      an App Store Connect API key (Developer role) for the notarization: the key file's own text
+#   APPLE_API_ISSUER                      (AuthKey_XXXX.p8), its id and the issuer id
+# Only sign_mac reads these. It requires all five. Windows remains unsigned (see the SignPath comment below).
+#
+# Every action used here is GitHub's own and is named by the commit it was released at (the comment says which release).
+
+name: Desktop installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full commit SHA (the tip of a branch or tag) to build; empty: what the run is made from"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Build this tag (for example v0.5.0) and put the installers on its release; empty: only keep them as artifacts"
+        required: false
+        default: ""
+        type: string
+      sign_test:
+        description: "Sign and test from this version tag only. No release upload. Leave ref, release_tag and replace empty/off."
+        type: boolean
+        required: false
+        default: false
+      replace:
+        description: "Replace a file the release already has with other bytes (people may have downloaded it)"
+        required: false
+        default: false
+        type: boolean
+  release:
+    types: [published]
+
+# Nothing is allowed unless a job asks for it; only the last job writes, and it runs nothing of the repository's.
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: desktop-installers-${{ github.event.release.tag_name || inputs.release_tag || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      ref: ${{ steps.plan.outputs.ref }}
+      tag: ${{ steps.plan.outputs.tag }}
+      signing: ${{ steps.plan.outputs.signing }}
+    steps:
+      - name: Work out what to build and where to put it
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          SIGN_TEST: ${{ inputs.sign_test }}
+          REPLACE: ${{ inputs.replace }}
+          RUN_REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.sha }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          MAC_SIGNING: ${{ vars.MAC_SIGNING }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          # A value as a log line shows it: a line break as \n (a value with one is refused, never echoed as two lines).
+          shown() { local value=${1//$'\r'/\\r}; printf '%s' "${value//$'\n'/\\n}"; }
+          one_line() { case $1 in *$'\n'* | *$'\r'*) return 1 ;; esac; }
+          tag_shape='^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
+          ref_shape='^[0-9A-Za-z._/-]+$'
+          commit_shape='^[0-9a-f]{40}$'
+          # The whole value is matched (bash's [[ =~ ]] reads it as one string, not line by line as grep does).
+          is_tag() { one_line "$1" && [[ $1 =~ $tag_shape && $1 != *..* && $1 != *. && $1 != *.lock ]]; }
+          is_ref() {
+            one_line "$1" && [[ $1 =~ $ref_shape ]] || return 1
+            case $1 in -* | /* | */ | *..* | *//* | .* | */.* | *.lock | *.lock/*) return 1 ;; esac
+          }
+
+          # This repository's branches and tags, each with its commit (a tag's peeled): never refs/pull/*, never a fork's.
+          listed=$(mktemp)
+          commits=$(mktemp)
+          trap 'rm -f "$listed" "$commits"' EXIT
+          GIT_TERMINAL_PROMPT=0 git ls-remote "$REPOSITORY_URL" > "$listed" || fail "Could not list the branches and tags of $REPOSITORY_URL."
+          awk '
+            substr($2, 1, 11) == "refs/heads/" { print $1 "\t" $2; next }
+            substr($2, 1, 10) == "refs/tags/" {
+              if (substr($2, length($2) - 2) == "^{}") peeled[substr($2, 1, length($2) - 3)] = $1
+              else { tag[$2] = $1; order[++count] = $2 }
+            }
+            END { for (i = 1; i <= count; i++) print ((order[i] in peeled) ? peeled[order[i]] : tag[order[i]]) "\t" order[i] }
+          ' "$listed" > "$commits"
+          commit_of() { awk -F '\t' -v name="$1" '$2 == name { print $1; exit }' "$commits"; }
+          ref_at() { awk -F '\t' -v sha="$1" '$1 == sha { print $2; exit }' "$commits"; }
+
+          signing=false
+          case ${MAC_SIGNING:-} in
+            "" | required) ;;
+            *) fail "The repository variable MAC_SIGNING is '$(shown "$MAC_SIGNING")': leave it unset (unsigned previews) or set it to required." ;;
+          esac
+          [[ $RUN_SHA =~ $commit_shape ]] || fail "The run's commit is not a commit: '$(shown "$RUN_SHA")'."
+          case $EVENT in
+            release)
+              tag=$RELEASE_TAG
+              is_tag "$tag" || fail "The release's tag '$(shown "$tag")' is not a version tag like v0.5.0."
+              ref="refs/tags/$tag"
+              sha=$(commit_of "$ref")
+              [ -n "$sha" ] || fail "This repository has no tag $tag."
+              [ "$sha" = "$RUN_SHA" ] || fail "The tag $tag is at $sha, but the release was published at $RUN_SHA: the tag moved. Nothing is built."
+              if [ "${MAC_SIGNING:-}" = required ]; then signing=true; fi
+              ;;
+            workflow_dispatch)
+              tag=$INPUT_TAG
+              ref=$INPUT_REF
+              if [ "${SIGN_TEST:-}" = true ]; then
+                [[ -z $tag && -z $ref && ${REPLACE:-} != true ]] || fail "sign_test cannot be combined with ref, release_tag or replace."
+                [[ ${MAC_SIGNING:-} == required ]] || fail "sign_test requires MAC_SIGNING=required."
+                [[ $RUN_REF == refs/tags/* ]] && is_tag "${RUN_REF#refs/tags/}" || fail "Choose a version tag in Use workflow from for sign_test."
+                ref=$RUN_REF
+                sha=$(commit_of "$ref")
+                signing=true
+              elif [ -n "$tag" ]; then
+                is_tag "$tag" || fail "The release tag '$(shown "$tag")' is not a version tag like v0.5.0."
+                if [ -n "$ref" ] && [ "$ref" != "refs/tags/$tag" ]; then
+                  fail "What goes on the release of $tag is built from $tag itself: leave ref empty, not '$(shown "$ref")'. A fix in the code is a new version with a tag of its own."
+                fi
+                ref="refs/tags/$tag"
+                sha=$(commit_of "$ref")
+                [ -n "$sha" ] || fail "This repository has no tag $tag."
+                if [ "${MAC_SIGNING:-}" = required ]; then
+                  [ "$RUN_REF" = "refs/tags/$tag" ] || fail "MAC_SIGNING is required: the macOS installers that go on a release are signed, and a run signs only when it is made from the tag itself. Run it again with $tag chosen in \"Use workflow from\"."
+                  signing=true
+                fi
+              elif [ -n "$ref" ]; then
+                is_ref "$ref" || fail "The ref '$(shown "$ref")' is no branch, tag or commit of this repository's shape (letters, digits and . _ / - only; no .., //, or a - or / first)."
+                sha=""
+                case $ref in
+                  refs/pull/*) fail "The ref $ref is a pull request's: a pull request's code is never built here." ;;
+                  refs/heads/* | refs/tags/*) sha=$(commit_of "$ref") ;;
+                  refs/*) fail "The ref $ref is neither a branch (refs/heads/...) nor a tag (refs/tags/...)." ;;
+                  *)
+                    if [[ $ref =~ $commit_shape ]]; then
+                      found=$(ref_at "$ref")
+                      [ -n "$found" ] || fail "The commit $ref is not at the tip of a branch or a tag of this repository (a fork's or a pull request's commit is never built): push a branch or a tag at it."
+                      sha=$ref
+                      ref=$found
+                    else
+                      branch=$(commit_of "refs/heads/$ref")
+                      tagged=$(commit_of "refs/tags/$ref")
+                      if [ -n "$branch" ] && [ -n "$tagged" ]; then fail "Both a branch and a tag are named $ref: give refs/heads/$ref or refs/tags/$ref."; fi
+                      if [ -n "$branch" ]; then sha=$branch; ref="refs/heads/$ref"; elif [ -n "$tagged" ]; then sha=$tagged; ref="refs/tags/$ref"; fi
+                    fi
+                    ;;
+                esac
+                [ -n "$sha" ] || fail "This repository has no branch or tag $ref (a commit is given by its full 40-character SHA)."
+              else
+                ref=$RUN_REF
+                sha=$RUN_SHA
+              fi
+              ;;
+            *)
+              # (Another event: the temporary push trigger of a first run on a branch.) The commit it ran for, kept as artifacts.
+              tag=""
+              ref=$RUN_REF
+              sha=$RUN_SHA
+              ;;
+          esac
+          if [ "$signing" = true ]; then
+            [[ $GITHUB_REPOSITORY == Heycys/gallery ]] || fail "Only Heycys/gallery may request signing."
+            [[ $ref == "$RUN_REF" && $sha == "$RUN_SHA" ]] || fail "The tag moved or no longer matches this signing run."
+          fi
+          [[ $sha =~ $commit_shape ]] || fail "Not a commit: '$(shown "$sha")'."
+          one_line "$ref" && one_line "$tag" || fail "A line break in '$(shown "$ref")' or '$(shown "$tag")'."
+          {
+            echo "sha=$sha"
+            echo "ref=$ref"
+            echo "tag=$tag"
+            echo "signing=$signing"
+          } >> "$GITHUB_OUTPUT"
+          if [[ $signing == true && -z $tag ]]; then echo "Signing rehearsal for $ref at $sha. Artifacts only."
+          elif [ -z "$tag" ]; then echo "Building $sha ($ref); the installers are only kept as artifacts."
+          elif [ "$signing" = true ]; then echo "Building $sha ($ref); the installers go on the release of $tag, the macOS ones signed and notarized."
+          else echo "Building $sha ($ref); the installers go on the release of $tag (unsigned previews)."; fi
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            id: win-x64
+            runner: windows-latest
+            installer: Gallery-Setup-*-x64.exe
+          - name: macOS arm64
+            id: mac-arm64
+            runner: macos-15
+            installer: Gallery-*-arm64.dmg
+          - name: macOS x64
+            id: mac-x64
+            runner: macos-15-intel
+            installer: Gallery-*-x64.dmg
+    steps:
+      - name: Check out the commit the plan chose
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Check the commit and the versions
+        env:
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+          TAG: ${{ needs.plan.outputs.signing == 'true' && github.ref_name || needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$PLAN_SHA" ]; then
+            echo "::error::The checkout is at $head, but the plan chose $PLAN_SHA."
+            exit 1
+          fi
+          version=$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")
+          desktop=$(node -p "JSON.parse(require('fs').readFileSync('desktop/package.json', 'utf8')).version")
+          echo "$head: package.json $version, desktop/package.json $desktop"
+          if [ "$version" != "$desktop" ]; then
+            echo "::error::package.json says $version and desktop/package.json says $desktop: the installer is named after the second."
+            exit 1
+          fi
+          if [ -n "$TAG" ] && [ "v$version" != "$TAG" ]; then
+            echo "::error::This run is for the release $TAG, but the code at its tag is $version."
+            exit 1
+          fi
+
+      # No package's install script runs: what the build needs is in the packages themselves (esbuild's binary comes in its platform
+      # package, Electron's zip is electron-builder's own download, fsevents ships its binary; electron-winstaller's script only picks
+      # a 7-Zip for Squirrel, which is not built here).
+      - name: Install the dependencies
+        run: |
+          npm ci --ignore-scripts
+          npm run desktop:install -- --ignore-scripts
+
+      - name: Build the package the installers carry
+        run: npm run release:build
+
+      - name: Stage the package, the commands and the official Node
+        run: node desktop/scripts/stage.mjs
+
+      # ---- build ------------------------------------------------------------------------------------------------------------------
+      - name: Build the installer (Windows)
+        if: runner.os == 'Windows'
+        run: npm run dist --prefix desktop
+      # Windows signing, when the SignPath Foundation grants it (a request to their service; nothing here is needed before): sign the
+      # installer after the step above, with their action named by its full commit and the project's own organisation id, project and
+      # policy; the token is a secret of an environment of its own, as the macOS ones. Their rules come first (a signing request is made
+      # from an uploaded artifact and the signed file comes back); the separate verify job then runs on the signed installer.
+      #
+      # - name: Sign the installer (SignPath)
+      #   uses: signpath/github-action-submit-signing-request@<full commit of the release> # vX.Y.Z
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: <organization id>
+      #     project-slug: gallery
+      #     signing-policy-slug: release-signing
+      #     github-artifact-id: <the id of an artifact holding desktop/dist/Gallery-Setup-*.exe>
+      #     wait-for-completion: true
+      #     output-artifact-directory: desktop/dist
+
+      - name: Stage the macOS app for signing
+        if: runner.os == 'macOS' && needs.plan.outputs.signing == 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          npm run dist:dir --prefix desktop -- --config.mac.identity=null --config.extraMetadata.gallerySigned=yes
+          shopt -s nullglob
+          apps=(desktop/dist/mac*/Gallery.app)
+          [[ ${#apps[@]} == 1 && -d ${apps[0]} ]]
+          # The outer artifact transport would lose the executable bits and framework symlinks.
+          COPYFILE_DISABLE=1 /usr/bin/tar -cf desktop/dist/Gallery.tar -C "$(dirname "${apps[0]}")" Gallery.app
+
+      - name: Build the installers (macOS, unsigned preview)
+        if: runner.os == 'macOS' && needs.plan.outputs.signing != 'true'
+        # An ad hoc signature (identity "-") is what an Apple silicon Mac needs to run an app at all; the hardened runtime is off because
+        # it would need the library validation entitlement with an ad hoc signature. Neither is the real signing.
+        run: npm run dist --prefix desktop -- --config.mac.identity=- --config.mac.hardenedRuntime=false
+
+      - name: Hand off the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-build-${{ matrix.id }}-${{ needs.plan.outputs.sha }}
+          path: desktop/dist/${{ runner.os == 'macOS' && needs.plan.outputs.signing == 'true' && 'Gallery.tar' || matrix.installer }}
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  sign_mac:
+    name: Sign and notarize ${{ matrix.id }}
+    needs: [plan, build]
+    if: >-
+      ${{ needs.plan.outputs.signing == 'true' && github.repository == 'Heycys/gallery' &&
+          github.ref_type == 'tag' && needs.plan.outputs.ref == github.ref && needs.plan.outputs.sha == github.sha }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    environment: mac-signing
+    permissions: {}
+    # One distinct output per architecture. Recheck the exact bytes after the app ran on a different runner.
+    outputs:
+      arm64: ${{ steps.hash.outputs.arm64 }}
+      x64: ${{ steps.hash.outputs.x64 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: mac-arm64
+            runner: macos-15
+            cpu: arm64
+          - id: mac-x64
+            runner: macos-15-intel
+            cpu: x86_64
+    steps:
+      # This runner never checks out source, installs dependencies or launches the application.
+      - name: Fetch this commit's app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-build-${{ matrix.id }}-${{ needs.plan.outputs.sha }}
+          path: incoming
+          digest-mismatch: error
+
+      - name: Validate and unpack Gallery.app
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -euo pipefail
+          # Treat every member as data. Create links last so no extraction can follow one.
+          /usr/bin/python3 -I - <<'PY'
+          import os, plistlib, shutil, tarfile
+          from pathlib import Path, PurePosixPath
+
+          root = Path("image").resolve()
+          root.mkdir()
+          app = root / "Gallery.app"
+          links = []
+          with tarfile.open("incoming/Gallery.tar", "r:") as archive:
+              for item in archive:
+                  name = PurePosixPath(item.name)
+                  if (name.parts[:1] != ("Gallery.app",) or ".." in name.parts
+                          or any(ord(c) < 32 for c in item.name)):
+                      raise SystemExit("Unexpected app archive path")
+                  dest = root / name
+                  if item.isdir():
+                      dest.mkdir(parents=True, exist_ok=True)
+                  elif item.isreg():
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with archive.extractfile(item) as source, dest.open("xb") as output:
+                          shutil.copyfileobj(source, output)
+                      dest.chmod(0o755 if item.mode & 0o111 else 0o644)
+                  elif item.issym() and not os.path.isabs(item.linkname):
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      links.append((dest, item.linkname))
+                  else:
+                      raise SystemExit("Unsupported app archive member")
+          for dest, target in links:
+              dest.symlink_to(target)
+          for dest, _ in links:
+              if app not in dest.resolve(strict=True).parents:
+                  raise SystemExit("Link outside Gallery.app")
+          contents = app / "Contents"
+          with (contents / "Info.plist").open("rb") as stream:
+              info = plistlib.load(stream)
+          if (info.get("CFBundleIdentifier") != "com.heycys.gallery"
+                  or info.get("CFBundleExecutable") != "Gallery"
+                  or info.get("CFBundleShortVersionString") != os.environ["GITHUB_REF_NAME"][1:]
+                  or not (contents / "Resources/app.asar").is_file()):
+              raise SystemExit("Unexpected application, executable or version")
+          PY
+          for binary in MacOS/Gallery Resources/node/bin/node; do
+            file="image/Gallery.app/Contents/$binary"
+            [[ -x "$file" && ! -L "$file" ]]
+            /usr/bin/lipo "$file" -verify_arch "$CPU"
+          done
+
+      - name: Sign and notarize the app and disk image
+        env:
+          MATRIX_ID: ${{ matrix.id }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!key}" ]; then
+              echo "::error::The mac-signing environment has no $key."
+              exit 1
+            fi
+          done
+          umask 077
+          vault="${RUNNER_TEMP:?}/gallery-signing"
+          mkdir "$vault"
+          kc="$vault/gallery.keychain-db"
+          cleanup() {
+            security delete-keychain "$kc" >/dev/null 2>&1 || true
+            rm -rf "$vault"
+          }
+          trap cleanup EXIT
+          trap 'exit 1' HUP INT TERM
+          printf '%s' "$APPLE_API_KEY" > "$vault/notary.p8"
+          printf '%s' "$CSC_LINK" | /usr/bin/base64 -D > "$vault/certificate.p12"
+          password=$CSC_KEY_PASSWORD
+          key_id=$APPLE_API_KEY_ID
+          issuer=$APPLE_API_ISSUER
+          unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+          unlock=$(openssl rand -hex 32)
+          security create-keychain -p "$unlock" "$kc"
+          security set-keychain-settings -lut 10800 "$kc"
+          security unlock-keychain -p "$unlock" "$kc"
+          # macOS Security may reject a valid PBES2 PKCS#12. Verify the original
+          # MAC with OpenSSL and let this Mac write a one-use Keychain import.
+          # Both temporary files stay encrypted under a fresh random password.
+          if ! security import "$vault/certificate.p12" -k "$kc" -P "$password" -T /usr/bin/codesign 2>"$vault/import.log"; then
+            echo "Retrying the same identity using the macOS PKCS#12 importer format."
+            transfer=$(openssl rand -hex 32)
+            SOURCE_PASS="$password" TRANSFER_PASS="$transfer" openssl pkcs12 -in "$vault/certificate.p12" \
+              -passin env:SOURCE_PASS -passout env:TRANSFER_PASS -aes256 -out "$vault/transfer.pem"
+            TRANSFER_PASS="$transfer" openssl pkcs12 -export -in "$vault/transfer.pem" -out "$vault/import.p12" \
+              -passin env:TRANSFER_PASS -passout env:TRANSFER_PASS -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+            security import "$vault/import.p12" -k "$kc" -P "$transfer" -T /usr/bin/codesign
+            unset transfer
+            rm -f "$vault/transfer.pem" "$vault/import.p12"
+          fi
+          rm -f "$vault/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$unlock" "$kc" >/dev/null
+          # This is a disposable runner. Put the temporary keychain in the user
+          # search list so the signing service can resolve its private key too.
+          security list-keychains -d user -s "$kc"
+          security unlock-keychain -p "$unlock" "$kc"
+          unset password unlock
+          identity=$(security find-identity -v -p codesigning "$kc" | awk '/"Developer ID Application:/ {print $2}')
+          # Apple Developer ID G2, https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          # Only a missing intermediate. Never add a trust setting or replace the system roots.
+          if [[ -z "$identity" ]]; then
+            /usr/bin/base64 -D > "$vault/DeveloperIDG2CA.cer" <<'APPLE_G2'
+          MIIEPjCCAyagAwIBAgIUf7QAP82XSXrLg02SpIp4c8KEXUMwDQYJKoZIhvcNAQELBQAwYjELMAkG
+          A1UEBhMCVVMxEzARBgNVBAoTCkFwcGxlIEluYy4xJjAkBgNVBAsTHUFwcGxlIENlcnRpZmljYXRp
+          b24gQXV0aG9yaXR5MRYwFAYDVQQDEw1BcHBsZSBSb290IENBMB4XDTIxMDkyMjE4NTUxMFoXDTMx
+          MDkxNzAwMDAwMFowXjEtMCsGA1UEAwwkRGV2ZWxvcGVyIElEIENlcnRpZmljYXRpb24gQXV0aG9y
+          aXR5MQswCQYDVQQLDAJHMjETMBEGA1UECgwKQXBwbGUgSW5jLjELMAkGA1UEBhMCVVMwggEiMA0G
+          CSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDTLJVoIVSRir9lccIYTvbNDeGRKHXXA7qVH9MSmVJE
+          3oBGZ/wpiwCFiIowh01Mbkq0x+UC49djTKrM6uzbQi+RfSXpX6RLKlRvF6wwnykoNKR/j+V4410j
+          KiFG0InDX/hql51xGxiosgzJAwo1sgKnLfWz3BuDxSchQHKm5zd2Mee7Br90svZwrEysLc3JXkWL
+          z/sI5mLVQJW1N1zMGw7h79yl5Y3JULdAnwojJUVAj5Rne+CU6jnTeKU00cLL4DN/LrYsw+Um1SXO
+          qo0qd/yeFJaX4PVfLvLop3GnO6OZTHoio03vcBHV1oaBgvFnM5MzWkCxksSqc5YdxFz/4es3AgMB
+          AAGjge8wgewwEgYDVR0TAQH/BAgwBgEB/wIBADAfBgNVHSMEGDAWgBQr0GlHlHYJ/vRrjS5ApvdH
+          TX8IXjBEBggrBgEFBQcBAQQ4MDYwNAYIKwYBBQUHMAGGKGh0dHA6Ly9vY3NwLmFwcGxlLmNvbS9v
+          Y3NwMDMtYXBwbGVyb290Y2EwLgYDVR0fBCcwJTAjoCGgH4YdaHR0cDovL2NybC5hcHBsZS5jb20v
+          cm9vdC5jcmwwHQYDVR0OBBYEFPg6DGkRduDtrNHrpln6N9XEVbAeMA4GA1UdDwEB/wQEAwIBBjAQ
+          BgoqhkiG92NkBgIGBAIFADANBgkqhkiG9w0BAQsFAAOCAQEAwf1DClm/8bG3QxBa1hgyMBRWJuER
+          SGMraXKXSB+OW8peJhX7dCOAM1QzGaEihlrYuEtpqqfOlpbCCsc1atBvzoppg2JtSjn1/oNN16LU
+          iB/tiMAP+PkzHrQQt8JcETdENwSwpESdjGgNe30dfsy1k/DWbz0VeoCldNPhj33SiOgxp5jFH9/i
+          glmugIFgRhbsnrmKQKobKuFhhgqMcA/ZSizsTKIFEdZ5jKVjJSEjAm+TW1pXoddFbd/M93+fX9vH
+          7WSnb0Qvb009eHgKVrQ71zrIK2Wik+rbWOqO1LnEwDD8MhpNupIMJDmYgjqgmd7n5OS8DryFr1qr
+          XND828wQww==
+          APPLE_G2
+            fingerprint=$(shasum -a 256 "$vault/DeveloperIDG2CA.cer")
+            [[ ${fingerprint%% *} == f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a ]]
+            security add-certificates -k "$kc" "$vault/DeveloperIDG2CA.cer"
+            identity=$(security find-identity -v -p codesigning "$kc" | awk '/"Developer ID Application:/ {print $2}')
+          fi
+          [[ $identity =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "::error::Expected one valid Developer ID Application identity."; exit 1; }
+
+          # Match desktop/build/entitlements.mac.plist without trusting a plist supplied by the build.
+          rights="$vault/runtime.plist"
+          cat > "$rights" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.cs.allow-jit</key><true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+          </dict></plist>
+          PLIST
+          umask 022
+          app="$PWD/image/Gallery.app"
+          visible=$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {print $2}')
+          [[ "$visible" == "$identity" ]] || { echo "::error::Identity not resolved from the signing search list."; exit 1; }
+          sign() {
+            codesign --force --sign "$identity" --timestamp --options runtime "$@" </dev/null || {
+              echo "::error::Signing failed at ${!#}"; return 1;
+            }
+          }
+          # Nested code first. Frameworks are signed at the physical version, apps at the bundle.
+          find "$app/Contents" -depth \( -type d -o -type f \) -print0 |
+          while IFS= read -r -d '' entry; do
+            if [ -d "$entry" ]; then
+              case "$entry" in
+                *.app|*.xpc|*.appex) sign --entitlements "$rights" "$entry" ;;
+                *.framework/Versions/*)
+                  parent=${entry%/*}
+                  if [[ $parent == *.framework/Versions ]]; then sign "$entry"; fi ;;
+              esac
+            else
+              case "$entry" in
+                */Contents/MacOS/*) continue ;;
+                *.dylib|*.node|*/Resources/node/bin/node) ;;
+                *) [[ -x "$entry" ]] || continue ;;
+              esac
+              # A framework's main executable also identifies the enclosing bundle.
+              # Sign that version once, after its Helpers and Libraries regardless of readdir order.
+              binary=${entry##*/}
+              if [[ "$entry" == */"$binary".framework/Versions/*/"$binary" ]]; then continue; fi
+              kind=$(/usr/bin/file -b "$entry")
+              case "$kind" in
+                *Mach-O*executable*)
+                  if [ "$entry" = "$app/Contents/Resources/node/bin/node" ]; then
+                    sign -i com.heycys.gallery.node --entitlements "$rights" "$entry"
+                  else
+                    sign "$entry"
+                  fi ;;
+                *Mach-O*) sign "$entry" ;;
+              esac
+            fi
+          done
+          sign --entitlements "$rights" "$app"
+          codesign --verify --deep --strict "$app"
+          codesign --verify --strict "$app/Contents/Resources/node/bin/node"
+
+          notarize() {
+            xcrun notarytool submit "$1" --key "$vault/notary.p8" --key-id "$key_id" --issuer "$issuer" \
+              --wait --output-format plist > "$vault/result.plist"
+            status=$(plutil -extract status raw -o - "$vault/result.plist")
+            echo "Notarization $(plutil -extract id raw -o - "$vault/result.plist"): $status"
+            [[ $status == Accepted ]] || return 1
+            xcrun stapler staple "$2"
+            xcrun stapler validate "$2"
+          }
+          mkdir signed
+          base="signed/Gallery-${GITHUB_REF_NAME#v}-${MATRIX_ID#mac-}"
+          ditto -c -k --keepParent "$app" "$vault/submit.zip"
+          notarize "$vault/submit.zip" "$app"
+          ditto -c -k --keepParent "$app" "$base.zip"
+          ln -s /Applications image/Applications
+          hdiutil create -volname Gallery -srcfolder image -format UDZO "$base.dmg"
+          codesign --sign "$identity" --timestamp -i com.heycys.gallery.dmg "$base.dmg"
+          notarize "$base.dmg" "$base.dmg"
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          set -eu
+          vault="${RUNNER_TEMP:?}/gallery-signing"
+          security delete-keychain "$vault/gallery.keychain-db" >/dev/null 2>&1 || true
+          rm -rf "$vault"
+
+      - name: Record the hashes before the smoke test
+        id: hash
+        env:
+          MATRIX_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          cd signed
+          arch=${MATRIX_ID#mac-}
+          base="Gallery-${GITHUB_REF_NAME#v}-$arch"
+          digest=$(shasum -a 256 "$base.dmg" "$base.zip" | shasum -a 256)
+          echo "$arch=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Hand off the notarized installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-signed-${{ matrix.id }}-${{ needs.plan.outputs.sha }}
+          path: |
+            signed/Gallery-*.dmg
+            signed/Gallery-*.zip
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  verify:
+    name: Verify ${{ matrix.name }}
+    needs: [plan, build, sign_mac]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          ((needs.plan.outputs.signing == 'false' && needs.sign_mac.result == 'skipped') ||
+           (needs.plan.outputs.signing == 'true' && needs.build.result == 'success' && needs.sign_mac.result == 'success')) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            id: win-x64
+            runner: windows-latest
+            installer: Gallery-Setup-*-x64.exe
+          - name: macOS arm64
+            id: mac-arm64
+            runner: macos-15
+            installer: Gallery-*-arm64.dmg
+          - name: macOS x64
+            id: mac-x64
+            runner: macos-15-intel
+            installer: Gallery-*-x64.dmg
+    steps:
+      - name: Check out the commit the plan chose
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Fetch the installer for verification
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-${{ runner.os == 'macOS' && needs.plan.outputs.signing == 'true' && 'signed' || 'build' }}-${{ matrix.id }}-${{ needs.plan.outputs.sha }}
+          path: desktop/dist
+          digest-mismatch: error
+
+      - name: Verify receipt of both signed files
+        if: runner.os == 'macOS' && needs.plan.outputs.signing == 'true'
+        env:
+          EXPECTED: ${{ matrix.id == 'mac-arm64' && needs.sign_mac.outputs.arm64 || needs.sign_mac.outputs.x64 }}
+          MATRIX_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          cd desktop/dist
+          base="Gallery-${GITHUB_REF_NAME#v}-${MATRIX_ID#mac-}"
+          digest=$(shasum -a 256 "$base.dmg" "$base.zip" | shasum -a 256)
+          [[ $EXPECTED =~ ^[0-9a-f]{64}$ && ${digest%% *} == "$EXPECTED" ]] || { echo "::error::Signer digest mismatch."; exit 1; }
+
+      - name: Install the Electron fuse reader
+        if: runner.os == 'macOS'
+        run: npm run desktop:install -- --ignore-scripts
+
+      # ---- try it once ------------------------------------------------------------------------------------------------------------
+      - name: "Smoke test (Windows: install, start, install over, uninstall)"
+        if: runner.os == 'Windows'
+        # The installer is run silently into a temporary folder, with temporary data folders and a port of its own, and a watcher fails the
+        # run on any window; the login item it tries has a name of its own (GALLERY_AUTOSTART_NAME), as on any machine. This machine is new
+        # and thrown away after the run, so the check that Gallery's desktop app is not installed already needs no switch here.
+        run: node desktop/tests/smoke.mjs
+
+      - name: "Smoke test (macOS: mount the disk image, start the app)"
+        if: runner.os == 'macOS'
+        env:
+          SIGNED: ${{ needs.plan.outputs.signing }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$SIGNED" = true ]; then args+=(--expect-signed --expect-notarized --check-update-zip); fi
+          node desktop/tests/smoke-mac.mjs ${args[@]+"${args[@]}"}
+
+      # ---- keep them ----------------------------------------------------------------------------------------------------------------
+      - name: Collect the installer and its checksum
+        env:
+          INSTALLER: ${{ matrix.installer }}
+          SIGNED: ${{ needs.plan.outputs.signing }}
+          MATRIX_ID: ${{ matrix.id }}
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          # A folder of this step's own: the artifact is the installer and its checksum, nothing the checkout or the build left.
+          rm -rf out
+          mkdir out
+          shopt -s nullglob
+          # The pattern is the matrix's own (an unquoted variable is a glob here); exactly one installer must match.
+          found=(desktop/dist/$INSTALLER)
+          if [ "${#found[@]}" -ne 1 ]; then
+            echo "::error::Wanted one file like desktop/dist/$INSTALLER, found ${#found[@]}: ${found[*]:-none}"
+            ls -la desktop/dist || true
+            exit 1
+          fi
+          name=$(basename "${found[0]}")
+          cp "${found[0]}" "out/$name"
+          if command -v sha256sum > /dev/null; then sum=$(sha256sum -- "out/$name"); else sum=$(shasum -a 256 -- "out/$name"); fi
+          hash=${sum%% *}
+          hex64='^[0-9a-f]{64}$'
+          if ! [[ $hash =~ $hex64 ]]; then
+            echo "::error::No SHA-256 for $name: $sum"
+            exit 1
+          fi
+          # One line, "<sha256>  <name>" (sha256sum -c reads it; Git's sha256sum on Windows would write "*<name>").
+          printf '%s  %s\n' "$hash" "$name" > "out/SHA256SUMS-$MATRIX_ID.txt"
+          # Squirrel.Mac accepts signed applications in ZIP archives, separately for Intel and Apple silicon.
+          if [[ "$MATRIX_ID" == mac-* && "$SIGNED" == true ]]; then
+            zip="${name%.dmg}.zip"
+            cp "desktop/dist/$zip" "out/$zip"
+            if command -v sha256sum > /dev/null; then sum=$(sha256sum -- "out/$zip"); else sum=$(shasum -a 256 -- "out/$zip"); fi
+            printf '%s  %s\n' "${sum%% *}" "$zip" > "out/SHA256SUMS-$MATRIX_ID-zip.txt"
+          fi
+          size=$(wc -c < "out/$name" | tr -d ' ')
+          {
+            echo "### $MATRIX_NAME"
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "| --- | ---: | --- |"
+            echo "| \`$name\` | $size bytes | \`$hash\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$name: $size bytes, $hash"
+
+      - name: Keep the installer as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-desktop-${{ matrix.id }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+          # The installers are compressed already.
+          compression-level: 0
+
+  publish:
+    name: Put the installers on the release
+    needs: [plan, sign_mac, verify]
+    # Keep partial preview releases. A signed release requires all smoke tests and both update ZIPs.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && inputs.sign_test != true &&
+          needs.plan.outputs.tag != '' && (needs.verify.result == 'success' ||
+          (needs.plan.outputs.signing == 'false' && needs.verify.result == 'failure')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release's files
+      id-token: write # the provenance attestation's signing certificate
+      attestations: write # the attestation, stored with the repository
+    steps:
+      # Each machine's artifact in a folder of its own, by its exact name: a file can only come from the machine that made it. A machine
+      # that failed has no artifact; its step fails and the next one says so. When every machine built, a fetch that failed fails the
+      # run (at the end, after the others went on): a green run has every installer on the release.
+      - name: Fetch the Windows installer
+        id: fetch-win-x64
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-desktop-win-x64
+          path: installers/gallery-desktop-win-x64
+      - name: Fetch the Apple silicon disk image
+        id: fetch-mac-arm64
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-desktop-mac-arm64
+          path: installers/gallery-desktop-mac-arm64
+      - name: Fetch the Intel disk image
+        id: fetch-mac-x64
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-desktop-mac-x64
+          path: installers/gallery-desktop-mac-x64
+
+      - name: Check each installer against its own machine's checksum
+        id: check
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          BUILD_RESULT: ${{ needs.verify.result }}
+          SIGNING: ${{ needs.plan.outputs.signing }}
+          SIGNED_ARM64: ${{ needs.sign_mac.outputs.arm64 }}
+          SIGNED_X64: ${{ needs.sign_mac.outputs.x64 }}
+          FETCHED_WIN_X64: ${{ steps.fetch-win-x64.outcome }}
+          FETCHED_MAC_ARM64: ${{ steps.fetch-mac-arm64.outcome }}
+          FETCHED_MAC_X64: ${{ steps.fetch-mac-x64.outcome }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          hex64='^[0-9a-f]{64}$'
+          version=${TAG#v}
+          rm -rf release-files
+          mkdir release-files
+          : > sums-this-run.txt
+          count=0
+          unfetched=""
+          for id in win-x64 mac-arm64 mac-x64; do
+            # The names "check for updates" looks for (src/cli/updates.mjs installerName), each from its own machine only.
+            case $id in
+              win-x64) name="Gallery-Setup-$version-x64.exe"; outcome=$FETCHED_WIN_X64 ;;
+              mac-arm64) name="Gallery-$version-arm64.dmg"; outcome=$FETCHED_MAC_ARM64 ;;
+              mac-x64) name="Gallery-$version-x64.dmg"; outcome=$FETCHED_MAC_X64 ;;
+            esac
+            dir="installers/gallery-desktop-$id"
+            if [ "$outcome" != success ]; then
+              rm -rf "$dir"
+              if [ "$BUILD_RESULT" = success ]; then
+                # Every machine built and kept its installer, so this one was there and the fetching failed (the network, or a
+                # digest that did not match): the others still go on, and the last step then fails the run, which "Re-run failed
+                # jobs" (this job alone) puts right. A green run is never one that left an installer off the release.
+                echo "::error::The $id machine built its installer, but fetching its artifact failed ($outcome): the others go on $TAG, then this run fails."
+                unfetched="$unfetched $id"
+              else
+                # A machine whose build failed has no artifact. The run is failed already (by that build), and "Re-run failed jobs"
+                # runs this job again too, which fetches every artifact afresh.
+                echo "::warning::No installer from the $id machine (fetching its artifact: $outcome; the build: $BUILD_RESULT): it does not go on $TAG."
+              fi
+              continue
+            fi
+            listing=$(cd "$dir" && find . -mindepth 1 -print | LC_ALL=C sort | tr '\n' ' ')
+            wanted=$(printf '%s\n' "./$name" "./SHA256SUMS-$id.txt" | LC_ALL=C sort | tr '\n' ' ')
+            if [[ "$id" == mac-* && "$SIGNING" == true ]]; then
+              zip="${name%.dmg}.zip"
+              case $id in
+                mac-arm64) expected=$SIGNED_ARM64 ;;
+                mac-x64) expected=$SIGNED_X64 ;;
+              esac
+              digest=$(cd "$dir" && sha256sum "$name" "$zip" | sha256sum)
+              [[ $expected =~ $hex64 && ${digest%% *} == "$expected" ]] || fail "The signed files changed after signing: $id."
+              wanted=$(printf '%s\n' "./$name" "./SHA256SUMS-$id.txt" "./$zip" "./SHA256SUMS-$id-zip.txt" | LC_ALL=C sort | tr '\n' ' ')
+              line=$(cat "$dir/SHA256SUMS-$id-zip.txt")
+              hash=${line%%  *}
+              [[ $hash =~ $hex64 ]] && [ "$line" = "$hash  $zip" ] || fail "Invalid checksum for $zip."
+              echo "$hash  $dir/$zip" | sha256sum -c - || fail "Invalid archive: $zip."
+              cp "$dir/$zip" "release-files/$zip"
+              printf '%s  %s\n' "$hash" "$zip" >> sums-this-run.txt
+              # Generate the pinned feed in this job, never take an update URL from an artifact.
+              feed="${name%.dmg}.json"
+              printf '{"url":"https://github.com/Heycys/gallery/releases/download/%s/%s","name":"%s"}\n' "$TAG" "$zip" "$version" > "release-files/$feed"
+              feed_sum=$(sha256sum "release-files/$feed")
+              printf '%s  %s\n' "${feed_sum%% *}" "$feed" >> sums-this-run.txt
+            fi
+            [ "$listing" = "$wanted" ] || fail "The $id artifact holds ${listing:-nothing}; it must hold exactly $wanted"
+            line=$(cat "$dir/SHA256SUMS-$id.txt")
+            hash=${line%%  *}
+            [[ $hash =~ $hex64 ]] && [ "$line" = "$hash  $name" ] || fail "SHA256SUMS-$id.txt is not one line \"<sha256>  $name\"."
+            actual=$(sha256sum "$dir/$name")
+            actual=${actual%% *}
+            [ "$actual" = "$hash" ] || fail "$name is $actual, but its machine recorded $hash."
+            cp "$dir/$name" "release-files/$name"
+            printf '%s  %s\n' "$hash" "$name" >> sums-this-run.txt
+            count=$((count + 1))
+          done
+          if [[ $SIGNING == true && $count != 3 ]]; then fail "Incomplete signed release. Nothing uploaded."; fi
+          [ "$count" -gt 0 ] || fail "No installer was fetched, so none goes on $TAG."
+          echo "unfetched=${unfetched# }" >> "$GITHUB_OUTPUT"
+          echo "Checked:"
+          cat sums-this-run.txt
+
+      - name: Record where they were built (provenance)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-files/Gallery-*
+
+      - name: Put them on the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SIGNING: ${{ needs.plan.outputs.signing }}
+          REPLACE: ${{ inputs.replace }}
+          BUILD_RESULT: ${{ needs.verify.result }}
+          UNFETCHED: ${{ steps.check.outputs.unfetched }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          version=${TAG#v}
+          repository=$GITHUB_REPOSITORY
+          assets=$(gh api "repos/$repository/releases/tags/$TAG" --jq '.assets[] | [.name, (.digest // "")] | @tsv') || fail "There is no published release of $TAG to put the installers on."
+          rm -rf on-release
+          mkdir on-release
+          # The SHA-256 of the release's file of this name: its digest, or (an older file without one) its bytes downloaded; empty: none.
+          on_release() {
+            local digest
+            digest=$(printf '%s\n' "$assets" | awk -F '\t' -v name="$1" '$1 == name { print ($2 == "" ? "unknown" : $2); exit }')
+            case $digest in
+              "") ;;
+              sha256:*) printf '%s' "${digest#sha256:}" ;;
+              *)
+                gh release download "$TAG" --repo "$repository" --pattern "$1" --dir on-release --clobber < /dev/null >&2
+                sha256sum "on-release/$1" | cut -d ' ' -f 1
+                ;;
+            esac
+          }
+          put=()
+          feeds=()
+          replaced=()
+          replaced_feeds=()
+          kept=()
+          : > after.txt
+          rows=""
+          while IFS= read -r line; do
+            hash=${line%%  *}
+            name=${line#*  }
+            there=$(on_release "$name")
+            if [ -z "$there" ]; then
+              if [[ $SIGNING == true && $name == *.json ]]; then feeds+=("release-files/$name"); else put+=("release-files/$name"); fi
+              state="put on"; final=$hash
+            elif [ "$there" = "$hash" ]; then
+              state="already there (the same bytes)"; final=$hash
+            elif [ "$REPLACE" = true ]; then
+              if [[ $SIGNING == true && $name == *.json ]]; then replaced_feeds+=("release-files/$name"); else replaced+=("release-files/$name"); fi
+              state="replaced (it was $there)"; final=$hash
+            else
+              state="left as it was: the release has other bytes ($there); run with replace to put this build's in its place"; final=$there
+              kept+=("$name")
+            fi
+            printf '%s  %s\n' "$final" "$name" >> after.txt
+            rows="$rows| \`$name\` | $state | \`$hash\` |"$'\n'
+          done < sums-this-run.txt
+          # Do not mix signed artifacts from different builds or point a new feed at an old ZIP.
+          if [[ $SIGNING == true && ${#kept[@]} -gt 0 ]]; then
+            fail "$TAG already has different bytes for ${kept[*]}. Nothing uploaded. For an interrupted upload, use Re-run failed jobs on the original run while its artifacts remain. To explicitly replace these files, select $TAG in Use workflow from, set release_tag to $TAG and enable replace."
+          fi
+          # No --clobber: a file that turned up meanwhile is not replaced (gh stops).
+          if [ "${#put[@]}" -gt 0 ]; then gh release upload "$TAG" "${put[@]}" --repo "$repository" < /dev/null; fi
+          if [ "${#replaced[@]}" -gt 0 ]; then gh release upload "$TAG" "${replaced[@]}" --repo "$repository" --clobber < /dev/null; fi
+          if [ "${#feeds[@]}" -gt 0 ]; then gh release upload "$TAG" "${feeds[@]}" --repo "$repository" < /dev/null; fi
+          if [ "${#replaced_feeds[@]}" -gt 0 ]; then gh release upload "$TAG" "${replaced_feeds[@]}" --repo "$repository" --clobber < /dev/null; fi
+          # SHA256SUMS.txt says what the release holds now, the installers this run did not build included.
+          for name in "Gallery-Setup-$version-x64.exe" "Gallery-$version-arm64.dmg" "Gallery-$version-x64.dmg" Gallery-"$version"-{arm64,x64}.{zip,json}; do
+            if awk -v name="$name" 'substr($0, 67) == name { found = 1 } END { exit !found }' after.txt; then continue; fi
+            there=$(on_release "$name")
+            if [ -n "$there" ]; then printf '%s  %s\n' "$there" "$name" >> after.txt; fi
+          done
+          LC_ALL=C sort -k 2 after.txt > SHA256SUMS.txt
+          sums_there=$(on_release SHA256SUMS.txt)
+          sums_here=$(sha256sum SHA256SUMS.txt | cut -d ' ' -f 1)
+          if [ "$sums_there" != "$sums_here" ]; then gh release upload "$TAG" SHA256SUMS.txt --repo "$repository" --clobber < /dev/null; fi
+          {
+            echo "### On the release $TAG"
+            echo
+            echo "| File | This run | SHA-256 of this build |"
+            echo "| --- | --- | --- |"
+            printf '%s' "$rows"
+            echo
+            if [ -n "$UNFETCHED" ]; then
+              echo "Built but not fetched, so not put on: $UNFETCHED (\"Re-run failed jobs\" puts them on)."
+              echo
+            fi
+            echo "SHA256SUMS.txt on the release:"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS.txt
+          if [ "$BUILD_RESULT" != success ]; then
+            echo "::warning::A platform's build did not succeed ($BUILD_RESULT): its installer is not on $TAG. When the cause is not the code, use \"Re-run failed jobs\" on this run; a fix in the code is a new patch version."
+          fi
+          # What stops the run comes last, after everything that could go on went on.
+          failed=no
+          # A file the release has with other bytes: people may have downloaded it.
+          if [ "${#kept[@]}" -gt 0 ]; then
+            echo "::error::$TAG has ${kept[*]} already, with other bytes than this build's, and they were left as they are (anything missing was put on). Replacing a file people may have downloaded is a run by hand with replace ticked; a fix in the code is a new patch version."
+            failed=yes
+          fi
+          # A machine that built its installer, but whose artifact this job could not fetch: its installer is not on the release.
+          if [ -n "$UNFETCHED" ]; then
+            echo "::error::Built but not fetched, so not on $TAG: $UNFETCHED. Use \"Re-run failed jobs\" on this run: it runs this job again, which fetches the artifacts afresh and puts on only what is missing."
+            failed=yes
+          fi
+          if [ "$failed" = yes ]; then exit 1; fi

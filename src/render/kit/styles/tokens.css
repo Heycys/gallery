@@ -65,9 +65,13 @@
   --doc-link-line: currentColor;
   --doc-mention: var(--doc-muted);
   --doc-mention-line: light-dark(rgb(55 53 47 / 40%), rgb(255 255 255 / 28.2%));
-  /* Inline code: red text on a faint fill. */
-  --doc-code-inline: light-dark(#cf5148, #e8776d);
-  --doc-code-inline-fill: var(--doc-hover);
+  /* Inline code: the words' own color (currentColor: a color given to the words it stands in, or to its own, shows in it)
+     on a neutral gray fill, black and white as most readers and GitHub draw it (the user's of 2026-12-14: not red; their
+     pictures #f2f2f2 under the text on white, #2a2a2a on #191919). */
+  --doc-code-inline: currentColor;
+  --doc-code-inline-fill: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 7.5%));
+  /* An underline's line (u): the red inline code had until 2026-12-14, which it keeps. */
+  --doc-underline: light-dark(#cf5148, #e8776d);
   /* 712px: 44 characters of body text (16px) to a line of Chinese. */
   --doc-content-max-width: 712px;
   --doc-compact-figure-max-width: 520px;
@@ -98,6 +102,11 @@
   --doc-body-font-size: 16px;
   --doc-body-line-height: 26px;
   --doc-paragraph-gap: 12px; /* between two paragraphs */
+  /* Between two text blocks in a quote or a callout (引用块, 提示块, and a Markdown page's quote, GitHub alert and Obsidian
+     callout): about as far apart as a paragraph's own lines (26px apart, 10px between their words), so that what the
+     block holds reads as one compact passage (the user's 2026-12-06: "和一个正文块内的行间距差不多，这样紧凑些"); its
+     title's line (an alert's, a callout's) as far from its first block's words. */
+  --doc-quote-gap: 4px;
   /* Blocks that come several together stand closer, a group rather than loose panels: disclosures,
      code blocks and formula blocks, 8px apart. */
   --doc-group-gap: 8px;
@@ -157,7 +166,7 @@
   --doc-float-fill: light-dark(#ffffff, #252525);
   --doc-shadow-card: 0 0 0 1px var(--doc-float-outline), 0 2px 8px light-dark(rgb(0 0 0 / 6%), transparent), 0 14px 40px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 50%));
   /* Motion: a menu grows out of the corner by its trigger on this curve (it moves at once and settles), a
-     switch's knob and track on the other; a fill under the pointer comes at once and goes over 100ms. */
+     switch's knob and track on the other; a fill under the pointer comes at once and goes at once (no transition). */
   --doc-ease-out: cubic-bezier(.23, 1, .32, 1);
   --doc-ease-sheet: cubic-bezier(.32, .72, 0, 1);
   /* The calm blue of a control that is on (a switch, a checked box: the workbench's and the editor's too),
@@ -169,9 +178,9 @@
   /* A flowchart's arrows and the circle behind a step's number (flowchart.css): neutral greys. */
   --doc-flow-line: light-dark(rgb(55 53 47 / 38%), rgb(255 255 255 / 34%));
   --doc-flow-badge: light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 10%));
-  /* The thin scrollbars the kit draws over a table's frame (tables.js). */
-  --doc-scrollbar-thumb: light-dark(rgb(44 44 43 / 24%), rgb(243 243 243 / 26%));
-  --doc-scrollbar-thumb-active: light-dark(rgb(44 44 43 / 42%), rgb(243 243 243 / 44%));
+  /* The thin scrollbars the kit draws over a table's frame (tables.js) and a database's (--doc-scrollbar-thumb and
+     --doc-scrollbar-thumb-active: src/shared/scrollbar/style.mjs SCROLLBAR_THUMBS, the same grays as a data file's table's). */
+  @scrollbar-thumbs;
   /* Code blocks: their panel, monospace, toolbar and token colors (Prism's default theme's), independent of
      chart categories. The room above and below the words of a code block's title and a disclosure's
      (their header row: code.css, details.css), one design for the two. */
@@ -188,7 +197,9 @@
   --doc-code-line-fold: light-dark(rgb(55 53 47 / 30%), rgb(255 255 255 / 24%)); /* fainter than the block's own arrow (chrome) */
   --doc-code-fold-more: light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 9%));
   --doc-code-fold-more-hover: light-dark(rgb(55 53 47 / 14%), rgb(255 255 255 / 15%));
-  --doc-code-scrollbar: light-dark(#d3d1cb, rgb(255 255 255 / 20%));
+  /* The thumb of the page's scrollbar (base.css) and a code block's: the system's own bar, this gray on no track. Every view's
+     main scroller has the same (src/shared/scrollbar/style.mjs PAGE_THUMB, which render/kit-build.mjs puts here). */
+  --doc-code-scrollbar: @page-thumb;
   /* The colors Shiki's CSS-variables theme reads (code.js; the 12 of them it has rules for). */
   --doc-code-token-comment: light-dark(#708090, #998066);
   --doc-code-token-string: light-dark(#669900, #bde052);
@@ -325,7 +336,7 @@
    menu's card, controls.css) takes it there. 混合体: the title and every heading in the serif, of no
    weight (:where), so a document's own rule for its headings wins as the text's font they inherit does not. */
 :root[data-doc-font="serif"] :is(.doc-display, .doc-code-language, .doc-diff-stats) { --doc-font: var(--doc-sans-font); font-family: var(--doc-font); }
-:where(:root[data-doc-font="mixed"] :is(.doc-title, h1, h2, h3, h4)) { font-family: var(--doc-heading-font); }
+:where(:root[data-doc-font="mixed"] :is(.doc-title, h1, h2, h3, h4, [data-md-page] h5, [data-md-page] h6)) { font-family: var(--doc-heading-font); }
 
 /* The kit's words a stylesheet shows (--doc-word-<key>: an empty code block's title), written here
    from its table (src/render/kit/words.js, STYLE_WORDS) by kit-build.mjs: Chinese, and English where

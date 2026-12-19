@@ -8,11 +8,12 @@ import { problemIn, readCatalog } from "../shared/component-catalog.mjs";
 import { isInstance } from "../shared/components/index.mjs";
 import { ATTRIBUTE, INSTANCE } from "../shared/components/installed.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
-import { assetFile, imageFile, referencedFile } from "../shared/media.mjs";
+import { PURPOSE, fileReference, resolveResource, resourcesIn } from "../core/resources.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { CARD_ID_PATTERN, readPage, unplacedOf, withCardIds } from "../shared/page-cards.mjs";
 import { pageAssetAddress, pageExists, pageFiles } from "../shared/pages.mjs";
 import { SHIPPED_SCOPE, isShippedId, shippedBlock } from "../shared/shipped-blocks.mjs";
-import { layoutOf } from "../shared/workspace.mjs";
+import { layoutOf } from "../shared/places.mjs";
 import { CLOSING, closed, findBrowser, lookingArguments, startBrowser } from "../transfer/browser.mjs";
 import { UsageError } from "./arguments.mjs";
 import { ANSWER, LOADING, LOOKING, QUERIES, STEP, STILL, answered, changedLines, firstLine, linesChanged, partsSaid, refuseDialogs, seconds, stuckSaid, watchQueries, wentAway } from "./component-look.mjs";
@@ -30,7 +31,7 @@ import { serverFor } from "./server-process.mjs";
 //     has boards or cards, its boards in <main class="gallery-page">, each board's and each
 //     card's id there, of [a-z0-9-] and once in the page, each card a board's child holding one
 //     instance, its cells whole numbers on the board (0 <= x, 1 <= w <= 12, x + w <= 12, 0 <= y,
-//     1 <= h <= 24) and sharing a cell with no card of its board, its block in the workspace, loading,
+//     1 <= h <= 24) and sharing a cell with no card of its board, its block among yours, loading,
 //     not turned off and with page in its places; and each reference to a file of the page's own
 //     (assets/<file>, the folder the server serves at /pages/<slug>/assets/) to one that is there, by
 //     a name the route serves, no frame's but a picture's (the route serves a page's own pictures by
@@ -46,7 +47,7 @@ import { serverFor } from "./server-process.mjs";
 //     page service's writes.jsonl, markedTheUsers), marked USERS_MARK, never the Agent's to put back, and
 //     each Gallery put there itself (the default home page's cards, a write told `by` "gallery"),
 //     marked GALLERYS_MARK, neither the user's nor the Agent's;
-//   the look (look): the page on the workspace's server (found or started as gallery page open does), a
+//   the look (look): the page on the Gallery server (found or started as gallery page open does), a
 //     scratch copy of it so that nothing a block does as it opens writes page.html, in a headless Chrome
 //     or Edge at 1280, 1920 and 600px wide (600: a narrow board, fewer columns of the same cells), light and dark, each
 //     look pictured whole in .gallery/qa/<slug>/check/ (emptied each run), once the page's reads of the
@@ -145,7 +146,7 @@ export function structureProblems(text, { catalog, folder, slug }) {
   return problems.sort((a, b) => a.line - b.line);
 }
 
-// What is wrong with a card's block, said to `say`: none in the workspace, one of Gallery's own not yet
+// What is wrong with a card's block, said to `say`: none among the blocks, one of Gallery's own not yet
 // added, one turned off, one that does not load, one of documents alone.
 function blockProblem(id, catalog, say) {
   const found = catalog.packages.get(id);
@@ -156,8 +157,8 @@ function blockProblem(id, catalog, say) {
   const problem = catalog.problems.get(id);
   if (catalog.settings.disabled.includes(id)) say(`turned off in 设置 › 组件列表: its card says so and runs nothing (the user turns it on again)`);
   else if (problem) say(`it does not load (${problemIn("en", problem.problem)}): gallery block check ${id} says why`);
-  else if (isShippedId(id) && shippedBlock(id)) say(`one of Gallery's own blocks, not yet in this workspace: gallery block add ${shippedBlock(id).pack === SHIPPED_SCOPE ? shippedBlock(id).name : id} puts it in`);
-  else say(`no custom block of that id in this workspace: gallery block list lists them`);
+  else if (isShippedId(id) && shippedBlock(id)) say(`one of Gallery's own blocks, not added yet: gallery block add ${shippedBlock(id).pack === SHIPPED_SCOPE ? shippedBlock(id).name : id} puts it in`);
+  else say(`no custom block of that id among yours: gallery block list lists them`);
 }
 
 // The references of page.html `text` to files: one to its own assets/ (assets/<file>, or the address
@@ -167,18 +168,21 @@ function blockProblem(id, catalog, say) {
 function referenceProblems(text, { folder, slug }) {
   const problems = [];
   const own = `${pageAssetAddress(slug, "assets/")}`;
+  // The page's own files by the old layout's rule of a folder's files (src/core/resources.mjs, the page's folder its scope).
+  const scope = resourcesIn(folder);
+  const picture = (file) => resolveResource(scope, file, PURPOSE.picture).allowed;
   for (const reference of referencesWhere(text, () => true)) {
     const value = reference.value.trim();
     const link = ["a", "area"].includes(reference.node.tagName) && reference.how === "href";
-    const file = referencedFile(value) ?? (value.startsWith(own) ? referencedFile(value.slice(own.length - "assets/".length)) : null);
+    const file = fileReference(scope, value) ?? (value.startsWith(own) ? fileReference(scope, value.slice(own.length - "assets/".length)) : null);
     const quoted = `"${value.length > 60 ? `${value.slice(0, 60)}…` : value}"`;
     const said = reference.how === "css" ? `<style>'s url() ${quoted}` : `<${reference.node.tagName}>'s ${reference.how === "style" ? "style url()" : reference.how} ${quoted}`;
     if (file !== null) {
-      if (!assetFile(file)) problems.push({ line: reference.line, what: `${said} names a file the server serves none by: the page's own files go right in pages/${slug}/assets/, each named with letters, digits, dots, dashes and underscores (assets/cover.png)` });
+      if (!resolveResource(scope, file, PURPOSE.file).allowed) problems.push({ line: reference.line, what: `${said} names a file the server serves none by: the page's own files go right in pages/${slug}/assets/, each named with letters, digits, dots, dashes and underscores (assets/cover.png)` });
       // The route sends a file that is no picture, stylesheet or script as bytes for saving (octet-stream,
       // nosniff, attachment): a frame of it downloads it; a font, a video or audio uses the bytes.
-      else if (FRAMES.has(reference.node.tagName) && !imageFile(file)) problems.push({ line: reference.line, what: `${said}: a frame of a file of the page's assets/ downloads it and shows nothing, as the server hands out a page's own file that is no picture, stylesheet or script for saving only: write what it shows in the page itself, frame a site by its https address, or offer the file with a link, <a href="${file}" download>` });
-      else if (!existsSync(path.join(folder, file))) problems.push({ line: reference.line, what: `${said}: ${file} is not in the page's folder (${shown(path.join(folder, "assets"))}): put the file there${imageFile(file) ? "" : ", or link to it"}` });
+      else if (FRAMES.has(reference.node.tagName) && !picture(file)) problems.push({ line: reference.line, what: `${said}: a frame of a file of the page's assets/ downloads it and shows nothing, as the server hands out a page's own file that is no picture, stylesheet or script for saving only: write what it shows in the page itself, frame a site by its https address, or offer the file with a link, <a href="${file}" download>` });
+      else if (!existsSync(resolveResource(scope, file, PURPOSE.file, diskFiles).path ?? "")) problems.push({ line: reference.line, what: `${said}: ${file} is not in the page's folder (${shown(path.join(folder, "assets"))}): put the file there${picture(file) ? "" : ", or link to it"}` });
       continue;
     }
     if (link || !value || /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(value)) continue;
@@ -236,7 +240,7 @@ const sizeOf = (card) => `${attr(card.node, "data-w")},${attr(card.node, "data-h
  * resized { id, block, was, now } (their cells said, and their board where the page has more than
  * one: a card on another board is moved, its cells the same or not); data { id, block, parts } (a part its block edits
  * as data, each with the lines it took out and put in: changesOf's parts); markup { id, block } (a card
- * changed outside its place and its data parts, or one of a block the workspace has not); page, the
+ * changed outside its place and its data parts, or one of a block not among yours); page, the
  * lines of the page's own HTML outside its cards that changed ({ removed, added }) or null; and
  * `kept`, the cards that did not change. The cards' ids are read as the page service gives them.
  */
@@ -337,7 +341,7 @@ export function changesSaid(changes, since) {
   for (const card of changes.moved) lines.push(`  moved    ${named(card)}: ${card.was} then ${card.now}${mark(card)}`);
   for (const card of changes.resized) if (!changes.moved.some((one) => one.id === card.id)) lines.push(`  resized  ${named(card)}: ${card.was} then ${card.now}${mark(card)}`);
   for (const card of changes.data) lines.push(`  data     ${named(card)}: ${partsSaid(card.parts)}${mark(card)}`, ...writtenLines(card.parts).map((line) => `         ${line}`));
-  for (const card of changes.markup) lines.push(`  markup   ${named(card)}: its markup outside its place and its data parts${card.block ? "" : " (a block the workspace has not: its markup whole)"}${mark(card)}`);
+  for (const card of changes.markup) lines.push(`  markup   ${named(card)}: its markup outside its place and its data parts${card.block ? "" : " (a block not among yours: its markup whole)"}${mark(card)}`);
   if (changes.page) lines.push(`  page     its own HTML outside the cards: -${changes.page.removed} +${changes.page.added} of its ${changes.page.lines} line${changes.page.lines === 1 ? "" : "s"}`);
   if (lines.length === 0) return [`No change since ${since}: every card where it was, with the data it had.`];
   const marked = ["added", "removed", "moved", "resized", "data", "markup"].some((kind) => changes[kind].some((card) => card.user));
@@ -355,7 +359,7 @@ export function changesSaid(changes, since) {
  * page service kept before a write (`at`: when it kept it, right before that write), else null.
  */
 export async function baselineOf(root, slug) {
-  const { qa, state } = layoutOf(root);
+  const { pageQa: qa, pageState: state } = layoutOf(root); // the data folder's qa and edit state
   const checked = path.join(qa, slug, "checked.html");
   const text = await fsp.readFile(checked, "utf8").catch(() => null);
   if (text !== null) {
@@ -547,7 +551,7 @@ export async function pageCheckCommand(root, named) {
   const asking = emptyRequired(text, catalog);
   for (const card of asking) console.log(`  note ${name}:${card.line}: ${emptyRequiredSaid(card)}`);
   const baseline = await baselineOf(root, slug);
-  const writes = baseline ? await pageWritesSince(layoutOf(root).state, slug, baseline.at) : [];
+  const writes = baseline ? await pageWritesSince(layoutOf(root).pageState, slug, baseline.at) : [];
   console.log((baseline ? changesSaid(markedTheUsers(pageChanges(baseline.text, text, catalog), writes), baseline.since) : ["No earlier version to tell changes against: the next check that finds nothing keeps this one, and says what changed since."]).join("\n"));
 
   const cardLine = new Map(readPage(withCardIds(text).text).cards.map((card) => [card.id, card.node.sourceCodeLocation?.startLine ?? 1]));
@@ -564,7 +568,7 @@ export async function pageCheckCommand(root, named) {
     const { line, code } = verdict(problems, unverified, unanswered);
     console.log(line);
     if (code === 0) {
-      const kept = path.join(layoutOf(root).qa, slug, "checked.html");
+      const kept = path.join(layoutOf(root).pageQa, slug, "checked.html");
       await fsp.mkdir(path.dirname(kept), { recursive: true });
       await fsp.writeFile(kept, text);
       await fsp.utimes(kept, readAt, readAt);
@@ -576,7 +580,7 @@ export async function pageCheckCommand(root, named) {
   if (!executablePath) return end(structure.length, "no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one), so the page was not looked at");
   await dropStale(root);
   const copy = await scratchCopy(root, { directory: files.folder, files, text });
-  const out = path.join(layoutOf(root).qa, slug, "check");
+  const out = path.join(layoutOf(root).pageQa, slug, "check");
   let running = null;
   try {
     const { pageAloneOf } = await import("./page.mjs");

@@ -5,7 +5,7 @@
 // doc-database-icon on the host (`need`: the values; `put(value, picture)`, which keeps it there). Which values are
 // icons is the page's to say (it makes none of another), so the drawing stays free of the icons' rules.
 import { ICONS_CLASS } from "../../../shared/database.mjs";
-import { h } from "./ui/dom.js";
+import { h } from "../../../shared/grid/dom.mjs";
 
 const storeOf = (host) => host.querySelector(`:scope > .${ICONS_CLASS}`);
 

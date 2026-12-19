@@ -65,11 +65,16 @@ export function createMarquee({ active, selection, click }) {
     if (document.documentElement.hasAttribute("data-ge-resize") || document.documentElement.hasAttribute("data-ge-gap")) return false;
     const root = topOf(event.target);
     if (!root) return false;
-    // Not cancelled: the page still takes the focus, as a click on empty space always gave it (in a
-    // workbench, its keys then reach the page); text selection is off while the press lasts.
+    // Text selection is off while the press lasts: its mousedown's default is cancelled (below), as
+    // Chrome otherwise sets out for a selection from the press, hit-testing it again at every move
+    // (selection_controller.cc HandleMouseDraggedEvent: 5ms a move on a page of 750 formulas, the
+    // user's of 2026-12-07), and the lock keeps one from starting (gesture.mjs). Its pointerdown is not
+    // cancelled, and the page still takes the focus, as a click on empty space always gave it (in a
+    // workbench, its keys then reach the page: editor.mjs): what had the focus lets it go here, as the
+    // default would have.
     document.documentElement.setAttribute("data-ge-marquee", "");
     const focused = document.activeElement;
-    if (focused?.isContentEditable && focused.closest("main")) focused.blur();
+    if (focused && focused !== document.body) focused.blur?.();
     getSelection()?.removeAllRanges();
     const surface = root.closest(SURFACE);
     // Drawn on the page while record details stand over part of it: what it takes ends at their edge.
@@ -118,6 +123,9 @@ export function createMarquee({ active, selection, click }) {
     const dy = now.y - held.at.y + held.page.y;
     let taken = pick(held.tree, { left: left + dx, top: top + dy, right: left + width + dx, bottom: top + height + dy });
     if (held.shift) taken = [...held.start.filter((node) => !taken.includes(node)), ...taken.filter((node) => !held.start.includes(node))];
+    // The blocks it took at the last move: nothing to select again (a selection draws its fills anew).
+    if (held.taken?.length === taken.length && taken.every((node, at) => node === held.taken[at])) return;
+    held.taken = taken;
     selection.set(taken, { quiet: true });
   }
 
@@ -140,6 +148,8 @@ export function createMarquee({ active, selection, click }) {
     stop();
   }
 
+  // The press that begins one: no default for its mousedown (begin()).
+  addEventListener("mousedown", (event) => { if (held && event.button === 0) event.preventDefault(); }, true);
   addEventListener("pointermove", (event) => {
     if (!held || event.pointerId !== held.pointer) return;
     held.x = event.clientX;

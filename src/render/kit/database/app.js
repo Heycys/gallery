@@ -1,24 +1,27 @@
 // A database's drawing (index.js mounts it): its head (the views' tabs, a tab each, dragged into their order,
 // a click switching to it or, on the one shown, opening its menu, as a right click does on any; the tools at
-// the right: filter, sort, search and the view's settings), a note where it reads only, the filter bar, the
+// the right: filter, sort, search, 整页打开 and the view's settings), a note where it reads only, the filter bar, the
 // view shown in its body (views.js: the layout's own module), a record's details (peek.js) and the words of a
-// moment, the cards it opens in the layer of its own (ui/menu.js). It draws again what a change of the store
+// moment, the cards it opens in the layer of its own (src/shared/grid/menu.mjs). It draws again what a change of the store
 // touched (store.listen): the head and the bar are small and drawn whole, the view draws what its change
 // says, a record's change its row alone.
-import { isActive } from "./data/query.js";
-import { uid } from "./data/values.js";
+import { isActive } from "../../../shared/grid/query.mjs";
+import { uid } from "../../../shared/grid/types.mjs";
 import { placeAcross, viewsWidth } from "./across.js";
 import { createFilterBar } from "./filters.js";
+import { showFull } from "./full.js";
 import { LAYOUTS, createView, layoutLabel, viewName } from "./layouts.js";
 import { createPeek } from "./peek.js";
 import { openSettings } from "./settings.js";
-import { attr, h, keyed, text, toggle, kids } from "./ui/dom.js";
-import { icon } from "./ui/icons.js";
-import { anyOpen, closeAll, heading, item, pop, refreshAll, sep } from "./ui/menu.js";
-import { moveItem, startReorder } from "./ui/reorder.js";
-import { wordsField } from "./ui/words-field.js";
+import { attr, h, keyed, text, toggle, kids } from "../../../shared/grid/dom.mjs";
+import { icon } from "../../../shared/grid/icons.mjs";
+import { anyOpen, closeAll, closeAt, heading, item, pop, refreshAll, sep } from "../../../shared/grid/menu.mjs";
+import { moveItem, startReorder } from "../../../shared/grid/reorder.mjs";
+import { wordsField } from "../../../shared/grid/words-field.mjs";
 import { makeView } from "./views.js";
 import { w } from "./words.js";
+import { templateOf } from "../../../shared/database.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 
 const MENU = 250; // the width of Gallery's menus
 
@@ -32,8 +35,14 @@ export function createDatabase(store) {
   const searchInput = h("input", { placeholder: w("输入并搜索…"), spellcheck: "false", "aria-label": w("搜索") });
   const searchClear = h("button", { type: "button", class: "icon-btn xs", "aria-label": w("清除搜索") }, icon("x", 12));
   const search = h("div", { class: "search" }, searchButton, searchInput, searchClear);
+  // 整页打开, between the search and the settings as Notion has it (full.js); its icon and words say the way back while it is (the
+  // one way back on the head: the arrow at the head's left the user asked for on 2026-12-14 went on 2026-12-17, the same as this
+  // button at the right, 和右边的退出整页重复; Esc as ever).
+  const fullButton = h("button", { type: "button", class: "icon-btn tool-full" }, icon("expand", 17));
   const settingsButton = h("button", { type: "button", class: "icon-btn tool-settings", "aria-label": w("视图设置"), "data-doc-tip": w("视图设置") }, icon("sliders", 17));
-  const tools = h("div", { class: "tools" }, filterButton, sortButton, search, settingsButton);
+  const tools = h("div", { class: "tools" }, filterButton, sortButton, search, fullButton, settingsButton);
+  // Over the whole page its head is the bar at the window's top (the user's 2026-12-13: 直接把多维表格的顶栏，替换掉编辑区的顶栏),
+  // its tabs first (no way back of its own at its left: 退出整页 among the tools is it).
   const head = h("div", { class: "db-head" }, tabs, tools);
   const note = h("div", { class: "db-note", role: "note" }, icon("info", 16), h("span"));
   const body = h("div", { class: "db-body" });
@@ -43,6 +52,8 @@ export function createDatabase(store) {
   let renaming = null; // the view whose tab's name is typed: { id, input, orig }
   let settings = null; // the settings card open
   let searchOpen = false;
+  let full = null; // the drawing over the whole page (full.js), while it is
+  let fullShown = false; // what its button's icon says
 
   const db = {
     view: () => store.view,
@@ -51,8 +62,9 @@ export function createDatabase(store) {
     openRow: (id) => store.setUi({ peek: id }),
     closePeek: () => {
       store.flush();
-      store.setUi({ peek: null });
+      store.setUi({ peek: null, template: false });
     },
+    openTemplate,
     // What a press on a record (its card, its line, its item, its row's 打开) does: its details opened, or closed where
     // they are its own already (the user's 2026-11-29: 点击打开子页面后，再点击一次，就是自动关闭子页面).
     pressRow: (id) => (store.ui.peek === id ? db.closePeek() : db.openRow(id)),
@@ -76,6 +88,8 @@ export function createDatabase(store) {
     duplicateView,
     deleteView,
     openSettings: (start, anchor) => openViewSettings(start, anchor),
+    // Whether the first `count` columns shown could stay in the table's frame as wide as it is (固定列): yes where no table is drawn.
+    frozenFits: (count) => current?.view.frozenFits?.(count) ?? true,
   };
   const bar = createFilterBar(store, db);
   const peek = createPeek(store, db);
@@ -105,11 +119,18 @@ export function createDatabase(store) {
     search.hidden = !db.canSearch();
     const words = store.ui.search;
     toggle(search, "open", searchOpen || Boolean(words));
-    toggle(searchButton, "accent", Boolean(words));
+    toggle(searchButton, "accent", searchOpen || Boolean(words)); // its field open (or words in it): its blue, as the top bar's 查找 and 搜索 open
     searchInput.hidden = !(searchOpen || words);
     searchClear.hidden = !words;
     if (document.activeElement !== searchInput && searchInput.value !== words) searchInput.value = words;
     toggle(settingsButton, "active", Boolean(settings?.open));
+    const fullSaid = full ? w("退出整页（Esc）") : w("整页打开");
+    attr(fullButton, "aria-label", fullSaid);
+    attr(fullButton, "data-doc-tip", fullSaid);
+    if (fullShown !== Boolean(full)) {
+      fullShown = Boolean(full);
+      fullButton.replaceChildren(icon(full ? "shrink" : "expand", 17));
+    }
     edges();
   }
 
@@ -159,6 +180,7 @@ export function createDatabase(store) {
       reveal(tab, !menu);
       if (!menu) return;
     } else reveal(tab, false);
+    if (!menu && closeAt(tab)) return; // its menu open: a second press closes it
     if (store.editable) tabMenu(id, tab);
   }
 
@@ -189,7 +211,7 @@ export function createDatabase(store) {
     });
   }
 
-  // A tab's name typed where it stands, its own words made editable (ui/words-field.js: nothing moves as it opens, no
+  // A tab's name typed where it stands, its own words made editable (src/shared/grid/words-field.mjs: nothing moves as it opens, no
   // box of its own): written a character at a time (one step of undo), Esc giving back what it was.
   function rename(id) {
     const tab = tabs.querySelector(`[data-key="${CSS.escape(id)}"]`);
@@ -245,6 +267,7 @@ export function createDatabase(store) {
   tabsSize.observe(tabs);
 
   addView.addEventListener("click", () => {
+    if (closeAt(addView)) return;
     pop(store.layer, addView, {
       // The layouts as a grid of cards (the view settings' 布局's look: the user's 2026-11-24), one pressed making a view of it.
       build: (card, api) => card.append(...kids(heading(w("添加视图")), h("div", { class: "layout-grid add-view-grid" }, LAYOUTS.map((layout) => h("button", { type: "button", class: "layout-btn", on: { click: () => {
@@ -264,8 +287,10 @@ export function createDatabase(store) {
   });
 
   // ---------- the tools ----------
+  // 筛选, 排序 with none yet: the card of what to filter or sort by, which a second press closes.
   filterButton.addEventListener("click", () => {
     const view = store.view;
+    if (closeAt(filterButton)) return drawHead();
     if (view.filters.some((filter) => store.byId[filter.prop])) {
       store.setBarOpen(!store.barOpen());
       bar.close();
@@ -274,13 +299,26 @@ export function createDatabase(store) {
   });
   sortButton.addEventListener("click", () => {
     const view = store.view;
+    if (closeAt(sortButton)) return drawHead();
     if (view.sorts.some((sort) => store.byId[sort.prop])) {
       store.setBarOpen(!store.barOpen());
       bar.close();
     } else db.addSort(sortButton);
     drawHead();
   });
+  // 搜索: its field opened; open with nothing typed, a second press closes it (the press took the focus from the field, which
+  // closed it then: left closed). With words typed, the field keeps them and takes the focus.
+  let searchWasOpen = false;
+  searchButton.addEventListener("pointerdown", () => { searchWasOpen = searchOpen && !store.ui.search; });
   searchButton.addEventListener("click", () => {
+    const was = searchWasOpen || (searchOpen && !store.ui.search && document.activeElement === searchInput);
+    searchWasOpen = false;
+    if (was) {
+      searchOpen = false;
+      if (document.activeElement === searchInput) searchInput.blur();
+      drawHead();
+      return;
+    }
     searchOpen = true;
     drawHead();
     searchInput.focus();
@@ -301,6 +339,7 @@ export function createDatabase(store) {
     }
   });
   searchClear.addEventListener("click", () => clearSearch());
+  fullButton.addEventListener("click", () => setFull(!full));
   settingsButton.addEventListener("click", () => {
     if (settings?.open) settings.close();
     else openViewSettings();
@@ -371,9 +410,12 @@ export function createDatabase(store) {
   // A record's menu (its row's handle, a record's details' ···): the card, or null where nothing is written.
   function openRowMenu(rowId, anchor) {
     if (!store.editable) return null;
+    if (closeAt(anchor)) return null; // pressed again (a card's ···, a row's handle): closed
     return pop(store.layer, anchor, {
       width: 200,
       build: (card, api) => card.append(...kids(
+        item({ icon: "link", label: w("复制链接"), onClick: () => { api.close(); copyLink(rowId); } }),
+        sep(),
         item({ icon: "copy", label: w("创建副本"), onClick: () => { api.close(); store.duplicateRow(rowId); } }),
         sep(),
         item({ icon: "trash", label: w("删除"), danger: true, onClick: () => { api.close(); store.deleteRows([rowId]); } }),
@@ -381,9 +423,81 @@ export function createDatabase(store) {
     });
   }
 
+  // 视图设置 › 记录模板: its record template in the details (peek.js), made first where it has none (the page's step:
+  // doc-database-template `make`, an empty paragraph in it, the caret there), where the page edits.
+  function openTemplate() {
+    if (!store.editable) return;
+    if (!templateOf(store.host) && store.host.dispatchEvent(new CustomEvent("doc-database-template", { bubbles: true, cancelable: true, detail: { make: true } }))) return;
+    store.flush();
+    store.setUi({ peek: null, template: true });
+  }
+
+  // 复制链接 (a link to a record: shared/record-place.mjs): the record named first (an id of its own on its row,
+  // data-record, written as a step of its own where it has none: peek.js nameRecord), then the page asked for its address
+  // (doc-database-link, on the database: the page editor writes it to the clipboard), in the same click.
+  function copyLink(rowId) {
+    const record = peek.nameRecord(rowId);
+    if (record) store.host.dispatchEvent(new CustomEvent("doc-database-link", { bubbles: true, cancelable: true, detail: { record } }));
+  }
+
+  // A link to a record of it (doc-database-reveal: the page editor's, runtime/reveal.js's for a reader): its details opened
+  // as the view opens a record, whether its view shows it or not; false where no row says that id (data-record).
+  function revealRecord(record) {
+    const row = store.doc.rows.find((each) => each.named && each.id === record);
+    if (!row) return false;
+    store.flush();
+    store.setUi({ peek: row.id });
+    return true;
+  }
+
+  // ---------- 整页打开 ----------
+  // The drawing over the whole page or back in it (full.js), the page told (doc-database-full-change, on the database,
+  // bubbling: the page editor keeps it as the page is shown again, and tells whoever shows the page).
+  function setFull(on) {
+    if (Boolean(full) === on) return;
+    if (!on) return void full.leave();
+    closeAll(store.layer);
+    const app = store.layer.parentElement;
+    full = showFull(store.host, app, app.querySelector(":scope > .db-view"), { left: () => {
+      full = null;
+      store.setUi({ full: false });
+      tell(false);
+    } });
+    store.setUi({ full: true });
+    tell(true);
+  }
+  const tell = (on) => store.host.dispatchEvent(new CustomEvent("doc-database-full-change", { bubbles: true, detail: { full: on } }));
+
+  // Esc from the inside out: a menu (its own keys, src/shared/grid/menu.mjs), a cell edited, a field, the table's selected cells and a
+  // record's details first, each by its own keys; the drawing back in the page once none of them is. Which of them was
+  // open is read as the key goes down (capture), before they take it.
+  let inner = false;
+  const innerOpen = (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    // The table's own field (shared/type-catch.mjs) is the table's focus, no field: its cells selected are what Esc clears.
+    const table = target && (target.matches(".tbl-wrap") || isTypeCatch(target)) ? target.closest(".tbl-wrap") : null;
+    return Boolean(store.ui.peek) || store.ui.template || anyOpen(store.layer) || Boolean(!table && target?.closest("input, textarea, select, [contenteditable='true']"))
+      || Boolean(table?.querySelector(".td.cursor, .td.in-sel"));
+  };
+  const onEscDown = (event) => {
+    if (event.key === "Escape") inner = Boolean(full) && innerOpen(event);
+  };
+  const onEsc = (event) => {
+    if (event.key !== "Escape" || !full) return;
+    const was = inner;
+    inner = false;
+    if (was || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    setFull(false);
+  };
+  addEventListener("keydown", onEscDown, true);
+  addEventListener("keydown", onEsc);
+
   // ---------- the body ----------
   function drawBody(change) {
     const view = store.view;
+    toggle(body, "is-table", view.layout === "table");
+    toggle(body, "is-board", view.layout === "board");
     const { rows } = store.rowsOf(view);
     const filtering = view.filters.some((filter) => isActive(filter, store.byId[filter.prop])) || Boolean(store.ui.search);
     const none = rows.length === 0 && store.doc.rows.length > 0 && filtering;
@@ -456,8 +570,9 @@ export function createDatabase(store) {
 
   // 宽多维表格: the drawing as wide as its table views would be, whichever view shows, past the text's edges
   // (across.js); again as the look, the page's width or the window change.
+  // Over the whole page it fills the window, whatever its look says (full.js).
   function place() {
-    placeAcross(store.host, store.layer.parentElement, viewsWidth(store, current?.view));
+    placeAcross(store.host, store.layer.parentElement, viewsWidth(store, current?.view), { across: !full });
   }
   let placing = 0;
   const onResize = () => {
@@ -478,9 +593,18 @@ export function createDatabase(store) {
     /** Its records' bodies changed (a slot made or taken away): the record open drawn again around its own. */
     bodies: () => peek.bodies(),
     /** The bodies of records `ids` typed in, made or taken away: what the view shows of them drawn again (a board's cards' gray words). */
-    bodyWords: (ids) => current?.view.bodies?.(ids),
+    bodyWords: (ids) => {
+      current?.view.bodies?.(ids);
+      peek.bodyWords();
+    },
+    /** 整页打开 or back (`on`), as its button does. */
+    setFull,
+    reveal: revealRecord,
     destroy() {
       stop();
+      full?.leave({ gone: true });
+      removeEventListener("keydown", onEscDown, true);
+      removeEventListener("keydown", onEsc);
       removeEventListener("resize", onResize);
       cancelAnimationFrame(placing);
       tabsSize.disconnect();

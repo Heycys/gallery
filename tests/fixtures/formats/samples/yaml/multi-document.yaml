@@ -1,0 +1,15 @@
+%YAML 1.2
+---
+name: first
+items: [1, 2, 3]
+---
+name: second
+nested:
+  a: 1
+  b: [x, y]
+...
+# a third document, after an end marker
+---
+- just
+- a list
+- of three

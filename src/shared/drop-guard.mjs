@@ -6,6 +6,8 @@
 // outside itself). Where a part of the page took the drag (a drop zone of its own, the editor's blocks:
 // editor/page/drop-in/, `defaultPrevented` by then), it is theirs; elsewhere it is refused (no drop, the
 // pointer saying so). Words and links dragged into a field that takes text stay the field's, as ever.
+// In the desktop app the workbench's preload listens first, on the same window: files of this computer that
+// no part of the page took are opened (docs/desktop.md "Opening a file"), so this guard sees them taken.
 export function guardDrops(win) {
   const refuse = (event) => {
     const types = Array.from(event.dataTransfer?.types ?? []);

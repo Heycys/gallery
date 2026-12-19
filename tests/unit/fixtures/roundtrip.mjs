@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
-import { documentFiles } from "../../../src/shared/workspace.mjs";
 
 // The report the import's round trip starts from (tests/unit/roundtrip.mjs, and the browser scenario
 // importRoundTrip): one of each thing an export changes and an import must give back, written as an
@@ -78,7 +77,7 @@ export async function writeRoundTripReport(directory) {
   const name = (key) => Object.keys(assets).find((each) => each.startsWith(`${key}-`));
   await fs.mkdir(path.join(directory, "assets"), { recursive: true });
   for (const [file, { bytes }] of Object.entries(assets)) await fs.writeFile(path.join(directory, "assets", file), bytes);
-  const files = documentFiles(directory); // doc.html and doc.json (as the starter makes them)
+  const files = { html: path.join(directory, "doc.html"), json: path.join(directory, "doc.json") }; // as the starter makes them
   const starter = await fs.readFile(files.html, "utf8");
   const title = /<h1 class="doc-title">([^<]*)<\/h1>/.exec(starter)[1];
   const source = starter

@@ -2,13 +2,14 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { componentNotes, databaseFixes, databaseReadings } from "../../src/render/component-checks.mjs";
+import { componentFailures, componentNotes, databaseFixes, databaseReadings } from "../../src/render/component-checks.mjs";
 import { FIELDS, databaseWarnings, problemPlaces } from "../../src/render/database-checks.mjs";
 import { parseReport } from "../../src/render/report-tree.mjs";
 import { databaseProblems, readDatabase, tableMarkup, writeDatabase } from "../../src/shared/database.mjs";
 import { hasClass, walk } from "../../src/shared/html-tree.mjs";
 import { skillSourceDirectory } from "../../src/shared/paths.mjs";
 import { SAMPLE } from "../fixtures/database/sample.mjs";
+import { atDay } from "./fixtures/fixed-day.mjs";
 
 // What gallery check notes of a database beyond what makes it read-only (src/render/database-checks.mjs,
 // docs/render.md "Databases"): what an Agent writes that the format reads otherwise than meant, each at its
@@ -61,7 +62,7 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
     json: JSON.stringify({
       columns: [...COLUMNS.map((column) => ({ ...column, width: 120 })), { id: "hours2", name: "估时", type: "number", align: "right", numberFormat: { format: "cny", decimals: 1, display: "bar" } }, { id: "notes", name: "备注", type: "text", notes: true }],
       views: [
-        { id: "v1", name: "表", layout: "table", hidden: ["tags"], filters: [{ id: "f1", prop: "status", op: "is", value: ["进行中"], segments: true }, { prop: "due", op: "before", value: "nextweek" }, { prop: "rate", op: "gte", value: 50 }, { prop: "done", op: "is", value: false }], sorts: [{ prop: "due", dir: "desc" }], groupBy: "status", calc: { hours: "sum", done: "pctChecked", due: "latest" }, showCalc: true, wrap: true, clickEdit: true, open: "center" },
+        { id: "v1", name: "表", layout: "table", hidden: ["tags"], filters: [{ id: "f1", prop: "status", op: "is", value: ["进行中"], segments: true }, { prop: "due", op: "before", value: "nextweek" }, { prop: "rate", op: "gte", value: 50 }, { prop: "done", op: "is", value: false }], sorts: [{ prop: "due", dir: "desc" }], groupBy: "status", calc: { hours: "sum", done: "pctChecked", due: "latest" }, showCalc: true, wrap: true, clickEdit: true, open: "center", frozen: 2 },
         { id: "v2", layout: "board", boardBy: "status", cardSize: "l" },
         { id: "v3", layout: "calendar", dateBy: "due" },
         { id: "v4", layout: "chart", chart: { kind: "donut", x: "tags", agg: "avg", y: "hours", color: "green" } },
@@ -125,6 +126,8 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
     { id: "f", name: "己", layout: "board", boardBy: "tags", boardHidden: ["设计"], cardSize: "xl", open: "right", wrap: "true" },
     { id: "g", name: "庚", layout: "calendar" },
     { id: "h", name: "辛", layout: "chart" },
+    { id: "i", name: "壬", layout: "table", frozen: "2" },
+    { id: "j", name: "癸", layout: "table", frozen: -1 },
   ]));
   const has = (pattern, why) => assert.ok(said.some((each) => pattern.test(each)), `${why}:\n${said.join("\n")}`);
   has(/view 甲: boardBy "状态" is a column's name: a view names a column by its id, "status"/, "a column named by its name");
@@ -148,12 +151,29 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   has(/view 戊: chart "x" "left" is a formula column/, "a chart's categories of a formula");
   has(/view 戊: chart "agg": "sum" needs "y"/, "a sum of nothing");
   has(/view 己: "boardBy" "tags" is a multi column: a board's columns are the options of a select column/, "a board by a multi");
-  has(/view 己: "boardHidden" is kept but the board hides no column: it shows a column for every option of 标签; to leave some records out, filter the view \("op": "isnot", "value": \["设计"\]\)/, "a board's hidden columns, which the board does not hide");
+  assert.ok(!said.some((each) => /boardHidden/.test(each) && /view 己/.test(each)), `a board hides its columns now: boardHidden is no note of "kept and does nothing":\n${said.join("\n")}`);
   has(/view 己: "cardSize" is s, m or l/, "a card size");
   has(/view 己: "open" is side or center/, "where a record opens");
   has(/view 己: "wrap" is true or false/, "a switch written as words");
   has(/view 庚: a calendar needs "dateBy"/, "a calendar of no date");
   has(/view 辛: a chart view draws nothing until its "chart" names "x"/, "a chart of no categories");
+  has(/view 壬: "frozen" is how many of the table's first columns stay as it scrolls sideways, a whole number \(0 none\): "2" is read as 1, the first column/, "固定列 written as words");
+  has(/view 癸: "frozen" is how many .* -1 is read as 1/, "固定列 less than none");
+  // A board's hidden columns (boardHidden): options by id or name and "__none" are read; a name that is no option, a
+  // value that is no list and a list with no boardBy are said.
+  const hiding = saidOf(ok([
+    { id: "h1", name: "隐藏好", layout: "board", boardBy: "status", boardHidden: ["已完成", "__none"] },
+    { id: "h2", name: "隐藏错", layout: "board", boardBy: "status", boardHidden: ["已完成", "没有这一项", "归档"] },
+    { id: "h3", name: "隐藏词", layout: "board", boardBy: "status", boardHidden: "已完成" },
+    { id: "h4", name: "隐藏无", layout: "board", boardHidden: ["已完成"] },
+    { id: "h5", name: "隐藏空", layout: "board", boardBy: "status", boardHidden: [] },
+  ]));
+  const hid = (pattern, why) => assert.ok(hiding.some((each) => pattern.test(each)), `${why}:\n${hiding.join("\n")}`);
+  assert.ok(!hiding.some((each) => /view 隐藏(好|空)/.test(each)), `options by name and the column of no value, or none, are no note:\n${hiding.join("\n")}`);
+  hid(/view 隐藏错: "boardHidden" "没有这一项", "归档" are no option of 状态 \(待开始, 进行中, 已完成\), left out: the board hides no column for them/, "options that are none");
+  hid(/view 隐藏词: "boardHidden" is a list of the options whose columns the board hides: "boardHidden": \["已完成"\].*as written it hides no column/, "boardHidden as words");
+  hid(/view 隐藏无: "boardHidden" hides columns of a board, and a board goes by "boardBy".*is not read/, "boardHidden with no boardBy");
+  assert.ok(!hiding.some((each) => /kept but the board hides no column/.test(each)), "no more 'kept but hides no column'");
   // A view's note stands at the line of its id in the script.
   const [node] = databasesOf(page(ok([{ id: "all", layout: "table" }, { id: "late", layout: "calendar" }])));
   const [warning] = databaseWarnings(node);
@@ -218,6 +238,26 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   assert.deepEqual(saidOf(`<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="record:a"><p>正文</p></div></div></div>`), [], "a body of a record its rows name: nothing to say");
   const said = saidOf(`<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr><tr data-record="a"><td>乙</td></tr><tr data-record="b c"><td>丙</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="record:a"><p>一</p></div><div data-doc-slot="record:a"><p>二</p></div><div data-doc-slot="record:z"><p>三</p></div><p>散</p><div data-doc-slot="record:a2"><div class="doc-database">${table("<tr><td>x</td></tr>")}</div></div></div></div>`);
   for (const start of ['two rows say data-record="a"', 'a row\'s data-record="b c" is no record id', "a second body of record a", "the body record:z is no record's", "the <p> in its div.doc-database-pages is no record's body", "a database in the body record:a2"]) assert.ok(said.some((each) => each.startsWith(start)), `${start}: ${said.join("\n")}`);
+  // Its record template: none of a record's (nothing said of no row naming it); a second one not read, a database in it said.
+  const templated = `<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="template"><h2>目标</h2><p>写下来</p></div><div data-doc-slot="record:a"><p>正文</p></div></div></div>`;
+  assert.deepEqual(saidOf(templated), [], "its record template: no record's body, nothing to say");
+  const twice = saidOf(`<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="template"><p>一</p></div><div data-doc-slot="template"><p>二</p><div class="doc-database">${table("<tr><td>x</td></tr>")}</div></div></div></div>`);
+  for (const start of ['a second record template (data-doc-slot="template") is not read', "a database in its record template"]) assert.ok(twice.some((each) => each.startsWith(start)), `${start}: ${twice.join("\n")}`);
+  assert.ok(!twice.some((each) => each.includes("no record's: no row")), twice.join("\n"));
+  // What of the template the page makes no copy of (新建 copies none of it then): checkboxes left as written (a document
+  // whose own style or script uses them keeps them), with how to write a to-do list; a block of the document's own. The
+  // kit's to-do list, a callout, a list, a paragraph of a class of its own: nothing to say.
+  const holding = (blocks) => saidOf(`<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="template"><h2>目标</h2>${blocks}</div></div></div>`);
+  const boxes = holding('<ul><li><input type="checkbox"> 问过</li></ul><div class="my-card"><p>自己的</p></div>');
+  assert.ok(boxes.some((each) => each.startsWith('its record template holds checkboxes (<input type="checkbox">)') && each.includes("ul.doc-todo › li, li[data-checked]")), boxes.join("\n"));
+  assert.ok(boxes.some((each) => each.startsWith('its record template holds <div class="my-card">, a block of the document\'s own (a whole block)')), boxes.join("\n"));
+  assert.equal(boxes.length, 2, boxes.join("\n"));
+  assert.deepEqual(holding('<ul class="doc-todo"><li data-checked>问过</li></ul><div class="doc-callout"><p>提示</p></div><ul><li>一</li></ul><p class="lead">导语</p><pre class="x"><code>a</code></pre>'), [], "the kit's blocks: nothing to say");
+  assert.deepEqual(saidOf(`<div class="doc-database">${table('<tr data-record="a"><td>甲</td></tr>')}<div class="doc-database-pages"><div data-doc-slot="record:a"><ul><li><input type="checkbox"> 问过</li></ul></div></div></div>`), [], "checkboxes in a record's body: no template's to say");
+  // gallery check fails no template, and a slot of any other name in the pages still.
+  const failing = (inner) => componentFailures(page(inner)).filter((each) => each.includes("data-doc-slot"));
+  assert.deepEqual(failing(templated), [], "a template's slot is one a database's pages hold");
+  assert.ok(failing(templated.replace('data-doc-slot="template"', 'data-doc-slot="templates"')).some((each) => each.includes("or its record template")), "a slot of no such name fails, the template named among what it may be");
 }
 
 // ---------- read-only: where each problem stands ----------
@@ -270,6 +310,13 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   has("全部 (table, 3 of 3 records shown; totals 工时 sum 10)", "a table's records and its totals, worked out");
   has("未完成 (list, filters 状态 isnot 已完成, sorted by 截止 asc, 2 of 3 records shown: 写方案, 上线; cards show the title and 状态, 标签, 截止, 工时, 进度, 完成, 剩余)", "a filtered view's filters in words, its records sorted, by their titles: those of no date last");
   has("看板 (board by 状态: 待开始 1 · 进行中 1 · 已完成 1; cards show the title and 状态, 工时)", "a board's columns and their counts, what its cards show");
+  // A board's hidden columns (boardHidden): left out of what the board shows, said apart with their counts; every one hidden said.
+  {
+    const hidden = (extra) => databaseReadings(parseReport(page(ok([{ id: "board", name: "看板", layout: "board", boardBy: "status", hidden: ["tags", "due", "rate", "done", "left"], ...extra }], COLUMNS, rows))))[0];
+    assert.ok(hidden({ boardHidden: ["已完成"] }).includes("看板 (board by 状态: 待开始 1 · 进行中 1; hidden: 已完成 1; cards show the title and 状态, 工时)"), `one column hidden, said apart with its count: ${hidden({ boardHidden: ["已完成"] })}`);
+    assert.ok(hidden({ boardHidden: ["待开始", "进行中", "已完成"] }).includes("看板 (board by 状态: no column shown; hidden: 待开始 1 · 进行中 1 · 已完成 1; cards show"), `every column hidden said: ${hidden({ boardHidden: ["待开始", "进行中", "已完成"] })}`);
+    assert.ok(hidden({}).includes("看板 (board by 状态: 待开始 1 · 进行中 1 · 已完成 1; cards show the title and 状态, 工时)"), "none hidden: as before");
+  }
   has("日历 (calendar by 截止: 2 dated, 1 undated; cards show the title and 状态, 标签, 工时, 进度, 完成, 剩余)", "a calendar's records with a date and without, what its items show (its date not)");
   has("工时 (bar chart of the sum of 工时 by 状态: 待开始 5 · 进行中 3 · 已完成 2)", "a chart's numbers by category");
   has("空图 (chart of no categories", "a chart of no categories said");
@@ -300,6 +347,11 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   tells("donut chart of the sum of 工时 by 状态 in shades of green: ", "a chart's color");
   tells("numbers drawn: 工时 as stars (0 to 5), 进度 as a bar of its percent", "number columns drawn as stars and bars");
   tells("bodies: 2 records (写方案, 评审), 写方案 keeping 备注 too", "the records that have a body, and those keeping their notes beside it");
+  assert.ok(!told.includes("record template"), `no template said where it has none: ${told}`);
+  const [templated] = databaseReadings(parseReport(page(withBodies().replace('<div class="doc-database-pages">', '<div class="doc-database-pages"><div data-doc-slot="template"><h2>目标</h2><p>写下来</p></div>'))));
+  assert.ok(templated.includes("; a record template (2 blocks)"), `its record template and its blocks: ${templated}`);
+  const [emptied] = databaseReadings(parseReport(page(withBodies().replace('<div class="doc-database-pages">', '<div class="doc-database-pages"><div data-doc-slot="template"></div>'))));
+  assert.ok(emptied.includes("; a record template (0 blocks: records made on the page get no body of it)"), `an empty template: ${emptied}`);
   assert.match(told, /^line \d+: 3 records, 5 columns, editable; views:/, `no width said where neither it nor the document says one: ${told}`);
   assert.match(databaseReadings(parseReport(page(withBodies(' data-doc-wide="on"'))))[0], /editable, wide \(its own data-doc-wide="on"\); views/, "its own wide");
   assert.match(databaseReadings(parseReport(page(withBodies(' data-doc-wide="off"'))), { wideLook: true })[0], /editable, as wide as the text \(its own data-doc-wide="off", over the document's wide look\); views/, "its own narrow over the document's wide look");
@@ -327,6 +379,70 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   }
 }
 
+// ---------- a formula's numberFormat: read as a number's is, said where it draws bars; a link elsewhere says its words ----------
+{
+  const withFormat = (numberFormat) => COLUMNS.map((column) => (column.id === "left" ? { ...column, numberFormat } : column));
+  const views = [{ id: "all", name: "全部", layout: "table" }];
+  assert.deepEqual(saidOf(ok(views, withFormat({ format: "percent", decimals: 0, display: "bar" }))), [], "a formula's numberFormat: nothing to say");
+  const stray = saidOf(ok(views, withFormat({ format: "money", display: "dots" })));
+  assert.ok(stray.some((each) => /column \d+ 剩余: numberFormat "format": "money" is none of number, thousands, percent, cny, usd/.test(each)) && stray.some((each) => /column \d+ 剩余: numberFormat "display": "dots" is none of number, bar, stars/.test(each)), `its fields checked as a number's: ${stray.join("\n")}`);
+  const text = saidOf(ok(views, COLUMNS.map((column) => (column.id === "due" ? { ...column, numberFormat: { format: "percent" } } : column))));
+  assert.ok(text.some((each) => /column \d+ 截止: "numberFormat" is read for a number or formula column alone/.test(each)), `one of another kind still said: ${text.join("\n")}`);
+  const [drawn] = databaseReadings(parseReport(page(ok(views, [...COLUMNS.slice(0, -1), { ...COLUMNS.at(-1), numberFormat: { format: "percent", decimals: 0, display: "bar" } }]))));
+  assert.ok(drawn.includes("numbers drawn: 剩余 as a bar of its percent"), `a formula drawn as a bar: ${drawn}`);
+  assert.ok(drawn.includes("剩余: 写方案 150% · 评审 0%"), `its values as the page shows them (its percent): ${drawn}`);
+  const [plainly] = databaseReadings(parseReport(page(ok(views))));
+  assert.ok(!plainly.includes("numbers drawn") && plainly.includes("剩余: 写方案 1.5 · 评审 0"), `one with no format as it was: ${plainly}`);
+  // A link in a column that is no url's: the database reads only (said as before), but its words are the cell's value, not the address.
+  const linked = (cell) => page(`<div class="doc-database">
+<script type="application/json">{ "columns": [{ "id": "title", "name": "任务", "type": "title" }, { "id": "n", "name": "数", "type": "number" }] }</script>
+<table>
+<thead><tr><th data-column="title">任务</th><th data-column="n">数</th></tr></thead>
+<tbody>
+<tr><td>丁</td><td>${cell}</td></tr>
+</tbody>
+</table>
+</div>`);
+  const numeric = databasesOf(linked('<a href="https://example.com/n">4</a>')).flatMap((node) => databaseWarnings(node));
+  assert.deepEqual(numeric, [], "a link whose words are a number: not said to be no number");
+  assert.equal(databaseFixes(parseReport(linked('<a href="https://example.com/n">4</a>'))).length, 1, "and still a fix line: it reads only");
+  const worded = databasesOf(linked('<a href="https://example.com/n">很多</a>')).flatMap((node) => databaseWarnings(node)).map(({ said }) => said);
+  assert.ok(worded.length === 1 && /a cell is no number .*"很多"/.test(worded[0]) && !worded[0].includes("example.com"), `its words said, not its address: ${worded.join("\n")}`);
+}
+
+// ---------- a date filter's range (within) and "me" (__me) ----------
+{
+  const filtering = (filters) => [{ id: "v", name: "筛", layout: "list", filters }];
+  const said = (filters, columns = COLUMNS) => saidOf(ok(filtering(filters), columns));
+  assert.deepEqual(said([{ prop: "due", op: "within", value: "this_month" }, { prop: "due", op: "within", value: "past_30_days" }]), [], "a range of days, the 11 there are: nothing to say");
+  const each = ["this_week", "this_month", "this_year", "last_week", "last_month", "next_week", "next_month", "past_7_days", "past_30_days", "next_7_days", "next_30_days"];
+  assert.deepEqual(said(each.map((value) => ({ prop: "due", op: "within", value }))), [], "every one of the 11");
+  const odd = said([{ prop: "due", op: "within", value: "this_quarter" }, { prop: "due", op: "within", value: "2026-11-12" }, { prop: "due", op: "within" }]);
+  assert.equal(odd.length, 2, `a value that is no range said (not the one with none yet): ${odd.join("\n")}`);
+  assert.ok(odd[0].includes('the value of "within" is one of this_week, this_month, this_year, last_week, last_month, past_7_days, past_30_days, next_week, next_month, next_7_days, next_30_days: not "this_quarter"; it filters nothing'), `the 11 listed: ${odd[0]}`);
+  const mixed = said([{ prop: "due", op: "before", value: "this_month" }]);
+  assert.equal(mixed.length, 1, mixed.join("\n"));
+  assert.match(mixed[0], /the filter on 截止: "this_month" is a range of days that moves with today: it goes with "op": "within", not "before"/, "a range written to another condition");
+  // "me": on a select's or a multi's filter alone.
+  assert.deepEqual(said([{ prop: "status", op: "is", value: ["__me"] }, { prop: "tags", op: "has", value: ["__me", "前端"] }, { prop: "status", op: "isnot", value: ["__me", "__none"] }]), [], "__me on a select and a multi: nothing to say");
+  const other = said([{ prop: "title", op: "eq", value: "__me" }, { prop: "hours", op: "eq", value: 3 }]);
+  assert.equal(other.length, 1, other.join("\n"));
+  assert.match(other[0], /the filter on 任务: "__me" is read on a select's or a multi's filter alone/, "__me on a text column");
+  // What gallery check reads of a view: a range as it stands today, "me" as no one.
+  const rows = ["<tr><td>写方案</td><td>进行中</td><td>前端</td><td>2026-12-03</td><td>3</td><td>0.5</td><td></td></tr>", "<tr><td>评审</td><td>已完成</td><td>前端, 后端</td><td>2026-11-20</td><td>2</td><td>1</td><td>✓</td></tr>", "<tr><td>上线</td><td>待开始</td><td></td><td></td><td>5</td><td>0</td><td></td></tr>"];
+  const read = (filters, day) => atDay(day, () => databaseReadings(parseReport(page(ok(filtering(filters), COLUMNS, rows))))[0]);
+  const month = read([{ prop: "due", op: "within", value: "this_month" }], "2026-12-05");
+  assert.ok(month.includes("筛 (list, filters 截止 within this_month (2026-12-01 to 2026-12-31 as of today), 1 of 3 records shown: 写方案;"), `the range worked out as of the day of the check, the records it keeps: ${month}`);
+  const last = read([{ prop: "due", op: "within", value: "last_month" }], "2026-12-05");
+  assert.ok(last.includes("截止 within last_month (2026-11-01 to 2026-11-30 as of today), 1 of 3 records shown: 评审;"), `another day, another month: ${last}`);
+  const week = read([{ prop: "due", op: "within", value: "this_week" }], "2026-12-06");
+  assert.ok(week.includes("截止 within this_week (2026-11-30 to 2026-12-06 as of today), 1 of 3 records shown: 写方案;"), `a week from Monday to Sunday (the Sunday is in it): ${week}`);
+  const me = read([{ prop: "status", op: "is", value: ["__me"] }], "2026-12-05");
+  assert.ok(me.includes("状态 is 我 (each reader's own name, set in their browser; the check counts it as no one), 0 of 3 records shown"), `"me" said, as no one: ${me}`);
+  const notMe = read([{ prop: "status", op: "isnot", value: ["__me"] }], "2026-12-05");
+  assert.ok(notMe.includes("状态 isnot 我 (each reader's own name, set in their browser; the check counts it as no one), 3 of 3 records shown"), `"is not me" keeps every record: ${notMe}`);
+}
+
 // ---------- an option's icon: a value of no icon's kind noted, the board's columns' icons said ----------
 {
   const columns = COLUMNS.map((column) => (column.id === "status" ? { ...column, options: [{ name: "待开始", color: "gray", icon: "🚀" }, { name: "进行中", color: "blue", icon: "rocket" }, { name: "已完成", color: "green", done: true, icon: "/icons/airplane_blue.svg" }] } : column));
@@ -339,4 +455,4 @@ const ok = (views, columns = COLUMNS, rows = ROWS, header = HEADER) => database(
   assert.deepEqual(saidOf(ok([{ id: "board", name: "看板", layout: "board", boardBy: "status" }], COLUMNS.map((column) => (column.id === "status" ? { ...column, options: column.options.map((option) => ({ ...option, icon: "assets/icon-0123456789ab.png" })) } : column)))), [], "an image of the folder: nothing to say");
 }
 
-console.log("Checked what gallery check notes of a database: none on one as the format writes it (every field of a column and a view), the browser scenarios' sample or databases.md's example; a field, a kind, a layout or an id that is none, a view naming a column by its name or naming none, a filter's condition and value of another kind, totals of another kind or hidden, a board, a calendar and a chart of the wrong column or none, a formula naming a column or a function there is not, formulas naming each other round, one that does not read; header cells of no column and columns of no header cell, rows of fewer cells, cells that are no value of their column, options the cells name and the column does not list; what the div holds besides its parts; and the line and column of each problem that makes one read-only, in gallery check's notes; and JSON that does not read failed with the line it stops at (a comma before a closing bracket, two values with no comma, a comment); and the line of information on each database (its records, each view's filters, records shown and their titles, a table's totals, a board's columns, a calendar's days, a chart's numbers and its color, a grouped table's groups with their totals, what a card shows and its size, numbers drawn as bars or stars, how wide it is drawn, the records that have a body) and a body repeating its record's notes.");
+console.log("Checked what gallery check notes of a database: none on one as the format writes it (every field of a column and a view), the browser scenarios' sample or databases.md's example; a field, a kind, a layout or an id that is none, a view naming a column by its name or naming none, a filter's condition and value of another kind (a range of days that is none or written to another condition, __me on a column that is no select's or multi's), a range and 我 said in a view's line, totals of another kind or hidden, a board, a calendar and a chart of the wrong column or none, a formula naming a column or a function there is not, formulas naming each other round, one that does not read; header cells of no column and columns of no header cell, rows of fewer cells, cells that are no value of their column, options the cells name and the column does not list; what the div holds besides its parts; and the line and column of each problem that makes one read-only, in gallery check's notes; and JSON that does not read failed with the line it stops at (a comma before a closing bracket, two values with no comma, a comment); and the line of information on each database (its records, each view's filters, records shown and their titles, a table's totals, a board's columns, a calendar's days, a chart's numbers and its color, a grouped table's groups with their totals, what a card shows and its size, numbers drawn as bars or stars, how wide it is drawn, the records that have a body) and a body repeating its record's notes.");

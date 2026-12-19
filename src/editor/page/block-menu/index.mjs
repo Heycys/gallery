@@ -1,11 +1,12 @@
 import { colorLook } from "../../components/colors.mjs";
-import { COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, PICTURED, boxRole, takesBelow } from "../../components/registry.mjs";
+import { COLORS_BY, COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, PICTURED, boxRole, takesBelow } from "../../components/registry.mjs";
 import { COUNTS, columnsIcon } from "../../components/columns/index.mjs";
 import { LINK_ICON } from "../../components/icons.mjs";
 import { extentOf } from "../geometry.mjs";
 import { outerOf } from "../block-info.mjs";
 import { ICONS } from "../menu.mjs";
 import { offeredTurn } from "../offered.mjs";
+import { allows } from "../profile.mjs";
 import { columnOps, menuRow, pageOfUnit, rowBeside, sectionOps } from "../page-objects.mjs";
 import { MENU_COLUMNS, MENU_WIDTH, typeGrid } from "../type-grid.mjs";
 import { rememberType, typeItems } from "../slash-menu/index.mjs";
@@ -57,11 +58,14 @@ const WIDTH = MENU_WIDTH; // the menu, as wide as its grid (no room left beside 
  * the column a block stands in. look(elements, change): the editor's undoable change of classes (the
  * color rows). copyLink(target): the block's address on the clipboard, in the click on its row; null
  * on a page no address leads to; linkAhead(): the menu opens with that row, what the click will want is read now.
- * picture(target, info): 下载为图片, the block's picture downloaded (block-picture.mjs), or null for no such row.
+ * picture(target, info): 下载为图片, the block's picture downloaded (block-picture.mjs), or null for no such row. rich(targets):
+ * 复制为富文本, the blocks with what folded headings among them hide on the clipboard as other programs paste them, formats and
+ * pictures (clipboard/rich.mjs), or null for no such row: one block's right below 复制块链接, several's right above 删除.
  */
-export function createBlockMenu({ info, menu, selection, remove, takenWith = (units) => units, turnInto, convert, turnIntoAll = () => null, convertAll = () => {}, below, belowTypes = () => [], add, look, copyLink = () => {}, linkAhead = () => {}, picture = null }) {
-  const chapters = sectionOps();
-  const columns = columnOps();
+export function createBlockMenu({ info, menu, selection, remove, takenWith = (units) => units, turnInto, convert, turnIntoAll = () => null, convertAll = () => {}, below, belowTypes = () => [], add, look, copyLink = () => {}, linkAhead = () => {}, picture = null, rich = null }) {
+  // 分区与分栏's rows where the page has sections and columns (its profile: a Markdown document's has neither).
+  const chapters = allows("sections") ? sectionOps() : null;
+  const columns = allows("columns") ? columnOps() : null;
   const { kindOf, nameOf, keepText, boxKindOf } = info;
 
   // A new section can go right after any block standing in the page or a Sheet panel.
@@ -72,8 +76,9 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
   // "颜色 ›" for blocks that all take a color: the families they all take (a text block's text and
   // background, a highlight block's or a code block's background: registry.mjs COLOR_FAMILIES), one
   // undo step for them all; a family's color they all show with none of it (a callout's blue:
-  // COLOR_DEFAULTS) stands for none.
-  const familiesOf = (target) => COLOR_FAMILIES[kindOf(target)] ?? [];
+  // COLOR_DEFAULTS) stands for none. A page of no colors (its profile) has none, but those a block takes by a feature its
+  // profile has (`colorsBy`: a highlight block's background on a Markdown page of no vault, `[!highlight|yellow]`, md-highlight).
+  const familiesOf = (target) => (allows("color") ? COLOR_FAMILIES[kindOf(target)] ?? [] : Object.entries(COLORS_BY[kindOf(target)] ?? {}).find(([feature]) => allows(feature))?.[1] ?? []);
   const colorable = (target) => familiesOf(target).length > 0;
   const defaultOf = (target, family) => COLOR_DEFAULTS[kindOf(target)]?.[family] ?? null;
   const colorRow = (units) => {
@@ -160,6 +165,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
       const sections = [...(wrap !== null ? [{ label: t("组成新分区"), icon: ICONS.group, disabled: Boolean(wrap), note: wrap || undefined, run: () => chapters.wrap(takenWith(group)) }] : []), ...dissolveRow(group)];
       // Neighbours in one container go side by side, a column each.
       items.push(...groupRow(sections, splitRows(group)));
+      if (rich) items.push({ label: t("复制为富文本"), icon: ICONS.copy, run: () => rich(takenWith(group)) });
       items.push({ label: t("删除"), icon: ICONS.trash, hint: "Del", danger: true, disabled: Boolean(refused), note, run: () => remove(group) });
       const label = t("{0} 块的操作", group.length);
       menu.open(items, rect, side ? { label, highlight: false, width: WIDTH, side } : { label, highlight: false, width: WIDTH, around: extentOf(target) });
@@ -202,7 +208,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
         : { label: t("在下方新建"), icon: ICONS.plus, run: () => { selection.clear(); below(target, "paragraph"); } });
     }
     const sections = [];
-    if (chapter(target)) sections.push({ label: t("在下方新建分区"), icon: ICONS.section, run: () => add(target, "section") });
+    if (chapters && chapter(target)) sections.push({ label: t("在下方新建分区"), icon: ICONS.section, run: () => add(target, "section") });
     if (chapters?.wrapCheck(takenWith([target])) === "") sections.push({ label: t("组成新分区"), icon: ICONS.group, run: () => chapters.wrap(takenWith([target])) });
     sections.push(...dissolveRow([target]));
     const splits = splitRows([target]);
@@ -214,6 +220,8 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
       linkAhead();
       items.push({ label: t("复制块链接"), icon: LINK_ICON, run: () => copyLink(target) });
     }
+    // For other programs, with its formats and pictures (飞书, 微信, Word, a mail): what 复制为富文本 makes of it (a folded heading with what it hides).
+    if (rich) items.push({ label: t("复制为富文本"), icon: ICONS.copy, run: () => rich(takenWith([target])) });
     // What takes the block out of the page, beside its address: its picture, for a figure and a whole block.
     if (picture && PICTURED.has(kindOf(target))) items.push({ label: t("下载为图片"), icon: ICONS.download, run: () => picture(target, info) });
     const reason = keepText(target);

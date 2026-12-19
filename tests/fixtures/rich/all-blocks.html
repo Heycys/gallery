@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="gallery:format" content="1">
+<meta name="gallery:id" content="7f3c9a12-4b5e-4d61-8e2f-0a1b2c3d4e5f">
+<meta name="description" content="富文本复制用的样例：每种内置块各一个。">
+<script type="application/yaml" data-gallery-properties>
+status: 草稿
+tags: [样例, 富文本]
+owner: 示例作者
+</script>
+<title>富文本样例</title>
+<style>
+.own-metrics { display: flex; gap: 12px; }
+</style>
+</head>
+<body>
+<main class="doc-page" data-doc-id="7f3c9a12-4b5e-4d61-8e2f-0a1b2c3d4e5f">
+<header class="doc-header"><h1 class="doc-title">富文本样例</h1></header>
+
+<section class="doc-summary">
+<p><strong>🧭 概括</strong></p>
+<p>这份样例覆盖每一种内置块，用来检查复制为富文本的输出。</p>
+</section>
+
+<h2 data-block-id="intro0001">引言</h2>
+<p>普通文字<strong>粗体</strong><em>斜体</em><u>下划线</u><s>删除线</s><code>代码</code>，<a href="https://example.com/doc?a=1&amp;b=2">网页链接</a>、<a href="mailto:hello@example.com">邮件</a>、<a href="other.html">另一篇文档</a>、<a href="../drafts/plan.md">上一层的笔记</a>、<a href="http://127.0.0.1:8080/~fp-a1b2c3/__gallery/edit/x">本机服务</a>、<a href="http://localhost:5173/x">本机网页</a>、<a href="assets/report.pdf">本机文件</a>、<a href="file:///home/me/notes.txt">文件地址</a>、<a href="javascript:alert(1)">脚本链接</a>、<a href="#intro0001">页内标题</a>，<span class="doc-text-red">红字</span><span class="doc-highlight-yellow">黄底</span>，行内公式 <span class="doc-math-inline">\(E=mc^2\)</span>，H<sub>2</sub>O，x<sup>2</sup>。</p>
+<p>中文里的软换行
+不该变成空格，中文标点前后也一样，
+English words
+keep one space.</p>
+<p class="doc-align-center">居中的一段。</p>
+<p class="doc-note">小字：来源和口径。</p>
+<p>零宽<span>​</span>空格和&nbsp;不换行空格。</p>
+<p></p>
+
+<h3>列表</h3>
+<ul>
+<li>第一项</li>
+<li>第二项<ul><li>第二项的子项<ul><li>更深一层</li></ul></li></ul></li>
+</ul>
+<ol start="3">
+<li>从三开始</li>
+<li>第四</li>
+</ol>
+<ul class="doc-todo">
+<li data-checked>已完成的待办</li>
+<li>没做的待办</li>
+</ul>
+
+<h3>引用和提示</h3>
+<blockquote><p>引用的一段话。</p><p>引用的第二段。</p></blockquote>
+<blockquote data-md-alert="warning"><p>GitHub 提示的内容。</p></blockquote>
+<aside class="doc-panel"><div class="doc-icon">💡</div><p>高亮块的第一行</p><p>高亮块的第二段</p></aside>
+<div class="doc-callout"><p><strong>提示块：</strong>只在需要时使用。</p></div>
+<details class="doc-details"><summary><span class="doc-details-summary-label">折叠列表的标题</span></summary><div class="doc-details-content"><p>折叠里的内容。</p></div></details>
+<p>打开<a class="doc-dialog-trigger" href="#card-detail">详情卡片</a>看更多。</p>
+
+<h3>代码和公式</h3>
+<div class="doc-code" data-language="python"><div class="doc-code-title">demo.py</div><pre><code>def add(a, b):
+    # 四个空格缩进
+	return a + b	# 制表符
+
+print(add(1, 2))</code></pre></div>
+<div class="doc-diff">
+<div class="doc-code-title">score.ts</div>
+<script type="application/json">{"lines":[{"type":"unchanged","content":"const a = 1;"},{"type":"removed","content":"const b = 2;"},{"type":"added","content":"const b = 3;"}]}</script>
+</div>
+<div class="doc-math-block">\[\int_0^1 x\,dx = \frac{1}{2}\]</div>
+<hr>
+
+<h3>表格</h3>
+<div class="doc-table-wrap"><table class="doc-table">
+<thead><tr><th>项目</th><th class="doc-align-right">数量</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td rowspan="2">合并两行</td><td class="doc-align-right">12</td><td>普通格</td></tr>
+<tr><td class="doc-align-right">8</td><td>有<strong>粗体</strong>的格</td></tr>
+<tr><td colspan="2">合并两列</td><td>最后一格</td></tr>
+</tbody>
+</table></div>
+
+<div class="doc-database">
+<script type="application/json">{
+  "columns": [
+    { "id": "title", "name": "任务", "type": "title" },
+    { "id": "status", "name": "状态", "type": "select", "options": [{ "name": "进行中", "color": "blue" }, { "name": "已完成", "color": "green", "done": true }] },
+    { "id": "hours", "name": "工时", "type": "number" }
+  ],
+  "views": [{ "id": "all", "name": "全部", "layout": "table" }]
+}</script>
+<table>
+<thead><tr><th data-column="title">任务</th><th data-column="status">状态</th><th data-column="hours">工时</th></tr></thead>
+<tbody>
+<tr><td>写样例</td><td>已完成</td><td>2</td></tr>
+<tr><td>核对输出</td><td>进行中</td><td>3</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>图片和卡片</h3>
+<figure class="doc-image"><img src="assets/photo.png" alt="示例图片"><figcaption>图片的说明</figcaption></figure>
+<figure class="doc-image"><img src="https://example.com/remote.png" alt="远程图片"></figure>
+<figure class="doc-figure"><h3>工时图表</h3><div data-doc-chart="bars"><script type="application/json">[{"名称":"甲","工时":3},{"名称":"乙","工时":5}]</script></div><figcaption>图表的说明</figcaption></figure>
+<figure class="doc-figure"><h3>自己画的图</h3><svg viewBox="0 0 10 10"><text x="1" y="5">节点</text></svg></figure>
+<figure class="doc-file"><a class="doc-file-link" href="assets/data.csv" download="数据.csv"><span class="doc-file-name">数据.csv</span></a><figcaption></figcaption></figure>
+<figure class="doc-embed"><iframe src="https://example.com/embed"></iframe><figcaption>嵌入的网页</figcaption></figure>
+<figure class="doc-bookmark"><a class="doc-bookmark-card" href="https://example.com/article"><span class="doc-bookmark-text"><span class="doc-bookmark-title">书签的标题</span><span class="doc-bookmark-description">书签的描述</span><span class="doc-bookmark-url"><span class="doc-bookmark-href">https://example.com/article</span></span></span></a></figure>
+
+<h3>布局</h3>
+<div class="doc-columns">
+<div class="doc-column"><p>左栏</p></div>
+<div class="doc-column"><p>右栏</p></div>
+</div>
+<section class="doc-section"><h4>分区标题</h4><p>分区里的一段。</p></section>
+<section class="doc-sheet-shell" data-doc-sheets="demo">
+<div class="doc-sheet-tabs" role="tablist"><button class="doc-sheet-tab" type="button" id="tab-a" data-sheet-tab="a" aria-controls="sheet-a">第一页</button><button class="doc-sheet-tab" type="button" id="tab-b" data-sheet-tab="b" aria-controls="sheet-b">第二页</button></div>
+<div id="sheet-a" data-doc-sheet="a" role="tabpanel"><p>第一页的内容。</p></div>
+<div id="sheet-b" data-doc-sheet="b" role="tabpanel"><p>第二页的内容。</p></div>
+</section>
+<ol class="doc-flow">
+<li><p><strong>第一步</strong></p><p>准备材料</p></li>
+<li><p><strong>第二步</strong></p><p>写成文档</p></li>
+</ol>
+
+<h3>别的块</h3>
+<div class="own-metrics"><span>指标甲</span><span>42</span></div>
+<div data-doc-component="sample/stat"><p>自定义块的字</p></div>
+<p>带脚注的一句<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="1"><sup>1</sup></span>。</p>
+<section class="doc-md-footnotes">
+<div class="doc-md-footnote" data-md-footnote="1"><p>脚注的内容。</p></div>
+</section>
+
+<dialog class="doc-dialog" id="card-detail">
+<div class="doc-dialog-panel"><div class="doc-dialog-content">
+<h3>详情卡片的标题</h3>
+<p>详情卡片里的一段。</p>
+</div></div>
+</dialog>
+</main>
+</body>
+</html>

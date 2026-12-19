@@ -1,0 +1,39 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="gallery:format" content="1">
+	<title>CRLF 和 BOM</title>
+</head>
+<body>
+<main class="doc-page" data-doc-id="crlf">
+	<header class="doc-header"><h1 class="doc-title">CRLF 和 BOM</h1></header>
+	这份文档的行尾是 CRLF，开头有 BOM，缩进用 Tab。
+	<section data-doc-sheets="phases">
+		<section>
+			<h3>准备</h3>
+			<p>收集数据，清理格式。</p>
+			<ul>
+				<li><input type="checkbox" checked> 下载原始表</li>
+				<li><input type="checkbox"> 去掉重复行</li>
+				<li><input type="checkbox"> 统一日期格式</li>
+			</ul>
+		</section>
+		<section>
+			<h3>分析</h3>
+			<p>按月汇总，比较两组。</p>
+			<table>
+				<tr><th>月份</th><th>甲组</th><th>乙组</th></tr>
+				<tr><td>一月</td><td>12</td><td>15</td></tr>
+				<tr><td>二月</td><td>14</td><td>13</td></tr>
+			</table>
+		</section>
+	</section>
+	<details>
+		<summary>附注</summary>
+		<p>数据来自内部系统。</p>
+	</details>
+	<p>最后一段，<kbd>Ctrl</kbd>+<kbd>S</kbd> 保存。</p>
+</main>
+</body>
+</html>

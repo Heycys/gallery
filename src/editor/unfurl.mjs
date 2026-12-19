@@ -1,11 +1,13 @@
 import { refusal, said } from "../shared/i18n/index.mjs";
-import { SITE_ICON_BYTES, SITE_ICON_TYPES, loginTitle } from "../shared/web-links.mjs";
 import { fetchWeb, readLimited, readWhole } from "./net-fetch.mjs";
 // What a web page says of itself, for a bookmark (components/bookmark/): its title (og:title, twitter:title or
 // <title>), its description (og:description, twitter:description or description), its icon (the
 // page's link rel=icon, else /favicon.ico) and its cover (og:image, twitter:image). The page is read
 // once (10 s, 1.5 MB at most); the icon and the cover are downloaded by `keep` (8 s, 5 MB at most,
-// images only) into the report's folder, so an export holds them; one that cannot be had is left out.
+// images only) into the report's folder, so an export holds them; one that cannot be had is left out. Where each may be
+// fetched from is the page's reach (net-fetch.mjs fetchWeb's response.reach, its last hop's: "public" once one hop was, 5a-Q): a page
+// of the internet's icon and cover are fetched from the internet alone, whatever address its head names (an og:image of
+// 192.168.1.1 is none to have); a page of the reader's own network's go by where each stands.
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -66,11 +68,12 @@ export function parseMeta(html, base) {
   };
 }
 
-// An image from the web, or one a page wrote into its link as a data: address (8 s, 5 MB at most), or null.
-async function fetchImage(url) {
+// An image from the web, or one a page wrote into its link as a data: address (8 s, 5 MB at most), or null; `reach` the page's
+// (fetchWeb's response.reach).
+async function fetchImage(url, reach) {
   if (!url) return null;
   try {
-    const response = await fetchWeb(url, { timeout: 8000, accept: "image/*,*/*;q=0.5", protocols: ["http:", "https:", "data:"] });
+    const response = await fetchWeb(url, { timeout: 8000, accept: "image/*,*/*;q=0.5", protocols: ["http:", "https:", "data:"], reach });
     const type = (response.headers.get("content-type") ?? "").split(";")[0].trim();
     if (!response.ok || !/^image\//.test(type)) return null;
     const bytes = await readWhole(response, 5 * 1024 * 1024);
@@ -118,93 +121,6 @@ function loginAddress(address) {
   } catch { return false; }
 }
 
-/** A title suggestion, never a login page's title. Browser cookies stay in the browser. */
-export async function pageTitle(target) {
-  try {
-    const response = await fetchWeb(target, { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", headers: { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" } });
-    if ([401, 403].includes(response.status) || loginAddress(response.url)) {
-      response.body?.cancel().catch(() => {});
-      return { title: "", reason: "auth" };
-    }
-    const type = response.headers.get("content-type") ?? "";
-    if (!response.ok || !/html|xml/i.test(type)) {
-      response.body?.cancel().catch(() => {});
-      return { title: "", reason: "unknown" };
-    }
-    const title = parseMeta(decodeHtml(await readLimited(response, 1.5 * 1024 * 1024), type), response.url || target).title;
-    return loginTitle(title) ? { title: "", reason: "auth" } : { title: title.slice(0, 200) };
-  } catch { return { title: "", reason: "unknown" }; }
-}
-
-// What an icon's first bytes say it is, for a server that names none of SITE_ICON_TYPES (application/octet-stream).
-function sniffIcon(bytes) {
-  const head = bytes.subarray(0, 16);
-  if (head[0] === 0x89 && head.toString("latin1", 1, 4) === "PNG") return "image/png";
-  if (head[0] === 0 && head[1] === 0 && head[2] === 1 && head[3] === 0) return "image/x-icon";
-  if (head.toString("latin1", 0, 3) === "GIF") return "image/gif";
-  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "image/jpeg";
-  if (head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WEBP") return "image/webp";
-  if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(bytes.subarray(0, 512).toString("utf8"))) return "image/svg+xml";
-  return null;
-}
-
-// An icon at `url` as a data: address (one of SITE_ICON_TYPES, SITE_ICON_BYTES at most), or null.
-async function iconData(url, timeout) {
-  if (!url || timeout <= 0) return null;
-  try {
-    const response = await fetchWeb(url, { timeout, accept: "image/*,*/*;q=0.5", protocols: ["http:", "https:", "data:"] });
-    if (!response.ok) {
-      response.body?.cancel().catch(() => {});
-      return null;
-    }
-    const said = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    const bytes = await readWhole(response, SITE_ICON_BYTES);
-    if (!bytes?.length) return null;
-    const type = SITE_ICON_TYPES.includes(said) ? said : sniffIcon(bytes);
-    return type ? `data:${type};base64,${bytes.toString("base64")}` : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A site's own icon for a web link of the sidebar (shared/web-links.mjs siteIcon), fetched once as the link is
- * added: the page's <link rel~=icon> (its head read, 512 KB at most), else /favicon.ico of where it ended up,
- * through the fetch a bookmark's title is read with (fetchWeb: http or https, the system's proxy, this
- * computer and the local network direct); PNG, ICO, SVG, JPEG, WebP or GIF, 16 KB at most, as a data: address.
- * `timeout` ms in all; null when none is had in it (never a failure of the add). GALLERY_SITE_ICON=off fetches
- * none, =local those of this computer alone (the tests set it: a test's link to example.com asks no real site).
- */
-export async function siteIcon(target, { timeout = 4000, env = process.env } = {}) {
-  if (env.GALLERY_SITE_ICON === "off") return null;
-  if (env.GALLERY_SITE_ICON === "local") {
-    let host = "";
-    try {
-      host = new URL(target).hostname.replace(/^\[|\]$/g, "");
-    } catch {}
-    if (!/^(127\.\d+\.\d+\.\d+|localhost|::1)$/i.test(host)) return null;
-  }
-  const until = Date.now() + timeout;
-  const left = () => until - Date.now();
-  let base = target;
-  let found = null;
-  try {
-    const response = await fetchWeb(target, { timeout: left(), accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" });
-    base = response.url || target;
-    const type = response.headers.get("content-type") ?? "";
-    if (response.ok && /html|xml/i.test(type)) found = parseMeta(decodeHtml(await readLimited(response, 512 * 1024), type), base).icon;
-    else response.body?.cancel().catch(() => {});
-  } catch {
-    return null;
-  }
-  let fallback = null;
-  try {
-    fallback = new URL("/favicon.ico", base).href;
-  } catch {}
-  const icon = await iconData(found, left());
-  return icon ?? (found !== fallback ? iconData(fallback, left()) : null);
-}
-
 /**
  * A web page's bookmark: { url (where it ended up), title, description, icon, cover }; the icon and
  * the cover what `keep(bytes, stem)` made of their images (a file of the report's folder), or null.
@@ -212,6 +128,7 @@ export async function siteIcon(target, { timeout = 4000, env = process.env } = {
  */
 export async function unfurl(target, keep, { icon: wantIcon = true, cover: wantCover = true } = {}) {
   const response = await fetchWeb(target, { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", headers: { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" } });
+  const { reach } = response; // the page's start's, its icon and cover held to it
   const final = response.url || new URL(target).href;
   const type = response.headers.get("content-type") ?? "";
   if (!response.ok) throw refusal(said("网页返回 {0}", response.status), { reason: "download" });
@@ -221,7 +138,7 @@ export async function unfurl(target, keep, { icon: wantIcon = true, cover: wantC
   }
   const info = parseMeta(decodeHtml(await readLimited(response, 1.5 * 1024 * 1024), type), final);
   const save = async (address, stem) => {
-    const bytes = await fetchImage(address);
+    const bytes = await fetchImage(address, reach);
     try {
       return bytes ? await keep(bytes, stem) : null;
     } catch {

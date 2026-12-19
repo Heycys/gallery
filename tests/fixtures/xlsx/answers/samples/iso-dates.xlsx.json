@@ -1,0 +1,8 @@
+{"file":"samples/iso-dates.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:D1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29,8.29,8.29],"cells":[
+  {"a":"A1","text":"2026/12/15","t":"number","v":46371,"nf":"yyyy/m/d"},
+  {"a":"B1","text":"46371","t":"number","v":46371,"nf":"General"},
+  {"a":"C1","text":"2026/12/15 8:30","t":"number","v":46371.354166666664,"nf":"yyyy/m/d h:mm"},
+  {"a":"D1","text":"0.354166667","t":"number","v":0.35416666666666669,"nf":"General"}
+]}
+]}

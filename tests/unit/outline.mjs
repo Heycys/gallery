@@ -177,6 +177,12 @@ import { instrument } from "../../src/editor/source.mjs";
     setPreference("outlineCollapsed", true);
     assert.deepEqual([preference("outlineCollapsed"), JSON.parse(dom.window.localStorage.getItem(PREFERENCES_KEY)).outlineCollapsed], [true, true], "collapsed: kept, for every report");
     setPreference("outlineCollapsed", false);
+    // A word (the picture view's backdrop, features/preview/ImageView.tsx): kept as a word, anything else its default.
+    assert.equal(preference("imageBackdrop"), "checker", "the picture view's backdrop: the checkerboard until picked");
+    setPreference("imageBackdrop", "black");
+    assert.deepEqual([preference("imageBackdrop"), JSON.parse(dom.window.localStorage.getItem(PREFERENCES_KEY)).imageBackdrop], ["black", "black"], "a word kept as it is");
+    setPreference("imageBackdrop", 3);
+    assert.equal(preference("imageBackdrop"), "checker", "no word: its default");
     let heard = 0;
     onOutlineOpen(() => { heard++; });
     const told = (key) => dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key }));

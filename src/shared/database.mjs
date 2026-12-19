@@ -44,11 +44,18 @@
 //
 //   <table>…<tr data-record="r7">…</tr>…</table>
 //   <div class="doc-database-pages">
+//     <div data-doc-slot="template"><h2>…</h2><p>…</p></div>
 //     <div data-doc-slot="record:r7"><h2>…</h2><p>…</p></div>
 //   </div>
+//
+// Its record template (the first slot of its pages named "template", TEMPLATE_SLOT: none of a record's, first in
+// them) is the body a record made on the page starts with, a copy of its blocks (the kit's 新建, a blank body's
+// 使用记录模板): the document's own blocks as a body's, of the same rules (no database in it). One a database; no
+// field of its JSON says it, the slot alone.
 
 import { refusedInData } from "./components/installed.mjs";
 import { PROVISIONAL } from "./provisional.mjs";
+import { RECORD_ID } from "./record-place.mjs";
 
 /** The class that makes an element a database. */
 export const DATABASE_CLASS = "doc-database";
@@ -76,11 +83,17 @@ export const ICONS_CLASS = "doc-database-icons";
 /** The icons the options of `columns` (readDatabase's) say, each once in their order: the words of each that is a string. */
 export const optionIcons = (columns) => [...new Set(columns.flatMap((column) => (column.options ?? []).map((option) => option.icon)).filter((icon) => typeof icon === "string" && icon !== ""))];
 
-/** What a record's id may be: letters, digits, "-" and "_", 64 at most. */
-export const RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** What a record's id may be: letters, digits, "-" and "_", 64 at most (record-place.mjs, which a link to a record reads by too). */
+export { RECORD_ID };
 
 /** The name of the slot of record `id`'s body. */
 export const recordSlot = (id) => `record:${id}`;
+
+/** The name of the slot of a database's record template (a body the records made on the page start with). */
+export const TEMPLATE_SLOT = "template";
+
+/** Whether a slot's name is one a database's pages hold: a record's body (record:<id>) or its template. */
+export const bodySlot = (name) => name === TEMPLATE_SLOT || slotRecord(name) !== null;
 
 /** The record a slot's name says (`record:<id>`), or null. */
 export const slotRecord = (name) => {
@@ -283,7 +296,9 @@ function columnOf(given, at) {
       ...(option.icon !== undefined ? { icon: structuredClone(option.icon) } : {}),
     })).filter((option) => !seen.has(option.id) && seen.add(option.id));
   }
-  if (type === "number") {
+  // A number's has one always; a formula's only where the JSON says one (a formula with none shows its number as it
+  // always did, to two decimals, and is written back with none: no byte of a file that says nothing changes).
+  if (type === "number" || (type === "formula" && isObject(given?.numberFormat))) {
     const format = isObject(given?.numberFormat) ? given.numberFormat : {};
     column.numberFormat = {
       format: NUMBER_FORMATS.includes(format.format) ? format.format : "number",
@@ -295,6 +310,11 @@ function columnOf(given, at) {
   return column;
 }
 
+/** How many of a table's first columns stay as it scrolls sideways when its view does not say (the first one: its title). */
+export const FROZEN_DEFAULT = 1;
+/** A view's `frozen` as read: a whole number from 0, FROZEN_DEFAULT where it is none. */
+export const frozenOf = (value) => (Number.isInteger(value) && value >= 0 ? value : FROZEN_DEFAULT);
+
 // A view as the kit reads it: what it says of itself, checked against the columns there are, its
 // defaults filled in.
 function viewOf(given, at, columns) {
@@ -304,8 +324,10 @@ function viewOf(given, at, columns) {
   const layout = LAYOUTS.includes(given?.layout) ? given.layout : "table";
   // An option a filter names, by its id or its name (what an Agent may write), the name as the options' own are
   // held (optionName: "C、D" is the option C D).
-  const optionIds = (column, values) => (Array.isArray(values) ? values : [values]).map((value) => {
-    if (value === "__none") return value;
+  // A filter's value may also be "__me" (the option of the reader's own name: each reader picks theirs in the page, the
+  // kit's data/me.js), not a board's hidden columns' (`me`: whether it is read).
+  const optionIds = (column, values, me = false) => (Array.isArray(values) ? values : [values]).map((value) => {
+    if (value === "__none" || (me && value === "__me")) return value;
     const option = (column?.options ?? []).find((each) => each.id === value) ?? (typeof value === "string" ? (column?.options ?? []).find((each) => each.name === optionName(value)) : null);
     return option?.id ?? null;
   }).filter(Boolean);
@@ -316,7 +338,7 @@ function viewOf(given, at, columns) {
     hidden: (Array.isArray(given?.hidden) ? given.hidden : []).filter(known),
     filters: (Array.isArray(given?.filters) ? given.filters : []).filter((filter) => isObject(filter) && known(filter.prop) && typeof filter.op === "string").map((filter, index) => {
       const column = byId.get(filter.prop);
-      const value = column && (column.type === "select" || column.type === "multi") && Array.isArray(filter.value ?? []) ? optionIds(column, filter.value ?? []) : filter.value;
+      const value = column && (column.type === "select" || column.type === "multi") && Array.isArray(filter.value ?? []) ? optionIds(column, filter.value ?? [], true) : filter.value;
       return { id: words(filter.id) || `f${index + 1}`, prop: filter.prop, op: filter.op, ...(value !== undefined ? { value } : {}), ...(filter.segments === true ? { segments: true } : {}) };
     }),
     sorts: (Array.isArray(given?.sorts) ? given.sorts : []).filter((sort) => isObject(sort) && known(sort.prop)).map((sort) => ({ prop: sort.prop, dir: sort.dir === "desc" ? "desc" : "asc" })),
@@ -333,6 +355,8 @@ function viewOf(given, at, columns) {
   if (["s", "m", "l"].includes(given?.cardSize)) view.cardSize = given.cardSize;
   if (["side", "center"].includes(given?.open)) view.open = given.open;
   for (const flag of ["wrap", "clickEdit", "showCalc"]) if (given?.[flag] === true) view[flag] = true;
+  // 固定列: how many of a table's first columns stay as the others scroll sideways (0 none), 1 unless it says (the title's).
+  view.frozen = frozenOf(given?.frozen);
   if (isObject(given?.chart)) {
     const chart = given.chart;
     view.chart = {
@@ -355,7 +379,7 @@ const formulaByIds = (formula, columns) => formula.replace(/\{([^}]+)\}/g, (whol
 });
 
 /** A new view's fields the JSON need not say: what readDatabase fills in. */
-const VIEW_DEFAULTS = { hidden: [], filters: [], sorts: [], groupBy: null, calc: {} };
+const VIEW_DEFAULTS = { hidden: [], filters: [], sorts: [], groupBy: null, calc: {}, frozen: FROZEN_DEFAULT };
 
 // ---------- the whole: read and written ----------
 
@@ -490,10 +514,11 @@ export function readDatabase({ json = null, header = [], rows = [], links = [], 
     cellColumns.forEach((column, at) => {
       if (!column || column.id in values) return;
       if (cellAttrs[index]?.[at]?.length) attrs[column.id] = cellAttrs[index][at];
-      // A url cell holding one link is its address; a link in any other column is no value the format holds.
+      // A url cell holding one link is its address; a link in any other column is no value the format holds (the
+      // database reads only), and its value is the link's words, as it shows, not the address it goes to.
       const link = links[index]?.[at] ?? null;
       if (link !== null && column.type !== "url" && !problems.some((problem) => problem.code === "link")) problems.push({ code: "link" });
-      const value = cellValue(link ?? words[at] ?? "", column, addOption);
+      const value = cellValue(column.type === "url" ? link ?? words[at] ?? "" : words[at] ?? "", column, addOption);
       values[column.id] = value;
       const html = cells[index]?.[at];
       const text = cellText(value, column);
@@ -538,7 +563,7 @@ function writtenColumn(column) {
       ...(option.icon !== undefined ? { icon: structuredClone(option.icon) } : {}),
     }));
   }
-  if (column.type === "number" && column.numberFormat) {
+  if ((column.type === "number" || column.type === "formula") && column.numberFormat) {
     const { format, decimals, display } = column.numberFormat;
     if (format !== "number" || decimals !== null || display !== "number") out.numberFormat = { format, decimals, display };
   }
@@ -559,6 +584,7 @@ function writtenView(view) {
   for (const key of ["boardBy", "dateBy", "cardSize", "open"]) if (view[key]) out[key] = view[key];
   if (view.boardHidden?.length) out.boardHidden = [...view.boardHidden];
   for (const flag of ["wrap", "clickEdit", "showCalc"]) if (view[flag]) out[flag] = true;
+  if (view.frozen !== undefined && frozenOf(view.frozen) !== FROZEN_DEFAULT) out.frozen = frozenOf(view.frozen);
   if (view.chart) out.chart = { ...view.chart };
   return out;
 }
@@ -846,13 +872,16 @@ export function databasePages(host) {
     const name = attributeOf(node, "data-doc-slot");
     const first = !names.has(name);
     names.add(name);
-    return { name, record: slotRecord(name), first, node };
+    return { name, record: slotRecord(name), template: name === TEMPLATE_SLOT, first, node };
   }) : [];
   return { pages, slots };
 }
 
 /** The slot of record `id`'s body in a database element (a DOM's), or null. */
 export const bodyOf = (host, id) => databasePages(host).slots.find((slot) => slot.first && slot.record === id)?.node ?? null;
+
+/** The slot of a database element's record template (a DOM's or parse5's: the first of its pages named so), or null. */
+export const templateOf = (host) => databasePages(host).slots.find((slot) => slot.template && slot.first)?.node ?? null;
 
 /** The body a database element (a DOM's) shows for a record before its first word (PROVISIONAL: the page's, never the file's), or null. */
 export const provisionalOf = (host) => databasePages(host).pages?.querySelector(`:scope > div[data-doc-slot][${PROVISIONAL}]`) ?? null;
@@ -908,13 +937,14 @@ export function cleanDatabase(root, doc) {
   if (root?.nodeType !== 1 || root.localName !== "div" || root.getAttribute("class") !== DATABASE_CLASS) return null;
   if ([...root.attributes].some(({ name }) => name !== "class" && name !== "data-block-id")) return null;
   const kids = [...root.childNodes];
-  // Its records' bodies, carried apart (a copy's blocks): its pages of empty slots alone, each a record's, once.
+  // Its records' bodies and its record template, carried apart (a copy's blocks): its pages of empty slots alone, each a
+  // record's or the template's, once.
   const isPages = (node) => node.localName === "div" && node.getAttribute("class") === PAGES_CLASS && node.attributes.length === 1;
   if (kids.some((node) => !(node.nodeType === 3 && !node.data.trim()) && !(node.nodeType === 1 && ((node.localName === "script" && isJsonType(node.getAttribute("type")) && node.attributes.length === 1) || (node.localName === "table" && [...node.attributes].every(({ name }) => harmlessAttribute(name))) || isPages(node))))) return null;
   if (kids.filter((node) => node.localName === "script").length > 1 || kids.filter((node) => node.localName === "table").length > 1 || kids.filter(isPages).length > 1) return null;
   const pages = kids.find(isPages) ?? null;
   const bodies = pages ? [...pages.childNodes].filter((node) => !(node.nodeType === 3 && !node.data.trim())) : [];
-  if (bodies.some((node) => node.nodeType !== 1 || node.localName !== "div" || node.attributes.length !== 1 || !slotRecord(node.getAttribute("data-doc-slot")) || node.childNodes.length > 0)) return null;
+  if (bodies.some((node) => node.nodeType !== 1 || node.localName !== "div" || node.attributes.length !== 1 || !bodySlot(node.getAttribute("data-doc-slot")) || node.childNodes.length > 0)) return null;
   if (new Set(bodies.map((node) => node.getAttribute("data-doc-slot"))).size !== bodies.length) return null;
   const read = readPlain(hostOf(root));
   if (read.json !== null && (/<\/script|<!--/i.test(read.json) || !read.json.trim())) return null;
@@ -964,11 +994,12 @@ export function cleanDatabase(root, doc) {
     host.append("\n", table);
   }
   const named = new Set(read.rowAttrs.map((attrs) => attrs.find(({ name }) => name === RECORD_ATTRIBUTE)?.value).filter(Boolean));
-  if (bodies.some((node) => !named.has(slotRecord(node.getAttribute("data-doc-slot"))))) return null;
+  if (bodies.some((node) => node.getAttribute("data-doc-slot") !== TEMPLATE_SLOT && !named.has(slotRecord(node.getAttribute("data-doc-slot"))))) return null;
   if (bodies.length > 0) {
     const made = doc.createElement("div");
     made.className = PAGES_CLASS;
-    for (const node of bodies) {
+    // Its template first, as a file holds it (TEMPLATE_SLOT).
+    for (const node of [...bodies].sort((a, b) => Number(b.getAttribute("data-doc-slot") === TEMPLATE_SLOT) - Number(a.getAttribute("data-doc-slot") === TEMPLATE_SLOT))) {
       const slot = doc.createElement("div");
       slot.setAttribute("data-doc-slot", node.getAttribute("data-doc-slot"));
       made.append(slot);
@@ -995,4 +1026,33 @@ export function newDatabase(language = "zh", rowCount = 3) {
     { id: "date", name: said.date, type: "date", width: 140 },
   ];
   return { columns, rows: Array.from({ length: rowCount }, (_, at) => ({ id: `r${at + 1}`, values: { title: "", status: null, date: null } })), views: [{ id: "v1", name: "", layout: "table", ...structuredClone(VIEW_DEFAULTS) }] };
+}
+
+// ---------- the names a page's databases are listed under ----------
+
+const NAME_MOST = 120; // characters of a heading a name keeps (the sidebar cuts what does not fit; the session carries no more)
+
+/**
+ * The names the workbench's sidebar lists a page's databases under (under the document's own row, only the page that is open),
+ * in the order they stand on the page. `list` is [{ heading, firstView }]:
+ * `heading` the words of the nearest heading before the database (a heading of the page's body, not the document's title; ""
+ * for none), `firstView` the name of its first view ("" for none). A database is named by its heading's words; with no
+ * heading before it, by its first view's name where that has one; else `fallback` (多维表格, said in the reader's language by
+ * the caller). Names that come out the same get " 2", " 3" after them in their order, the first keeping its own, and a name
+ * made so that another already is goes on to the next number. Returns the names, one per entry.
+ */
+export function databaseNames(list, fallback = "多维表格") {
+  const words = (text) => {
+    const clean = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+    const letters = [...clean];
+    return letters.length > NAME_MOST ? `${letters.slice(0, NAME_MOST).join("").trimEnd()}…` : clean;
+  };
+  const taken = new Set();
+  return list.map((entry) => {
+    const base = words(entry?.heading) || words(entry?.firstView) || fallback;
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+    taken.add(name);
+    return name;
+  });
 }

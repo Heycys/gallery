@@ -4,8 +4,14 @@
 // Vite, no esbuild, no TypeScript package, no canvas and nothing installed but what its package.json
 // lists, and writes nothing into its own folder (a global install may be read-only):
 //   dist/      the CLI (dist/cli.mjs), the server (dist/server.mjs: src/server/start.mjs), the
-//              conversion worker (dist/worker.mjs) and gallery --version's check of the registry
-//              (dist/update-fetch.mjs: src/cli/update-fetch.mjs), bundled by esbuild with their shared
+//              conversion worker (dist/worker.mjs), the Markdown reader's worker (dist/long-text-worker.mjs: src/server/long-text.mjs),
+//              a YAML outline's (dist/yaml-outline-worker.mjs: src/server/text-kinds/yaml.mjs, started from the chunk beside it)
+//              and gallery --version's check of the registry
+//              (dist/update-fetch.mjs: src/cli/update-fetch.mjs), the worker a plain page is parsed in for its words'
+//              editing (dist/web-parse.mjs: src/formats/web-html/web-parse.mjs, MF-5b), the one a Markdown file is read and
+//              written in (dist/markdown-worker.mjs: src/formats/markdown/markdown-worker.mjs, which bounded.mjs starts; md-parse-bound),
+//              the one an Excel workbook is read in (dist/sheet-worker.mjs: src/server/sheet-worker.mjs, which sheet-pool.mjs starts),
+//              bundled by esbuild with their shared
 //              chunks beside them (one folder: the worker and the check are found beside the chunk that
 //              starts them)
 //   web/       the workbench (src/workbench/app/, React) built by vite build: index.html and assets/
@@ -13,11 +19,14 @@
 //   kit/, vendor/   the shared kit built, the vendors' files (d3, KaTeX and its fonts, mhchem) copied
 //   vendor/typescript/, vendor/types/@types/   TypeScript minified with the libraries the type check
 //              reads, and d3's types (src/render/typescript.mjs, typecheck.mjs)
-//   vendor/pdfjs/   pdf.js's legacy build, minified, with its CMaps and standard fonts (a PDF's text)
+//   vendor/pdfjs/   pdf.js's legacy build, minified, with its CMaps and standard fonts (a PDF's text: the import), its viewer's
+//              style and pictures, its image and color decoders and a color profile (the PDF reader: src/render/pdf-assets.mjs)
 //   starter/, assets/writing-preferences.md, sdk/   the new document, the default 写作偏好, the SDK's types
 //   assets/preference-examples/   写作偏好's two examples (project report, Chinese and English) its first-open note offers
-//   packs/     Gallery's own block packs, a folder each (src/packs/: a workspace's first start installs them)
+//   packs/     Gallery's own block packs, a folder each (src/packs/: the server's first start installs them into ~/.gallery)
 //   skill/     the thin skill gallery skill install writes (SKILL.md, references/, sdk/, agents/)
+//   embed/     the embed's SDK for a host's program (src/embed/): client.mjs and client.d.mts (a host's page), host.mjs (its
+//              process), protocol.schema.json (the second protocol's), service.mjs (the in-process service, dist/embed-service.mjs)
 //   release.json   the version and the stamps of its files (src/server/stamps.mjs)
 //   package.json, LICENSE, README.md, THIRD-PARTY-NOTICES.md, bin/gallery.mjs
 // It removes only release/npm/, and ends with the package's size as npm pack counts it.
@@ -67,16 +76,23 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
 // The source checkout's modules, as the build reads them (this process is no release: its paths are the
-// checkout's). A workspace of its own, which nothing here reads or writes, so that importing them finds no other.
-process.env.GALLERY_WORKSPACE = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "gallery-release-build-"));
+// checkout's). A data folder and an asset folder of its own, which nothing here reads or writes, so that importing them names
+// none of the user's.
+const scratch = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "gallery-release-build-"));
+process.env.GALLERY_DATA_DIR = path.join(scratch, "data");
+process.env.GALLERY_ASSETS_DIR = path.join(scratch, "assets");
 const { writeSharedAssets } = await import("../render/pipeline.mjs");
 const { ASSETS, mhchemSourcePath, publicFileOf } = await import("../render/assets.mjs");
+const { readerLibraryCopies } = await import("../render/pdf-assets.mjs");
 const { browserDirectory, kitPublicDirectory, launcherFile, sdkDirectory, skillSourceDirectory, vendorDirectory } = await import("../shared/paths.mjs");
-const { servedEmojiData, servedModule } = await import("../server/routes.mjs");
+const { servedEmojiData, servedModule } = await import("../server/app-routes.mjs");
 
 // (2) The kit built and the vendors' files copied, as the dev server's predev writes public/kit and
-// public/vendor, and KaTeX's mhchem beside its files (the editor's formulas load it: /__gallery/edit/mhchem.js).
-await writeSharedAssets({ fresh: true, kit: path.join(out, "kit"), vendor: path.join(out, "vendor") });
+// public/vendor, and KaTeX's mhchem beside its files (the editor's formulas load it: /__gallery/edit/mhchem.js). The text
+// surface (kit/surface/: CodeMirror 6, src/render/surface-build.mjs) with them; the packages it bundles are noticed below.
+const shared = await writeSharedAssets({ fresh: true, kit: path.join(out, "kit"), vendor: path.join(out, "vendor") });
+const surfacePackages = shared?.surface?.packages ?? [];
+if (!surfacePackages.some((name) => name.startsWith("@codemirror/"))) throw new Error("The text surface was not built (kit/surface/: no @codemirror package bundled)");
 copy(mhchemSourcePath, path.join("vendor", "katex", "contrib", "mhchem.min.js"));
 said("kit", "kit");
 said("vendor (d3, KaTeX)", "vendor");
@@ -127,7 +143,7 @@ const browserModules = {
 
 const esbuild = await import("esbuild");
 const STUBS = {
-  esbuild: ["build", "buildSync", "context", "transform", "transformSync", "formatMessages", "analyzeMetafile"],
+  esbuild: ["build", "buildSync", "context", "transform", "transformSync", "formatMessages", "analyzeMetafile", "version"],
   vite: ["build", "createServer", "defineConfig", "preview"],
   "@vitejs/plugin-react": [],
   typescript: [],
@@ -161,7 +177,15 @@ const stubs = {
 };
 const bundled = await esbuild.build({
   absWorkingDir: root,
-  entryPoints: { cli: "src/cli/gallery.mjs", server: "src/server/start.mjs", worker: "src/transfer/worker.mjs", "update-fetch": "src/cli/update-fetch.mjs" },
+  entryPoints: { cli: "src/cli/gallery.mjs", server: "src/server/start.mjs", worker: "src/transfer/worker.mjs", "long-text-worker": "src/server/long-text-worker.mjs", "yaml-outline-worker": "src/server/text-kinds/yaml-outline-worker.mjs", "update-fetch": "src/cli/update-fetch.mjs",
+    // A plain page parsed for its words' editing (MF-5b): the worker src/formats/web-html/parse-pool.mjs starts beside its chunk.
+    "web-parse": "src/formats/web-html/web-parse.mjs",
+    // A Markdown file read and written within a time (md-parse-bound): the worker src/formats/markdown/bounded.mjs starts beside its chunk.
+    "markdown-worker": "src/formats/markdown/markdown-worker.mjs",
+    // The in-process service of the embed's SDK (embed/service.mjs names it: src/server/embed-service.mjs).
+    "embed-service": "src/server/embed-service.mjs",
+    // An Excel workbook read within its limits (xlsx-reader): the worker src/server/sheet-pool.mjs starts beside its chunk.
+    "sheet-worker": "src/server/sheet-worker.mjs" },
   bundle: true, platform: "node", format: "esm", target: "node22", minify: true, splitting: true,
   outdir: path.join(out, "dist"), chunkNames: "chunk-[hash]", outExtension: { ".js": ".mjs" },
   legalComments: "none", metafile: true, logLevel: "warning",
@@ -174,6 +198,20 @@ const bundled = await esbuild.build({
 const inputs = Object.keys(bundled.metafile.inputs);
 const forbidden = inputs.filter((input) => /node_modules\/(typescript|vite|esbuild|@esbuild|rolldown|@rolldown|pdfjs-dist|shiki|@shikijs|@napi-rs)\//.test(input));
 if (forbidden.length > 0) throw new Error(`The release bundles what it must not run: ${forbidden.slice(0, 5).join(", ")}`);
+// docx (导出为 Word: src/transfer/rich/docx.mjs) is loaded by the conversion worker's job `docx` alone: in a chunk of its own, which no
+// entry of the build (the command's, the server's, the workers') reaches by a static import, so that none of them loads it to start.
+const wordChunks = Object.entries(bundled.metafile.outputs).filter(([, output]) => Object.keys(output.inputs).some((input) => /node_modules\/docx\//.test(input)));
+if (wordChunks.length === 0) throw new Error("The release bundles no docx: 导出为 Word would fail");
+const staticallyReached = new Set();
+const reachStatically = (file) => {
+  if (staticallyReached.has(file)) return;
+  staticallyReached.add(file);
+  for (const each of bundled.metafile.outputs[file]?.imports ?? []) if (each.kind !== "dynamic-import" && !each.external) reachStatically(each.path);
+};
+// (The build's entries alone: a module imported by import() is an entry of the metafile too, named as a chunk is, chunkNames.)
+for (const [file, output] of Object.entries(bundled.metafile.outputs)) if (output.entryPoint && !path.basename(file).startsWith("chunk-")) reachStatically(file);
+const wordAtStart = wordChunks.filter(([file]) => staticallyReached.has(file)).map(([file]) => file);
+if (wordAtStart.length > 0) throw new Error(`An entry of the release loads docx at its start (it is for 导出为 Word alone): ${wordAtStart.join(", ")}`);
 const bundledPackages = [...new Set(inputs.map((input) => /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1]).filter(Boolean))].sort();
 console.log(`bundled: ${bundledPackages.join(", ")}`);
 said(`dist (${bundledPackages.length} packages bundled; the browser modules from browser/ but ${bundledServed.join(", ")})`, "dist");
@@ -195,7 +233,7 @@ said("browser (the editor's modules, the emoji data)", "browser");
 // (6) TypeScript minified, with the libraries es2022, dom and dom.iterable reach (/// <reference lib>),
 // a CommonJS package of its own; d3's types; pdf.js's text reader.
 const typescriptLib = path.join(modules, "typescript", "lib");
-const minified = await esbuild.build({ entryPoints: [path.join(typescriptLib, "typescript.js")], bundle: false, minify: true, format: "cjs", platform: "node", target: "node22", write: false, legalComments: "inline", logLevel: "warning" });
+const minified = await esbuild.build({ absWorkingDir: root, entryPoints: [path.join(typescriptLib, "typescript.js")], bundle: false, minify: true, format: "cjs", platform: "node", target: "node22", write: false, legalComments: "inline", logLevel: "warning" });
 write("vendor/typescript/typescript.js", minified.outputFiles[0].text);
 write("vendor/typescript/package.json", `${JSON.stringify({ type: "commonjs", version: require("typescript/package.json").version }, null, 2)}\n`);
 copy(path.join(modules, "typescript", "LICENSE.txt"), "vendor/typescript/LICENSE.txt");
@@ -220,6 +258,9 @@ for (const file of ["pdf.min.mjs", "pdf.worker.min.mjs"]) copy(path.join(pdfjs, 
 copy(path.join(pdfjs, "cmaps"), "vendor/pdfjs/cmaps");
 copy(path.join(pdfjs, "standard_fonts"), "vendor/pdfjs/standard_fonts");
 copy(path.join(pdfjs, "LICENSE"), "vendor/pdfjs/LICENSE");
+// What the PDF reader loads besides (src/render/pdf-assets.mjs: the viewer's style and pictures, the image and color decoders, the
+// color profile, each with its licence), which the chart sandbox serves from here; the viewer itself is in kit/pdf-frame.js.
+for (const name of readerLibraryCopies((folder) => fs.readdirSync(path.join(pdfjs, folder)))) copy(path.join(pdfjs, name), `vendor/pdfjs/${name}`);
 said("vendor/pdfjs", "vendor/pdfjs");
 
 // (7) The starter, the default 写作偏好 and its examples, Gallery's own block packs and the SDK's types
@@ -238,6 +279,31 @@ const { buildSkill } = await import("./package-skill.mjs");
 buildSkill(path.join(out, "skill"), { source: skillSourceDirectory, version: metadata.version });
 said("starter, assets, packs, sdk, skill", "starter", "assets", "packs", "sdk", "skill");
 
+// (8b) The embed's SDK (docs/folders.md "The SDK"): embed/client.mjs, what a host's page runs (src/embed/client.ts bundled for the
+// browser, importing nothing), and its types embed/client.d.mts (tsc's declarations of it, which name no other file: a .d.mts
+// beside a .mjs is what TypeScript pairs with it); embed/host.mjs, a host's process's (src/embed/host.mjs bundled for Node);
+// embed/protocol.schema.json (src/shared/embed-wire.mjs toJsonSchema: the one table's); embed/service.mjs, the in-process
+// service (dist/embed-service.mjs) where a host imports it. A host imports them by their paths in the package (no "exports").
+{
+  const sdkBuild = (entry, platform) => esbuild.build({ absWorkingDir: root, entryPoints: [entry], bundle: true, platform, format: "esm", target: platform === "node" ? "node22" : "es2022", write: false, legalComments: "none", logLevel: "error", metafile: true });
+  const clientBuilt = await sdkBuild("src/embed/client.ts", "browser");
+  const clientInputs = Object.keys(clientBuilt.metafile.inputs);
+  if (clientInputs.some((input) => input.includes("node_modules/"))) throw new Error(`embed/client.mjs bundles a package: ${clientInputs.filter((input) => input.includes("node_modules/")).slice(0, 3).join(", ")}`);
+  write("embed/client.mjs", `// Gallery ${metadata.version}: the embed's client for a host's page (docs/folders.md "The SDK").\n${clientBuilt.outputFiles[0].text}`);
+  const hostBuilt = await sdkBuild("src/embed/host.mjs", "node");
+  write("embed/host.mjs", `// Gallery ${metadata.version}: the embed's Node side for a host's process (docs/folders.md "The SDK").\n${hostBuilt.outputFiles[0].text}`);
+  const { toJsonSchema } = await import("../shared/embed-wire.mjs");
+  write("embed/protocol.schema.json", `${JSON.stringify(toJsonSchema(), null, 2)}\n`);
+  write("embed/service.mjs", `// Gallery ${metadata.version}: the embed's in-process service (docs/folders.md "The SDK").\nexport * from "../dist/embed-service.mjs";\n`);
+  const declarations = fs.mkdtempSync(path.join(scratch, "embed-types-"));
+  execSync(`"${process.execPath}" "${path.join(modules, "typescript", "bin", "tsc")}" -p src/embed/tsconfig.json --noEmit false --declaration --emitDeclarationOnly --rootDir src --outDir "${declarations}"`, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  const declared = fs.readFileSync(path.join(declarations, "embed", "client.d.ts"), "utf8");
+  if (/^\s*(?:import\b|export\s[^;]*\sfrom\s)/m.test(declared)) throw new Error("embed/client.d.mts names another file: keep the SDK's types in src/embed/client.ts");
+  write("embed/client.d.mts", `// Gallery ${metadata.version}: the types of embed/client.mjs.\n${declared}`);
+  if (!fs.existsSync(path.join(out, "dist", "embed-service.mjs"))) throw new Error("dist/embed-service.mjs, which embed/service.mjs names, is not built");
+  said("embed (the SDK)", "embed");
+}
+
 // (9) release.json: the stamps of the files the browser keeps for good (src/server/stamps.mjs), from
 // their contents (npm gives every file of a package one time: a stamp read from times would outlive an upgrade).
 const hashOfFiles = (files, base) => {
@@ -254,6 +320,8 @@ const release = {
   stamps: {
     editor: hashOfFiles(releasedModules, path.join(out, "browser")),
     kit: Object.fromEntries(ASSETS.map((asset) => [asset.id, hashOfFiles([releasedFileOf(asset)], out)])),
+    // The text surface's files (kit/surface/), one stamp of them all: its entry's address carries it (src/server/folder-runtime.mjs).
+    surface: hashOfFiles(fs.readdirSync(path.join(out, "kit", "surface")).filter((name) => name.endsWith(".js")).sort().map((name) => path.join(out, "kit", "surface", name)), out),
   },
 };
 write("release.json", `${JSON.stringify(release, null, 2)}\n`);
@@ -272,7 +340,7 @@ const packageJson = {
   bugs: { url: "https://github.com/heycys/gallery/issues" },
   type: "module",
   bin: { gallery: "bin/gallery.mjs" },
-  files: ["bin/", "dist/", "web/", "browser/", "kit/", "vendor/", "starter/", "assets/", "packs/", "sdk/", "skill/", "release.json", "THIRD-PARTY-NOTICES.md"],
+  files: ["bin/", "dist/", "web/", "browser/", "kit/", "vendor/", "starter/", "assets/", "packs/", "sdk/", "skill/", "embed/", "release.json", "THIRD-PARTY-NOTICES.md"],
   engines: { node: ">=22.13.0" },
   ...(jsdomBundled ? {} : { dependencies: { jsdom: require("jsdom/package.json").version } }),
   publishConfig: { access: "public" },
@@ -295,7 +363,7 @@ Gallery skill, which the command installs.
 ## Requirements
 
 Node.js 22.13 or newer (https://nodejs.org, the LTS) on macOS, Linux or Windows. Edit in desktop Chrome, Edge or Safari on macOS.
-\`gallery check\` pictures new or changed charts and layouts in Chrome or Microsoft Edge, and \`gallery qa\` needs one.
+\`gallery check\` pictures new or changed charts and layouts in Chrome or Microsoft Edge.
 
 ## Install
 
@@ -311,34 +379,38 @@ then add \`~/.npm-global/bin\` to PATH) rather than using sudo.
 ## Quick start
 
 \`\`\`sh
-gallery new my-doc "My document"   # makes it, starts the server, prints the address
-gallery open                       # the workbench in your browser
-gallery export my-doc              # <workspace>/exports/my-doc.html, one offline file
-gallery help                       # every command
+gallery new ~/Documents/Gallery/my-doc.html "My document"   # makes it, starts the server, prints the address
+gallery open                                                # the workbench in your browser
+gallery export ~/Documents/Gallery/my-doc.html              # one offline file, in exports/ of Gallery's data folder
+gallery help                                                # every command
 \`\`\`
 
 With an agent: install the skill, then ask it to use Gallery (\`$gallery\` in Codex). It creates the document,
 gives you the address to watch and edit it, writes, and checks it with \`gallery check\`; ask it for the offline file
 when you want one, or export it yourself from the workbench.
 
-Documents live in a workspace: \`Gallery\` in your Documents folder (\`~/Documents/Gallery\`; on Windows the one
-Explorer shows, OneDrive's when OneDrive backs it up) unless you name another (\`--workspace <dir>\`, the
-\`GALLERY_WORKSPACE\` variable, or \`gallery init <dir>\`, which marks a folder as one). Each document is a folder
-(\`<slug>/doc.html\`, \`doc.json\`), the deliverables are in \`exports/\`, and Gallery keeps its own state in \`.gallery/\`.
+A document is one \`.html\` file (its pictures in \`assets/\` beside it), in any folder of yours. The sidebar's columns are
+folders: My documents (\`Gallery\` in your Documents folder, \`~/Documents/Gallery\`; on Windows the one Explorer shows,
+OneDrive's when OneDrive backs it up) is there from the start, and Add folder… (or \`gallery folder add <dir>\`) puts another
+beside it. Your writing preferences, custom blocks, pages and extensions are in \`~/.gallery/\`; what Gallery keeps of each
+document (history, annotations) and the offline files it exports are in its data folder. A workspace of Gallery 0.4 (each
+document a folder holding \`doc.html\` and \`doc.json\`) shows in the sidebar as a card with Start migration, or run
+\`gallery migrate <dir>\`.
 
 The server listens on 127.0.0.1 only, reusing its last port or trying 8080–8099, one per Gallery data directory; \`gallery stop\` stops it. After
 upgrading, run \`gallery open\` once (the server of the version before stops by itself and the new one starts); the
 skills \`gallery skill install\` wrote follow at the next \`gallery --version\`, which an agent runs at the start of each
 task (a project's skill, which it only asks about: \`gallery skill install --project\` again). From the older Gallery skill (the whole tools in the
-agent's skills folder), \`gallery skill install\` copies its documents into the workspace and moves it out of the
-skills folder, never deleting it.
+agent's skills folder), \`gallery skill install\` moves it out of the skills folder into Gallery's data folder, never deleting
+it; \`gallery migrate\` makes its documents files.
 
 MIT License. The third-party code and data the package carries are listed with their licenses in
 THIRD-PARTY-NOTICES.md.
 `);
 
 // THIRD-PARTY-NOTICES.md: every package bundled into dist/, the workbench's (React), the kit's (shiki,
-// KaTeX) and those carried as files (vendor/), each with its license text; the emoji and icon data.
+// KaTeX), the text surface's (CodeMirror 6 and what it is made of: the build's metafile says which) and those carried as files
+// (vendor/), each with its license text; the emoji and icon data.
 const licenseText = (directory) => {
   const name = fs.readdirSync(directory).find((file) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(file));
   return name ? fs.readFileSync(path.join(directory, name), "utf8").trim() : null;
@@ -353,10 +425,23 @@ const packageDirectory = (name) => {
 // The kit's code.js is built from shiki and what shiki is made of: every @shikijs package installed and the
 // regular-expression packages its JavaScript engine uses are named (one that is not installed is skipped below).
 const shikiParts = [...fs.readdirSync(path.join(modules, "@shikijs")).map((name) => `@shikijs/${name}`), "oniguruma-to-es", "oniguruma-parser", "regex", "regex-recursion", "regex-utilities", "hast-util-to-html"];
-const noticed = new Set([...bundledPackages, "react", "react-dom", "scheduler", "shiki", ...shikiParts, "katex", "d3", "typescript", "pdfjs-dist", ...fs.readdirSync(path.join(out, "vendor", "types", "@types")).map((name) => `@types/${name}`)]);
+const noticed = new Set([...bundledPackages, ...surfacePackages, "react", "react-dom", "scheduler", "shiki", ...shikiParts, "katex", "d3", "typescript", "pdfjs-dist", ...fs.readdirSync(path.join(out, "vendor", "types", "@types")).map((name) => `@types/${name}`)]);
+// What docx's own files carry inside them (its dist holds fflate's zip and nanoid's ids, never inputs of the bundle of their own):
+// named with it, each as docx's folder holds it, else as it is installed beside it.
+const carriedBy = new Map();
+if (noticed.has("docx")) {
+  const docx = packageDirectory("docx");
+  for (const name of Object.keys(JSON.parse(fs.readFileSync(path.join(docx, "package.json"), "utf8")).dependencies ?? {}).filter((each) => !each.startsWith("@types/"))) {
+    const own = path.join(docx, "node_modules", name);
+    const directory = fs.existsSync(path.join(own, "package.json")) ? own : packageDirectory(name);
+    if (!directory) throw new Error(`docx carries ${name}, which is not installed: its notice cannot be written`);
+    carriedBy.set(name, directory);
+    noticed.add(name);
+  }
+}
 const sections = [];
 for (const name of [...noticed].sort()) {
-  const directory = packageDirectory(name);
+  const directory = carriedBy.get(name) ?? packageDirectory(name);
   if (!directory) continue;
   const { version, license } = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
   const text = licenseText(directory);
@@ -369,6 +454,41 @@ sections.push(`## Emoji data: Unicode CLDR\n\nThe emojis' names and keywords in 
 sections.push(`## MingCute icons\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-mingcute.txt"), "utf8").trim()}\n\`\`\`\n`);
 sections.push(`## Tabler icons\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-tabler.txt"), "utf8").trim()}\n\`\`\`\n`);
 sections.push(`## Lucide icons\n\nA few line icons are Lucide's (https://lucide.dev), as lucide-react 1.67.0 has them: the workbench's sidebar toggle, search, 新建 and settings gear, the 写作偏好 book, the icon of a page with none (the workbench, the editor, the kit's page block, the browser tab), and the default home page's house.\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-lucide.txt"), "utf8").trim()}\n\`\`\`\n`);
+sections.push(`## markdown-cjk-friendly
+
+How a Markdown file's emphasis and strikethrough are read beside Chinese, Japanese and Korean (dist/: src/formats/markdown/cjk-emphasis.mjs) is the rule of markdown-cjk-friendly (https://github.com/tats-u/markdown-cjk-friendly), its open and close written as micromark-extension-cjk-friendly 2.0.2 and micromark-extension-cjk-friendly-gfm-strikethrough 2.0.1 write them.
+
+\`\`\`
+Copyright (c) 2025 Tatsunori Uchino <tats.u@live.jp>
+
+MIT LICENSE
+
+Based on micromark and micromark-core-commonmark
+
+(The MIT License)
+
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+\`\`\`
+`);
 sections.push(`## mhchem for KaTeX
 
 vendor/katex/contrib/mhchem.min.js is the mhchem extension KaTeX ships (chemical equations in formulas): Copyright (c) 2011-2015 The MathJax Consortium, Copyright (c) 2015-2018 Martin Hensel, licensed under the Apache License, Version 2.0, whose text stands under "MingCute icons" above.
@@ -376,6 +496,10 @@ vendor/katex/contrib/mhchem.min.js is the mhchem extension KaTeX ships (chemical
 sections.push(`## pdf.js fonts and character maps
 
 vendor/pdfjs/standard_fonts/ holds the fonts pdf.js draws a PDF's standard fonts with (Foxit's and Liberation) and vendor/pdfjs/cmaps/ Adobe's character maps, as pdfjs-dist ships them; their licences travel with them: LICENSE_FOXIT and LICENSE_LIBERATION in standard_fonts/, LICENSE in cmaps/.
+`);
+sections.push(`## pdf.js image and color decoders
+
+vendor/pdfjs/wasm/ holds the decoders pdf.js draws a PDF's JPEG 2000 and JBIG2 pictures and its color profiles with, as pdfjs-dist ships them: openjpeg.wasm (OpenJPEG), jbig2.wasm (PDFium's) and qcms_bg.wasm (qcms), their licences beside them (LICENSE_OPENJPEG, LICENSE_JBIG2, LICENSE_QCMS and the LICENSE_PDFJS_* of pdf.js's own parts); vendor/pdfjs/iccs/CGATS001Compat-v2-micro.icc is a CMYK color profile of Compact ICC Profiles, its licence in iccs/LICENSE. kit/pdf-frame.js is pdf.js's viewer (pdfjs-dist, above) with the reader's own script.
 `);
 sections.push(`## Trademarks
 
@@ -388,4 +512,4 @@ const total = sizeOf(out);
 console.log(`release/npm: ${total.files} files, ${megabytes(total.bytes)} (${jsdomBundled ? "jsdom bundled" : "jsdom a dependency"}; ${((Date.now() - started) / 1000).toFixed(1)}s)`);
 const [packed] = JSON.parse(execSync("npm pack --dry-run --json --ignore-scripts", { cwd: out, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
 console.log(`npm pack: ${packed.filename}, tarball ${megabytes(packed.size)}, unpacked ${megabytes(packed.unpackedSize)}, ${packed.entryCount} files`);
-fs.rmSync(process.env.GALLERY_WORKSPACE, { recursive: true, force: true });
+fs.rmSync(scratch, { recursive: true, force: true });

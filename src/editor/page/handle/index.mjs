@@ -3,7 +3,7 @@ import { IN_LAYER } from "../../../shared/layers.mjs";
 import { NOTE_ADD_ICON } from "../../components/icons.mjs";
 import { SHEETS, SURFACE, SURFACE_BODY } from "../../components/kit.mjs";
 import { firstLineActs, handleOf, isLead, standsAsPicture, standsBeside } from "../../components/registry.mjs";
-import { UNIT, isEmpty, isHost, nestedBlocks, unitElement, unitsOf, withLeads } from "../core.mjs";
+import { UNIT, editorHandles, isEmpty, isHost, nestedBlocks, unitElement, unitsOf, withLeads } from "../core.mjs";
 import { atHeight, blankTarget, extentOf, hoverAt, measure, measuredNode } from "../geometry.mjs";
 import { ADD, BAR, HANDLE } from "../handle-sizes.mjs";
 import { kept } from "../kept.mjs";
@@ -15,6 +15,7 @@ import { addStyle, element, swallowNext } from "../ui.mjs";
 import { nodeBefore } from "../../components/flowchart/index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { placedIn } from "../../../shared/table-across.mjs";
+import { overPage } from "../database-full.mjs";
 
 // A block's handle (docs/editor.md, "Deleting blocks" and "Selecting blocks"). While the pointer
 // is inside a block, or on the empty space beside it (within 150px, geometry.mjs hoverAt), a handle
@@ -101,6 +102,18 @@ const MIDDLE_SLACK = 3; // what stands by a block's middle line stays until the 
 // What floats over the page and owns the pointer while it is on it: no section's strip lights up under it.
 const FLOATING = ".ge-note-card, .ge-format, .ge-pop, .ge-link, .ge-fx, .ge-media-bar, .ge-picker, .ge-board-form";
 
+// A line the kit draws as a block's first, of no words of the file's: its ::before laid out as a line of its own (not
+// beside its words, not placed apart): a GitHub alert's title row, its icon and its name (a local folder's Markdown page:
+// the kit's markdown.css). The block's handle stands by that line, and its first block, under it, is a block of its own
+// with its own handle (no first line of the block's to act for it: firstLineActs). The ::before's computed style, or null.
+function drawnLine(node) {
+  if (!node?.isConnected) return null;
+  const before = getComputedStyle(node, "::before");
+  return before.content && before.content !== "none" && before.content !== "normal" && before.position === "static" && /^(block|flex|grid)$/.test(before.display) ? before : null;
+}
+/** Whether the first block of `panel` (a box whose first line acts for it: firstLineActs) stands for it: no line of the kit's drawn above it. */
+const firstActs = (panel, kind) => firstLineActs(kind) && !drawnLine(panel);
+
 // The first line of a text block left empty, where it shows: an inline one's box (a disclosure's
 // title), a block's first line inside its border and padding.
 function emptyLine(host) {
@@ -138,6 +151,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
   const note = element("div", { class: "ge-note-add", role: "button", "aria-label": t("批注"), html: NOTE_ADD_ICON });
   tooltip(note, t("批注"));
   const bar = element("div", { class: "ge-section-bar", role: "button", "aria-label": t("分区菜单") });
+  for (const control of [handle, note, bar]) editorHandles.add(control);
   tooltip(bar, t("点击打开分区菜单"), t("拖动移动分区")); // as the grip beside it
   let hovered = null; // the block under the pointer, or beside it
   let beside = null; // the pointer is on empty space: { x, y }, for the next frame to find the block beside it
@@ -170,6 +184,15 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
     if (line.node === target && line.width === width) return line.offset;
     let offset = Math.min(rect.bottom - rect.top, HANDLE.height) / 2;
     const skip = '[aria-hidden="true"], .katex-mathml, svg, [hidden], [data-doc-dev]';
+    // A first line the kit draws (drawnLine: a GitHub alert's title row): the middle of that line.
+    const drawn = drawnLine(target);
+    if (drawn) {
+      const style = getComputedStyle(target);
+      const height = parseFloat(drawn.lineHeight) || parseFloat(drawn.fontSize) || 16;
+      const top = target.getBoundingClientRect().top + (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.paddingTop) || 0) + (parseFloat(drawn.marginTop) || 0);
+      line = { node: target, width, offset: top + height / 2 - rect.top };
+      return line.offset;
+    }
     for (const part of withLeads(target)) {
       // A table: its first row's first line, written or not (its first words may be rows below).
       const cell = part.matches(".doc-table-wrap") ? part.querySelector("tr > :is(td, th)") : null;
@@ -358,7 +381,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
   // (`firstLineActs`) and the block on that line.
   function pointedAt(target) {
     const kind = boxKindOf(target);
-    const first = firstLineActs(kind) ? unitsOf(target).find((child) => !isLead(kind, kindOf(child))) : null;
+    const first = firstActs(target, kind) ? unitsOf(target).find((child) => !isLead(kind, kindOf(child))) : null;
     return first ? [target, first] : [target];
   }
 
@@ -536,7 +559,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
   function firstOfPanel(el) {
     const panel = el?.parentElement;
     const kind = panel && boxKindOf(panel);
-    if (!firstLineActs(kind)) return el;
+    if (!kind || !firstActs(panel, kind)) return el;
     const first = unitsOf(panel).find((child) => !isLead(kind, kindOf(child)));
     return first === el ? panel : el;
   }
@@ -568,6 +591,16 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
     if (!active() || event.buttons) return;
     typing = false;
     pointer = { x, y, target };
+    // Over a database standing over the whole page (整页打开) the pointer is on none of the page's blocks, the database's
+    // in the page neither: no handle, no 批注 button, no section's bar (the database's handle stood at its block's left in
+    // the page, on its first line, which was its head at the window's top: over its first tab, the user's 2026-12-14).
+    if (overPage(target)) {
+      hovered = null;
+      beside = null;
+      barOver = null;
+      schedule();
+      return;
+    }
     // The pointer on the way to a 批注's marker or button finds a section's strip, which stands left of
     // them. A card at a section's edge is the card's, and so is what floats over the page (the format bar
     // and its menus, a menu, the link and formula cards, a media block's bar, the icon picker): the strip

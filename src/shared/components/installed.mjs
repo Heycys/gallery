@@ -160,7 +160,7 @@ export function packOf(id, places) {
 
 /**
  * Whether the master switch of 设置 › 组件列表 is off for the block `id` (no menu and no library offers it,
- * what is written of it shows as ever), its manifest's `listed` that (left out: true) and gallery.json's lists
+ * what is written of it shows as ever), its manifest's `listed` that (left out: true) and settings.json's lists
  * `settings` (unlisted, listed, each left out for none): a block listed by its manifest is off where the
  * user put it in `unlisted`; one whose manifest says `listed: false` (Gallery leaves it out of the menus
  * until the user wants it: 2026-11-20, the card and the chart card) is off unless the user put it in
@@ -174,7 +174,7 @@ export function unlistedBy(id, listed, settings) {
 /**
  * Whether the document's insert entries ("/", 在下方新建, the handle's grid) offer the
  * block `id` whose manifest's `places` are those (left out: ["document"]) and its `listed` that (left out:
- * true), by gallery.json's lists (`settings`: hidden, shown, disabled, unlisted, listed, packsOff, each left
+ * true), by settings.json's lists (`settings`: hidden, shown, disabled, unlisted, listed, packsOff, each left
  * out for none): one that says it stands in a document is offered unless hidden; one that does not, only
  * where shown; one disabled never, as it does not load, nor one unlisted (设置 › 组件列表's master switch
  * off: unlistedBy), nor one of a pack switched off (packsOff, the ids of the packs off: the
@@ -187,7 +187,22 @@ export function inDocumentMenus(places, settings, id, listed = true) {
   return (places ?? ["document"]).includes("document") ? !hidden.includes(id) : shown.includes(id);
 }
 
-/** What gallery.json's lists make of a package that loads, its manifest's `places` and `listed` with them: "disabled", "hidden" (no document's menu offers it: inDocumentMenus, which a block unlisted is too) or "normal". */
+/**
+ * Whether the user's switches of 设置 › 组件列表 say the block `id` is to be used no more, whose manifest's `places` and
+ * `listed` are those: its master switch off (unlistedBy) or its pack's (settings.packsOff, the pack it counts in:
+ * packOf). Then no menu or library offers it and an Agent puts in no new one of it (gallery page add and the page
+ * menu's 恢复默认卡片 refuse it; gallery block list and show say write none), where one already written shows and runs
+ * as ever (2026-12-12: the master switch was the readers' alone before). Not `hidden` (在文档菜单里显示, a preference
+ * of the menus, which a document still writes against), and not a pack of Gallery's off at first that no install has
+ * put in yet (block-packs.mjs offUntilInstalled: only the settings' own say so here; gallery block add puts such a
+ * block in as it ships). "block", "pack" or null.
+ */
+export function turnedOffBy(id, places, listed, settings) {
+  if (unlistedBy(id, listed, settings)) return "block";
+  return (settings?.packsOff ?? []).includes(packOf(id, places)) ? "pack" : null;
+}
+
+/** What settings.json's lists make of a package that loads, its manifest's `places` and `listed` with them: "disabled", "hidden" (no document's menu offers it: inDocumentMenus, which a block unlisted is too) or "normal". */
 export const settingState = (id, settings, places, listed = true) => (settings.disabled.includes(id) ? "disabled" : inDocumentMenus(places, settings, id, listed) ? "normal" : "hidden");
 
 /** The class of the kit's note in such an instance, in a preview alone. */

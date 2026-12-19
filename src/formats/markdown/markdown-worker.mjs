@@ -1,0 +1,39 @@
+import { workerData } from "node:worker_threads";
+import { getHeapStatistics } from "node:v8";
+import { afterLargePage, deferPageCollection } from "../../shared/released-heap.mjs";
+import { JOBS, releasePage } from "./bounded-jobs.mjs";
+
+// The worker a Markdown file is read and written in (docs/folders.md "A file too costly to read"): ./bounded.mjs starts it, sends
+// each job on its own port ({ id, op, args }) and waits for the answer on the flag they share, so that the caller's code stays as
+// synchronous as it was; a job past its time, or past this thread's heap, ends the worker and is answered as a file too costly
+// to read (the caller's), never a server that stops answering or runs out of memory. Its jobs: ./bounded-jobs.mjs. The release
+// bundles it as dist/markdown-worker.mjs (src/cli/release-build.mjs), beside the chunk that starts it.
+//   flag[0]  the serial of the job last answered (the caller waits for its own)
+//   flag[1]  1 once this module and the jobs' have loaded (the caller gives a worker that has not its time to start)
+
+const { port, flag } = workerData;
+Atomics.store(flag, 1, 1);
+Atomics.notify(flag, 1);
+port.on("message", ({ id, op, args, release }) => {
+  if (release) {
+    if (releasePage(release)) afterLargePage();
+    return;
+  }
+  let answer;
+  try {
+    const job = JOBS[op];
+    if (!job) throw new Error(`no job ${op}`);
+    answer = { id, ok: true, value: job(args ?? {}) };
+  } catch (error) {
+    answer = { id, ok: false, error: { name: String(error?.name ?? "Error"), message: String(error?.message ?? error), stack: String(error?.stack ?? "") } };
+  }
+  try {
+    answer.heap = getHeapStatistics().total_heap_size;
+    port.postMessage(answer);
+  } catch (error) {
+    port.postMessage({ id, ok: false, error: { name: "DataCloneError", message: String(error?.message ?? error), stack: "" } });
+  }
+  deferPageCollection();
+  Atomics.store(flag, 0, id);
+  Atomics.notify(flag, 0);
+});

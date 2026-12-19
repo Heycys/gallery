@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ts } from "./typescript.mjs";
-import { COMPONENTS, instancesOf } from "../shared/components/index.mjs";
+import { COMPONENTS, instancesOf, usedComponents } from "../shared/components/index.mjs";
 import { PACKAGE_MARK } from "../shared/components/installed.mjs";
 import { MATH_IGNORED_TAGS } from "../shared/components/math.mjs";
 import { attr, elementsOf, walk } from "../shared/html-tree.mjs";
 import { componentBlockFlows, componentFlows, componentRuntime } from "./component-runtime.mjs";
 import { kitPublicDirectory, projectRoot, release, vendorDirectory } from "../shared/paths.mjs";
-import { parseReport } from "./report-tree.mjs";
+import { parseReport, readsSelectApart, tagsStartAt } from "./report-tree.mjs";
 
 // The shared assets a report page loads, listed once (docs/render.md, "Assets"): the kit's files
 // (src/render/kit/, served as /kit/*) and the vendor libraries (D3, KaTeX). The rest follows from
@@ -28,10 +28,16 @@ import { parseReport } from "./report-tree.mjs";
 //   always  every report loads it
 //   added   every report with a main[data-doc-id] loads it (the reader's display settings,
 //           ui.js, which keep their choices under that id: the page edited hides their button),
+//           and every Gallery document's (one whose head declares gallery:format, or whose main
+//           has the data-doc-file a local folder's page gets from the server: one written with
+//           no Native ID yet has no data-doc-id, and its page waits for ui.js to be ready, 5a-K),
 //           and every custom page (where ui.js handles the theme alone)
 //   page    every custom page loads it, and no document (the board's grid: board/)
 //   after   the assets that must load before it
 //   umd     a UMD bundle: in an export it runs with the CommonJS globals shadowed
+//   trusted on the trusted page alone (a page Gallery serves of a document, src/server/trusted-page.mjs), in place of
+//           what it names (`instead`): the charts drawn in the chart sandbox's frames, no script of the document's run
+//   frame   no page's: a file of the chart sandbox's frame (src/server/chart-sandbox.mjs)
 
 // A vendor file's source: under node_modules in the source checkout; in the release its copy in the
 // package's vendor/, at its public path (src/cli/release-build.mjs copies it there), and KaTeX's fonts and
@@ -51,13 +57,22 @@ export const ASSETS = [
   { id: "state", file: "state.js", build: { read: "state.js" }, api: "DocState", always: true },
   { id: "sheets", file: "sheets.js", build: { read: "sheets.js" }, api: "DocSheets", after: ["runtime", "state"] },
   { id: "tokens", file: "tokens.js", build: { read: "tokens.js" }, api: "DocTokens", always: true },
-  { id: "ui", file: "ui.js", build: { bundle: "ui.js", options: { minify: false } }, added: true, after: ["runtime", "state", "tokens"] },
+  { id: "ui", file: "ui.js", build: { bundle: "ui.js", options: () => ({ minify: false, define: { __VIEW_COPY_KIT__: JSON.stringify(viewCopyKit()) } }) }, added: true, after: ["runtime", "state", "tokens"] },
   { id: "dialogs", file: "dialogs.js", build: { read: "dialogs.js" }, api: "DocDialogs", after: ["runtime"] },
   { id: "katex", vendor: { path: "/vendor/katex/katex.min.js", source: path.join(katexDistDirectory, "katex.min.js") }, umd: true },
   { id: "katex-auto-render", vendor: { path: "/vendor/katex/auto-render.min.js", source: path.join(katexDistDirectory, "contrib", "auto-render.min.js") }, umd: true, after: ["katex"] },
   { id: "math", file: "math.js", build: { bundle: "math-bundle.js", options: { minify: false, legalComments: "inline", alias: { katex: path.join(projectRoot, "src", "render", "kit", "page-katex.js") }, nodePaths: [path.join(modules, "katex")] } }, api: "DocMath", after: ["runtime", "katex-styles", "katex", "katex-auto-render"] },
   { id: "d3", vendor: { path: "/vendor/d3.v7.9.0.min.js", source: d3SourcePath }, api: "d3", umd: true },
   { id: "charts", file: "charts.js", build: { bundle: "charts/index.js", options: { minify: false } }, api: "DocCharts", after: ["runtime", "tokens"] },
+  // The trusted page's charts (docs/render.md "Charts on the trusted page"): each drawn in a frame of the chart sandbox, the
+  // page's charts.js and d3 left out; and the runtime inside such a frame, which the sandbox serves (its CSS the kit's
+  // font faces and chart rules, as text).
+  { id: "chart-frames", file: "chart-frames.js", build: { bundle: "chart-frames/index.js", options: { minify: false } }, after: ["runtime", "tokens"], trusted: true, instead: "charts" },
+  { id: "chart-frame", file: "chart-frame.js", build: { bundle: "chart-frame/runtime.js", options: { minify: false, loader: { ".css": "text" } } }, frame: true },
+  // The PDF reader (docs/render.md "The PDF reader"), which the chart sandbox serves beside pdf.js's files: its script, pdf.js's
+  // viewer in it (the library itself loads before it, a file of its own), and its style.
+  { id: "pdf-frame", file: "pdf-frame.js", build: { bundle: "pdf-frame/index.js", options: { minify: true, legalComments: "inline" } }, frame: true },
+  { id: "pdf-frame-styles", file: "pdf-frame.css", build: { read: "pdf-frame/reader.css" }, frame: true },
   { id: "tables", file: "tables.js", build: { bundle: "tables/index.js", options: { minify: false } }, api: "DocTables", after: ["runtime"] },
   // A database (多维表格: src/shared/database.mjs): its styles, and its drawing (the kit's own modules, no framework),
   // loaded only where a document holds one.
@@ -76,13 +91,28 @@ const markOf = (asset) => (asset.file ? "data-doc-kit" : "data-doc-vendor");
 const assetOf = (id) => ASSETS.find((asset) => asset.id === id);
 
 /**
+ * What a view copy (the kit's ui.js, 导出当前视图副本: its serializableHtml) knows of the kit's files, so that it carries those
+ * an export of the document carries and the page it is made of left out (5a-T: the trusted page draws its charts in the chart
+ * sandbox's frames, chart-frames.js for charts.js and no d3, and loads no file the document's own code alone names): each asset
+ * a document's page may load, in the list's order, { id, path (its public path), mark (data-doc-kit or data-doc-vendor), style
+ * (a stylesheet), api (the global it defines), after, instead (a trusted asset's: what it stands in for) }. Made into ui.js as
+ * it is built (its build's `define`).
+ */
+function viewCopyKit() {
+  return ASSETS.filter((asset) => !asset.frame && !asset.page).map((asset) => ({
+    id: asset.id, path: publicPathOf(asset), mark: markOf(asset),
+    ...(isStyle(asset) ? { style: true } : {}), ...(asset.api ? { api: asset.api } : {}), ...(asset.after ? { after: asset.after } : {}), ...(asset.trusted ? { instead: asset.instead } : {}),
+  }));
+}
+
+/**
  * An asset's tag, as the render puts it in a page (and as an older source writes it). `href`: where
  * the page loads it from, its public path by default (the preview server names it by its stamp:
  * src/server/stamps.mjs).
  */
-export const tagOf = (asset, href = publicPathOf(asset)) => (isStyle(asset)
+export const tagOf = (asset, href = publicPathOf(asset), nonce = null) => (isStyle(asset)
   ? `<link rel="stylesheet" href="${href}" ${markOf(asset)}="${asset.id}">`
-  : `<script src="${href}" ${markOf(asset)}="${asset.id}"></script>`);
+  : `<script src="${href}" ${markOf(asset)}="${asset.id}"${nonce ? ` nonce="${nonce}"` : ""}></script>`);
 
 /**
  * Every shared asset tag a page may hold, in its load order, with the element and the attribute
@@ -95,9 +125,11 @@ export const kitTags = ASSETS.map((asset) => ({ id: asset.id, tag: tagOf(asset),
  * loads: what a page takes to run what a component package asks for (`assets`) when it was served
  * without them. `href(asset)`: where it loads each from, as withKitTags takes it.
  */
-export function assetTags(ids, href = publicPathOf) {
+export function assetTags(ids, href = publicPathOf, { trusted = false } = {}) {
   const wanted = new Set();
   const want = (id) => {
+    // The trusted page's own in place of what it stands for (chart-frames.js for charts.js: withKitTags with a nonce).
+    if (trusted) id = ASSETS.find((asset) => asset.trusted && asset.instead === id)?.id ?? id;
     if (wanted.has(id)) return;
     wanted.add(id);
     assetOf(id)?.after?.forEach(want);
@@ -120,7 +152,8 @@ export function assetProblems(assets = ASSETS, components = COMPONENTS) {
       else if (ids.indexOf(before) > ids.indexOf(asset.id)) problems.push(`the asset "${asset.id}" loads after "${before}", which the list puts after it`);
     }
     const users = components.filter((component) => (component.assets ?? []).includes(asset.id));
-    if (!asset.always && !asset.api && !asset.added && !asset.page && users.length === 0) problems.push(`no report would keep the asset "${asset.id}": it is not always kept, defines no global and no component needs it`);
+    if (asset.trusted && !ids.includes(asset.instead)) problems.push(`the trusted page's asset "${asset.id}" stands in for "${asset.instead}", which is no asset`);
+    if (!asset.always && !asset.api && !asset.added && !asset.page && !asset.trusted && !asset.frame && users.length === 0) problems.push(`no report would keep the asset "${asset.id}": it is not always kept, defines no global and no component needs it`);
   }
   for (const component of components) {
     for (const id of component.assets ?? []) if (!ids.includes(id)) problems.push(`the component "${component.id}" needs "${id}", which is no asset`);
@@ -228,7 +261,20 @@ function markupOf(tree, text) {
  * an asset's when the code its scripts run names its global (codeOf), and those an asset kept loads
  * after. Broad on purpose: a false match only keeps an asset, a missed one breaks the page.
  */
-export function usedAssets(html, assets = ASSETS, components = COMPONENTS) {
+// The last few answers of the default question, by the text asked of (a commit asks it of one text several times: its finish, its
+// check, its map; a large document's parse is seconds: the recheck's mid 4).
+const usedKept = new Map();
+export function usedAssets(html, assets = ASSETS, components = COMPONENTS, { code: byCode = true } = {}) {
+  const plain = assets === ASSETS && components === COMPONENTS && byCode;
+  if (plain && usedKept.has(html)) return new Set(usedKept.get(html));
+  const used = usedAssetsOf(html, assets, components, byCode);
+  if (plain) {
+    usedKept.set(html, new Set(used));
+    while (usedKept.size > 4) usedKept.delete(usedKept.keys().next().value);
+  }
+  return used;
+}
+function usedAssetsOf(html, assets, components, byCode) {
   const text = assets.reduce((source, asset) => source.replaceAll(tagOf(asset), ""), html);
   const tree = parseReport(text);
   const markup = markupOf(tree, text);
@@ -240,12 +286,10 @@ export function usedAssets(html, assets = ASSETS, components = COMPONENTS) {
     used.add(id);
     (assets.find((asset) => asset.id === id)?.after ?? []).forEach(keep);
   };
-  for (const component of components) {
-    if (!(component.assets ?? []).length) continue;
-    const found = (component.uses ?? []).some((pattern) => pattern.test(markup)) || (component.match && instancesOf(tree, component).length > 0);
-    if (found) component.assets.forEach(keep);
-  }
-  for (const asset of assets) if (asset.api && new RegExp(`\\b${asset.api}\\b`).test(code)) keep(asset.id);
+  // The components it uses (shared/components/index.mjs usedComponents, the rule the page editor asks of what comes onto a page).
+  for (const component of usedComponents(markup, (each) => instancesOf(tree, each).length > 0, components)) component.assets.forEach(keep);
+  // The globals the document's own code names: none on the trusted page (`code` false), where no script of its runs.
+  if (byCode) for (const asset of assets) if (asset.api && new RegExp(`\\b${asset.api}\\b`).test(code)) keep(asset.id);
   return used;
 }
 
@@ -254,8 +298,8 @@ export function usedAssets(html, assets = ASSETS, components = COMPONENTS) {
  * carry only what renders: { html, removed (their ids), used (usedAssets) }. `components`: those it
  * may hold, the component packages it uses among them.
  */
-export function pruneUnusedKitTags(html, components = COMPONENTS) {
-  const used = usedAssets(html, ASSETS, components);
+export function pruneUnusedKitTags(html, components = COMPONENTS, { code = true } = {}) {
+  const used = usedAssets(html, ASSETS, components, { code });
   const removed = [];
   for (const asset of ASSETS) {
     const tag = tagOf(asset);
@@ -306,16 +350,29 @@ function placeAfter(html, at) {
   return { at, text: (tag) => `${eolOf(html)}${indent}${tag}` };
 }
 
-// The page's own <main> (the first, none a template holds), or undefined.
-function pageMain(tree) {
-  let main;
-  walk(tree, (node) => {
-    if (!main && node.tagName === "main") main = node;
-  }, { inTemplates: false });
-  return main;
+// Whether the page is a Gallery document's whatever its main's data-doc-id says (5a-K): its head declares Gallery HTML (a
+// <meta name="gallery:format">, src/formats/gallery-html), or its main has the data-doc-file a local folder's page gets from the
+// server (src/server/folder-runtime.mjs withFileId). One written with no Native ID yet (an Agent's, which its first real edit
+// stamps) has no data-doc-id, and is a document's page all the same: its
+// reader's display settings (ui.js), and its page told ready by them (data-doc-ready), as one with its Native ID.
+function galleryPage(tree) {
+  if (attr(pageMain(tree) ?? {}, "data-doc-file") !== undefined) return true;
+  const page = elementsOf(tree).find((node) => node.tagName === "html");
+  const head = elementsOf(page ?? {}).find((node) => node.tagName === "head");
+  return elementsOf(head ?? {}).some((node) => node.tagName === "meta" && (attr(node, "name") ?? "").trim().toLowerCase() === "gallery:format");
 }
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+
+// The page's own <main> (the first HTML one, none a template holds: an <svg>'s or a <math>'s main is theirs, 5a-Q), or
+// undefined: the element the server writes a local folder's file id on (core/documents/identity.mjs) and the page reads it from.
+function pageMain(tree) {
+  let main;
+  walk(tree, (node) => {
+    if (!main && node.tagName === "main" && node.namespaceURI === HTML_NAMESPACE) main = node;
+  }, { inTemplates: false });
+  return main;
+}
 
 // What a tag put before a script stands before: the outermost <svg> or <math> holding it, or the
 // script itself. A <script> in an <svg> is the SVG's, which loads no src: the kit's tags go before the
@@ -362,9 +419,12 @@ function freePlace(html, tree, style) {
     walk(body ?? {}, (node) => {
       if (!script && node.tagName === "script" && located(node) && SCRIPT_TYPE.test(typeOf(node)) && after(node)) script = node;
     }, { inTemplates: false });
-    if (script) return placeBefore(html, outermostForeign(script).sourceCodeLocation.startOffset);
     const end = body?.sourceCodeLocation?.endTag ?? page?.sourceCodeLocation?.endTag;
-    if (end) return placeBefore(html, end.startOffset, { closing: true });
+    const place = script ? placeBefore(html, outermostForeign(script).sourceCodeLocation.startOffset) : end ? placeBefore(html, end.startOffset, { closing: true }) : null;
+    // One Chrome reads as text (select-end's review, 2026-12-13: a page with a <select> that parse5 reads apart from Chrome,
+    // render/report-tree.mjs chromeReading: a <title>, an <xmp> it holds there runs over the page's script or its </body>)
+    // goes to the page's end, which a page settled ends with a tag in both readings (settleDocument).
+    if (place && (!readsSelectApart(html) || tagsStartAt(html, [place.at])[0])) return place;
   }
   return { at: html.length, text: (tag) => `${eolOf(html)}${tag}` };
 }
@@ -395,13 +455,18 @@ function placesOf(html, tree, { free }) {
 
 // The page with the tags of the assets `needed` it does not write, where placesOf says. Those that go
 // to one place go in the list's order, each loading its file from `href(asset)`, as do those the page
-// writes as tagOf writes them (when `href` is not the public path).
-function withTags(html, needed, { tree = parseReport(html), free, href = publicPathOf }) {
+// writes as tagOf writes them (when `href` is not the public path). With `nonce` (the trusted page's) every script tag of
+// the kit's carries it, and each the page writes is Gallery's own in its place (the one it needs, carrying the nonce) or
+// none (one it does not need: a written charts.js, d3), however the page wrote it: on the trusted page a script runs by
+// the nonce alone, and a tag Gallery did not write would load nothing.
+function withTags(html, needed, { tree = parseReport(html), free, href = publicPathOf, nonce = null }) {
   const changes = [];
   for (const [id, place] of placesOf(html, tree, { free })) {
     const asset = assetOf(id);
     if (!place.written) {
-      if (needed.has(id)) changes.push({ at: place.at, end: place.at, text: place.text(tagOf(asset, href(asset))) });
+      if (needed.has(id)) changes.push({ at: place.at, end: place.at, text: place.text(tagOf(asset, href(asset), nonce)) });
+    } else if (nonce && !isStyle(asset)) {
+      changes.push({ at: place.written.start, end: place.written.end, text: needed.has(id) ? tagOf(asset, href(asset), nonce) : "" });
     } else if (place.written.exact && href(asset) !== publicPathOf(asset)) {
       // One the page writes as the kit writes it loads its file from there too.
       changes.push({ at: place.written.start, end: place.written.end, text: tagOf(asset, href(asset)) });
@@ -420,8 +485,9 @@ function withTags(html, needed, { tree = parseReport(html), free, href = publicP
 
 /**
  * The page with every shared tag it needs and does not write (docs/render.md, "Kit tags"): the assets
- * every report loads, those it uses (`used`, usedAssets) and, where its main has a data-doc-id,
- * those every report page gets (ui.js), in their order; with `page` (a custom page,
+ * every report loads, those it uses (`used`, usedAssets) and, where its main has a data-doc-id or the page
+ * is a Gallery document's (galleryPage: one with no Native ID yet has no data-doc-id), those every report
+ * page gets (ui.js), in their order; with `page` (a custom page,
  * src/render/page-html.mjs), those every report page gets and those every custom page does (the board's). A source need write none, and an older one
  * that writes them keeps them: what it lacks goes among them. The render (renderReportHtml) runs it
  * on every page it shows, builds or exports. `href(asset)`: where the kit's tags load their file
@@ -429,11 +495,19 @@ function withTags(html, needed, { tree = parseReport(html), free, href = publicP
  * names each file by its stamp: src/server/stamps.mjs); its public path by default, as a source
  * writes it, and then the tags the page writes are left as they are.
  */
-export function withKitTags(html, { used = usedAssets(html), href = publicPathOf, page = false } = {}) {
+export function withKitTags(html, { nonce = null, frames = Boolean(nonce), used = usedAssets(html, ASSETS, COMPONENTS, { code: !frames }), href = publicPathOf, page = false } = {}) {
   const tree = parseReport(html);
-  const reportId = attr(pageMain(tree) ?? {}, "data-doc-id") !== undefined;
+  const reportId = attr(pageMain(tree) ?? {}, "data-doc-id") !== undefined || galleryPage(tree);
   const needed = new Set(ASSETS.filter((asset) => asset.always || used.has(asset.id) || (asset.added && (reportId || page)) || (asset.page && page)).map((asset) => asset.id));
-  return withTags(html, needed, { tree, free: true, href });
+  // The trusted page (`nonce`, docs/render.md "Charts on the trusted page"): its trusted assets in place of what they stand
+  // for (chart-frames.js for charts.js), and d3 only where a component package asks for it (`used` read with no code of
+  // the document's: none runs there, and its charts draw in the chart sandbox, which has its own). `frames` false: a page
+  // whose own scripts are Gallery's to run too (a custom page of the Gallery's pages folder): the nonce alone, its charts
+  // and d3 as a page that runs its scripts has them.
+  if (nonce && frames) {
+    for (const asset of ASSETS) if (asset.trusted && needed.delete(asset.instead)) needed.add(asset.id);
+  }
+  return withTags(html, needed, { tree, free: true, href, nonce });
 }
 
 /**

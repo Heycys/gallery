@@ -9,11 +9,13 @@ import { PACK_ID } from "../shared/pack-manifest.mjs";
 import { packFilesAt } from "../transfer/pack-source.mjs";
 import { readKeys, writeKey } from "../shared/net-keys.mjs";
 import { HOST, netHostsOf } from "../shared/net-policy.mjs";
-import { PACKAGE_ID, SLOT } from "../shared/components/installed.mjs";
+import { PACKAGE_ID, SLOT, packOf } from "../shared/components/installed.mjs";
 import { SHIPPED_SCOPE, addShipped, isShippedId, recipeFiles, recordOf, shippedBlock, shippedBlocks, shippedState, versionAfter, writingOrder } from "../shared/shipped-blocks.mjs";
-import { DEVICE_NAMES, layoutOf, PACKAGE_MANIFEST, shallowPackages } from "../shared/workspace.mjs";
+import { internalWorkspace } from "../shared/gallery-paths.mjs";
+import { DEVICE_NAMES, layoutOf, PACKAGE_MANIFEST, shallowPackages } from "../shared/places.mjs";
 import { commandArguments, isOption, UsageError } from "./arguments.mjs";
 import { shown } from "./report-start.mjs";
+import { assetsLine, whereJson } from "./own-workspace.mjs";
 import { packageFiles } from "./component-scaffold.mjs";
 import { PACK_SYNOPSIS, TRY_SYNOPSIS, synopsisOf } from "./usage.mjs";
 
@@ -55,7 +57,7 @@ export function packageNamed(written) {
 /**
  * The block `written` names for show and check: its id (packageNamed), except that a <name> alone which
  * no block of local's is and one of Gallery's own is, is Gallery's gallery/<name>, as add and page add
- * take a bare name for Gallery's (a block of the workspace's own by that name is still local/<name>).
+ * take a bare name for Gallery's (a block of your own by that name is still local/<name>).
  */
 export function blockNamed(root, written) {
   const id = packageNamed(written);
@@ -121,7 +123,7 @@ function makePackage(root, id, { script, flow, data, page, recipe }) {
   console.log(`下一步：say in component.json what it is (its name, description and parts), write template.html, what ${page ? "a custom page's 添加自定义块 puts on it" : "\"/\" puts in a document"}, and example.html, an instance as a writer would fill it, then writing.md and style.css${scripted ? " and kit.js" : ""} (references/building-blocks.md has every field and the rules${flow ? ", and Slots what its slot body holds" : ""}${page ? "; references/pages-and-data.md a card's size and settings and what it reads" : ""}${scripted ? "; references/block-script.md its script and how it writes back" : ""}), and run gallery block check ${id}, which passes as it stands now.`);
   if (data) console.log(`It keeps a list of lines (the part items, a script of JSON on one line, as context.editJSON writes it): kit.js reads it with context.readJSON and writes it with context.editJSON, from a field (DocKit.input) and a button, hidden where nothing is written; example() adds a line by the function the field calls, and works on template.html's empty instance. Rename the part, the fields of its JSON and the controls for what the block keeps.`);
   if (page) console.log(`It is a custom page's card (places ["page"], a card of two sizes): gallery page add <slug> ${id} puts one on a page, then gallery page try <slug> <card id> <gesture> tries a reader's gesture on it${data ? " (--type .component-field \"words\" --then Enter)" : ""}; for a document too, put \"document\" in places.`);
-  else if (data) console.log(`In a document: write the element as example.html does, then gallery block try <slug> --type .component-field "words" --then Enter tries the field (the part and the class are the scaffold's: rename them with the block).`);
+  else if (data) console.log(`In a document: write the element as example.html does, then gallery block try <file.html> --type .component-field "words" --then Enter tries the field (the part and the class are the scaffold's: rename them with the block).`);
 }
 
 // `add`: one of Gallery's own blocks, copied in unchanged (src/shared/shipped-blocks.mjs).
@@ -158,17 +160,22 @@ const OFF = {
   disabled: "disabled by the user: its instances show as they stand, no script and no style",
 };
 
+// A block the user turned off in 设置 › 组件列表 (a row of packageStates): its master switch (a manifest's listed: false is
+// the user's to turn on, so it is off by default: its line), or its pack's (packsOff, by the pack it counts in).
+const userOff = ({ unlisted, listedByDefault, pack }, { packsOff = [] }) => (unlisted && listedByDefault) || packsOff.includes(pack);
+
+// What list says before the blocks the user turned off (show says it of one).
+const TURNED_OFF = "Turned off by the user in 设置 › 组件列表 (its switch or its pack's): write none into a document or onto a page; one already written shows and works as ever";
+
 // What a block's manifest says it uses (`needs`), one line, or "".
 const needsSaid = (needs) => (needs?.length ? `  要用：${needs.join(", ")}` : "");
 
 // A block that runs, as list says it: its name, version, description, why a menu cannot put it in, and
-// whether the user's switch 在文档菜单里显示 keeps it out of the document's menus (it is still to write).
-function blockLines(catalog, { id, name, version, description, state, needs, pack }, place) {
+// whether the user's switch 在文档菜单里显示 keeps it out of the document's menus (it is still to write). One the user turned
+// off (its master switch or its pack's) is none of these: list says it on a line of its own.
+function blockLines(catalog, { id, name, version, description, state, needs }, place) {
   console.log(`${id}  ${bothSaid(name)}`);
-  // The pack it counts in (packageStates' `pack`: packOf, Gallery's own blocks for documents the default pack, local).
-  const packOff = (catalog.settings.packsOff ?? []).includes(pack);
-  const menus = packOff ? `available; its pack ${pack} is switched off in 设置 › 组件列表, so no menu or library offers it, and a document can still write it`
-    : place === "document" && state === "hidden" ? "available; not in the document's menus, by the user's switch, and a document can still write it" : "available";
+  const menus = place === "document" && state === "hidden" ? "available; not in the document's menus, by the user's switch, and a document can still write it" : "available";
   console.log(`  版本：${version}（${menus}）`);
   console.log(`  说明：${bothSaid(description)}`);
   if (needsSaid(needs)) console.log(needsSaid(needs));
@@ -178,8 +185,10 @@ function blockLines(catalog, { id, name, version, description, state, needs, pac
 
 // Gallery's own blocks a workspace has not added, or has as an older version, or as a copy changed since that Gallery has a
 // newer version of: [{ block, state }] (shippedState).
-// Not those whose manifest says listed: false: Gallery keeps them out of its menus, and an Agent writes none into a document.
-const shippedToAdd = (root) => shippedBlocks().filter((block) => block.listed).map((block) => ({ block, state: shippedState(root, block) })).filter(({ block, state }) => !state.added || state.behind || (state.changed && versionAfter(block.version, state.version)));
+// Not those whose manifest says listed: false: Gallery keeps them out of its menus, and an Agent writes none into a document;
+// nor those of a pack the user switched off (the settings' packsOff: a pack of Gallery's off at first that is not installed yet is not
+// one, gallery block add puts its blocks in as they ship).
+const shippedToAdd = (root, { packsOff = [] } = {}) => shippedBlocks().filter((block) => block.listed && !packsOff.includes(packOf(block.id, block.places))).map((block) => ({ block, state: shippedState(root, block) })).filter(({ block, state }) => !state.added || state.behind || (state.changed && versionAfter(block.version, state.version)));
 
 // `list --json`: what list says, as one JSON object (the fields of ./usage-sections.mjs, only ever added to).
 function listJson(root) {
@@ -192,9 +201,9 @@ function listJson(root) {
       net: { hosts, allowed: state.allowed, on: hosts.length > 0 && hosts.every((host) => state.allowed.includes(host)) },
     };
   });
-  const available = shippedToAdd(root).map(({ block, state }) => ({ id: block.id, add: addName(block), title: block.title, version: block.version, places: block.places, added: state.added, workspaceVersion: state.version ?? null, changed: state.changed }));
+  const available = shippedToAdd(root, catalog.settings).map(({ block, state }) => ({ id: block.id, add: addName(block), title: block.title, version: block.version, places: block.places, added: state.added, workspaceVersion: state.version ?? null, changed: state.changed }));
   const builtin = LISTED_BLOCKS.map(({ id, name, hideable }) => ({ id, name: { zh: inLanguage("zh", name), en: inLanguage("en", name) }, hidden: hideable && catalog.settings.hidden.includes(id), hideable }));
-  console.log(JSON.stringify({ workspace: path.resolve(root), blocks, available, builtin }, null, 2));
+  console.log(JSON.stringify({ ...whereJson(root), blocks, available, builtin }, null, 2));
 }
 
 // `list`: the blocks to use, in two groups by their places (文档里可用, 自定义页可用: one of both is in
@@ -203,8 +212,9 @@ function listJson(root) {
 // Gallery has a newer version of, which nothing puts over it: how to take Gallery's), each with the line
 // that adds it; and last
 // the built-in blocks the user took out of the document's menus, what an id with no scope names in
-// gallery.json, which this is the Agent's list of too. What the user's switch keeps out of a menu is
-// still to write with: a document writes what it needs, and the switch is about the menus alone.
+// gallery.json, which this is the Agent's list of too. What the user's switch 在文档菜单里显示 keeps out of a menu is
+// still to write with: a document writes what it needs, and that switch is about the menus alone; what the user turned
+// off with a master switch or a pack's is to write none of (a line of its own: still shown and run where written).
 function listPackages(root, { json = false } = {}) {
   if (json) return listJson(root);
   const catalog = readCatalog(root);
@@ -214,13 +224,15 @@ function listPackages(root, { json = false } = {}) {
   const all = states.filter(({ reason }) => !reason);
   // Of those, one whose manifest says listed: false and the user has not turned on goes in a line of its own, after them.
   const offByDefault = all.filter(({ state, unlisted, listedByDefault }) => state !== "disabled" && unlisted && !listedByDefault);
-  const running = all.filter((entry) => entry.state !== "disabled" && !offByDefault.includes(entry));
+  // And one the user turned off in 设置 › 组件列表, its master switch or its pack's, on a line of its own too: write none (the shown one still runs).
+  const turnedOff = all.filter((entry) => entry.state !== "disabled" && !offByDefault.includes(entry) && userOff(entry, catalog.settings));
+  const running = all.filter((entry) => entry.state !== "disabled" && !offByDefault.includes(entry) && !turnedOff.includes(entry));
   const inDocuments = running.filter(({ places }) => places.includes("document"));
   const onPages = running.filter(({ places }) => places.includes("page"));
   const shallow = shallowPackages(root);
-  const shipped = shippedToAdd(root);
+  const shipped = shippedToAdd(root, catalog.settings);
   const blocks = blocksHidden(catalog.settings.hidden);
-  console.log(`工作区：${shown(root)}`);
+  console.log(assetsLine()); // where the blocks and pages are: the asset folder (./own-workspace.mjs)
   if (all.length + failed.length + shallow.length === 0) console.log(`No custom blocks yet. A document is written with Gallery's blocks and whole blocks; gallery block add <name> puts one of Gallery's own in (below), and gallery block new <id> starts one when the user wants a block to use again.`);
   else {
     console.log(inDocuments.length ? `文档里可用 (in documents: ${inDocuments.length}; gallery block show <id> says how to write each):` : "文档里可用 (in documents): none now.");
@@ -231,6 +243,7 @@ function listPackages(root, { json = false } = {}) {
       else blockLines(catalog, entry, "page");
     }
     if (offByDefault.length) console.log(`Off by default (Gallery keeps them out of the menus until the user turns one on in 设置 › 组件列表; a document that has one shows and edits it as ever; write none into a document): ${offByDefault.map(({ id, name }) => `${id} (${bothSaid(name)})`).join(", ")}`);
+    if (turnedOff.length) console.log(`${TURNED_OFF}: ${turnedOff.map(({ id, name }) => `${id} (${bothSaid(name)})`).join(", ")}`);
     const rest = all.filter(({ state }) => state === "disabled");
     if (rest.length + failed.length + shallow.length > 0) console.log("Not to use now:");
     for (const { id, name, version, state } of rest) console.log(`${id}  ${bothSaid(name)}  ${version}  ${OFF[state]}`);
@@ -242,8 +255,8 @@ function listPackages(root, { json = false } = {}) {
     const where = block.places.map((place) => (place === "document" ? "documents" : "custom pages")).join(" and ");
     console.log(`${block.id}  ${bothSaid(block.title)}  ${block.version}  (${where})`);
     console.log(`  说明：${bothSaid(block.description)}`);
-    if (state.changed) console.log(`  the workspace's copy (${state.version ?? "no version"}) was changed after it was added, so it is not updated: to take Gallery's ${block.version}, delete ${shown(packageFolder(root, block.id))} and run gallery block add ${addName(block)} (to keep the changes, gallery block new <id> --recipe ${addName(block)} and move them into it)`);
-    else console.log(state.added ? `  gallery block add ${addName(block)}   (the workspace has ${state.version ?? "an older one"}: this updates it)` : `  gallery block add ${addName(block)}`);
+    if (state.changed) console.log(`  your copy (${state.version ?? "no version"}) was changed after it was added, so it is not updated: to take Gallery's ${block.version}, delete ${shown(packageFolder(root, block.id))} and run gallery block add ${addName(block)} (to keep the changes, gallery block new <id> --recipe ${addName(block)} and move them into it)`);
+    else console.log(state.added ? `  gallery block add ${addName(block)}   (yours is ${state.version ?? "an older one"}: this updates it)` : `  gallery block add ${addName(block)}`);
   }
   if (blocks.length) console.log(`Built-in blocks the user took out of the document's menus (a document can still write them): ${blocks.join(", ")}`);
 }
@@ -283,15 +296,18 @@ function showPackage(root, id) {
   if (!found) {
     const problem = unloaded?.problem;
     const own = !problem && isShippedId(id) ? shippedBlock(id) : null;
-    if (own) return showShipped(own);
+    if (own) return showShipped(own, catalog.settings);
     console.error(problem ? `${id} does not load: ${problemIn("en", problem)}` : missingSaid(root, id));
     process.exit(1);
   }
-  const { state, unlisted, listedByDefault } = packageStates(catalog).find((entry) => entry.id === id);
+  const row = packageStates(catalog).find((entry) => entry.id === id);
+  const { state, unlisted, listedByDefault } = row;
+  const off = state !== "disabled" && userOff(row, catalog.settings);
   const status = state === "hidden" && unlisted && !listedByDefault ? "available; off by default: Gallery keeps it out of the menus until the user turns it on in 设置 › 组件列表"
+    : off ? "available; turned off by the user in 设置 › 组件列表 (its switch or its pack's): write none; one already written shows and works as ever"
     : { normal: "available", hidden: "available; not in the document's menus, by the user's switch", disabled: "disabled by the user" }[state] ?? state;
   printBlock(found, id, status);
-  console.log(`In a document: write the element as the example does, straight in the page or a section, with no data-block-id, which the export gives it.`);
+  console.log(`${off ? "To change one a document holds already" : "In a document"}: write the element as the example does, straight in the page or a section, with no data-block-id, which the export gives it.`);
 }
 
 // gallery block key: a host's key kept (or taken away with --remove), or what there is: with a host, whether
@@ -302,9 +318,10 @@ async function keepKey(root, host, key, { remove }) {
   if (host === undefined) {
     const named = [...new Set(packageStates(readCatalog(root)).flatMap(({ needs }) => netHostsOf(needs ?? [])))];
     const kept = Object.keys(keys).sort();
-    console.log(kept.length ? `Keys kept (.gallery/keys.json), by host: ${kept.join(", ")}.` : "No key kept (.gallery/keys.json holds none).");
+    const file = shown(layoutOf(root).keys); // the data folder's keys.json
+    console.log(kept.length ? `Keys kept (${file}), by host: ${kept.join(", ")}.` : `No key kept (${file} holds none).`);
     const others = named.filter((name) => !kept.includes(name)).sort();
-    if (others.length) console.log(`Hosts the workspace's blocks reach with no key: ${others.join(", ")} (a key is needed only where a block's address names {key}).`);
+    if (others.length) console.log(`Hosts your blocks reach with no key: ${others.join(", ")} (a key is needed only where a block's address names {key}).`);
     return;
   }
   if (!HOST.test(host)) throw new UsageError(`Not a host a block's needs can name: ${host} (a lowercase name, no scheme, port or path; *. before it for the names under it).`);
@@ -322,13 +339,15 @@ async function keepKey(root, host, key, { remove }) {
 
 // `show` of one of Gallery's own the workspace does not have: what it ships (its manifest, writing.md and
 // example.html), then the line that puts it in, and where it stands once it is there.
-function showShipped(block) {
+function showShipped(block, { packsOff = [] } = {}) {
+  const off = packsOff.includes(packOf(block.id, block.places));
   const manifest = JSON.parse(fs.readFileSync(path.join(block.folder, PACKAGE_MANIFEST), "utf8"));
-  printBlock({ name: block.title, description: block.description, version: block.version, places: block.places, needs: manifest.needs, folder: block.folder, parts: manifest.parts ?? {} }, block.id, "Gallery's own, not in this workspace yet");
+  printBlock({ name: block.title, description: block.description, version: block.version, places: block.places, needs: manifest.needs, folder: block.folder, parts: manifest.parts ?? {} }, block.id, off ? "Gallery's own, not added yet; its pack is turned off by the user in 设置 › 组件列表: write none" : "Gallery's own, not added yet");
+  if (off) return void console.log(`Not added yet, and the user turned its pack off: write none of it into a document or onto a page, and gallery page add refuses it, until they turn the pack on in 设置 › 组件列表.`);
   const where = block.places.includes("document")
     ? ", and a document writes it as the example above does, straight in the page or a section, with no data-block-id, which the export gives it"
     : `, and gallery page add <slug> ${addName(block)} puts a card of it on a custom page`;
-  console.log(`Not in this workspace yet: gallery block add ${addName(block)} puts it in as it ships (no check, no try)${where}.`);
+  console.log(`Not added yet: gallery block add ${addName(block)} puts it in as it ships (no check, no try)${where}.`);
 }
 
 // A refusal of the packs' (shared/block-packs.mjs), in English, as the command says everything.
@@ -364,10 +383,10 @@ function listPacks(root, { json = false } = {}) {
   const packs = workspacePacks(root);
   if (json) {
     // One JSON object (the fields of ./usage-sections.mjs, only ever added to).
-    return void console.log(JSON.stringify({ workspace: path.resolve(root), packs }, null, 2));
+    return void console.log(JSON.stringify({ ...whereJson(root), packs }, null, 2));
   }
-  console.log(`工作区：${shown(root)}`);
-  const KINDS = { default: "the default pack: Gallery's own blocks for documents, and where a block made with no pack named goes", official: "Gallery's own", installed: "a pack installed", own: "the workspace's own blocks, no pack.json" };
+  console.log(assetsLine());
+  const KINDS = { default: "the default pack: Gallery's own blocks for documents, and where a block made with no pack named goes", official: "Gallery's own", installed: "a pack installed", own: "your own blocks, no pack.json" };
   for (const pack of packs) {
     const facts = [pack.version ? `${pack.id} ${pack.version}` : pack.id, KINDS[pack.kind], pack.enabled ? "on" : "off", `${pack.blocks} block${pack.blocks === 1 ? "" : "s"}`, ...(pack.author ? [`by ${pack.author}`] : [])];
     console.log(`${bothSaid(pack.name)}  (${facts.join(", ")})`);
@@ -419,7 +438,7 @@ const SUBCOMMANDS = {
   add: addBlock,
   list: listPackages,
   show: showPackage,
-  check: async (root, id, { documents, elsewhere }) => (await import("./component-check.mjs")).checkCommand(root, id, { documents, elsewhere }),
+  check: async (root, id, { documents }) => (await import("./component-check.mjs")).checkCommand(root, id, { documents }),
   try: async (root, request) => (await import("./component-try.mjs")).tryCommand(root, request),
   key: keepKey,
   pack: packCommand,
@@ -465,9 +484,11 @@ export function keyOf(argv) {
   return { argv: rest, key: seconds["--key"] ?? null };
 }
 
-export async function run(argv, { workspace, command, documents = workspace }) {
+export async function run(argv, { command }) {
   try {
-    return await subcommand(argv, workspace, documents);
+    // The blocks are Gallery's own asset folder's (~/.gallery, GALLERY_ASSETS_DIR: shared/places.mjs layoutOf of Gallery's
+    // internal root, which is never made); 0.5.0 has no workspace of its own blocks.
+    return await subcommand(argv, internalWorkspace());
   } catch (error) {
     // A mistake in a command line of try (of pack) is said with try's (pack's) lines of the usage, not with new's.
     const what = argv.find((argument) => !isOption(argument));
@@ -478,8 +499,8 @@ export async function run(argv, { workspace, command, documents = workspace }) {
   }
 }
 
-// The subcommand `argv` names, run on the workspace at `workspace` (`documents`: where gallery open finds the documents, for check --documents).
-async function subcommand(argv, workspace, documents = workspace) {
+// The subcommand `argv` names, run on the blocks at `workspace` (Gallery's internal root: run).
+async function subcommand(argv, workspace) {
   const { argv: rest, seconds } = pairsOf(argv);
   const { positional, options, values: given } = commandArguments({ options: ["--script", "--flow", "--data", "--page", "--keep", "--documents", "--replace", "--remove", "--json"], values: [...GESTURES, "--recipe"], argv: rest });
   const recipe = given.get("--recipe");
@@ -521,5 +542,5 @@ async function subcommand(argv, workspace, documents = workspace) {
   }
   if (written === undefined || more.length > 0) throw new UsageError(`gallery block ${what} takes one id.`);
   const id = action === SUBCOMMANDS.show || action === SUBCOMMANDS.check ? blockNamed(workspace, written) : packageNamed(written);
-  return action(workspace, id, { script: options.has("--script"), flow: options.has("--flow"), data: options.has("--data"), page: options.has("--page"), documents: options.has("--documents"), elsewhere: documents, recipe });
+  return action(workspace, id, { script: options.has("--script"), flow: options.has("--flow"), data: options.has("--data"), page: options.has("--page"), documents: options.has("--documents"), recipe });
 }

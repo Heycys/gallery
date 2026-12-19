@@ -77,7 +77,7 @@ export default {
   },
   components: ["doc-math-block"],
   hosts: {
-    tex: { name: t("公式"), caps: () => ["plain"], tex: true }, // its TeX, changed only through the formula editor
+    tex: { name: t("公式"), caps: () => ["plain"], tex: true, keepsSpaces: true }, // its TeX, changed only through the formula editor
   },
   types: {
     math: {

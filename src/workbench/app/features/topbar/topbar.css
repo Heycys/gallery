@@ -1,9 +1,24 @@
 .topbar { flex: none; height: var(--topbar-h, 44px); display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--bacPri); position: relative; z-index: 5; }
+/* 顶栏自己一层（will-change: opacity，侧栏的容器也是，sidebar.css .sb-container）：它画在报告页的框后面（z-index 5），不单独成层时 Chrome 会把它并进
+   框里最上面的那一层（普通网页的提示条、批注的浮条、卡片这些带 transform 的东西所在的那层），那一层里有一处字不算画在不透明的底上，整层的字就改成灰度抗锯齿，
+   之后也不变回来：顶栏的标题、侧栏头上的字从彩色的次像素抗锯齿变成灰的（hi-title 查的：原地改字存了以后、选中文字出批注浮条以后都这样，每种缩放、深浅色）。
+   自己一层、底是不透明的，字照旧是次像素抗锯齿；不加 transform（加了也会让字变灰） */
+.topbar { will-change: opacity; }
 /* 页面往下滚过了：顶栏下面一条细线（侧栏头部滚动后的那一条同样的线），回到顶上就淡掉（Topbar.tsx usePageScrolled）。
    线是整物理像素粗（--hairline，Topbar.tsx 给：125%、150% 下 1 个物理像素），贴着取整过的顶栏底边，不带毛边。用渐变画在 1px 的盒子里：
    盒子本身的边在 125% 下落在半个物理像素上，Chrome 会在线上面多描一行淡淡的毛边（把盒子改成 0.8px 高也一样，2026-11-17 量过），渐变的分界落在整像素上 */
 .topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(to top, var(--borSec) var(--hairline, 1px), transparent 0); opacity: 0; pointer-events: none; transition: opacity .15s ease-out; }
-.topbar.scrolled::after { opacity: 1; }
+/* 每栏独立判断。多个标签始终有分隔线，单个标签只在这一栏向下滚动时显示。 */
+.topbar.scrolled::after, .topbar.tb-tabbed::after { opacity: 1; }
+/* 两栏并排时每一条顶栏是它那一栏宽的容器（topbar）：拖中间的分隔线、窗口变窄时，各按各的宽收（下面 .edited、视图切换的字那两条；
+   文件视图的工具照它们自己的 file-bar 容器收：preview.css、image-view.css、pdf.css）。单栏时照旧按窗口的宽（@media），样子不变 */
+.topbar.tb-split { container: topbar / inline-size; }
+.topbar.tb-split.tb-file { container: file-bar topbar / inline-size; }
+/* 整页打开的多维表格（Topbar.tsx tb-full）：顶栏让给多维表格自己的头，不占地方（报告区从主区的最上面开始），没有底色、不画滚动的那条线，
+   只有侧栏收起时的展开按钮浮在原处，指针只落在它上面，别处都是下面的页面 */
+.topbar.tb-full { position: absolute; top: 0; left: 0; right: 0; background: none; pointer-events: none; }
+.topbar.tb-full::after { display: none; }
+.topbar.tb-full .tb-menu { pointer-events: auto; }
 /* 自定义页的顶栏是页面自己的底色（kit 的 --gallery-page-fill），和下面的卡片底连成一片，不是白条压在灰底上 */
 .topbar.tb-page { background: var(--galleryPageBac); }
 .tb-left { flex: 1; min-width: 0; display: flex; align-items: center; }
@@ -12,11 +27,11 @@
    收着时看不见也点不到（visibility，键盘也走不到） */
 .topbar .tb-menu {
   display: inline-flex; width: 0; margin: 0; opacity: 0; visibility: hidden; overflow: hidden; color: var(--icoPri);
-  transition: width var(--sbDur) var(--easeSheet), margin var(--sbDur) var(--easeSheet), opacity var(--sbDur) var(--easeSheet), visibility var(--sbDur), background-color var(--hoverOut) ease-out;
+  transition: width var(--sbDur) var(--easeSheet), margin var(--sbDur) var(--easeSheet), opacity var(--sbDur) var(--easeSheet), visibility var(--sbDur);
 }
-/* 悬停、键盘走到时的灰底立刻出现（base.css 的悬停规则；它自己的过渡列表里还有宽度，不能整个去掉） */
-.topbar .tb-menu:is(:hover, :active, :focus-visible) { transition: width var(--sbDur) var(--easeSheet), margin var(--sbDur) var(--easeSheet), opacity var(--sbDur) var(--easeSheet), visibility var(--sbDur), background-color 0s; }
-.app.sb-collapsed .tb-menu { width: 28px; margin: 0 4px 0 1px; opacity: 1; visibility: visible; }
+/* 悬停、键盘走到时的灰底立刻出现，移走也立刻消失（base.css 的悬停规则；过渡列表里只有宽度、外边距、透明度、可见性，没有底色） */
+/* 展开按钮从第一帧起就能接住从侧栏返回的焦点。仅在隐藏时延后 visibility。 */
+.app.sb-collapsed .tb-menu { width: 28px; margin: 0 4px 0 1px; opacity: 1; visibility: visible; transition-property: width, margin, opacity; }
 
 /* 面包屑：层级超过 4 级时中间折叠成 … ；窄屏只显示当前页 */
 .crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; }
@@ -31,37 +46,23 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
 .crumb-wrap:last-child .crumb { max-width: min(480px, 45vw); }
 .crumb .t { overflow: hidden; text-overflow: ellipsis; }
 .crumb .emoji { font-size: 14px; line-height: 1; }
-/* 自定义页的标题在改名时（⋯ › 重命名）：标题处是改名框（侧栏改名框的样子，sidebar.css .row-rename），宽按面包屑的上限 */
-.crumb.crumb-rename { padding: 0; width: 220px; }
-.crumb-rename .row-rename { margin: 0; }
+/* 自定义页的标题在改名时（⋯ › 重命名）：标题就地能改（侧栏的原地改名，sidebar.css .row-rename：没有框，字不挪），面包屑的底色是打开着的样子，宽按面包屑的上限 */
+.crumb.crumb-rename, .crumb.crumb-rename:hover { width: 220px; background: var(--fill); }
+/* 普通网页的标题在改时（⋯ › 修改网页标题，hi-title）：框至少和面包屑一样宽（Topbar.tsx 量了给 min-width，不少于 220px），打的字多了框往右长，
+   到面包屑的上限才在框里滚：字不往左挪，回车以后面包屑照原样接上，不会从滚过的地方跳回来 */
+.crumb.crumb-rename.crumb-rename-grow, .crumb.crumb-rename.crumb-rename-grow:hover { width: auto; }
+.crumb-rename-grow .row-rename { flex: 1 1 auto; width: auto; min-width: 0; }
+/* 有标签时（顶栏是标签条，没有面包屑）：框浮在标签条上（Topbar.tsx 量了给 left、top、高和宽的上下限），从活动标签的名字的起点往右长，盖住右边的标签，
+   不推它们，活动标签自己的宽和字（文件名）不变，回车、Esc 后框直接没了（hi-title 的视觉检查：原来框在标签里、标签按标题放宽，右边的标签被推着往右跳，
+   打字时接着挪，回车后又跳回去）。底是活动标签的灰（--fill）叠在顶栏的底色上：不透明，盖住的标签不透出来，和活动标签露在外面的那一截是同一个颜色；
+   左边接着活动标签、不圆角，右边和标签一样圆角；字和标签的名字同一个 20px 的行框（tab-bar.css .doc-tab .row-rename），一个像素都不挪 */
+.tab-title-float {
+  position: absolute; z-index: 2; display: flex; align-items: center; box-sizing: border-box; padding: 0 6px 0 0;
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0; background-color: inherit; background-image: linear-gradient(var(--fill), var(--fill));
+  font-size: 14px; line-height: 20px; color: var(--texPri); white-space: nowrap;
+}
+.tab-title-float .row-rename { flex: 1 1 auto; width: auto; min-width: 0; height: 20px; font-size: 14px; line-height: 20px; }
 .crumb-sep { flex: none; font-size: 13px; color: var(--crumbSep); margin: 0 1px; user-select: none; }
-
-/* 面包屑的页面浮层（CrumbPopup.tsx；宽 180（用户要的，原来的 240 收窄四分之一）、条目高 28、分组名 12px/500）。
-   卡片和菜单一样（components.css .menu，2026-11-17）：圆角 14、四边留 5、行圆角 9、行与行贴着，移上 7%、按下 10%，同样的影子和出现的方式；
-   行里的图标也和菜单一样（components.css .mi-icon 那一条：格子 20px，Lucide 画 18px，线都约 1.25） */
-.crumb-pop {
-  position: fixed; left: 0; top: 0; z-index: 1000;
-  width: 180px; max-height: calc(100vh - 16px); overflow-y: auto; padding: var(--pad-card);
-  display: flex; flex-direction: column;
-  background: var(--popBac); border-radius: var(--r-card); box-shadow: var(--shadowCard);
-  font-size: 14px; line-height: 1.2; user-select: none;
-  scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent;
-  animation: menu-in var(--menuIn) var(--easeOut);
-  will-change: transform; /* 和 .menu 一样：层不在出现动画结束时撤掉，字不跳（components.css .menu） */
-}
-.crumb-pop-head { flex: none; margin: 8px 0 4px; padding: 0 9px; font-size: 12px; font-weight: 500; color: var(--texSec); white-space: nowrap; }
-.crumb-pop-item {
-  flex: none; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 9px 0 6px;
-  border-radius: var(--r-row); cursor: pointer; color: var(--texPri);
-}
-.crumb-pop-item:hover, .crumb-pop-item.open, .crumb-pop-item.trigger { background: var(--fill); }
-.crumb-pop-item:active { background: var(--fillStrong); }
-/* 打开着的这一页：灰底（选中的 7%），和别处选中的一样（侧栏的行、写作偏好的标签），不用蓝 */
-.crumb-pop-item.current, .crumb-pop-item.current:hover { background: var(--fill); }
-.crumb-pop-item .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.crumb-pop-item.more { padding-left: 9px; color: var(--texSec); }
-.crumb-pop-arrow { flex: none; width: 20px; height: 20px; margin-right: -3px; color: var(--texTer); }
-.crumb-pop-arrow svg { stroke-width: 1; }
 
 .tb-right { flex: none; display: flex; align-items: center; gap: 2px; }
 .tb-right .icon-btn { color: var(--icoPri); }
@@ -70,19 +71,28 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
 .tb-right .icon-btn.menu-open { background: var(--fill); }
 .edited { font-size: 14px; color: var(--texTer); margin-right: 8px; white-space: nowrap; }
 @media (max-width: 1000px) { .edited { display: none; } }
+/* 两栏并排时：这一栏的顶栏不到 560px 就不显示「几分钟前编辑」（单栏时窗口 1000px、侧栏展开时顶栏约 740px 收它；分屏的一栏放的工具一样多，
+   560 是 Markdown、普通网页的顶栏放下面包屑、视图切换、批注、☆、··· 还剩一段标题的宽） */
+@container topbar (max-width: 560px) { .topbar.tb-split .edited { display: none; } }
 
 /* 常规保存状态只显示文字。离线和冲突另加圆点。 */
+/* 只能看的文档（普通网页、旧版 Gallery 文档，2b）和只能看的源码视图右上角的「只读」：眼睛图标加灰字，不是按钮，所以没有底色
+   （视觉检查 2026-12-16：原来一小块浅灰底，源码视图里挨着灰底的「源码 ×」，看上去像第二个开关；顶栏上灰底是按下、选中的样子），
+   和左边的「已保存」一样是一句状态 */
+.tb-readonly { display: inline-flex; align-items: center; gap: 4px; height: 28px; margin: 0 6px 0 4px; padding: 0 2px; color: var(--texSec); font-size: 12px; white-space: nowrap; cursor: default; }
+.tb-readonly svg { width: 14px; height: 14px; }
 .session-badge { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12px; line-height: 20px; white-space: nowrap; }
 .session-badge.warn::before, .session-badge.danger::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .session-badge.muted { color: var(--texTer); animation: fade-in 60ms ease-out; }
+/* Excel 工作簿的「只读」（Topbar.tsx，用户 2026-12-17 第 26 条）：在文件名右边，和「已保存」一样，不是按钮；指针上去是提示（原因） */
+.session-badge[data-readonly] { cursor: default; }
 .session-badge.warn { color: var(--texAcc); }
 .session-badge.warn::before { background: var(--ora-tx); }
 .session-badge.danger { color: var(--texAcc); }
 .session-badge.danger::before { background: var(--red); }
 
 /* 字体与布局（LookMenu.tsx，「更多」的子菜单）：宽 224（用户 2026-11-07：原来的 300 宽了约四分之一）、四栏。
-   字体是三个大按钮：上面 24px 的“Ag”用各自的字体，下面 12px 的名字；字体大小、正文宽度、正文间距是三个文字按钮，
-   高 28，没有边框和底色。都是指针在上面时才有灰底，当前的那个蓝色（大按钮是“Ag”，文字按钮是字） */
+   字体是三个大按钮：上面 24px 的“Ag”用各自的字体，下面 12px 的名字；字体大小、正文宽度、正文间距是三个文字按钮，高 28，没有边框和底色。都是指针在上面时才有灰底，当前的那个蓝色（大按钮是“Ag”，文字按钮是字） */
 .menu.look-menu { width: 224px; max-width: none; padding-bottom: 8px; }
 .look-fonts, .look-row { display: flex; gap: 4px; padding: 0 3px; }
 .look-fonts { margin-bottom: 4px; }
@@ -101,14 +111,60 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
 .look-row.look-off .look-option { opacity: var(--off); }
 .look-font.on .look-glyph, .look-option.on { color: var(--blueTex); }
 .look-font:focus-visible, .look-option:focus-visible { outline: none; background: var(--fill); }
-/* 最下面的「应用到全部文档」：隔一条线，同样的文字按钮占满一行，不标蓝 */
+/* 底部「设置为全局默认」独占一行，过长的译文用省略号。 */
 .look-menu .menu-sep { margin: 8px 9px 4px; }
+.look-apply { padding: 0 8px; }
+.look-apply-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 网页链接（Topbar.tsx）：它的面包屑带着图标，点了没反应；右边「在浏览器中打开」是带字的按钮 */
-.link-crumb { cursor: default; }
-.link-crumb:hover { background: none; }
-.link-crumb .pg-icon { flex: none; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
-.link-crumb .pg-icon svg, .link-crumb .pg-icon img { width: 16px; height: 16px; }
-.tb-open { color: var(--texSec); margin-right: 2px; }
-/* 键盘走到浮层的一行（CrumbPopup.tsx）：比悬停深一档的灰底，不描边 */
-.crumb-pop-item:focus-visible { outline: none; background: var(--fill); }
+
+/* 本地文件夹里的 CSV、JSONL（DataBar.tsx）：查看器交给顶栏的视图和工具。视图是两个带字的小按钮（扁平，悬停灰底，当前的那个灰底常显），
+   工具是顶栏的图标按钮，开着的（有筛选、排序、搜索）图标是蓝色；视图和工具之间一条细竖线。统计在「更多」的底部，灰色小字 */
+.tb-data { display: flex; align-items: center; gap: 2px; margin-right: 2px; }
+.tb-data-views { display: flex; align-items: center; gap: 2px; }
+.tb-data-view { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px 0 6px; border-radius: var(--r-ctl); font-size: 14px; color: var(--texSec); white-space: nowrap; }
+.tb-data-view svg { width: 18px; height: 18px; stroke-width: 1.3; }
+.tb-data-view:hover { background: var(--fillQuiet); color: var(--texPri); }
+.tb-data-view.on { background: var(--fill); color: var(--texPri); }
+body:not(.dragging) .tb-data-view:active { background: var(--fillStrong); }
+/* 键盘走到它（:focus-visible）：没按下的灰底同悬停，按下的（开着的视图、「源码 ×」）本来就有灰底，再加一圈蓝（同侧栏选中的选项卡，base.css） */
+.tb-data-view:not(.on):focus-visible { background: var(--fill); color: var(--texPri); }
+.tb-data-view.on:focus-visible { box-shadow: 0 0 0 2px var(--bacPri), 0 0 0 4px var(--blue); }
+/* 换视图交接着（B2）：淡下去，光标说在等 */
+.tb-data-view.busy { opacity: .5; cursor: progress; }
+body:not(.dragging) .tb-data-view.busy:active { background: transparent; }
+.tb-data-split { flex: none; width: 1px; height: 18px; margin: 0 6px; background: var(--borPriTra); }
+.tb-right .icon-btn.tb-data-tool.on { color: var(--blueTex); }
+/* 这时点不了的（JSONL「记录」里表格才有的筛选、排序、表格设置，DataBar.tsx）：在原处淡下去，没有悬停、按下的灰底，提示照常（说为什么） */
+.tb-right .icon-btn.tb-data-tool.off { opacity: var(--off); cursor: default; }
+.tb-right .icon-btn.tb-data-tool.off:hover, body:not(.dragging) .tb-right .icon-btn.tb-data-tool.off:active { background: transparent; }
+/* 源码视图里的「源码 ×」（SourceFace.tsx）：开着的样子（灰底常显），字在左、叉在右；叉 18px（和视图按钮的图标一样大），线粗照顶栏别的图标（看上去约 1.3px）。
+   悬停深一档；从文档视图换过去、还在交接时没按下的样子、淡下去（busy） */
+.tb-source-chip { gap: 2px; padding: 0 4px 0 9px; }
+.tb-source-chip svg { width: 18px; height: 18px; stroke-width: 1.45; }
+.tb-source-chip.on:hover { background: var(--fillStrong); }
+/* 按下比悬停再深一档（视觉检查 2026-12-16：原来按下和悬停一样，按下去没有反馈）：灰底没有第四档，在悬停的那一层上再叠一层最浅的（约 14%，深色跟着变） */
+body:not(.dragging) .tb-source-chip.on:not(.busy):active { background: linear-gradient(var(--fillQuiet), var(--fillQuiet)), var(--fillStrong); }
+/* 普通网页的「这个网页有 N 处报错」（MF-4）：图标旁一个数目，琥珀色字；按钮随它变宽，不留边框 */
+.tb-right .icon-btn.tb-data-tool.has-badge { width: auto; gap: 3px; padding: 0 7px 0 5px; color: var(--warnTex); }
+.tb-data-badge { font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; }
+.tb-data-facts { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--texTer); white-space: nowrap; }
+@media (max-width: 720px) {
+  .tb-view-label { display: none; }
+  .tb-data-view { padding: 0 6px; }
+  .tb-source-chip { padding: 0 4px 0 9px; }
+}
+/* 两栏并排、这一栏的顶栏不到 440px 时（拖分隔线、窗口窄：一栏最窄 360px，split.ts PANE_MIN）：右边的工具都还放得下（Markdown、Gallery 文档、普通网页、
+   CSV、JSONL、Excel、图片、PDF 在 360px 都量过），挤的是左边的名字。先收面包屑里前面的几级（只留打开着的这一页、这个文件，和上面说的“窄屏只显示当前页”一样；
+   所在的文件夹照旧在侧栏里，「···」里有在文件夹中显示），
+   再收平常的保存状态（已保存、待保存这种灰字；冲突、离线这些要留意的照旧在），名字留得出来。单栏照旧 */
+@container topbar (max-width: 440px) {
+  .topbar.tb-split .crumbs > .crumb-wrap:not(:last-child), .topbar.tb-split .crumbs > .crumb-wrap:last-child > .crumb-sep { display: none; }
+  .topbar.tb-split .session-badge.muted:not([data-readonly]) { display: none; }
+}
+/* 分屏时这一栏的顶栏还是放不下（标签条横着滚、名字被挤短：Topbar.tsx useToolFold 量了写 data-fold）：页面给的工具收进「···」，这里不画 */
+.topbar[data-fold] .tb-data > :is(.tb-data-tool, .tb-data-split) { display: none; }
+/* 两栏并排时同一条按这一栏的顶栏的宽收：不到 480px 时视图切换只留图标（窗口 720px 的单栏收它；一栏最窄 360px，split.ts PANE_MIN） */
+@container topbar (max-width: 480px) {
+  .topbar.tb-split .tb-view-label { display: none; } .topbar.tb-split .tb-data-view { padding: 0 6px; }
+  .topbar.tb-split .tb-source-chip { padding: 0 4px 0 9px; }
+}

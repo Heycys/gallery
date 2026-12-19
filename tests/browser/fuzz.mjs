@@ -1,9 +1,11 @@
-import "../unit/workspace-env.mjs"; // the tests' temporary workspace and data folder, unless GALLERY_WORKSPACE names a workspace
+import "../unit/workspace-env.mjs"; // the tests' temporary data and asset folders (nothing of the user's is read or written)
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { addBlockIds, findUnits, hashOf, naturalize, shownSource } from "../../src/editor/source.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { markdownSession } from "./fuzz-markdown.mjs";
+import { galleryHtmlSession } from "./fuzz-gallery-html.mjs";
 import { createStudio } from "./harness.mjs";
 
 // Editing on the page at random, on a new report (flat, or its paragraph in a section): typing,
@@ -86,7 +88,21 @@ import { createStudio } from "./harness.mjs";
 // becomes "（AI 修订", "AI 加的段落" "AI 段落"), never the reader's. All of the above holds as without
 // them: none of it may reach the file.
 //
-//   npm run test:fuzz -- [first seed] [how many] [steps] [--more] [--agent] [--instances] [--changes] [--words|--structure]
+// `--markdown` (alone): a local folder's Markdown note instead, edited at random with writes outside between the steps
+// (fuzz-markdown.mjs, stage P3a of the local folders: the shadow ids matched to the version
+// before; its rules there). With `--source` (B3) some of those writes are the reader's own in its source view instead (the
+// page left for ?view=source, words typed there, back): the same seed's other steps as without it.
+// With `--notes` (md-notes-cross) a step in five is one of 批注 (made on the page by Ctrl+Alt+M and a card, or changed, moved,
+// removed and put back through the server's route), and an Agent's writes put a block's words in two places or a note's words apart:
+// no note lost, the .md never written by them, and at the end each found on its words and lines, the page saying what the server says.
+// With `--obsidian` (S5 of the Obsidian alignment) the folder is an Obsidian vault and the note's words mix its ==highlights==, ~ and ~~,
+// wikilinks and callouts: the same checks, the vault's view; with `--tags` too (S6) its #tags, and a third of the reader's words typed as one.
+//
+//   npm run test:fuzz -- [first seed] [how many] [steps] [--more] [--agent] [--instances] [--changes] [--words|--structure] [--markdown [--source] [--notes] [--obsidian [--tags]]]
+//
+// Every session runs in the studio the browser scenarios run in (harness.mjs, docs/testing.md "The folder studio"): a plain folder
+// registered as 我的文档, as a user of 0.5.0 has it, the report the studio's sample, one .html of it (and --markdown's and
+// --gallery-html's folders added beside it).
 //
 // A failing seed prints the operations it ran and the file; run it again alone to look into it.
 
@@ -94,6 +110,41 @@ const WORDS = ["是", "的", "ab", "地方", "x", "好", "c d"];
 // Where a session starts: a new report as 新建文档 makes it (one empty paragraph in the page), or
 // that paragraph in a section, as an Agent's report holds its text.
 const STARTS = {
+  // --natural (2a): what an Agent writes as an ordinary web page (bare sections, a GFM task list, a table with a caption, a
+  // disclosure, an aside, loose words, an inline mark and formula), which the page edits as the kit's blocks and every commit
+  // writes back into in place (docs/editor.md "Writing back in place"): no conflict, the file's view the page, as ever.
+  natural: `<main$1>
+    <header class="doc-header">
+      <h1 class="doc-title">自然写法</h1>
+    </header>
+    开头的散字，没有包在段落里。
+    <section>
+      <h2>第一节</h2>
+      <p>一段带 <mark>标记</mark> 的字，公式 \\(x^2\\) 在里面。</p>
+      <ul>
+        <li>甲项</li>
+        <li>乙项</li>
+      </ul>
+    </section>
+    <section>
+      <h2>第二节</h2>
+      <table>
+        <caption>一张表</caption>
+        <tr><th>名</th><th>值</th></tr>
+        <tr><td>甲</td><td>1</td></tr>
+      </table>
+      <ul>
+        <li><input type="checkbox" checked> 做完的事</li>
+        <li><input type="checkbox"> 没做的事</li>
+      </ul>
+      <details>
+        <summary>展开</summary>
+        <p>折叠里的字。</p>
+      </details>
+      <aside>注意这一点。</aside>
+    </section>
+    <p></p>
+  </main>`,
   flat: `<main$1>
     <header class="doc-header">
       <h1 class="doc-title">未命名报告</h1>
@@ -113,7 +164,7 @@ const STARTS = {
 };
 
 // With --instances, the packages of the fixtures' that write back (tests/fixtures/components/local/,
-// which every studio's workspace holds): by id, the name "/" finds each by, its letters as an input
+// which every studio's asset folder holds): by id, the name "/" finds each by, its letters as an input
 // method composes them, and the id of the one a session starts with.
 const WRITERS = [
   { id: "local/rows", name: "排序表", letters: "pai'xu'biao", block: "rows0001" },
@@ -1317,7 +1368,9 @@ export async function session(t, seed, steps = 40, start = null, { more = false,
     if (onPage !== inFile) problem = `the file differs from the page\n    page: ${onPage}\n    file: ${inFile}`;
     else if (apart.length > 0) problem = `what components wrote differs on the page and in the file: ${JSON.stringify(apart).slice(0, 1500)}`;
   }
-  const natural = naturalize(await t.read()).changes;
+  // A session that starts from the kit's markup ends in it (every commit is the kit's markup where it writes); one that starts
+  // natural (--natural, 2a) keeps what no commit touched as the Agent wrote it, its view the page (above).
+  const natural = where === "natural" ? [] : naturalize(await t.read()).changes;
   if (!problem && natural.length > 0) problem = `the file the editor wrote is not all the kit's: naturalize would change ${natural.map(({ line, rule }) => `${rule} (line ${line})`).join(", ")}`;
   if (!problem && instances) problem = checked(t);
   const file = (await t.read()).match(/<main[^>]*>([\s\S]*?)<\/main>/)?.[1].replace(/\s+/g, " ").trim() ?? "";
@@ -1329,13 +1382,16 @@ export async function session(t, seed, steps = 40, start = null, { more = false,
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const flags = process.argv.slice(2).filter((arg) => arg.startsWith("--"));
   const [first = 1, count = 20, steps = 40] = process.argv.slice(2).filter((arg) => !arg.startsWith("--")).map(Number);
+  const markdown = flags.includes("--markdown");
+  const galleryHtml = flags.includes("--gallery-html");
+  const start = flags.includes("--natural") ? "natural" : undefined;
   const options = { more: flags.includes("--more"), agent: flags.includes("--agent"), instances: flags.includes("--instances"), changes: flags.includes("--changes"), writes: flags.includes("--structure") ? "structure" : flags.includes("--words") ? "words" : "mixed" };
   const studio = await createStudio();
   const failed = [];
   try {
     for (let seed = first; seed < first + count; seed++) {
       const t = await studio.begin();
-      const { problem, ops, file, notes } = await session(t, seed, steps, undefined, options);
+      const { problem, ops, file, notes } = galleryHtml ? await galleryHtmlSession(t, seed, steps) : markdown ? await markdownSession(t, seed, steps, { source: flags.includes("--source"), notes: flags.includes("--notes"), obsidian: flags.includes("--obsidian"), tags: flags.includes("--tags") }) : await session(t, seed, steps, start, options);
       console.log(`seed ${seed}: ${problem ? "FAIL" : "ok"}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`);
       if (problem) {
         failed.push(seed);
@@ -1345,7 +1401,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   } finally {
     await studio.close();
   }
-  const what = `${options.agent ? `every word of the reader's${options.instances ? " and the Agent's, and every component's write," : ""} in the file, held or listed` : "no conflict, the file as the page"}${options.instances ? ", gallery check passing it" : ""}`;
-  console.log(failed.length === 0 ? `Checked ${count} random session(s) of ${steps} steps${options.instances ? " with instances of packages" : ""}${options.more ? " with block operations" : ""}${options.agent ? ` with an Agent writing${options.writes === "mixed" ? "" : ` (${options.writes === "words" ? "words alone" : "blocks put in, taken out and moved"})`}` : ""}${options.changes ? ", its changes marked" : ""}: ${what}.` : `${failed.length} of ${count} failed: ${failed.join(", ")}`);
+  const what = galleryHtml ? "the file a Gallery document throughout, its Native ID never changed once given, the reader's words an old copy took out held on a card, every word of the reader's on the page in the file or on a card, the page as the file's view" : markdown ? `the file read as Markdown, its shadow ids never twice, the reader's words an old copy took out held on a card, the units the reader did not touch kept byte for byte while only the reader wrote, every word of the reader's on the page in the file or on a card, the page as the file's view${flags.includes("--notes") ? ", no 批注 lost, the .md never written by them, each found on its words and lines, the page saying of each what the server says" : ""}` : `${options.agent ? `every word of the reader's${options.instances ? " and the Agent's, and every component's write," : ""} in the file, held or listed` : "no conflict, the file as the page"}${options.instances ? ", gallery check passing it" : ""}`;
+  console.log(failed.length === 0 ? `Checked ${count} random session(s) of ${steps} steps${markdown ? " of a local folder's Markdown note with writes outside" : galleryHtml ? " of a local folder's Gallery HTML document with writes outside" : start === "natural" ? " of natural HTML" : ""}${options.instances ? " with instances of packages" : ""}${options.more ? " with block operations" : ""}${options.agent ? ` with an Agent writing${options.writes === "mixed" ? "" : ` (${options.writes === "words" ? "words alone" : "blocks put in, taken out and moved"})`}` : ""}${options.changes ? ", its changes marked" : ""}: ${what}.` : `${failed.length} of ${count} failed: ${failed.join(", ")}`);
   process.exitCode = failed.length === 0 ? 0 : 1;
 }

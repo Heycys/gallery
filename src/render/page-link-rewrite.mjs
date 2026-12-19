@@ -26,7 +26,7 @@ function placeIn(href, own, links) {
  * `html`, the page of document `own`, with each of its links to a document written as `write({ slug,
  * block }, href)` says: the new href, or null for its words alone (a chip's icon goes with its link). A
  * link to a block of the page (#<block id>, a block it holds) is one too, with `own` for its slug.
- * `links`: the workspace's (shared/reports.mjs documentLinks). A link the parser reads twice, as it
+ * `links`: the documents' links, as shared/page-address.mjs addressOn reads them (an export's: transfer/export.mjs links()). A link the parser reads twice, as it
  * carries one left open into the next block, is one tag of the file: the edits are by where they start.
  */
 export function rewritePageLinks(html, own, write, links) {

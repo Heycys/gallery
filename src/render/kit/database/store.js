@@ -21,10 +21,13 @@
 // filters (shown faded), and the records put beside another in a sorted view. Whoever draws listens
 // (`listen`): each change says what it touched, so that a cell's change redraws its row alone.
 import { heldBy } from "../../../shared/components/installed.mjs";
-import { RECORD_ATTRIBUTE, bodyOf, problemSaid } from "../../../shared/database.mjs";
+import { RECORD_ATTRIBUTE, bodyOf, databasePages, newRecordId, problemSaid, templateOf } from "../../../shared/database.mjs";
 import { keepIds, partsOf, readHost, signature, writeRows, written } from "./data/file.js";
-import { applyView, compareRows, defaultsFromFilters, matchFilter, matchSearch } from "./data/query.js";
-import { parseInput, uid } from "./data/values.js";
+import { todayStr } from "../../../shared/grid/formula.mjs";
+import { myName, onMyName } from "./data/me.js";
+import { applyView, defaultsFromFilters, matchFilter } from "./data/query.js";
+import { compareRows, matchSearch } from "../../../shared/grid/query.mjs";
+import { parseInput, uid } from "../../../shared/grid/types.mjs";
 import { language, w } from "./words.js";
 
 const SNACK = 2600; // ms a word of the drawing's stays
@@ -96,10 +99,12 @@ export function createStore(host, context, layer) {
     search: "",
     searchOpen: false,
     peek: null, // the record open in its details
+    template: false, // its record template open in the details (peek.js), where no record is
     sticky: new Set(), // records kept where they are though they no longer pass the filters
     placed: [], // records put beside another in a sorted view: { id, anchor, side }
     snack: null,
     focusRow: null, // a record just made: its title edited
+    full: false, // drawn over the whole page (整页打开: full.js), never the file's nor an address's
   };
 
   const store = {
@@ -132,9 +137,10 @@ export function createStore(host, context, layer) {
       tell({ ui: Object.keys(patch).join(" ") });
     },
 
-    /** This reading's state changed (patch of `ui`). */
+    /** This reading's state changed (patch of `ui`). A record opened in the details is in the record template's place there. */
     setUi(patch) {
       Object.assign(ui, patch);
+      if (patch.peek) ui.template = false;
       tell({ ui: Object.keys(patch).join(" ") });
     },
 
@@ -250,6 +256,7 @@ export function createStore(host, context, layer) {
       if (dragging || held.size) store.flush();
       clearTimeout(snackTimer);
       host.removeEventListener("doc-flush", onFlush);
+      stopMe();
       listeners.clear();
     },
   };
@@ -321,6 +328,8 @@ export function createStore(host, context, layer) {
   // The page's undo and redo, its closing and hiding, write a drag held first (database/page.mjs), so that they take it.
   const onFlush = () => store.flush();
   host.addEventListener("doc-flush", onFlush);
+  // The reader's name for "me" changed (here or in another page of the browser): the records a filter by "me" keeps are others.
+  const stopMe = onMyName(() => tell({ rows: true, ui: "me" }));
 
   // ---------- the records a view shows ----------
   let shown = { key: null, rows: [], stale: new Set() };
@@ -329,7 +338,8 @@ export function createStore(host, context, layer) {
    * through, and those kept where they were (faded: `stale`), sorted, those put beside another where they were put.
    */
   store.rowsOf = (view = store.view) => {
-    const key = [doc.rows, doc.props, view.id, JSON.stringify(view.filters), JSON.stringify(view.sorts), ui.search, ui.sticky, ui.sticky.size, ui.placed];
+    // The day and the name of "me" are in the key: a filter by a range of days or by "me" lets through other records as they change.
+    const key = [doc.rows, doc.props, view.id, JSON.stringify(view.filters), JSON.stringify(view.sorts), ui.search, ui.sticky, ui.sticky.size, ui.placed, todayStr(), myName()];
     if (shown.key && shown.key.every((part, at) => part === key[at])) return shown;
     const passes = (row) => view.filters.every((filter) => matchFilter(row, filter, byId)) && matchSearch(row, ui.search, doc.props, byId);
     let rows = doc.rows.filter((row) => passes(row) || ui.sticky.has(row.id));
@@ -409,22 +419,48 @@ export function createStore(host, context, layer) {
   /** A new record (not added): the view's filters' values, and `prefill`. */
   store.newRow = (prefill = {}) => ({ id: uid("r"), values: { ...defaultsFromFilters(store.view.filters, byId), ...prefill } });
 
-  /** A record added (after or before another, or at the end); opened, or its title edited (`focus`). Its id. */
+  /**
+   * A record added (after or before another, or at the end); opened, or its title edited (`focus`). Its id. Where the
+   * database has a record template the page copies (新建: doc-database-template `add`), its body is a copy of it, made in
+   * the same step of undo as its row, which names it (data-record); where the page makes none (none to copy, more than
+   * one commit writes: said), the row alone.
+   */
   store.addRow = (prefill = {}, { open = false, after, before, focus = false } = {}) => {
-    const row = store.newRow(prefill);
-    store.commit((d) => {
+    let row = store.newRow(prefill);
+    const put = () => store.commit((d) => {
       const rows = [...d.rows];
       const at = after ? rows.findIndex((each) => each.id === after) + 1 : before ? rows.findIndex((each) => each.id === before) : rows.length;
       rows.splice(at < 0 ? rows.length : at, 0, row);
       return { ...d, rows };
     });
+    if (!(store.editable && templateOf(host) && withTemplate(row, (named) => { row = named; put(); }))) put();
     sticky([row.id]);
     if (store.view.sorts.length && (after || before)) ui.placed = [...ui.placed, { id: row.id, anchor: after || before, side: after ? "after" : "before" }];
-    if (open) ui.peek = row.id;
+    if (open) {
+      ui.peek = row.id;
+      ui.template = false;
+    }
     if (focus) ui.focusRow = row.id;
     tell({ rows: true, ui: "peek focusRow" });
     return row.id;
   };
+
+  // A new record (`row`) with a copy of the record template for its body: its row given an id of its own (data-record), the
+  // page asked to make the body and run `put(named)`, the write adding that row, in one step. Whether that write ran (taken
+  // or refused, which the drawing says itself: none is tried again); why the page made no body said.
+  function withTemplate(row, put) {
+    const taken = new Set([...doc.rows.map((each) => each.id), ...databasePages(host).slots.map((slot) => slot.record).filter(Boolean)]);
+    const id = newRecordId(taken);
+    const named = { ...row, id, named: true, attrs: { row: [{ name: RECORD_ATTRIBUTE, value: id }], cells: {} } };
+    let ran = false;
+    const detail = { add: { record: id, write: () => { ran = true; put(named); } } };
+    host.dispatchEvent(new CustomEvent("doc-database-template", { bubbles: true, cancelable: true, detail }));
+    if (ran) return true;
+    if (detail.refused === "size") store.snack(w("正文合起来太大，这条新记录没有带上模板。"));
+    else if (detail.refused === "unsaved") store.snack(w("模板里有块还没保存，这条新记录没有带上模板。"));
+    else if (detail.refused === "copy") store.snack(w("模板里有{0}：文档自己的块不能在页面上复制，这条新记录没有带上模板。", detail.kind || w("组件")));
+    return false;
+  }
 
   // Records taken out with their bodies (a slot of the database's pages each, the document's blocks): asked of the
   // page as one step with the write that takes the records out (doc-database-body), so that one undo gives both
@@ -482,6 +518,7 @@ export function createStore(host, context, layer) {
     ui.search = "";
     ui.searchOpen = false;
     ui.peek = null;
+    ui.template = false;
     ui.sticky = new Set();
     ui.placed = [];
     store.setReading({ view: id });

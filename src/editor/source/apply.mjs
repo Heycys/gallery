@@ -52,7 +52,7 @@ import { carriedOf, heldBoxesOf, kindIn } from "./units.mjs";
 // What a box takes (accepts) is what the reader may put there; a file may hold more (a section in a
 // section), and what it held goes back: `stood` on a move, a block put back or a unit taken along is
 // the kind of box the file had it in, which takes it again.
-export function applyEdits({ current, edits, units = [], partial = false, ids = false, touch = [], proposals = null }) {
+export function applyEdits({ current, edits, units = [], partial = false, ids = false, touch = [], proposals = null, pictures = null }) {
   const origin = scan(current);
   const blocks = origin.blocks;
   const eol = current.includes("\r\n") ? "\r\n" : "\n";
@@ -425,7 +425,7 @@ export function applyEdits({ current, edits, units = [], partial = false, ids = 
     if (node.type === "divider") return true;
     if (node.type === "icon") return validIcon(node.icon);
     const own = FILES[node.type]; // what the type's component checks (components/files.mjs)
-    if (spec.bare && own?.check) return own.check(node, { validLeaf: fileLeaf, usedIds }) && validClasses(node, spec); // an image
+    if (spec.bare && own?.check) return own.check(node, { validLeaf: fileLeaf, usedIds, pictures }) && validClasses(node, spec); // an image (`pictures`: the format's other addresses of one)
     if (!spec.box) {
       if (!LEAVES.has(node.type) || !validLeaf(spec, node.html, { empty: emptyLeaf(spec), file: current })) return false;
       if (!validLeafNode(node, spec)) return false;
@@ -699,11 +699,15 @@ export function applyEdits({ current, edits, units = [], partial = false, ids = 
   // A unit whose deletion or move was refused, or the block that was to take it along, stays in it.
   const refused = new Set(conflicts.map((conflict) => conflict.unit).filter((id) => id !== undefined));
   const leaves = (unit) => (removals.has(unit.id) || movedIds.has(unit.id) || refs.has(unit.id)) && !refused.has(refs.get(unit.id) ?? unit.id);
+  // The units of each box, in the order origin.units has them: one pass (each list or quote filtering every unit was
+  // lists x units at each commit, 1.2 s of a one-word save at 1.4 MB of Markdown, 2026-12-12).
+  const unitsOfBox = new Map();
+  for (const child of origin.units) (unitsOfBox.get(child.box) ?? unitsOfBox.set(child.box, []).get(child.box)).push(child);
   for (const box of origin.boxes) {
     if (!["list", "quote"].includes(box.kind) || !box.pure || box.unit === null) continue;
     const owner = origin.units[box.unit];
     if (!owner || removals.has(owner.id) || movedIds.has(owner.id) || refs.has(owner.id)) continue;
-    const children = origin.units.filter((child) => child.box === box.id);
+    const children = unitsOfBox.get(box.id) ?? [];
     if (children.length === 0 || !children.every(leaves)) continue;
     const into = (place) => Boolean(place) && (place.into === box.id || [owner, ...children].some((unit) => place.after === unit.id || place.before === unit.id));
     if (units.some((op) => into(op?.insert ? op.place : op?.move))) continue;

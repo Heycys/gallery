@@ -3,21 +3,21 @@ import { ALIGN_TOGGLES } from "../align.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { textRows } from "../read-rows.mjs";
 
-// 标题 1–4: headings h1–h4 (the fourth is body-sized, set apart by its weight; an author's h5 or h6 is
-// kept as it is, never offered). A section's title is whatever heading it holds: no heading
+// 标题 1–4 in Gallery, 1–6 in Markdown. Levels four and deeper use the body size.
+// A section's title is whatever heading it holds: no heading
 // makes a section by itself.
 //
 // Where the engines reach it (src/editor/page/ unless named): typing/ (an empty heading's
-// placeholder, `placeholder` below), convert.mjs and markdown/ ("# " to "#### "), core.mjs (Enter splits a
+// placeholder, `placeholder` below), convert.mjs and markdown/ ("# " to "###### "), core.mjs (Enter splits a
 // heading into a paragraph), clipboard/own/ and src/transfer/markdown.mjs (written by its level: `clipboard`).
 // Folding its section: page/fold/ (the triangle right of its words, what is hidden, the section going with
 // it wherever blocks are taken away whole) and page.mjs (Ctrl/⌘+Enter in its words).
 // Its color (颜色 in the block menu): class switches, colors.mjs; its alignment and indent (对齐与缩进), align.mjs.
-// Its levels (`levels` on each type: what it becomes a level larger, `up`, or smaller, `down`; 标题 4
+// Its levels (`levels` on each type: what it becomes a level larger, `up`, or smaller, `down`; 标题 4 in Gallery or 标题 6 in Markdown
 // smaller a paragraph whose words go bold, `boldDown`): the level badge's 所有标题增大一级 and 所有标题减小一级
 // (page/fold/, convert.mjs headingShifts).
 // Its look: the kit's styles/flow.css (src/render/kit/).
-// How a heading of a level is written out: # … #### by level.
+// How a heading of a level is written out: # … ###### by level.
 const writtenAs = (level) => ({ kind: "heading", level });
 
 export default {
@@ -30,7 +30,7 @@ export default {
       match: [{ rank: 190, tag: ["h1", "h2", "h3", "h4", "h5", "h6"] }],
       colors: ["text", "background"], toggles: ALIGN_TOGGLES,
       emptyIsNothing: true, fromWords: true,
-      clipboard: { of: (unit) => writtenAs(Math.min(4, Number(unit.localName.slice(1)) || 2)) }, // h5 and h6, which no type stands for, as heading 4
+      clipboard: { of: (unit) => writtenAs(Math.min(unit.closest("main[data-md-page]") ? 6 : 4, Number(unit.localName.slice(1)) || 2)) },
       // gallery read (../read-rows.mjs): "#" by its level, its words with their marks, its look in its {…}.
       read: {
         name: "标题",
@@ -58,8 +58,18 @@ export default {
     },
     heading4: {
       turn: 6, menu: ["basic", 6],
-      tag: "h4", kind: "heading", leaf: "heading4", text: true, empty: true, emptyToText: true, placeholder: t("标题 4"), untitled: true, clipboard: writtenAs(4), levels: { up: "heading3", down: "paragraph", boldDown: true },
+      tag: "h4", kind: "heading", leaf: "heading4", text: true, empty: true, emptyToText: true, placeholder: t("标题 4"), untitled: true, clipboard: writtenAs(4), levels: { up: "heading3", down: "paragraph", markdownDown: "heading5", boldDown: true },
       label: t("标题 4"), icon: headingIcon(4), hint: "####", markdown: [{ match: /^(####|＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题4 四级标题 biaoti4 siji bt4 bt heading4 h4",
+    },
+    heading5: {
+      turn: 6.1, menu: ["basic", 6.1],
+      tag: "h5", kind: "heading", leaf: "heading5", text: true, empty: true, emptyToText: true, placeholder: t("标题 5"), untitled: true, clipboard: writtenAs(5), levels: { up: "heading4", down: "heading6" },
+      label: t("标题 5"), icon: headingIcon(5), hint: "#####", markdown: [{ match: /^(#####|＃＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题5 五级标题 biaoti5 wuji bt5 bt heading5 h5",
+    },
+    heading6: {
+      turn: 6.2, menu: ["basic", 6.2],
+      tag: "h6", kind: "heading", leaf: "heading6", text: true, empty: true, emptyToText: true, placeholder: t("标题 6"), untitled: true, clipboard: writtenAs(6), levels: { up: "heading5", down: "paragraph", boldDown: true },
+      label: t("标题 6"), icon: headingIcon(6), hint: "######", markdown: [{ match: /^(######|＃＃＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题6 六级标题 biaoti6 liuji bt6 bt heading6 h6",
     },
   },
 };

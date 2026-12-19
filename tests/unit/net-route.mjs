@@ -1,4 +1,5 @@
 import "./workspace-env.mjs";
+import { globalPlaces } from "../../src/shared/gallery-paths.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -103,12 +104,13 @@ const json = (body, headers = {}) => (request, response) => {
 };
 
 // The proxy: an http one (Clash's system proxy), each request kept ({ kind: "connect" | "get", target });
-// what it is asked for at PUBLIC (or a fake-ip address) is the site, by plain http or by its TLS one.
+// what it is asked for at PUBLIC (or a fake-ip address) is the site, by plain http or by its TLS one. A request sent whole is
+// sent on with its request line's host as its Host (RFC 7230 §5.4: Squid rewrites it so; Go's proxies read it from the line).
 const proxied = [];
 const toSite = (target) => (/:443$/.test(target) ? secureSitePort : sitePort);
 const proxy = http.createServer((request, response) => {
   proxied.push({ kind: "get", target: request.url, host: request.headers.host });
-  const upstream = http.request({ host: "127.0.0.1", port: sitePort, path: new URL(request.url).pathname + new URL(request.url).search, headers: request.headers, method: request.method }, (answer) => {
+  const upstream = http.request({ host: "127.0.0.1", port: sitePort, path: new URL(request.url).pathname + new URL(request.url).search, headers: { ...request.headers, host: new URL(request.url).host }, method: request.method }, (answer) => {
     response.writeHead(answer.statusCode, answer.headers);
     answer.pipe(response);
   });
@@ -125,6 +127,15 @@ proxy.on("connect", (request, socket) => {
   socket.on("error", () => upstream.destroy());
 });
 const proxyPort = await listen(proxy);
+// A proxy that opens tunnels to 443 alone (Squid's default, Privoxy's): a CONNECT to another port answered 403 (5a-Q2).
+const strictly = [];
+const strict = http.createServer((request, response) => proxy.emit("request", request, response));
+strict.on("connect", (request, socket, head) => {
+  strictly.push(request.url);
+  if (/:443$/.test(request.url)) return void proxy.emit("connect", request, socket, head);
+  socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+});
+const strictPort = await listen(strict);
 const free = net.createServer();
 const freePort = await listen(free);
 await close(free);
@@ -147,11 +158,11 @@ const connect = (host, port) => {
 let proxyNow = null;
 const hop = pinnedHop({ resolve, proxyFor: async () => proxyNow, connect, ca: cert });
 
-// A workspace of its own, a catalog of the test's: the block test/rates, its needs and the reader's consents.
+// A root of its own, a catalog of the test's: the block test/rates, its needs and the reader's consents. The route's cache is in
+// the data folder (cache/net/), whatever the root.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-net-"));
-fs.writeFileSync(path.join(root, "gallery.json"), `${JSON.stringify({ gallery: "workspace", version: 1 })}\n`);
-const NEEDS = ["net:api.example.com", "net:*.cdn.example.com", "net:other.example.com", "net:inside.example.com", "net:10.0.0.9", "net:*.localhost"];
-const settings = { net: { "test/rates": ["api.example.com", "*.cdn.example.com", "other.example.com", "inside.example.com", "10.0.0.9", "*.localhost"] } };
+const NEEDS = ["net:api.example.com", "net:*.cdn.example.com", "net:other.example.com", "net:inside.example.com", "net:10.0.0.9", "net:198.18.0.1", "net:*.localhost"];
+const settings = { net: { "test/rates": ["api.example.com", "*.cdn.example.com", "other.example.com", "inside.example.com", "10.0.0.9", "198.18.0.1", "*.localhost"] } };
 const catalog = () => ({ packages: new Map([["test/rates", { id: "test/rates", needs: ["workspace", ...NEEDS] }], ["test/plain", { id: "test/plain", needs: [] }]]), settings });
 let clock = Date.parse("2026-11-08T08:00:00Z");
 const logged = []; // what the route writes to the server's log
@@ -159,7 +170,7 @@ const route = createNetRoute({ root, catalog, hop, now: () => clock, log: (line)
 const ask = (url, more = {}) => route.answer({ block: "test/rates", url, ...more });
 const fresh = () => { clock += FRESH + 1; };
 const reset = () => {
-  for (const list of [seen, asked, dialed, proxied, secureNames]) list.length = 0;
+  for (const list of [seen, asked, dialed, proxied, secureNames, strictly]) list.length = 0;
 };
 
 names = { "api.example.com": [PUBLIC], "other.example.com": [OTHER] };
@@ -243,7 +254,7 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   fresh();
   const keptOver = await ask("http://api.example.com/hop/unparsed");
   assert.deepEqual([keptOver.ok, keptOver.cached, keptOver.data], [true, true, { rate: 7.1 }], "then a Location that does not parse: the answer kept, as for any refusal after the address");
-  settings.net["test/rates"] = ["api.example.com", "*.cdn.example.com", "inside.example.com", "10.0.0.9", "*.localhost"];
+  settings.net["test/rates"] = ["api.example.com", "*.cdn.example.com", "inside.example.com", "10.0.0.9", "198.18.0.1", "*.localhost"];
   fresh();
   const notAllowed = await ask("http://api.example.com/hop/other?again");
   assert.deepEqual([notAllowed.code, notAllowed.hosts], ["consent", ["other.example.com"]], "to a host of its needs the reader has not allowed: its consent");
@@ -264,15 +275,17 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   assert.deepEqual([second.code, second.address, dialed], ["private", "127.0.0.1", []], "the name now this computer: refused, nothing dialed");
 }
 
-// A proxy (the system's, a program of this computer): an http address named at the checked address in
-// the request, an https one by a CONNECT to that address, TLS held to the name; a fake-ip answer (Clash's
-// DNS) taken only through it, and the proxy not running: the same address direct, checked again.
+// A proxy (the system's, a program of this computer): an http address by a CONNECT to the checked address at its port, the
+// request sent in the tunnel with the name its Host (5a-Q2: named in a request sent whole, the proxy went by the request line and
+// sent the address on as the Host), an https one by a CONNECT to that address, TLS held to the name; a fake-ip answer (Clash's
+// DNS) taken only through it, never one written in the address; the proxy not running, or one that opens tunnels to 443 alone
+// for an http address: the same address direct, checked again.
 {
   proxyNow = `http://127.0.0.1:${proxyPort}`;
   reset();
   fresh();
   assert.deepEqual((await ask("http://api.example.com/v1/rate?via=proxy")).data, { rate: 7.12 }, "http through the proxy");
-  assert.deepEqual([proxied.map(({ kind, target, host }) => [kind, target, host]), dialed], [[["get", `http://${PUBLIC}:80/v1/rate?via=proxy`, "api.example.com"]], []], "the proxy asked for the checked address, the name its Host; nothing dialed direct");
+  assert.deepEqual([proxied.map(({ kind, target }) => [kind, target]), seen.map(({ path: at, host }) => [at, host]), dialed], [[["connect", `${PUBLIC}:80`]], [["/v1/rate?via=proxy", "api.example.com"]], []], "a CONNECT to the checked address, the request in the tunnel with the name its Host; nothing dialed direct");
   reset();
   assert.deepEqual((await ask("https://api.example.com/v1/rate?via=proxy")).data, { rate: 7.12 }, "https through the proxy");
   assert.deepEqual([proxied.map(({ kind, target }) => [kind, target]), secureNames], [[["connect", `${PUBLIC}:443`]], ["api.example.com"]], "a CONNECT to the checked address, TLS to the name");
@@ -280,7 +293,47 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   routes.set("/fake", json({ via: "fake-ip" }));
   reset();
   assert.deepEqual((await ask("http://fake.cdn.example.com/fake")).data, { via: "fake-ip" }, "a fake-ip address, through a proxy of this computer: taken");
-  assert.deepEqual(proxied.map(({ target }) => target), ["http://198.18.0.7:80/fake"], "handed to the proxy as it is");
+  assert.deepEqual([proxied.map(({ target }) => target), seen.map(({ host }) => host)], [["198.18.0.7:80"], ["fake.cdn.example.com"]], "a CONNECT to it as it is, the name its Host");
+  // The fake-ip range written in the address (5a-Q2): no name's answer (in Clash's TUN mode 198.18.0.1 is this computer's own
+  // interface), refused through a proxy of this computer too, though its needs name it; nothing handed to the proxy.
+  reset();
+  const written = await ask("http://198.18.0.1/fake?written");
+  assert.deepEqual([written.code, written.address, proxied, dialed], ["private", "198.18.0.1", [], []], "198.18.0.1 written in the address: refused, nothing asked of the proxy");
+  assert.match(written.why, /^198\.18\.0\.1 is an address of the range a fake-ip proxy's DNS gives, written in the address/, "its why saying so");
+  // A proxy that opens tunnels to 443 alone (Squid's default, Privoxy's): an http address's tunnel refused, the same checked
+  // address direct; a fake-ip one never direct (no proxy maps it then); https a CONNECT to 443 as before.
+  proxyNow = `http://127.0.0.1:${strictPort}`;
+  reset();
+  assert.deepEqual((await ask("http://api.example.com/v1/rate?via=strict")).data, { rate: 7.12 }, "http through a proxy that will not open a tunnel to 80: the site's answer");
+  assert.deepEqual([strictly, dialed, seen.map(({ host }) => host)], [[`${PUBLIC}:80`], [`${PUBLIC}:80`], ["api.example.com"]], "the CONNECT refused, then the same checked address dialed direct, the name its Host");
+  reset();
+  const tunnelRefused = await ask("http://fake.cdn.example.com/fake?strict");
+  assert.deepEqual([tunnelRefused.code, strictly, dialed], ["offline", ["198.18.0.7:80"], []], "a fake-ip address whose tunnel is refused: offline, never dialed direct");
+  reset();
+  assert.deepEqual((await ask("https://api.example.com/v1/rate?via=strict")).data, { rate: 7.12 }, "https through it: a CONNECT to 443");
+  assert.deepEqual([strictly, dialed], [[`${PUBLIC}:443`], []], "nothing direct");
+  // One of another machine's (a company's Squid, its name the company's resolver answers): its network's way out, what it refuses
+  // stays refused, never asked direct around it (5a-Q2's review); https through it a CONNECT to 443 as ever.
+  const corpLookup = (_name, options, done) => (options?.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4));
+  const corp = createNetRoute({ root, catalog, now: () => clock, hop: pinnedHop({ resolve, proxyFor: async () => `http://proxy.corp.example:${strictPort}`, connect, ca: cert, proxyLookup: corpLookup }), log: (line) => logged.push(line) });
+  fresh();
+  reset();
+  const corpRefused = await corp.answer({ block: "test/rates", url: "http://api.example.com/v1/rate?via=corp" });
+  assert.deepEqual([corpRefused.code, strictly, dialed, seen], ["offline", [`${PUBLIC}:80`], [], []], `http through a company's proxy that will not open a tunnel to 80: offline, nothing dialed direct, the site never asked (${JSON.stringify(corpRefused)})`);
+  reset();
+  assert.deepEqual((await corp.answer({ block: "test/rates", url: "https://api.example.com/v1/rate?via=corp" })).data, { rate: 7.12 }, "https through it: a CONNECT to 443");
+  assert.deepEqual([strictly, dialed], [[`${PUBLIC}:443`], []], "its checked address, nothing direct");
+  // An address of this computer's own interfaces (5a-Q2's review: a public IPv4 one a server holds, a Wi-Fi's global IPv6 one;
+  // the test's list), a block's name answered with it or written: refused, nothing dialed.
+  const ownRoute = createNetRoute({ root, catalog, now: () => clock, hop: pinnedHop({ resolve, proxyFor: async () => null, connect, ca: cert, interfaces: () => ({ Server: [{ address: "93.184.216.40", family: "IPv4" }], WLAN: [{ address: "2408:8207:1234:5678::5", family: "IPv6" }] }) }), log: (line) => logged.push(line) });
+  const answered = names["api.example.com"];
+  names["api.example.com"] = ["93.184.216.40"];
+  fresh();
+  reset();
+  const ownAnswer = await ownRoute.answer({ block: "test/rates", url: "https://api.example.com/v1/rate?own" });
+  assert.deepEqual([ownAnswer.code, ownAnswer.why, dialed, seen], ["private", "api.example.com resolved to 93.184.216.40, an address of this computer's own (one of its network interfaces'), and no proxy of this computer goes between to reach it by its name", [], []], "a name answered with this computer's own address: refused, nothing dialed");
+  names["api.example.com"] = answered;
+  proxyNow = `http://127.0.0.1:${proxyPort}`;
   proxyNow = "http://10.20.30.40:7890";
   reset();
   assert.equal((await ask("http://fake.cdn.example.com/fake?remote")).code, "private", "a fake-ip address with a proxy of another machine: refused");
@@ -376,6 +429,20 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   }
   if (unauthorized === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   else process.env.NODE_TLS_REJECT_UNAUTHORIZED = unauthorized;
+  // A block's by a name keeps to the public CAs alone with NODE_EXTRA_CA_CERTS naming that CA (5a-Q: a web address's fetch, a
+  // bookmark's, trusts them; tests/unit/web-fetch.mjs): refused as above, nothing of the request sent.
+  const extraBefore = process.env.NODE_EXTRA_CA_CERTS;
+  process.env.NODE_EXTRA_CA_CERTS = path.join(tlsDirectory, "cert.pem");
+  try {
+    fresh();
+    reset();
+    const named = await publicOnly.answer({ block: "test/rates", url: "https://api.example.com/v1/rate?wrong=ca&extra=1" });
+    await settle();
+    assert.deepEqual([named.code, named.why, proxied.map(({ target }) => target), seen], ["offline", unproved("api.example.com"), ["api.example.com:443"], []], "NODE_EXTRA_CA_CERTS naming the certificate's CA: a block's by a name still refused");
+  } finally {
+    if (extraBefore === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
+    else process.env.NODE_EXTRA_CA_CERTS = extraBefore;
+  }
   // A proxy that hangs up on a CONNECT it could not take on (as one may where the name's machine does not
   // answer): running, so the block is told what any failure by a name tells it, not "not running".
   const hangUp = net.createServer((socket) => socket.destroy());
@@ -465,8 +532,8 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   const answer = await ask("http://api.example.com/keyed?apikey={key}", { doc: "report" });
   assert.deepEqual([answer.data, seen[0].path], [{ key: "s3cret key" }, "/keyed?apikey=s3cret%20key"], "the site given the workspace's key");
   await route.cache.settled();
-  const files = fs.readdirSync(path.join(root, ".gallery", "cache", "net"), { recursive: true }).filter((name) => name.endsWith(".json"));
-  assert.ok(files.every((name) => !fs.readFileSync(path.join(root, ".gallery", "cache", "net", name), "utf8").includes("s3cret%20key")), "the cache knows the address by {key}, never the key");
+  const files = fs.readdirSync(globalPlaces().netCache, { recursive: true }).filter((name) => name.endsWith(".json"));
+  assert.ok(files.every((name) => !fs.readFileSync(path.join(globalPlaces().netCache, name), "utf8").includes("s3cret%20key")), "the cache knows the address by {key}, never the key");
   // What the site says back may hold the key it was sent: a redirect that sends the query on (to another
   // port: refused, url), a type that names it (refused, type). Neither the refusal the page is given nor
   // the log's line holds it.
@@ -509,6 +576,6 @@ routes.set("/v1/rate", json({ rate: 7.12 }, { "set-cookie": "session=1; Path=/" 
   assert.deepEqual(Object.keys(netSnapshot(root, "report", (url) => !url.includes("keyed"))), ["http://api.example.com/v1/rate?base=USD"], "only what `allowed` lets through");
 }
 
-await Promise.all([site, secureSite, proxy].map(close));
+await Promise.all([site, secureSite, proxy, strict].map(close));
 fs.rmSync(root, { recursive: true, force: true });
-console.log("Checked the net route: the policy's addresses, hosts and keys; the static scan letting context.fetch through; and against servers of this computer a private address, a redirect, DNS rebinding, a proxy (http, https by CONNECT, fake-ip, not running), an oversized answer, no consent, offline, the cache, the rate, the key, the request's checks and the export's snapshot.");
+console.log("Checked the net route: the policy's addresses, hosts and keys; the static scan letting context.fetch through; and against servers of this computer a private address, a redirect, DNS rebinding, a proxy (http and https by CONNECT, the name the Host in an http tunnel, one of this computer's that opens tunnels to 443 alone (an http site direct) and a company's (refused, never direct), fake-ip, the fake-ip range written in the address, not running), an address of this computer's own interfaces, an oversized answer, no consent, offline, the cache, the rate, the key, the request's checks and the export's snapshot.");

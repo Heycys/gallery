@@ -43,6 +43,21 @@ const rows = [
   assert.deepEqual([some.shown.map((group) => group.key), some.hidden.map((group) => group.key)], [["a", "b"], ["c", ""]], "hidden: an option's column and that of no value");
   assert.equal(model.hiddenKey(""), "__none", "the column of no value is written as a filter's no value");
   assert.equal(model.hiddenKey("b"), "b");
+  // The columns as the view's settings list them (布局 › 显示哪些列): each with its records and whether it is hidden.
+  const said = (list) => list.map((group) => `${group.key || "_"}:${group.rows.length}${group.hidden ? "h" : ""}`).join(" ");
+  assert.equal(said(model.boardColumnList(rows, status, byId)), "a:1 b:2 c:0 _:1", "every column in order, the one of no value last, none hidden");
+  assert.equal(said(model.boardColumnList(rows, status, byId, ["c", model.EMPTY_KEY])), "a:1 b:2 c:0h _:1h", "hidden ones marked, the column of no value by '__none'");
+  assert.equal(said(model.boardColumnList(rows.slice(0, 3), status, byId)), "a:1 b:2 c:0", "the column of no value not listed while no record is of none and it is not hidden");
+  assert.equal(said(model.boardColumnList(rows.slice(0, 3), status, byId, [model.EMPTY_KEY])), "a:1 b:2 c:0 _:0h", "listed while hidden, to be shown again");
+  assert.equal(model.boardColumnList(rows, status, byId, [model.EMPTY_KEY]).find((group) => group.key === "").label, "无状态", "named as the board's own head names it");
+  // A column hidden or shown again as the view writes it: the same keys, the column of no value '__none', none left undefined.
+  assert.deepEqual(model.hideColumn(undefined, "c"), ["c"], "hidden: the first");
+  assert.deepEqual(model.hideColumn(["c"], ""), ["c", "__none"], "hidden: the column of no value too");
+  assert.deepEqual(model.hideColumn(["c"], "c"), ["c"], "hidden twice: once");
+  assert.deepEqual(model.hideColumn(["c", "__none"], "c", false), ["__none"], "shown again: the others stay");
+  assert.equal(model.hideColumn(["c"], "c", false), undefined, "the last shown again: none, so that the view writes none");
+  assert.equal(model.hideColumn(undefined, "c", false), undefined, "shown with none hidden: none");
+  assert.deepEqual(model.hideColumn(["gone"], "c"), ["gone", "c"], "the keys of columns gone stay as written");
 }
 
 // ---------- what a column's head shows before its name ----------
@@ -155,9 +170,10 @@ const rows = [
   for (const name of ["board-col", "cal-day", "list-row", "end-zone"]) assert.ok(script.includes(name), `database.js draws ${name}`);
   for (const rule of [".doc-database-app .board-col", ".doc-database-app .cal-day", ".doc-database-app .list-row", ".doc-database-app .card-more"]) assert.ok(css.includes(rule), `database.css styles ${rule}`);
   // Every rule of the drawing's stylesheet is the drawing's (none reaches the page around it but the block's own, its
-  // records' bodies' pages while they are a record's details, and the page's cursor while it is dragged).
+  // records' bodies' pages while they are a record's details, and the page's cursor while it is dragged): the file as
+  // the kit makes it, a table's core's look (src/shared/grid/style.mjs) put where its sheet says.
   for (const file of ["database.css"]) {
-    const text = fs.readFileSync(path.join(projectRoot, "src", "render", "kit", "database", "styles", file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
     const selectors = [...text.matchAll(/(^|})\s*([^{}@]+)\{/g)].map((found) => found[2].trim()).filter((selector) => !/^(from|to|\d+%)/.test(selector));
     const loose = selectors.flatMap((selector) => selector.split(/,(?![^(]*\))/)).map((part) => part.trim()).filter((part) => part && !part.startsWith(".doc-database-app") && !part.startsWith(".doc-database[") && part !== ".doc-database" && !part.startsWith("body[data-doc-database-drag") && !part.startsWith(".doc-database-pages[data-doc-peek") && !part.startsWith(":is(.doc-database-app "));
     assert.deepEqual(loose, [], `${file}: every rule under .doc-database-app`);

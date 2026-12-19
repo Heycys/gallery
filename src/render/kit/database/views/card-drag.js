@@ -7,13 +7,13 @@
 // (model.js dropCard: its cell, and with no sort its place among the records; one step of undo), the board drawn
 // again and the copy flying from where it was let go into its place, each other card sliding from where it stood;
 // Esc, the window losing the focus or the page hidden: the copy flies back to it, nothing written. The board and the
-// page scroll as the pointer comes near their edges (ui/edge-scroll.js). A press that does not go 5px is a click: the
+// page scroll as the pointer comes near their edges (src/shared/grid/edge-scroll.mjs). A press that does not go 5px is a click: the
 // record opens. For a reader who asks for less motion nothing slides or flies.
 import { beforeIndex, placeAmong } from "../../../../shared/drag-place.mjs";
-import { paint } from "../ui/colors.js";
-import { h } from "../ui/dom.js";
-import { edgeScroll, scrollerOf } from "../ui/edge-scroll.js";
-import { calm, cancelOn, swallowClick, swallowRelease } from "../ui/reorder.js";
+import { paint } from "../../../../shared/grid/colors.mjs";
+import { h } from "../../../../shared/grid/dom.mjs";
+import { edgeScroll, scrollerOf } from "../../../../shared/grid/edge-scroll.mjs";
+import { calm, cancelOn, swallowClick, swallowRelease } from "../../../../shared/grid/reorder.mjs";
 import { appOf } from "./cards.js";
 import { dropCard, sortedPlace } from "./model.js";
 

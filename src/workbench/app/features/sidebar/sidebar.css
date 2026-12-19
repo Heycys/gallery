@@ -4,9 +4,10 @@
    ========================================================= */
 /* 和编辑区之间不画线（侧栏只靠它的暖灰底色和编辑区分开）；拖宽度的 .sb-resizer 照旧，悬停时才显出线。
    收起、展开时容器的宽和侧栏的滑动是同一个钟（--sbDur 280ms、--easeSheet，2026-11-17 定的）：侧栏的右边一直贴着容器的右边，
-   页面跟着铺到窗口左边、正文重新居中；容器的底色也一起淡掉（收起后窗口左边是页面自己的底） */
+   页面跟着铺到窗口左边、正文重新居中；容器的底色也一起淡掉（收起后窗口左边是页面自己的底）。
+   will-change: opacity：侧栏自己一层，不并进报告页框里的层（侧栏头上的字不跟着变灰，原因见 topbar.css .topbar 的说明，hi-title） */
 .sb-container {
-  position: relative; flex: none; z-index: 20;
+  position: relative; flex: none; z-index: 20; will-change: opacity;
   width: var(--sb-w);
   background-color: var(--sidBac);
   transition: width var(--sbDur) var(--easeSheet), background-color var(--sbDur) var(--easeSheet);
@@ -68,7 +69,7 @@
 .sidebar.mobile { border-radius: 0 14px 14px 0; }
 .sidebar.mobile .float-bg { opacity: 1; }
 .sidebar.mobile .sb-inner { border-radius: 0 14px 14px 0; }
-.sidebar.mobile.mobile-open { transform: none; visibility: visible; pointer-events: auto; }
+.sidebar.mobile.mobile-open { transform: none; visibility: visible; pointer-events: auto; transition-property: transform; }
 /* 抽屉后面的遮罩和抽屉一起淡入淡出（visibility 让它收起后点不到） */
 .sb-backdrop { position: fixed; inset: 0; z-index: 1; background: var(--overlay); opacity: 0; visibility: hidden; transition: opacity var(--sbDur) var(--easeSheet), visibility var(--sbDur); }
 .sb-backdrop.show { opacity: 1; visibility: visible; }
@@ -99,43 +100,29 @@
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
 body.resizing .sb-container, body.resizing .sidebar { transition: none !important; }
 
-/* 头部（用户 2026-11-17 定的样子，用现在的字）：第一行是开关、字标 Gallery 和行尾的「新建」，下面一整行灰底的搜索，
-   再下面是自定义页的行。左右各留 8px，和页面行一样：开关的中线（27px）对着下面各行图标的中线（搜索、首页这些；用户：「侧边栏按钮和之前的一样，
-   最左侧，然后和下面的图标竖直对齐」），字标的左边对着它们的文字（46px）；「新建」的中线对着下面各行行尾 ··· 的中线（离侧栏右边 28px）。
-   第一行 8px 起、28px 高，中线在 22px，和侧栏收起后顶栏的展开按钮（topbar.css .tb-menu）同一处；第一行和搜索之间空 8px，搜索和自定义页之间也是 8px */
+/* 头部（用户 2026-11-17 定的样子，用现在的字；2026-12-13 用户：搜索变成图标按钮，放到「新建文档」的左边，首页这些变成一行选项卡）：
+   第一行是开关、字标 Gallery 和行尾的「搜索」「新建」两个图标按钮，下面是自定义页的一行选项卡。左右各留 8px，和页面行一样：开关的中线（27px）
+   对着下面第一个选项卡图标的中线和文档树的图标那条竖线左边 8px（用户：「侧边栏按钮和之前的一样，最左侧，然后和下面的图标竖直对齐」）；
+   「新建」的中线对着下面各行行尾 ··· 的中线（离侧栏右边 28px），「搜索」在它左边，两个之间 2px（和顶栏右边那一组图标按钮一样）。
+   第一行 8px 起、28px 高，中线在 22px，和侧栏收起后顶栏的展开按钮（topbar.css .tb-menu）同一处；第一行和选项卡之间空 8px */
 .sb-head {
   flex: none; display: flex; flex-direction: column; padding: 8px 8px 4px;
   transition: box-shadow .15s;
 }
 .sb-head.scrolled { box-shadow: 0 1px 0 var(--borSec); }
 .sb-top { height: 28px; margin-bottom: 8px; display: flex; align-items: center; gap: 5px; padding-left: 5px; }
-.sb-top .sb-new { margin: 0 6px 0 auto; }
+.sb-top-tools { flex: none; display: flex; align-items: center; gap: 2px; margin: 0 6px 0 auto; }
 /* 浮出时（顶栏有自己的展开按钮，就在面板上面那一行）开关不显示，也不留空位：它收成 0 宽，字标挪到行首，左边对着下面各行图标的左边（18px），
    面板顶上不是一段空白再接 Gallery（2026-11-17 复核提的；新建还在行尾，所以这一行留着）。
    浮出的那一刻就收（面板这时在窗口外），收回时等滑出去了才回来；停靠时它和面板的变形同一个钟（--sbDur）长回 28px、淡进来，字标跟着平平地挪回原位。
    藏着时点不到、键盘也走不到（visibility） */
 .sb-toggle { overflow: hidden; }
 .sb-toggle svg { flex: none; transition: opacity var(--sbDur) var(--easeSheet); }
-.sidebar:not(.floating) .sb-toggle { transition: background-color var(--hoverOut) ease-out, width var(--sbDur) var(--easeSheet); }
-.sidebar:not(.floating) .sb-toggle:is(:hover, :active, :focus-visible) { transition: width var(--sbDur) var(--easeSheet); } /* 灰底照样立刻出现（styles/base.css） */
+.sidebar:not(.floating) .sb-toggle { transition: width var(--sbDur) var(--easeSheet); } /* 灰底立刻出现、立刻消失（styles/base.css），过渡里只有宽度 */
 .sidebar.floating.peek .sb-toggle { width: 0; visibility: hidden; }
 .sidebar.floating.peek .sb-toggle svg { opacity: 0; transition: none; }
-.sidebar.floating:not(.peek) .sb-toggle { transition: background-color var(--hoverOut) ease-out, visibility 0s linear var(--sbDur), width 0s linear var(--sbDur); }
+.sidebar.floating:not(.peek) .sb-toggle { transition: visibility 0s linear var(--sbDur), width 0s linear var(--sbDur); }
 .sidebar.floating:not(.peek) .sb-toggle svg { transition: opacity 0s linear var(--sbDur); }
-/* 搜索：一整行的灰底，圆角 8、不是胶囊；放大镜在各行图标的竖线上，「搜索」在它们的文字处，右边是快捷键 Ctrl/⌘+K（灰字）。
-   平时是浅的那一档（--fillQuiet，5%）：7% 和选中的页面行一样深，每次启动选中的「首页」就在它正下方，看着像叠了两个框（2026-11-18 合入时定）；
-   指针移上 7%（--fill），移走立刻回到 5%（不淡出：指针划过侧栏的几行时不留一串逐个淡掉的灰底，2026-11-29）；按下 10%（--fillStrong）；
-   键盘走到它画环（平时就有灰底，填不出来：styles/base.css） */
-.sb-search {
-  flex: none; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px;
-  border-radius: var(--r-ctl); background: var(--fillQuiet); color: var(--texSec); font-size: 14px; font-weight: 500; text-align: left;
-}
-.sb-search:hover { background: var(--fill); }
-.sb-search:active { background: var(--fillStrong); }
-.sb-search-icon { flex: none; width: 22px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--sidIco); }
-.sb-search-icon svg { width: 18px; height: 18px; }
-.sb-search-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sb-search-key { flex: none; font: inherit; font-size: 12px; font-weight: 400; color: var(--texTer); }
 /* 字标：书卷气的衬线，只用系统里有的字（Mac 的 Iowan Old Style，Windows 的 Palatino Linotype，
    都没有时 Georgia），19px 常规字重（试过粗体和 Georgia、Sitka：粗体压过下面的行，Georgia 显得硬），侧栏的主文字色；
    只是名字，不能点、不能选 */
@@ -145,59 +132,85 @@ body.resizing .sb-container, body.resizing .sidebar { transition: none !importan
   font-size: 19px; font-weight: 400; line-height: 28px; color: var(--texPri);
   cursor: default; user-select: none;
 }
-/* 头部的行（自定义页、更多页面）：和页面行一样宽、一样高，图标、文字分别对齐页面行的图标和标题；字样同底部的「设置」。
-   圆角 8；指针移上 5%（--fillQuiet），移走立刻消失（不淡出）；按下 10%（--fillStrong） */
-.sb-act {
-  min-width: 0; height: 30px;
-  display: flex; align-items: center; gap: 8px; padding: 0 8px;
-  border-radius: var(--r-ctl); font-size: 14px; font-weight: 500; color: var(--texSec); text-align: left;
-}
-.sb-act:hover { background: var(--fillQuiet); }
-body:not(.dragging) .sb-act:active:not(:has(.sb-page-icon:active, .row-act:active)) { background: var(--fillStrong); } /* 按的是行里的图标或 ··· 时，行不跟着深 */
-.sb-act-icon { flex: none; width: 22px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--sidIco); }
-.sb-act-icon svg { width: 18px; height: 18px; }
-.sb-act-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* 有自定义页时字标点得到：进侧栏头部的第一个页 */
 .sb-brand.home { cursor: pointer; }
 /* 键盘走到它（有自定义页时它是个按钮）：填底色，左右各多出 5px（负的外边距抵掉，字不挪） */
 button.sb-brand:focus-visible { padding: 0 5px; margin: 0 -5px; border-radius: var(--r-ctl); background: var(--bacTerTra); }
-/* 自定义页（SidebarHead.tsx）：一列行，在搜索下面 8px，一行和一行之间 1px，按住拖动排顺序（2026-11-09），落点是一条蓝线（.sb-head-line，和文档树的一样）；
-   打开着的那一页和文档树里打开着的那份一样是灰底。页的行悬停时右边是 ···（.sb-page-actions，和文档树条目的按钮一样）。没有自定义页时不占地方 */
-.sb-rows { position: relative; display: flex; flex-direction: column; gap: 1px; }
-.sb-rows:has(> .sb-act) { margin-top: 8px; }
-.sb-page { cursor: pointer; user-select: none; outline: none; }
-/* 打开着的那一行（7%，--fill）比悬停的（5%）深一点，指针移上去它也不再变：所在的位置排在指针所在的前面；按下照样深到 10% */
-.sb-act.selected { background: var(--fill); color: var(--texPri); }
-.sb-act.selected:hover, .sb-act.selected.menu-open { background: var(--fill); }
-.sb-act.menu-open { background: var(--fill); }
-.sb-page:not(.selected):focus-visible { background: var(--bacTerTra); } /* a key reaching it fills it, no line; the open page is already filled, its focus is the ring (styles/base.css) */
-.sb-page .pg-icon { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
-/* 自定义页那一行的图标是个按钮：点它换图标（和树里的条目一样，下面 .row-icon），悬停时灰底，选图标时一直灰着 */
-.sb-page .sb-page-icon { height: 22px; border-radius: var(--r-small); }
-.sb-page .sb-page-icon:hover, .sb-page.picking .sb-page-icon { background: var(--bacTerTra); }
-.sb-page.renaming { cursor: default; }
-.sb-page .sb-page-actions { padding-right: 0; }
-.sb-page:hover .sb-page-actions, .sb-page.menu-open .sb-page-actions { display: flex; }
-.sb-act.drag-src { opacity: .4; }
-body.dragging .sb-act:not(.selected):hover { background: transparent; }
-body.dragging .sb-page-actions { display: none !important; }
-.sb-page .row-rename { margin: 0 -2px 0 -6px; font-weight: 400; }
+/* 自定义页（SidebarHead.tsx；用户 2026-12-13：「首页」按钮变成像「选项卡」组件或多维表格顶部的 sheet 切换按钮一样，都在这一行里面显示，
+   可以按住拖动左右排序）：第一行下面 8px（.sb-top 的外边距）的一行选项卡，之间 2px（多维表格切换视图那一排的空）。样子取那两处一样的做法
+   （kit 的 styles/sheets.css .doc-sheet-tab、database.css .tab）：30 高（多维表格的，也是侧栏各行的高）、圆角 8（侧栏控件的圆角；多维表格的 7），
+   14px、500 的灰字（--texSec）、没有底；指针移上 5%（--fillQuiet），移走立刻消失（不淡出），按下 10%（--fillStrong）；打开着的那一个深色字（--texPri）、
+   7%（--fill，指针在上面也不变：比悬停的深一点，和文档树里打开着的那一行一样），菜单开着、正在改名的也是 7%。
+   图标（20px，--sidIco）在左边、离它 6px 是名字（多维表格视图标签的间距），名字最长 180px（多维表格视图的名字一样），再长由样式在末尾用 … 收住；
+   图标的中线离侧栏左边 27px，和开关的中线在一条竖线上。没有自定义页时这一行不占地方。
+   放不下时（侧栏窄、页多）末尾一个「更多页面」（···，30×30，.sb-more-pages），放不下的在它的菜单里；打开着的那一页一直在这一行里（SidebarHead.tsx fitTabs）。
+   按住左右拖动排顺序：选项卡自己只沿这一行横着走，别的让位，松开滑到位（SidebarHead.tsx useHeadDnd，lib/rowDrag.ts） */
+.sb-tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.sb-tab {
+  flex: 0 1 auto; min-width: 0; height: 30px;
+  display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px;
+  border-radius: var(--r-ctl); font-size: 14px; font-weight: 500; color: var(--texSec);
+  white-space: nowrap; cursor: pointer; user-select: none; outline: none;
+}
+.sb-tab:hover { background: var(--fillQuiet); }
+body:not(.dragging) .sb-tab:not(.renaming):active { background: var(--fillStrong); }
+.sb-tab.selected { color: var(--texPri); }
+.sb-tab.selected, .sb-tab.selected:hover, .sb-tab.menu-open, .sb-tab.renaming { background: var(--fill); }
+.sb-tab:not(.selected):focus-visible { background: var(--bacTerTra); } /* a key reaching it fills it, no line; the open page is already filled, its focus is the ring (styles/base.css) */
+.sb-tab-icon { flex: none; width: 22px; height: 20px; display: flex; align-items: center; justify-content: center; color: var(--sidIco); }
+.sb-tab .pg-icon { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.sb-tab-label { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+/* Agent 刚改过、读者还没打开的页：名字后面一个蓝色实心圆点（6px，--newDot，和文档树的点一样）；收在「更多页面」里的，点在那个按钮的右上角 */
+.sb-tab-new { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--newDot); pointer-events: none; }
+/* 改名（RenameInput.tsx：双击名字，或菜单里的「重命名」）：名字处换成改名框（可编辑的字本身），从名字那么宽起，跟着打的字变宽，
+   最宽 180px（再多的字在框里滚）；这个选项卡不缩，别的放不下时收住名字 */
+.sb-tab.renaming { flex-shrink: 0; cursor: default; }
+.sb-tab .row-rename { flex: none; width: auto; min-width: var(--rename-w, 1em); max-width: 180px; }
+/* 按住一个选项卡左右拖动（SidebarHead.tsx useHeadDnd，lib/rowDrag.ts；用户 2026-12-14：首页按钮拖动时上下没有限位，会误以为可以拖到下面）：
+   拿起的那个自己浮起来，浮层的底（--popBac）、一圈细线、一点影子，盖在别的上面，只在这一行里横着走（和顶栏的标签条、「选项卡」块、
+   多维表格切换视图的标签拖着时一样） */
+.sb-tabs > .sb-tab[data-lifted] { position: relative; z-index: 1; background: var(--popBac); box-shadow: 0 0 0 1px var(--borPriTra), 0 2px 6px rgba(15, 15, 15, .14); }
+body.dragging .sb-tab:not(.selected):not([data-lifted]):hover { background: transparent; }
+/* 更多页面：选项卡那么高的一个方的图标按钮（···），指针移上 5%，菜单开着 7%，按下 10% */
+.sb-more-pages {
+  position: relative; flex: none; width: 30px; height: 30px; border-radius: var(--r-ctl);
+  display: flex; align-items: center; justify-content: center; color: var(--sidIco);
+}
+.sb-more-pages svg { width: 18px; height: 18px; }
+.sb-more-pages:hover { background: var(--fillQuiet); }
+.sb-more-pages.menu-open { background: var(--fill); }
+body:not(.dragging) .sb-more-pages:active { background: var(--fillStrong); }
+.sb-more-pages .sb-tab-new { position: absolute; top: 6px; right: 5px; }
+/* 量宽度用的一份（SidebarHead.tsx）：每个选项卡不压缩时多宽；看不见、不占地方、点不到 */
+.sb-tabs-measure { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.sb-tabs-measure-row { display: flex; gap: 2px; width: max-content; }
+.sb-tabs-measure-row > .sb-tab { flex: none; }
 
 /* 滚动区 */
 .sb-scroll {
   position: relative; flex: 1; min-height: 0;
   overflow-y: auto; overflow-x: hidden; padding: 6px 0 12px;
-  scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent;
 }
+/* 滚动条 8px 宽，和栏的左边留的 8px 一样：栏右边不再留自己的空（.section 的 margin-right 减去 --sb-bar），页面项左右两边离侧栏边一样远（用户 2026-12-13：右边的外间距比左边大）。
+   拇指还是那一种淡淡的颜色，窄的 4px（两边各 2px 透明边）；Firefox 不认 ::-webkit-scrollbar，用它自己的细滚动条 */
+.sb-scroll { scrollbar-color: auto; } /* html 的 scrollbar-color 是继承的，设着它 Chrome 就不认下面的 ::-webkit-scrollbar */
+.sb-scroll::-webkit-scrollbar { width: 8px; }
+.sb-scroll::-webkit-scrollbar-track { background: transparent; }
+.sb-scroll::-webkit-scrollbar-thumb { background: var(--scrollThumb); border: 2px solid transparent; border-radius: 99px; background-clip: padding-box; }
+@supports not selector(::-webkit-scrollbar) { .sb-scroll { scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent; } }
 
 /* 分组标题：整行只占位置（拖放的落点、拖放线的宽度按整行量）；悬停的灰底只包着名字和三角（.sec-toggle，22px 高），
    点它折叠 / 展开；右键整行 = 全部折叠 / 全部展开（SidebarTree.tsx Section）。名字放不下时（侧栏窄、右边出了 ＋ ···、同名时后面跟着灰字）
    由样式在末尾用 … 收住（.sec-text 一个盒子装着名字和灰字：先收灰字，灰字没了再收名字），不按字数；侧栏拉宽就多露出几个字 */
-.section { margin: 0 8px 4px; }
+.section { margin: 0 max(0px, calc(8px - var(--sb-bar, 0px))) 4px 8px; }
 .section.expanded { padding-bottom: 12px; }
-.sec-head { height: 30px; display: flex; align-items: center; padding: 0 2px; user-select: none; }
+/* 左边不留内边距：名字的字（.sec-toggle 左边 6px）落在 14px，和下面条目的三角（.row-chevron 里的 ›，墨迹从 14px 起）在同一条竖线上，
+   悬停的灰底从 8px 起，和条目的灰底左边对齐（用户 2026-12-13：“栏目标题应该和那个三角标作对齐”） */
+.sec-head { height: 30px; display: flex; align-items: center; padding: 0 2px 0 0; user-select: none; }
 .sec-toggle { flex: 0 1 auto; min-width: 0; height: 22px; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: var(--r-small); }
-.sec-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
+/* 上提 1px：12px 的字在 16px 的行框里墨迹本来偏下（中文约 0.7px，再加取整），在 22px 的灰底里看着偏下（用户 2026-12-13）；
+   提了以后字的墨迹中心和灰底、三角的中心在一条线上（2.25 倍屏上量的） */
+.sec-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; position: relative; top: -1px; }
 .sec-toggle:hover, .sec-head.menu-open .sec-toggle { background: var(--fillQuiet); }
 body:not(.dragging) .sec-toggle:active { background: var(--fillStrong); }
 .sec-label { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--texTer); }
@@ -242,39 +255,47 @@ button.row-icon:hover, .row.picking button.row-icon { background: var(--bacTerTr
 .row-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 21px; }
 .row-actions { display: none; flex: none; align-items: center; gap: 2px; margin-left: auto; padding-left: 4px; }
 .row:hover .row-actions, .row.menu-open .row-actions { display: flex; }
-/* 行尾的 ＋ 和 ···（条目、一栏的标题、自定义页的行）：24×24、圆角 6，指针移上 7%（--fill：比行自己的 5% 深一档，看得出是按钮），按下 10%；
+/* 行尾的 ＋ 和 ···（条目、一栏的标题）：24×24、圆角 6，指针移上 7%（--fill：比行自己的 5% 深一档，看得出是按钮），按下 10%；
    图标还是 16px。中线离行的右边 20px，和第一行的「新建」、Agent 改过的蓝点在一条竖线上 */
 .sidebar .row-act { width: 24px; height: 24px; }
 .sidebar .row-act:hover { background: var(--fill); }
 /* 键盘（文档树的条目、扩展栏的条目都能用 Tab 走到：SidebarTree.tsx）：走到的那一行填底色（打开着的那一行已经填着，是环：styles/base.css），
-   行里的 ＋ ··· 这时也显出来，Tab 接着走得到它们；一栏的标题、自定义页的行也一样。[data-keys]：键盘的焦点在这一行（或它里面）上，
+   行里的 ＋ ··· 这时也显出来，Tab 接着走得到它们；一栏的标题也一样（头部自定义页的选项卡没有 ＋ ···：.sb-tab）。[data-keys]：键盘的焦点在这一行（或它里面）上，
    Sidebar.tsx 记的，只认键盘（:focus-visible），点过之后不留着。不用 :has(:focus-visible)：焦点从行挪到它的 ＋ 的那一刻两边都不是焦点，
    ＋ 就藏起来了，浏览器再看它能不能拿焦点时它已经不能，焦点掉到页面上 */
 .row:not(.selected):focus-visible { background: var(--bacTerTra); }
-:is(.row, .sb-page):not(.renaming)[data-keys] :is(.row-actions, .sb-page-actions), .sec-head[data-keys] .sec-actions { display: flex; }
-.row:not(.renaming)[data-keys] :is(.row-tag, .row-new), .sb-page[data-keys] .row-new, .sec-head[data-keys] .row-new { display: none; }
+.row:not(.renaming)[data-keys] .row-actions, .sec-head[data-keys] .sec-actions { display: flex; }
+.row:not(.renaming)[data-keys] :is(.row-tag, .row-new), .sec-head[data-keys] .row-new { display: none; }
 /* 别人（Agent）刚改了、读者还没打开的页面（state/updates.ts）：行的右端一个蓝色实心圆点，6px（--newDot），圆心对着悬停时 ··· 的中心（离行的右边 20px），
    光标在这一行上、菜单开着时让给 ＋ / ···。行的左边是有子页面的条目的展开箭头（.row-chevron），和它不在一处，不会看混。
-   盒子 14px 宽、点画在它的右边：标题长时在点前面 8px 收住；不占图标、标题的位置，谁也不挪。收着的上级（下面有这样的页面）、收着的栏的标题、
-   自定义页的行和「更多页面」也一样（SidebarTree.tsx、SidebarHead.tsx） */
+   盒子 14px 宽、点画在它的右边：标题长时在点前面 8px 收住；不占图标、标题的位置，谁也不挪。收着的上级（下面有这样的页面）、收着的栏的标题
+   也一样（SidebarTree.tsx）；头部自定义页的选项卡的点在名字后面（.sb-tab-new，SidebarHead.tsx） */
 .row-new { position: relative; flex: none; width: 14px; height: 6px; margin: 0 9px 0 auto; pointer-events: none; }
 .row-new::after { content: ""; position: absolute; right: 0; top: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--newDot); }
 .row:hover .row-new, .row.menu-open .row-new { display: none; }
 body.dragging .row:hover .row-new { display: block; }
 .sec-head .row-new { margin-right: 15px; }
 .sec-head:hover .row-new, .sec-head.menu-open .row-new { display: none; }
-.sb-act .row-new { width: 6px; margin-right: 9px; } /* 和文档树的点在一条竖线上 */
-.sb-page:hover .row-new, .sb-page.menu-open .row-new { display: none; }
 
-/* 条目上的改名框：盖在标题处，文字不挪位置；改名时不显示 ＋ / ··· */
+/* 原地改名（RenameInput.tsx：选中那一行按 F2，或菜单里的「重命名」；2026-12-17 起双击不再改名，开成标签；用户 2026-12-06：像 VS Code 一样，不要输入框的蓝色圆角矩形，文字不偏移）：
+   标题处换成标题的字本身、变成能改的（contenteditable 的 span，2026-12-16 起不再是 <input>：Chrome 和桌面版在 125%、150% 这样的
+   缩放下把 <input> 里的字画低一个物理像素，用户 2026-12-16：“标题文字仍然会有一个向下偏移一两个像素的感觉，这个还是得修”），
+   没有边框、圆角、描边和底色，字体、字号、粗细、颜色、行高都跟标题一样（inherit），从标题的第一个字的位置起，一个像素都不挪；
+   一行（white-space: pre，字多了在框里横着滚，看不见滚动条）；它占满这一行剩下的地方（点在字后面的空白处是放光标，不是保存）。
+   正在改只看得出光标和选区，这一行是打开着的那一行的底色（--fill，指针在不在上面都一样）；改名时不显示 ＋ / ··· 和右边的灰字 */
 .row.renaming { cursor: default; }
+.row.renaming, .row.renaming:hover { background: var(--fill); }
 .row.renaming .row-actions { display: none; }
 .row-rename {
-  flex: 1; min-width: 0; height: 24px; margin: 0 -2px 0 -6px; padding: 0 6px;
-  border: 0; border-radius: var(--r-small); outline: none;
-  background: var(--inputBac); color: var(--texPri); font: inherit; font-size: 14px;
-  box-shadow: inset 0 0 0 1px var(--blueLine), 0 0 0 2px var(--blueBg);
+  position: relative; display: block; flex: 1 1 0; min-width: 0; width: 0; height: 21px; margin: 0; padding: 0;
+  border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent;
+  font: inherit; line-height: 21px; letter-spacing: inherit; word-spacing: inherit; text-transform: inherit; text-indent: 0; text-shadow: none;
+  color: inherit; white-space: pre; overflow: hidden; text-overflow: clip; cursor: text; user-select: text; -webkit-user-select: text;
+  scrollbar-width: none;
 }
+.row-rename::-webkit-scrollbar { display: none; }
+/* 框里是空的时的灰字（data-placeholder：刚建的合集的「未命名合集」）：盖在框的开头，光标照旧在最前面 */
+.row-rename:empty::before { content: attr(data-placeholder); position: absolute; left: 0; top: 0; color: var(--texTer); pointer-events: none; }
 
 /* 拖拽 */
 body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; }
@@ -283,9 +304,13 @@ body.dragging.drag-into, body.dragging.drag-into * { cursor: copy !important; }
 body.dragging .row:not(.selected):hover { background: transparent; }
 body.dragging .row-actions { display: none !important; }
 body.dragging .row-chevron:hover { color: var(--sidIco); }
-body.dragging :is(button.row-icon, .sb-page-icon):hover { background: transparent; }
+body.dragging button.row-icon:hover { background: transparent; }
 .row.drag-src { opacity: .4; }
 .row.drop-inside { background: var(--blueBg) !important; }
+/* 从系统拖进来、刚放进去的那一项（tree-drop，useTreeFileDrop.ts reveal）：亮出来，淡蓝底和多选的选中一样（键盘焦点在它上面，也压过焦点的灰）；下一次在哪里按下就不亮了 */
+.row[data-dropped], .row[data-dropped]:hover, .row[data-dropped].selected, .row[data-dropped]:focus-visible { background: var(--select); }
+/* 本地文件夹的条目放进根目录（拖到那一栏的标题上，docs/folders.md「Dragging」）：标题的字那一块和放进文件夹那一行一样的蓝底 */
+.sec-head.drop-inside .sec-toggle { background: var(--blueBg); }
 .drop-line { position: absolute; height: 3px; border-radius: 2px; background: var(--blueLine); pointer-events: none; z-index: 5; display: none; }
 .drop-line.show { display: block; }
 .drag-ghost {
@@ -295,6 +320,11 @@ body.dragging :is(button.row-icon, .sb-page-icon):hover { background: transparen
   opacity: .9; font-size: 14px; white-space: nowrap; overflow: hidden;
 }
 .drag-ghost .t { overflow: hidden; text-overflow: ellipsis; }
+/* 本地文件夹的条目拖着时影子上的徽标（3p，照用户确认的合集设计稿 9.7 第 7 条：「移动文件」，灰底小字，不另起颜色；只排顺序时没有徽标，用户 2026-12-17 让去掉了「调整位置」）。
+   影子下面不带字（用户 2026-12-18 第 86 条：原来的 .drag-where 那一行「移到「…」」拿掉了） */
+.drag-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; margin-left: -2px; border-radius: 10px; background: var(--fill); color: var(--texPri); font-size: 12px; font-weight: 500; }
+.drag-badge[hidden] { display: none; }
+.drag-badge svg { width: 12px; height: 12px; color: var(--texSec); }
 
 /* 底部：设置和外观按钮（2026-11-17 定的：图标不换，做成圆角 8 的按钮）。「设置」只有它的字那么宽（不再占满一行），30 高，
    齿轮在各行图标的竖线上（27px）、字在它们的文字处（46px）；外观按钮在最右，中线对着上面各行的 ···（离右边 28px）。
@@ -307,8 +337,8 @@ body.dragging :is(button.row-icon, .sb-page-icon):hover { background: transparen
 :is(.ws-btn,.g-sidebar-row) svg { flex: none; width: 18px; height: 18px; color: var(--sidIco); }
 :is(.ws-btn,.g-sidebar-row):hover, :is(.ws-btn,.g-sidebar-row).menu-open { background: var(--fillQuiet); }
 body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillStrong); }
-/* 设置的菜单：和它盖住的那几行一样宽（侧栏宽减去两边的 8px），最窄 240、最宽 320（回收区的子菜单是固定的 240：.settings-menu） */
-.menu.ws-menu { width: clamp(240px, calc(var(--sb-w) - 16px), 320px); }
+.sidebar[data-density="compact"] .sb-scroll .row { height: 26px; padding-block: 2px; }
+.sidebar[data-density="roomy"] .sb-scroll .row { height: 36px; }
 .ws-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 768px) {
@@ -318,72 +348,229 @@ body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillS
 /* 状态提示与数据源连接状态 */
 .sb-note { margin: 4px 16px; font-size: 13px; color: var(--texSec); }
 .sb-note.inset { margin: 2px 8px 4px; padding-left: 8px; }
+/* 本地文件夹的根换成了另一个文件夹：一句话下面两个扁平的按钮（接回、重新添加） */
+.folder-replaced-acts { display: flex; gap: 2px; margin: 4px 0 0 -8px; }
+.folder-replaced-acts .dialog-btn { height: 26px; padding: 0 8px; font-size: 13px; }
 .ws-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--texDis); }
 .ws-dot.ready { background: var(--gre-tx); }
 .ws-dot.loading { background: var(--yel-tx); }
 .ws-dot.offline, .ws-dot.error { background: var(--red-tx); }
+/* 安装包就绪后，入口紧靠主题按钮。两种外观都用反色圆底和现有下载图标。 */
+.sb-foot > .ws-update-ready { margin-right: 4px; border-radius: 50%; color: var(--bacPri); background: var(--texPri); }
+.sb-foot > .ws-update-ready + .icon-btn { margin-left: 0; }
+.sb-foot > .ws-update-ready:is(:hover, :focus-visible) { background: var(--texPri); opacity: .86; }
+body:not(.dragging) .sb-foot > .ws-update-ready:active:not(:disabled) { background: var(--texPri); opacity: .72; }
+.sb-foot > .ws-update-ready:focus-visible { box-shadow: 0 0 0 2px var(--sidBac), 0 0 0 4px var(--blue); }
+/* 浏览器、需要手动安装或下载失败时，从文字入口打开关于页。 */
+.ws-dot.update { width: 6px; height: 6px; background: var(--newDot); }
+.ws-update { flex: none; min-height: 30px; padding: 0 2px; border: 0; background: none; color: var(--btnPriTex); font-size: 12px; line-height: 1.2; cursor: pointer; white-space: nowrap; }
+.sb-foot:has(.ws-update, .ws-update-ready) .ws-btn { flex-shrink: 1; }
+.ws-update:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.ws-update:active { color: var(--texPri); }
 
 
 /* 一栏的标题悬停时右边的 + 和 ···（和条目的两个按钮一样的顺序）；改名时标题处是改名框 */
 .sec-head { position: relative; }
 .sec-actions { display: none; flex: none; margin-left: auto; align-items: center; gap: 2px; padding-left: 4px; padding-right: 6px; }
 .sec-head:hover .sec-actions, .sec-head.menu-open .sec-actions { display: flex; }
-.sec-head .row-rename { flex: none; width: calc(100% - 8px); height: 24px; margin: 0 4px; font-size: 12px; }
+/* 一栏的标题改名时（菜单里的「重命名」）：改名框就在名字平时的位置上（SidebarTree.tsx：.sec-toggle 22px 高、在 30px 的标题行里居中，
+   .sec-text 上提 1px），而且和 .sec-label 一样排在 .sec-text 的行框里（12px、500、16px 的行高，对同一条基线），字落在同一个物理像素上。
+   它是 inline-block 不是 inline：可编辑的行内元素，Chrome 画字时不用 LCD 的次像素抗锯齿，改名时字会变灰变细一点（Windows 上看得出）；
+   inline-block 照旧用，像素和平时的名字一样（tests/browser/scenarios/tree-menus.mjs renameSteady 逐像素比）。
+   原来改名框是标题行里自己居中上提的一个块，16px 高；名字的行框却因为 .sec-text 自己的字号（一个看不见的“支柱”）和 12px 的名字对基线，
+   比 16px 高一点（150% 时 17.33px，200% 时 16.5px），字因此低一点：改名时字往上跳一个物理像素（2026-12-16 的视觉检查量的：2 倍时墨迹
+   从 28–42 行到 27–41 行；用户：“工作台左侧的页面树，重命名的时候……偏移一两个像素……这个还是得修”）。名字长了在 .sec-text 里横着滚（光标在哪
+   就滚到哪），改名时末尾不收成 …。正在改的样子和改名的条目一样：灰底 --fill（盒子就是平时悬停的那块，占满到右边留 6px），字是正文的颜色，按下不再变深 */
+.sec-head.renaming .sec-toggle, .sec-head.renaming .sec-toggle:hover, body:not(.dragging) .sec-head.renaming .sec-toggle:active { flex: 1 1 0; margin-right: 6px; background: var(--fill); cursor: text; }
+.sec-head.renaming .sec-text { flex: 1 1 0; text-overflow: clip; }
+.sec-head .row-rename { display: inline-block; vertical-align: baseline; flex: none; width: auto; min-width: 0; height: auto; overflow: visible; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--texPri); }
 body.dragging .sec-actions { display: none !important; }
 /* 拖动栏的标题：被拖的那一栏淡一点 */
 .section.drag-src { opacity: .4; }
-/* 空着的栏：一行灰字，和深度 0 的条目的标题对齐（52px），拖条目进来时它也是落点 */
-.sb-note.sb-empty { margin: 2px 0 4px; padding: 0 8px 0 44px; height: 26px; line-height: 26px; } /* 44：栏左边的 8px 加上，正好 52（.sb-note.inset 原来压过了它，字在 24px 处） */
 
 /* 扩展提供的栏里的提示（没有条目、条目读不出来：SidebarExtension.tsx）：一行灰字，读不出来的原因长时换行 */
 .sb-ext-note { line-height: 1.5; overflow-wrap: anywhere; }
 
-/* 条目右边的灰字：网页链接的「链接」，不在自己那一栏的文档写的那一栏的名字（.row-column），找不到底稿的「找不到底稿」；悬停时让给 ＋ / ···（.row-actions）。
+/* 条目右边的灰字（收藏、合集里的文档所在的文件夹，文件夹里旧版文档的「旧版」）；悬停时让给 ＋ / ···（.row-actions）。
    用标题剩下的地方（flex-basis 0，标题先拿它要的），靠右写，放不下时在末尾用 …（样式，不按字数）；剩下的地方没有时它一个字也不露 */
 .row-tag { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; height: 18px; padding-left: 6px; font-size: 12px; line-height: 18px; color: var(--texSec); white-space: nowrap; overflow: hidden; }
 /* 整个露出来或一个字也不露：一条宽 0 的空盒占着第一行，放不下的灰字就折到第二行，被 18px 的高裁掉（不再是同一栏里有的行写「Default docu…」、有的写「Default do…」） */
 .row-tag::before { content: ""; flex: none; width: 0; height: 18px; }
 .row:hover .row-tag, .row.menu-open .row-tag { display: none; }
+/* 本地文件夹里的旧版 Gallery 文档（2b）：行尾一个很淡的「旧版」，一小块浅灰底（照用户确认过的设计稿），悬停时和别的灰字一样让给 ··· */
+.row-tag.row-legacy { padding-left: 8px; }
+.row-tag.row-legacy > span { padding: 0 5px; border-radius: 4px; background: var(--bacTerTra); color: var(--texTer); font-size: 11px; line-height: 18px; }
 
-/* 添加在线网页… / 修改网址…（LinkForm.tsx）：菜单一样的卡片，两栏输入，底下是取消、添加 */
+/* 添加文件夹…、文件夹设置（FolderForm.tsx、FolderSettings.tsx）：菜单一样的卡片；卡片四边已留 5px（components.css .menu），里面的东西照旧离卡片边 12px */
 .link-form { padding: 0 0 2px; }
-/* 卡片四边已留 5px（components.css .menu）：里面的东西照旧离卡片边 12px */
-.link-field { display: block; padding: 2px 7px 6px; }
-.link-label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--texSec); }
 .link-error { margin: 0 7px 6px; font-size: 13px; line-height: 1.5; color: var(--btnDanTex); }
-.link-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 6px 7px 0; }
-.link-actions .dialog-btn { height: 28px; padding: 0 8px; }
-
-/* 找不到底稿的整行灰着（不在自己那一栏的文档右边的灰字是 .row-tag.row-column，截断同 .row-tag） */
-.row.missing .row-title, .row.missing .pg-icon { color: var(--texTer); opacity: .7; }
-/* 工作区的栏和别的栏同名时，名字后面的灰字（上一级目录），在 .sec-text 里，截断在名字之前 */
-.sec-above { margin-left: 4px; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--texTer); }
-
-/* 添加其他 Gallery 项目…（ProjectForm.tsx）：路径框和它右边的「确认」（主按钮：淡蓝底）在一行，没有取消；下面是别的工作区，展开看它们的文档，
-   一行一行是侧栏条目的样子（.row：30 高、圆角 6、14px，指针在上面是灰，选中的一行是侧栏选中的底色，选中又在指针下深一点）；
-   工作区前面是展开的箭头，文档按层级缩进（--depth，和侧栏一样每级 8px）；工作区后面的灰字（上一级目录）和个数在行末，放不下时由样式用 … 收住 */
-.project-form { padding: 0 0 2px; }
+/* 路径框和它右边的按钮在一行；下面是预览那一句（正文的颜色）和一行小字（灰），都离卡片边 12px，和路径框对齐；没有边框、没有底色，像菜单里的说明 */
 .project-path { display: flex; align-items: center; gap: 8px; padding: 2px 7px 8px; }
 .project-path .pop-input { flex: 1; min-width: 0; }
 .project-path .dialog-btn { flex: none; height: 28px; padding: 0 8px; }
-.project-list { max-height: 300px; overflow-y: auto; margin: 0 calc(-1 * var(--pad-card)) calc(-1 * var(--pad-card)); padding: 5px; border-top: 1px solid var(--borSec); scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent; }
-.project-row { height: 30px; margin-bottom: 1px; display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px calc(4px + var(--depth, 0) * 8px); border-radius: var(--r-row); cursor: pointer; user-select: none; font-size: 14px; color: var(--texAcc); }
-/* 卡片里的行：移上 7%、选中 7%、按下 10%（菜单的行一样） */
-.project-row:hover { background: var(--fill); }
-.project-row.selected, .project-row.selected:hover { background: var(--fill); color: var(--texPri); }
-.project-row:active { background: var(--fillStrong); }
-.project-toggle { flex: none; width: 20px; height: 20px; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: var(--texTer); }
-.project-toggle:hover:not(:disabled) { background: var(--bacTerTra); }
-.project-toggle:active:not(:disabled) { background: var(--bacPre); }
-.project-toggle svg { width: 12px; height: 12px; stroke-width: 1.8; transition: transform .13s ease-out; }
-.project-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-.project-toggle:disabled { visibility: hidden; }
-.project-row .mi-icon { color: var(--sidIco); }
-.project-document { padding-left: calc(4px + 28px + var(--depth, 0) * 8px); }
-.project-above { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--texTer); }
-.project-count { flex: none; font-size: 12px; color: var(--texTer); }
+.folder-preview-box { padding: 0 7px 6px; }
+.folder-preview { font-size: 13px; line-height: 1.5; color: var(--texAcc); }
+.folder-preview-note { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--texSec); }
+/* 「添加文件夹…」（阶段 3c，FolderForm.tsx AddFolderForm）：路径框右边的「选择文件夹」是一个 28 见方的图标按钮，没有边框，
+   平时没有底色，移上灰、按下深一点；预览那一句停留出提示（细节和「Gallery 会直接修改这些文件……」）；旧格式那一句和拒绝的原因后面跟一个文字按钮「复制给 Agent 的话」 */
+.folder-pick { flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-ctl); color: var(--texSec); }
+.folder-pick:hover:not(:disabled) { background: var(--fill); color: var(--texPri); }
+body:not(.dragging) .folder-pick:active:not(:disabled) { background: var(--fillStrong); }
+.folder-pick:focus-visible { background: var(--fill); color: var(--texPri); }
+.folder-pick .ic, .folder-pick svg { width: 16px; height: 16px; }
+.folder-pick.busy { opacity: .5; }
+.menu-wide.folder-form-one-pop { width: 380px; max-width: min(380px, calc(100vw - 16px)); }
+.folder-form-one .folder-preview { width: fit-content; max-width: 100%; }
+/* 旧格式那一句：两种语言一条规则（用户 2026-12-16 界面反馈的视觉检查：英文时按钮折到下一行、中文时排在同一行末尾，两种样子）：
+   字一行或几行，下面一行是「复制给 Agent 的话」；按钮的字和上面的字左边对齐（它的灰底往左多出 4px，和别的文字按钮一样） */
+.folder-old { display: flex; flex-direction: column; align-items: flex-start; font-size: 12px; line-height: 1.5; color: var(--texSec); }
+.folder-preview + .folder-old { margin-top: 4px; }
+.folder-copy-ask { margin-left: -4px; padding: 0 4px; border-radius: 4px; font-size: 12px; line-height: 20px; color: var(--texPri); white-space: nowrap; }
+.folder-copy-ask:hover { background: var(--fillQuiet); color: var(--texPri); }
+body:not(.dragging) .folder-copy-ask:active { background: var(--fillStrong); }
+/* 一个文件夹也没有时（阶段 3c）：侧栏里一句「还没有文件夹」和一个文字按钮「添加文件夹…」，灰字 */
+.sb-note.sb-no-folders { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 8px 16px; }
+.sb-add-folder { margin-left: -6px; padding: 0 6px; height: 26px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texSec); }
+.sb-add-folder:hover { background: var(--fillQuiet); color: var(--texPri); }
+body:not(.dragging) .sb-add-folder:active { background: var(--fillStrong); }
+/* 本地文件夹的栏（SidebarFolder.tsx）：行就是侧栏条目的样子（.row）；文件名的扩展名淡一点（同一个文件夹里常有同名的 .md 和 .html），
+   拖不动（光标还是手指：点一下打开或展开） */
+.row-ext { color: var(--texTer); font-weight: 400; }
+/* 「单独打开的文件」超过 10 行时的「另外 N 个」和点开后的「收起」（SidebarLoose.tsx，loose-fold）：和别的行一样高、一样的悬停，字和图标淡一点，没有行尾的按钮 */
+.row.loose-fold { color: var(--texSec); }
+.row.loose-fold .pg-icon { color: var(--sidIco); }
+.row[data-scope="folder"] { cursor: pointer; }
+.folder-note { overflow-wrap: anywhere; }
 
 /* 侧栏条目的图标选择器的框（iconPicker.ts；条目和自定义页的 ··· 菜单、右键菜单里的「更换图标」打开它）：铺满整个窗口、透明，选择器在里面；
    关着时完全透明、不接指针（不用 visibility：焦点要能进去），框说它的选择器摆好了（shown）才显出来。在弹出菜单那一层（1000），提示条（2500）和提示（3000）在它上面 */
 .icon-picker-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1000; background: transparent; opacity: 0; pointer-events: none; }
 .icon-picker-frame.open { opacity: 1; pointer-events: auto; }
+
+/* 文件夹设置…（FolderSettings.tsx，P4b；2026-12-06 照用户的话整理了三回：“感觉有些乱，保存按钮放到右上角”、“字太多了，这些灰色字，都不要写，光标可以停那一会以黑色框提示词出现”、
+   “这个选项卡不需要加保存按钮”；2026-12-13：“太宽了”，改成宽 300）：菜单一样的卡片，宽 300。最上面一行是「文件夹设置」（14px、500）和文件夹的名字（灰，放不下时 … 收住）。
+   下面两组，组与组之间空 14px、不画线；里面的字离卡片边 13px（卡片的 5px 加组的 8px），每一项只有名字（14px、行高 20，正文色），没有灰字，说明在名字上的黑色提示里（data-tip）；
+   输入框在名字下面 6px，项与项之间 12px。开关行（.comp-opt，和设置 › 组件列表里展开后的开关一样）指针在上面是灰底，灰底伸到卡片的内边（左右各 8px）。
+   存不进去的那一项下面一行红字（13px、行高 18，和别处的错误字同一个红）。没有边框、没有静止的底色 */
+.menu-wide.folder-settings-pop { width: 300px; max-width: min(300px, calc(100vw - 16px)); }
+.folder-settings { padding: 0 0 3px; }
+.folder-settings-top { display: flex; align-items: center; gap: 12px; min-height: 30px; padding-left: 8px; }
+.folder-settings-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--texPri); white-space: nowrap; }
+.folder-settings-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--texTer); }
+.folder-settings .link-error { margin: 6px 8px 0; }
+/* 文件夹自己的设置文件读不了（太大、指到外面）时标题下面的一行（只在有的时候出现）：13px，次要的字色，和红字一样贴着卡片内边 */
+.folder-settings-note { margin: 4px 8px 0; font-size: 13px; line-height: 18px; color: var(--texSec); overflow-wrap: anywhere; }
+.folder-settings .menu-empty { padding: 10px 8px 6px; }
+.folder-settings-group { display: flex; flex-direction: column; padding: 0 8px; margin-top: 14px; }
+.folder-settings-top + .folder-settings-group { margin-top: 10px; }
+.folder-field { display: flex; flex-direction: column; }
+.folder-field + .folder-field { margin-top: 12px; }
+.folder-field-name { font-size: 14px; line-height: 20px; color: var(--texPri); }
+.folder-field .pop-input { margin-top: 6px; }
+.folder-field-error { margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--btnDanTex); overflow-wrap: anywhere; }
+.folder-exclude { display: block; height: auto; min-height: 64px; padding: 4px 8px; line-height: 20px; resize: vertical; white-space: pre; overflow-x: auto; }
+/* 开关行（.comp-opt 自己的上下 6px）：组顶少空 6px，字和别的组一样隔 14px；红字在行下面，和名字对齐 */
+.folder-settings-switches { margin-top: 8px; }
+.folder-settings-switches .comp-opt { margin: 0 -8px; }
+.folder-switch { display: flex; flex-direction: column; }
+/* 「显示的格式」（MF-1；2026-12-13 改成一块块的）：组名和「附件位置」这类名字一样（14px、正文色），和别的组一样隔 14px；名字下面是一排排圆角的小块，
+   每块是格式的名字加右边一个和待办一样的方形勾选框，一行放得下几个放几个（折行，行与行、块与块隔 6px）。块平时是工作台的淡灰底（--bacIntTra，浅色里比输入框的 --fieldBac 看得清），指针在上面深一档（--bacTerTra），
+   按下去再深一点；没有边框线；键盘走到它画环（base.css，平时就是灰底的块）。勾选框照待办的（kit 的 todo.css）：16px、5px 圆角、1.25px 的灰线（和图标的灰同色，指针在块上时深一点），勾上是柔和的蓝底（--ctlBlue，开关打开的蓝）和白勾（12px，在 16px 的框里居中，和待办的勾一样大），不留线 */
+.folder-settings-formats { margin-top: 14px; }
+.folder-formats-name { align-self: flex-start; }
+.folder-formats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.folder-format { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px 5px 10px; border-radius: 8px; background: var(--bacIntTra); font: inherit; font-size: 14px; line-height: 20px; color: var(--texPri); text-align: left; cursor: pointer; }
+.folder-format:hover { background: var(--bacTerTra); }
+.folder-format:active { background: var(--bacPre); }
+.folder-check { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1.25px var(--icoSec); color: #fff; }
+.folder-format:hover .folder-check:not(.on) { box-shadow: inset 0 0 0 1.25px var(--icoPri); }
+.folder-check.on { background: var(--ctlBlue); box-shadow: none; }
+.folder-check svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.folder-check.on svg { opacity: 1; }
+.folder-switch .folder-field-error { margin-top: 0; padding-bottom: 4px; }
+.folder-formats + .folder-field-error { margin-top: 6px; }
+
+/* 合集（3b，SidebarCollections.tsx，照用户确认的合集设计稿第二版：B 的结构、A 的克制）：行就是侧栏条目的样子（.row），行上没有来源（来源在悬停提示、
+   菜单底部、打开后的顶部路径里）。合集那一行（子合集也是）收着时右边是它引用了几个文件（淡灰），悬停时让给 ＋ ···；普通文件夹收着时右边的数字同一个样子；
+   缺失的一项：虚线的一页（淡黄）、名字灰着，右边淡黄的「缺失」；重复添加时定位到的那一项淡蓝一下（.located，1.6 秒） */
+.row-tag.row-count { color: var(--texTer); font-variant-numeric: tabular-nums; }
+.row.coll-missing .row-title, .row.fav-missing .row-title { color: var(--texTer); }
+.row.coll-missing .pg-icon, .row.fav-missing .pg-icon { color: var(--yel-tx); }
+.row-tag.row-missing { color: var(--yel-tx); }
+.row.located, .row.located:hover { background: var(--blueBg); transition: background .4s ease-out; }
+/* 菜单底部的来源（文件夹那一行的「合集「X」引用了这个文件」、合集里一项的来源）：图标和字一行，字可以折行 */
+.menu-foot-line { display: flex; align-items: flex-start; gap: 6px; }
+.menu-foot-line svg { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--texTer); }
+/* 位置菜单（在合集里新建）顶上的说明：记住的位置不能用了 */
+.coll-warn { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 4px; padding: 8px 9px; border-radius: 8px; background: var(--yel-bg); font-size: 12.5px; line-height: 1.55; color: var(--texPri); white-space: normal; max-width: 280px; }
+.coll-warn svg { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--yel-tx); }
+.coll-warn small { display: block; color: var(--texSec); font-size: 12px; }
+/* 拖进合集的徽标（useTreeDnd.ts badgeFor）：「加入合集」淡蓝，「不能放进文件夹」淡红（合集里面拖只有插入线，没有徽标） */
+.drag-badge.add { background: var(--btnPriBg); color: var(--btnPriTex); }
+.drag-badge.add svg { color: var(--btnPriTex); }
+.drag-badge.no { background: var(--btnDanBg); color: var(--btnDanTex); }
+.drag-badge.no svg { color: var(--btnDanTex); }
+.drag-ghost.is-no { opacity: .92; }
+
+/* 多选（state/selection.ts、usePick.tsx、SidebarPicks.tsx；docs/workbench.md「Choosing several」；批量文件计划 3.6）：
+   选中的行淡蓝底（--select），和打开着的那一行的灰底（.selected）分开，两种都是时也是淡蓝；指针在上面、菜单开着、键盘走到、拖着经过都不变（一眼看得出它选着），
+   按下去深一点。随选中的文件夹一起的行（.covered）浅一档的蓝，点它不另选（光标不是手指；展开箭头照旧能点）。不加边框线 */
+.row.picked, .row.picked:hover, .row.picked.selected, .row.picked.menu-open, .row.picked:focus-visible, body.dragging .row.picked:hover { background: var(--select); }
+.row.covered, .row.covered:hover, .row.covered.selected, .row.covered.menu-open, .row.covered:focus-visible, body.dragging .row.covered:hover { background: color-mix(in srgb, var(--select) 50%, transparent); }
+body:not(.dragging) .row.picked:not(.renaming):active:not(:has(.row-act:active, button.row-icon:active, .row-chevron:active)) { background: color-mix(in srgb, var(--blue) 22%, transparent); }
+body:not(.dragging) .row.covered:not(.renaming):active:not(:has(.row-act:active, button.row-icon:active, .row-chevron:active)) { background: color-mix(in srgb, var(--select) 50%, transparent); }
+.row.covered { cursor: default; }
+.row.covered .row-chevron { cursor: pointer; }
+/* 键盘走到选中的行：淡蓝底不变，外面一圈蓝环（和打开着的那一行一样：styles/base.css） */
+.row.picked:focus-visible, .row.covered:focus-visible { box-shadow: 0 0 0 2px var(--sidBac), 0 0 0 4px var(--blue); }
+/* 图标那一格（22×22，不挪位置）在多选里换成 Gallery 自己画的选择框（.row-check，role="checkbox"；计划 V2：进了多选，行首的图标格变成选择框）：
+   14px、圆角 4px，在格子正中。没选中是一圈细线框（--icoSec，和文件夹设置里勾选框的灰一样），指针在这一行上时深一点（--icoPri）；
+   选中是 --blue 底白勾；随选中的文件夹一起的是淡灰底的灰勾 */
+.row-check { cursor: pointer; }
+.row-check .row-box { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 4px; display: none; place-items: center; box-shadow: inset 0 0 0 1.25px var(--icoSec); color: #fff; }
+.row-check .row-box svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.row.pickable .row-box { display: grid; }
+.row.pickable .row-check > .pg-icon { visibility: hidden; }
+.row.pickable:hover:not(.picked):not(.covered) .row-box { box-shadow: inset 0 0 0 1.25px var(--icoPri); }
+.row.picked .row-box { background: var(--blue); box-shadow: none; }
+.row.covered .row-box { background: var(--bacTerTra); box-shadow: none; color: var(--texTer); }
+.row.picked .row-box svg, .row.covered .row-box svg { opacity: 1; }
+/* 选择条（SidebarPicks.tsx）：文档树和底部之间，40 高，没有边框，上面一道和头部滚动以后一样的细线（--borSec）。勾选的图标在各行图标、底部齿轮那条竖线上（27px），
+   字在它们的文字处（46px）：「已选 N 项」14px、500，有不能移动、删除的时下面一行 12px 的灰字；「完成」在最右，中线对着各行的 ···（离右边 28px）。
+   刷新时剪掉了几项，计数淡蓝一闪（不弹提示；减少动效时不闪） */
+.sb-picks { flex: none; height: 40px; display: flex; align-items: center; padding: 0 8px; box-shadow: 0 -1px 0 var(--borSec); }
+.sb-picks-mark { flex: none; display: flex; width: 18px; height: 18px; margin-left: 10px; color: var(--sidIco); }
+.sb-picks-mark svg { width: 18px; height: 18px; }
+.sb-picks-text { flex: 1; min-width: 0; margin-left: 10px; display: flex; flex-direction: column; justify-content: center; }
+.sb-picks-count { align-self: flex-start; max-width: 100%; padding: 0 4px; margin: 0 -4px; border-radius: 4px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--texPri); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sb-picks-note { font-size: 12px; line-height: 16px; color: var(--texTer); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-picks > .icon-btn { flex: none; margin: 0 6px 0 4px; }
+.sb-picks-count.flash { animation: sb-picks-flash .9s ease-out; }
+@keyframes sb-picks-flash { from { background: var(--select); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .sb-picks-count.flash { animation: none; } }
+/* 选择条上的三个图标按钮（batch-ui：「移动到…」「移到回收站」「完成」）挨着排，「完成」照旧在最右；选中的都不能动时前两个灰着（不变灰底）。
+   最窄的侧栏（216px）上「已选 N 项」还放得下 */
+.sb-picks > .icon-btn + .icon-btn { margin-left: 0; }
+.sb-picks > .icon-btn:not(:last-child) { margin-right: 0; }
+.sb-picks > .icon-btn:disabled { color: var(--texDis); background: none; cursor: default; }
+/* 一批跑着、600 ms 还没做完（workspace/batch.ts batchProgress）：勾选的图标换成一个转着的小圈，字是「正在移动 3/40…」，右边一个「停止」（文字按钮，平时没有底色，悬停变灰） */
+.sb-picks-spin { width: 14px; height: 14px; margin: 2px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--borSec); border-top-color: var(--sidIco); animation: sb-picks-spin .8s linear infinite; }
+@keyframes sb-picks-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sb-picks-spin { animation: none; } }
+.sb-picks-stop { flex: none; height: 28px; margin: 0 6px 0 4px; padding: 0 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texSec); white-space: nowrap; }
+.sb-picks-stop:hover:not(:disabled) { background: var(--bacIntTra); color: var(--texPri); }
+.sb-picks-stop:active:not(:disabled) { background: var(--bacPre); }
+.sb-picks-stop:disabled { color: var(--texDis); cursor: default; }
+/* 「移动到…」的卡片（MovePicker.tsx）：菜单卡片的样子，一行一个文件夹，按层缩进（每层 16px）；别的栏那一行行首一个小箭头（点它读出那一栏的文件夹），
+   别的行在同一处留空，图标对齐；灰着的行（不能移到那里）悬停说为什么 */
+.menu-sub.move-picker { width: 180px; }
+.menu-sub.move-picker .pop-list { max-height: min(320px, 100dvh - 80px); }
+.menu-sub.move-picker .menu-item { padding-left: calc(6px + min(var(--depth, 0), 4) * 10px); }
+.menu-sub.move-picker:not(:has(button.mp-chevron)) span.mp-chevron { display: none; }
+.menu-sub.move-picker .mi-kbd { max-width: 38%; margin-left: 0; }
+.move-picker .menu-item { padding-left: calc(6px + var(--depth, 0) * 16px); gap: 6px; }
+.move-picker .mp-chevron { flex: none; width: 16px; height: 16px; margin-right: -2px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-small); color: var(--icoSec); }
+.move-picker button.mp-chevron:hover { color: var(--texPri); }
+.move-picker .mp-chevron svg { width: 12px; height: 12px; stroke-width: 1.8; transition: transform .13s ease-out; }
+.move-picker .mp-chevron[aria-expanded="true"] svg { transform: rotate(90deg); }
+.move-picker .mp-note { padding-left: calc(9px + 36px + (var(--depth, 1) - 1) * 16px); }

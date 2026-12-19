@@ -15,40 +15,51 @@ import {
   FIRST_BOARD, HOME, HOME_CARDS, HOME_SIZES, PAGE_FILES, closeHomeHint, createPage, homeHintClosed, homeTitle, inPageOrder, isPageFile, listPages, markHomeMade, newPageHtml,
   pageExists, pageFiles, pageMetaOf, pageSlugRefused, pageVersion, pageVersionNow, pagesSettings, readPageMeta, renamePage,
 } from "../../src/shared/pages.mjs";
-import { WORKSPACE_MARK, ensureWorkspace, layoutOf, listTrash, slugTaken } from "../../src/shared/workspace.mjs";
+import { SETTINGS_MARK, layoutOf, settingsMark } from "../../src/shared/places.mjs";
 import { closePageHint, headOf, isBlankPage, newPageSlug, pageDefaults, pageHintClosed, pageHintShown } from "../../src/shared/pages.mjs";
-import { writeHead, writeOutline } from "../../src/shared/outline.mjs";
+import { writeAppOutline, writeHead } from "../../src/shared/outline.mjs";
+import { globalPlaces, internalWorkspace } from "../../src/shared/gallery-paths.mjs";
 import { HEAD_NEW, HEAD_SEARCH, headOrder, headWithPage, movedInHead, storedHead } from "../../src/shared/sidebar-head.mjs";
 
-// A workspace's custom pages (src/shared/pages.mjs; decided 2026-11-07):
-// their folder and files, the one set of slugs they share with the documents, a new page's
-// structure (one empty board, or none: a blank page), their list in the sidebar's head order (kept in the
-// outline file: each new page last, after a page where it is told; those it names not by gallery.json's
-// pages.order, then by title; no page first by its slug), a rename (page.json's title alone), what page.json
-// may say of any page (defaultCards, hint) and a page's version; gallery.json's pages.homeMade written
-// (markHomeMade) and a page's first-open note closed for the workspace (.gallery/hints.json).
+// The custom pages (src/shared/pages.mjs; decided 2026-11-07):
+// their folder and files, the names no page takes, a new page's structure (one empty board, or none: a
+// blank page), their list in the sidebar's head order (kept in the data folder's workbench.json: each new
+// page last, after a page where it is told; those it names not by the settings' pages.order, then by title;
+// no page first by its slug), a rename (page.json's title alone), what page.json may say of any page
+// (defaultCards, hint) and a page's version; the settings' pages.homeMade written (markHomeMade) and a
+// page's first-open note closed (hints.json of the data folder).
+//
+// The places one folder's, `folder`: the asset folder (its pages/ the custom pages'), its .gallery/ the data folder (hints.json, the
+// custom pages' trash, workbench.json, settings.json). The functions are called with the root the app host and the commands call
+// them with, the internal workspace of the data folder (never made: G9), the places read of layoutOf(root). The variables put back
+// at the end.
 
-const root = mkdtempSync(path.join(tmpdir(), "pages-"));
-const savedHome = process.env.GALLERY_DEFAULT_WORKSPACE;
-process.env.GALLERY_DEFAULT_WORKSPACE = root;
+const folder = mkdtempSync(path.join(tmpdir(), "pages-"));
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR, home: process.env.GALLERY_DEFAULT_WORKSPACE };
+process.env.GALLERY_ASSETS_DIR = folder;
+process.env.GALLERY_DATA_DIR = path.join(folder, ".gallery");
+process.env.GALLERY_DEFAULT_WORKSPACE = folder;
+const root = internalWorkspace();
 try {
-  await ensureWorkspace(root);
-  const at = (...parts) => path.join(root, ...parts);
+  fs.mkdirSync(path.join(folder, ".gallery"), { recursive: true });
+  const at = (...parts) => path.join(folder, ...parts);
+  const scratch = layoutOf(root).pageScratch; // (the asset folder's try/)
+  assert.equal(scratch, at("try"));
   assert.equal(layoutOf(root).customPages, at("pages"), "the custom pages at the root, as components/");
   assert.ok(!("pages" in layoutOf(root)), "no key called pages: code written for .gallery/pages/ under that name (before the custom pages) fails, never reads pages/");
-  assert.equal(layoutOf(root).preferencesPage, at(".gallery", "pages"), "the 写作偏好 page's folder keeps its place, under its own name");
+  assert.equal(layoutOf(root).preferencesPage, at("preferences", ".pages"), "the 写作偏好 page's folder: beside the preferences in the asset folder");
   assert.deepEqual(pageFiles("home", root), { folder: at("pages", "home"), html: at("pages", "home", "page.html"), json: at("pages", "home", "page.json"), assets: at("pages", "home", "assets") });
-  // A scratch copy of gallery page try's or check's (.gallery/try/<slug>/ holding a page.html) is found by
+  // A scratch copy of gallery page try's or check's (try/<slug>/ holding a page.html) is found by
   // its slug where pages/ has no folder of it, and listed nowhere; one holding a document's file is no page.
-  fs.mkdirSync(at(".gallery", "try", "try-0a1b2c3d"), { recursive: true });
-  fs.writeFileSync(at(".gallery", "try", "try-0a1b2c3d", "page.html"), "<!doctype html>");
-  fs.mkdirSync(at(".gallery", "try", "try-0a1b2c3e"), { recursive: true });
-  fs.writeFileSync(at(".gallery", "try", "try-0a1b2c3e", "doc.html"), "<!doctype html>");
-  assert.equal(pageFiles("try-0a1b2c3d", root).folder, at(".gallery", "try", "try-0a1b2c3d"), "a page's scratch copy");
+  fs.mkdirSync(path.join(scratch, "try-0a1b2c3d"), { recursive: true });
+  fs.writeFileSync(path.join(scratch, "try-0a1b2c3d", "page.html"), "<!doctype html>");
+  fs.mkdirSync(path.join(scratch, "try-0a1b2c3e"), { recursive: true });
+  fs.writeFileSync(path.join(scratch, "try-0a1b2c3e", "doc.html"), "<!doctype html>");
+  assert.equal(pageFiles("try-0a1b2c3d", root).folder, path.join(scratch, "try-0a1b2c3d"), "a page's scratch copy");
   assert.ok(pageExists("try-0a1b2c3d", root) && !pageExists("try-0a1b2c3e", root), "a document's scratch copy is no page");
   assert.equal(pageFiles("try-0a1b2c3e", root).folder, at("pages", "try-0a1b2c3e"));
   assert.ok(!(await listPages(root)).some(({ slug }) => slug.startsWith("try-")), "listed nowhere");
-  fs.rmSync(at(".gallery", "try"), { recursive: true, force: true });
+  fs.rmSync(scratch, { recursive: true, force: true });
   assert.ok(isPageFile("page.html") && isPageFile("page.json") && !isPageFile("doc.html"));
   assert.deepEqual(PAGE_FILES, { html: "page.html", json: "page.json" });
 
@@ -74,10 +85,7 @@ try {
   assert.ok(!isBlankPage(blankPage.replace("</main>", "<p>写了</p></main>")) && !isBlankPage(blankPage.replace("</main>", "</main><script>1</script>")), "nor one an Agent wrote in, or after");
   assert.ok(isBlankPage(blankPage.replace("</main>", "<!-- later --></main>")), "a comment is nothing");
 
-  // Slugs: one set with the documents.
-  fs.mkdirSync(at("notes"));
-  fs.writeFileSync(at("notes", "doc.html"), "<!doctype html><main data-doc-id=\"notes\"></main>");
-  assert.match(await pageSlugRefused("notes", root), /document's slug/);
+  // Slugs: a name kept, one no slug, a page's that exists, one of the trash's refused.
   for (const kept of ["pages", "components", "exports", "con", "assets", "materials"]) assert.match(await pageSlugRefused(kept, root), /keeps for itself/, kept);
   assert.match(await pageSlugRefused("Not-A-Slug", root), /no slug/);
   assert.equal(await pageSlugRefused("home", root), null);
@@ -87,13 +95,16 @@ try {
   assert.ok(pageExists("home", root) && !pageExists("none", root));
   assert.match(await pageSlugRefused("home", root), /exists already/);
   await assert.rejects(createPage("home", "又一个", { root }), { code: "EEXIST" });
-  assert.ok(slugTaken("home", root), "a page's slug is taken for a new document too");
-  fs.mkdirSync(at(".gallery", "trash", "abc-123"), { recursive: true });
-  fs.writeFileSync(at(".gallery", "trash", "abc-123", "entry.json"), JSON.stringify({ id: "abc-123", slug: "binned", title: "扔掉的", at: 1, parent: "", index: -1 }));
+  // The trash: the custom pages thrown away are the data folder's trash/ (layoutOf's pageTrash).
+  const binned = path.join(layoutOf(root).pageTrash, "abc-123");
+  fs.mkdirSync(binned, { recursive: true });
+  fs.writeFileSync(path.join(binned, "entry.json"), JSON.stringify({ id: "abc-123", slug: "binned", title: "扔掉的", at: 1, parent: "", index: -1, kind: "page" }));
   assert.match(await pageSlugRefused("binned", root), /in the trash/, "nor a slug of the trash's");
-  assert.equal((await listTrash(root))[0].kind, "document", "an entry written before kinds came is a document's");
 
-  // The list: the sidebar head's order, kept in the outline file; each page made last (after one where told); a folder with no page.html passed over.
+  // The list: the sidebar head's order, kept in the data folder's workbench.json; each page made last (after one where told); a
+  // folder with no page.html passed over.
+  const outline = globalPlaces().workbench;
+  assert.equal(outline, at(".gallery", "workbench.json"));
   await createPage("zeta", "乙", { root });
   await createPage("alpha", "甲", { root });
   await createPage("reading", "读书", { root });
@@ -101,45 +112,55 @@ try {
   const slugsListed = async () => (await listPages(root)).map(({ slug }) => slug);
   assert.deepEqual(await slugsListed(), ["home", "zeta", "alpha", "reading"], "in the order they were made: each new page last among the head's rows");
   assert.deepEqual(await headOf(root), [HEAD_NEW, HEAD_SEARCH, "@home", "@zeta", "@alpha", "@reading"], "the head: 新建, 搜索, then the pages");
-  assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).outline, "utf8")), { head: ["new", "search", "@home", "@zeta", "@alpha", "@reading"] }, "kept in the outline file, alone where it holds no tree yet");
+  assert.deepEqual(JSON.parse(fs.readFileSync(outline, "utf8")), { head: ["new", "search", "@home", "@zeta", "@alpha", "@reading"] }, "kept in the outline file, alone where it holds no tree yet");
   await createPage("after-home", "首页之后", { root, after: "home" });
   assert.deepEqual(await slugsListed(), ["home", "after-home", "zeta", "alpha", "reading"], "a page made after another: right after it (新建页面 of a page's menu)");
   fs.rmSync(pageFiles("after-home", root).folder, { recursive: true });
-  // The tree written keeps the head; a head written keeps the tree.
-  await writeOutline(root, { children: { "": [] } });
-  assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).outline, "utf8")).head, ["new", "search", "@home", "@after-home", "@zeta", "@alpha", "@reading"], "a write of the tree keeps the head as it was (a page gone stays named: back in its place once restored)");
-  await writeHead(root, ["search", "@alpha", "new"]);
-  const file = JSON.parse(fs.readFileSync(layoutOf(root).outline, "utf8"));
-  assert.ok(file.version === 2 && Array.isArray(file.groups) && file.children[""] && JSON.stringify(file.head) === '["search","@alpha","new"]', "a write of the head keeps the tree");
+  // The columns written keep the head; a head written keeps the columns.
+  await writeAppOutline({ groups: [{ id: "docs" }], children: { "": [] } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(outline, "utf8")).head, ["new", "search", "@home", "@after-home", "@zeta", "@alpha", "@reading"], "a write of the columns keeps the head as it was (a page gone stays named: back in its place once restored)");
+  await writeHead(["search", "@alpha", "new"]);
+  const file = JSON.parse(fs.readFileSync(outline, "utf8"));
+  assert.ok(file.version === 2 && Array.isArray(file.groups) && file.children[""] && JSON.stringify(file.head) === '["search","@alpha","new"]', "a write of the head keeps the columns");
   assert.deepEqual(await headOf(root), ["search", "@alpha", "new", "@reading", "@home", "@zeta"], "pages it names not after it, by title as Chinese sorts (读书 首页 乙: du, shou, yi)");
-  // No head kept (pages written by hand, an older Gallery's workspace): pages.order, then by title, no page first by its slug.
-  fs.rmSync(layoutOf(root).outline);
+  // No head kept (pages written by hand, an older Gallery's): pages.order, then by title, no page first by its slug.
+  fs.rmSync(outline);
   assert.deepEqual(await slugsListed(), ["reading", "alpha", "home", "zeta"], "by title, as Chinese sorts (读书 甲 首页 乙: du, jia, shou, yi): the home page among them");
-  fs.writeFileSync(layoutOf(root).marker, JSON.stringify({ gallery: "workspace", version: 1, pages: { order: ["zeta", "home", "zeta", 3], homeMade: true } }));
-  assert.deepEqual(pagesSettings(root), { order: ["zeta", "home"], homeMade: true }, "gallery.json's pages: its order (once each, slugs alone) and homeMade");
+  // The file of the settings: the data folder's settings.json (layoutOf's settings).
+  const settings = layoutOf(root).settings;
+  assert.equal(settings, at(".gallery", "settings.json"));
+  // None there: the data folder's settings.json a first start has not got yet, made now with its mark.
+  fs.rmSync(settings, { force: true });
+  assert.equal(await markHomeMade(root), true, "no settings.json yet: made");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), { ...SETTINGS_MARK, pages: { homeMade: true } }, "settings.json made with its own mark and homeMade");
+  fs.writeFileSync(settings, JSON.stringify({ gallery: "workspace", version: 1, pages: { order: ["zeta", "home", "zeta", 3], homeMade: true } }));
+  assert.deepEqual(pagesSettings(root), { order: ["zeta", "home"], homeMade: true }, "the settings' pages: its order (once each, slugs alone) and homeMade");
   assert.deepEqual(await slugsListed(), ["zeta", "home", "reading", "alpha"], "pages.order first, then by title");
-  fs.writeFileSync(layoutOf(root).marker, "{ not json");
-  assert.deepEqual(pagesSettings(root), { order: [], homeMade: false }, "a gallery.json that does not read says nothing");
-  // homeMade written: every other key kept (pages.order, components), once; never into a gallery.json not ours or not reading.
-  assert.equal(await markHomeMade(root), false, "a gallery.json that does not read: nothing written");
-  assert.equal(fs.readFileSync(layoutOf(root).marker, "utf8"), "{ not json", "and left as it is");
-  fs.writeFileSync(layoutOf(root).marker, JSON.stringify({ gallery: "else", pages: {} }));
-  assert.equal(await markHomeMade(root), false, "another program's: nothing written");
-  fs.writeFileSync(layoutOf(root).marker, JSON.stringify({ gallery: "workspace", version: 1, components: { hidden: ["quote"] }, pages: { order: ["zeta"] } }));
+  fs.writeFileSync(settings, "{ not json");
+  assert.deepEqual(pagesSettings(root), { order: [], homeMade: false }, "a settings.json that does not read says nothing");
+  // homeMade written: every other key kept (pages.order, components), once; never into a settings.json not reading.
+  assert.equal(await markHomeMade(root), false, "a settings.json that does not read: nothing written");
+  assert.equal(fs.readFileSync(settings, "utf8"), "{ not json", "and left as it is");
+  // Another program's mark: settings.json is Gallery's by where it is (settingsTextOf: ours whatever mark it holds, as long as it
+  // reads as an object), homeMade written beside the mark.
+  fs.writeFileSync(settings, JSON.stringify({ gallery: "else", pages: {} }));
+  assert.equal(await markHomeMade(root), true, "the data folder's settings.json is Gallery's whatever it says");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), { gallery: "else", pages: { homeMade: true } });
+  fs.writeFileSync(settings, JSON.stringify({ gallery: "workspace", version: 1, components: { hidden: ["quote"] }, pages: { order: ["zeta"] } }));
   assert.equal(await markHomeMade(root), true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).marker, "utf8")), { gallery: "workspace", version: 1, components: { hidden: ["quote"] }, pages: { order: ["zeta"], homeMade: true } }, "homeMade beside the order, the rest kept");
-  const marked = fs.readFileSync(layoutOf(root).marker, "utf8");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), { gallery: "workspace", version: 1, components: { hidden: ["quote"] }, pages: { order: ["zeta"], homeMade: true } }, "homeMade beside the order, the rest kept");
+  const marked = fs.readFileSync(settings, "utf8");
   assert.equal(await markHomeMade(root), true);
-  assert.equal(fs.readFileSync(layoutOf(root).marker, "utf8"), marked, "said already: nothing written again");
+  assert.equal(fs.readFileSync(settings, "utf8"), marked, "said already: nothing written again");
   assert.deepEqual(pagesSettings(root), { order: ["zeta"], homeMade: true });
-  // Written into the file as it stands (a write no reader asked for, on a workspace's first start of a Gallery that makes the
-  // home page): its line ends, indentation, lists on one line and BOM kept, the lines of homeMade (and of pages where there
+  // Written into the file as it stands (a write no reader asked for, on the first start of a Gallery that makes the home
+  // page): its line ends, indentation, lists on one line and BOM kept, the lines of homeMade (and of pages where there
   // was none) the only new ones, laid out as the members beside them are.
   const bom = String.fromCharCode(0xfeff);
   const markedAs = async (text) => {
-    fs.writeFileSync(layoutOf(root).marker, text);
+    fs.writeFileSync(settings, text);
     assert.equal(await markHomeMade(root), true, text);
-    return fs.readFileSync(layoutOf(root).marker, "utf8");
+    return fs.readFileSync(settings, "utf8");
   };
   assert.equal(await markedAs(`${bom}{\r\n    "gallery": "workspace",\r\n    "version": 1,\r\n    "components": { "hidden": [], "disabled": ["local/a", "local/b"] }\r\n}\r\n`),
     `${bom}{\r\n    "gallery": "workspace",\r\n    "version": 1,\r\n    "components": { "hidden": [], "disabled": ["local/a", "local/b"] },\r\n    "pages": {\r\n        "homeMade": true\r\n    }\r\n}\r\n`,
@@ -152,13 +173,15 @@ try {
   assert.equal(await markedAs('{\n  "gallery": "workspace",\n  "pages": "odd",\n  "version": 1\n}\n'), '{\n  "gallery": "workspace",\n  "pages": {\n    "homeMade": true\n  },\n  "version": 1\n}\n', "a pages that is no object: one in its place");
   assert.equal(await markedAs('{\n  "gallery": "workspace",\n  "pages": {}\n}\n'), '{\n  "gallery": "workspace",\n  "pages": {\n    "homeMade": true\n  }\n}\n', "an empty pages");
   assert.equal(await markedAs('{\n  "gallery": "workspace",\n  "note": "a \\"quoted\\" } brace",\n  "version": 1\n}\n'), '{\n  "gallery": "workspace",\n  "note": "a \\"quoted\\" } brace",\n  "version": 1,\n  "pages": {\n    "homeMade": true\n  }\n}\n', "a string holding quotes and a brace read past");
-  const own = `${JSON.stringify(WORKSPACE_MARK, null, 2)}\n`;
-  assert.equal(await markedAs(own), `${JSON.stringify({ ...WORKSPACE_MARK, pages: { homeMade: true } }, null, 2)}\n`, "Gallery's own gallery.json: as JSON.stringify lays it out");
+  const mark = settingsMark(root);
+  assert.deepEqual(mark, SETTINGS_MARK);
+  const own = `${JSON.stringify(mark, null, 2)}\n`;
+  assert.equal(await markedAs(own), `${JSON.stringify({ ...mark, pages: { homeMade: true } }, null, 2)}\n`, "Gallery's own settings.json: as JSON.stringify lays it out");
   assert.deepEqual([homeTitle(), [...HOME_CARDS]], ["首页", ["gallery/today", "gallery/weather", "gallery/countdown", "gallery/habit", "gallery/stats", "gallery/todos", "gallery/heatmap", "gallery/recent", "gallery/note", "gallery/static"]], "the default home page: 首页, laid out on twelve by twelve cells (decided 2026-11-09): the greeting, the weather, a countdown, a habit, the numbers, the to-dos, the heatmap, the documents edited last, the note and a static card");
   assert.deepEqual(HOME_SIZES, { "gallery/habit": [2, 2], "gallery/todos": [4, 6], "gallery/note": [4, 4] }, "the home's cards not of their block's default size");
-  // The home page's first-open note: closed once for the workspace, in .gallery/hints.json, other notes kept.
+  // The home page's first-open note: closed once, in the data folder's hints.json, other notes kept.
   assert.equal(homeHintClosed(root), false, "not closed yet");
-  // A page's first-open note: shown where its page.json says hint, closed once for the workspace, in .gallery/hints.json, other notes kept.
+  // A page's first-open note: shown where its page.json says hint, closed once, in the data folder's hints.json, other notes kept.
   await createPage("tour", "导览", { root, hint: true, defaultCards: true });
   assert.deepEqual(JSON.parse(fs.readFileSync(pageFiles("tour", root).json, "utf8")), { title: "导览", defaultCards: true, hint: true }, "page.json says what any page may: its default cards and its note");
   assert.ok(pageDefaults("tour", root) && !pageDefaults("zeta", root) && !pageDefaults("none", root), "the default cards: the page's that says so alone");
@@ -169,7 +192,7 @@ try {
   fs.writeFileSync(layoutOf(root).hints, JSON.stringify({ other: "2026-11-01T00:00:00.000Z" }));
   await closePageHint(root, "tour", "2026-11-07T08:00:00.000Z");
   assert.ok(pageHintClosed(root, "tour") && !pageHintShown("tour", root) && !pageHintClosed(root, "zeta"), "closed: that page's alone");
-  assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).hints, "utf8")), { other: "2026-11-01T00:00:00.000Z", pages: { tour: "2026-11-07T08:00:00.000Z" } }, "kept beside the file's other notes, in .gallery/");
+  assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).hints, "utf8")), { other: "2026-11-01T00:00:00.000Z", pages: { tour: "2026-11-07T08:00:00.000Z" } }, "kept beside the file's other notes, in the data folder");
   fs.writeFileSync(layoutOf(root).hints, JSON.stringify({ home: "2026-11-01T00:00:00.000Z" }));
   assert.ok(pageHintClosed(root, "home") && homeHintClosed(root) && !pageHintClosed(root, "tour"), "the note closed as a Gallery said it before every page was alike (home: <when>): pages/home's");
   await closeHomeHint(root, "2026-11-08T00:00:00.000Z");
@@ -198,8 +221,11 @@ try {
   await renamePage("home", "首页", root);
   assert.notEqual(await pageVersionNow("home", root), version, "page.json written: another version");
 } finally {
-  process.env.GALLERY_DEFAULT_WORKSPACE = savedHome;
-  rmSync(root, { recursive: true, force: true });
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data], ["GALLERY_DEFAULT_WORKSPACE", placesBefore.home]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(folder, { recursive: true, force: true });
 }
 
 // The sidebar's head (src/shared/sidebar-head.mjs): a stored head (keys once each, new, search, @<slug>), the
@@ -309,4 +335,4 @@ try {
   assert.equal(instanceAround(card), null, "a card is in none");
 }
 
-console.log("Checked custom pages: pages/<slug>/ with page.html and page.json (the 写作偏好 page's folder apart), a new page's main, one board and no script, its title escaped; one set of slugs with the documents (a document's, a kept name, assets and materials, one of the trash refused); made once; listed in the sidebar head's order kept in the outline file (each new page last or after its page, the tree's writes keeping it and its writes the tree), those it names not by gallery.json's pages.order, then by title, no page first by its slug, a folder with no page.html passed over; a blank page; page.json's defaultCards and hint; a rename of page.json's title alone; a page's version; gallery.json's pages.homeMade written beside what else it holds (never into one not ours), into its own text, its layout kept, a page's note closed in .gallery/hints.json (the old home field read as pages/home's); the head's rows, moved and given a page; the cells a card is drawn at, which its block reads as its size (held to 12 by 24, never the raw attributes); the cards of a page.html as the server reads and writes them (ids filled, bases, cells written, a card out and back byte for byte, a new card at its board's indent, the page as served).");
+console.log("Checked custom pages: pages/<slug>/ with page.html and page.json (the 写作偏好 page's folder apart), a new page's main, one board and no script, its title escaped; the slugs refused (a kept name, assets and materials, one of the trash's); made once; listed in the sidebar head's order kept in the data folder's workbench.json (each new page last or after its page, the columns' writes keeping it and its writes the columns), those it names not by the settings' pages.order, then by title, no page first by its slug, a folder with no page.html passed over; a blank page; page.json's defaultCards and hint; a rename of page.json's title alone; a page's version; settings.json's pages.homeMade written beside what else it holds (made where there is none), into its own text, its layout kept, a page's note closed in the data folder's hints.json (the old home field read as pages/home's); the head's rows, moved and given a page; the cells a card is drawn at, which its block reads as its size (held to 12 by 24, never the raw attributes); the cards of a page.html as the server reads and writes them (ids filled, bases, cells written, a card out and back byte for byte, a new card at its board's indent, the page as served).");

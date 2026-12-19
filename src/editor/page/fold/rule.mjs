@@ -14,7 +14,7 @@ import { FOLDED } from "../folded.mjs";
 
 export { FOLDED };
 
-/** A heading's level, 1-4. */
+/** A heading's level, 1-6. */
 export const levelOf = (heading) => Number(heading.localName[1]);
 
 const kindOf = (node) => node.getAttribute("data-ge-unit-kind");
@@ -139,7 +139,7 @@ export function keyOf(heading, all) {
 /** The heading of `all` a key names (keyOf), or null: by its block id, or the n-th of its tag and words, with an id or not. */
 export function headingOf(key, all) {
   if (key.startsWith("b:")) return all.find((each) => each.getAttribute("data-block-id") === key.slice(2)) ?? null;
-  const match = /^t:(h[1-4]):([\s\S]*)#(\d+)$/.exec(key);
+  const match = /^t:(h[1-6]):([\s\S]*)#(\d+)$/.exec(key);
   if (!match) return null;
   const [, tag, text, n] = match;
   return all.filter((each) => each.localName === tag && headingText(each) === text)[Number(n)] ?? null;

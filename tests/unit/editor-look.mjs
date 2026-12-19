@@ -135,10 +135,12 @@ assert.deepEqual(readBare.filter((name) => !defined.has(name)), [], "every --doc
 // it shows, whatever display its blocks have), and the room made for the ghost of blocks an Agent deleted
 // (page/changes/ghost.mjs: added to whatever margin the kit's more specific rules give the block), and the page held still and its
 // blocks hidden under the page as it was before (page/changes/before.mjs: over the kit's rules for the root and main, as a detail
-// card's hold is). (A formula's open box no longer needs one
+// card's hold is), and what a page's profile has no use for of a code block (components/code/page.mjs: a Markdown
+// document's fold arrows, wrap switch and title, none of them shown whatever display the kit's states give them, as a
+// folded heading's blocks). (A formula's open box no longer needs one
 // over an empty one's bar: it is a shadow over the bar, not a background against it.)
 const important = sources.map(([name, text]) => [name, text.split("\n").filter((line) => /!important/.test(line) && !/^\s*(\/\/|\/\*)/.test(line)).length]).filter(([, count]) => count > 0);
-assert.deepEqual(important.map(([name]) => name).sort(), ["components/image/viewer.mjs", "page/changes/before.mjs", "page/changes/ghost.mjs", "page/fold/index.mjs", "page/gesture.mjs", "page/overlay-layer.mjs"], "!important only where it has its reason");
+assert.deepEqual(important.map(([name]) => name).sort(), ["components/code/page.mjs", "components/image/viewer.mjs", "page/changes/before.mjs", "page/changes/ghost.mjs", "page/fold/index.mjs", "page/gesture.mjs", "page/overlay-layer.mjs"], "!important only where it has its reason");
 const unexplained = important.map(([name]) => name).filter((name) => !sources.find(([source]) => source === name)[1].split("\n").some((line) => /^\s*(\/\/|\/\*|\*)/.test(line) && /!important/.test(line)));
 assert.deepEqual(unexplained, [], "and each of those files says why in a comment");
 

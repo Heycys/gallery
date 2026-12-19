@@ -3,16 +3,16 @@ import path from "node:path";
 import { COLUMNS_FOLDER, SIDEBAR_FILE, SIDEBAR_LIMITS, readSidebarText } from "./extension-sidebar.mjs";
 import { said } from "./i18n/index.mjs";
 import { isColumnSource, isExtensionId, sourceParts } from "./outline-shape.mjs";
-import { defaultWorkspace, DOCUMENT_FOLDERS, layoutOf } from "./workspace.mjs";
+import { internalWorkspace } from "./gallery-paths.mjs";
+import { DOCUMENT_FOLDERS, layoutOf } from "./places.mjs";
 import { sameDirectory } from "./preview-server.mjs";
 import { sha256, writeAtomic } from "./files.mjs";
 
-// The extensions visible in a workspace (docs/workbench.md "Extension columns"): public columns from
-// the default workspace plus this project's own, a project sidebar.json taking precedence by id. Each a folder
-// <workspace>/extensions/<id>/ whose sidebar.json (./extension-sidebar.mjs) gives a column of the sidebar
-// its entries; what else the folder holds (the extension's own server, its code) is none of Gallery's.
+// The user's extensions (docs/workbench.md "Extension columns"): each a folder of the asset folder's extensions/<id>/
+// (~/.gallery: ./places.mjs layoutOf, a root naming it) whose sidebar.json (./extension-sidebar.mjs) gives a column of the
+// sidebar its entries; what else the folder holds (the extension's own server, its code) is none of Gallery's.
 // Read from disk each time it is asked (the workbench's list, the outline's columns, gallery extension):
-// the extension writes the file, the watcher tells the workbench (src/server/routes.mjs changeOf), no
+// the extension writes the file, the app host's watcher tells the workbench (src/server/app-routes.mjs), no
 // state is kept here. Node's built-ins only.
 // A program extension (an extension.json beside it) may also have a folder columns/ whose <column>.json files
 // (the same format as sidebar.json, <column> a name of an id's letters) are columns of their own, named by
@@ -22,7 +22,7 @@ import { sha256, writeAtomic } from "./files.mjs";
 /**
  * The folders of extensions/ that may be an extension, sorted: no dot name, a name that is an id
  * (isExtensionId), not assets or materials (a document called extensions, made before they came, keeps those
- * in its folder), and no link, which leads out of the workspace. [{ id, folder }].
+ * in its folder), and no link, which leads out of the asset folder. [{ id, folder }].
  */
 export async function extensionFolders(root) {
   const { extensions } = layoutOf(root);
@@ -33,10 +33,10 @@ export async function extensionFolders(root) {
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-// The extensions whose switch is on (the default workspace's gallery.json, as extension-manifest.mjs keeps it).
+// The extensions whose switch is on (settings.json of the data folder, layoutOf's settings, as extension-manifest.mjs keeps it).
 async function switchedOn(root) {
   try {
-    const kept = JSON.parse(await fs.readFile(path.join(root, "gallery.json"), "utf8"))?.extensions ?? {};
+    const kept = JSON.parse(await fs.readFile(layoutOf(root).settings, "utf8"))?.extensions ?? {};
     return new Set(Object.keys(kept).filter((id) => kept[id]?.enabled === true));
   } catch {
     return new Set();
@@ -44,13 +44,13 @@ async function switchedOn(root) {
 }
 
 /**
- * The column sources of the default workspace, by extension, its sidebar.json first: { id (the source), extension,
+ * The column sources of the user's extensions, by extension, its sidebar.json first: { id (the source), extension,
  * column (null for sidebar.json), folder, root, file, present } for each extension's folder, then one for each
  * columns/<column>.json of a program extension whose switch is on (with `all`, of one switched off too, `hidden`).
  * A columns/ that is a link, or a file of it that is one, is passed over. Keep one source for listing, outline and writes.
  */
 export async function columnSources({ all = false } = {}) {
-  const root = defaultWorkspace();
+  const root = internalWorkspace(); // the global places' (./gallery-paths.mjs: a path never made)
   const on = await switchedOn(root);
   const sources = [];
   for (const entry of await extensionFolders(root)) {

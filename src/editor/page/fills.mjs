@@ -1,6 +1,7 @@
 import { IN_LAYER } from "../../shared/layers.mjs";
+import { UNIT } from "./core.mjs";
 import { clipOf, drawnBox, extentOf } from "./geometry.mjs";
-import { deviceSize, drawOn, drawOver, fillRectOf, layerOf, onDevice, ownBoxOf, reachOf, shapeOf } from "./overlay-layer.mjs";
+import { deviceSize, drawOn, drawOver, fillRectOf, layerHostOf, layerOf, onDevice, ownBoxOf, reachOf, shapeOf } from "./overlay-layer.mjs";
 import { own } from "./overlays.mjs";
 import { addStyle, element } from "./ui.mjs";
 
@@ -140,12 +141,73 @@ export function createFormulaFills({ kind, className, stands }) {
 // it: handle-sizes.mjs) and of every fill (6px from a text block's, 8 from a box's); as tall as that fill. On a
 // scaled screen its edges are on device pixels and its width whole ones (overlay-layer.mjs onDevice, deviceSize:
 // 2.4px at 125%), so that it is a crisp line there too, never three soft columns.
-const BAR = 2;
-const BAR_OFF = 8;
+// The note bar of a block anchor's (annotate/index.mjs placeBar) stands on the same line, by SIDE_BAR (the owner's 2026-12-16:
+// a note's bar on its blocks' left, as these are), but never on one of these: where a bar of these stands on its line beside
+// its blocks (an Agent changed a block a note is about), the note's goes 2px inside it, its right edge `inner` (4px) left of the
+// blocks, so that the two stand side by side, the green and the yellow each its own (the 2026-12-16 visual check: on one line the
+// note's translucent yellow over the green read as one olive line, and the change could not be told).
+export const SIDE_BAR = Object.freeze({ width: 2, off: 8, inner: 4 });
+const BAR = SIDE_BAR.width;
+const BAR_OFF = SIDE_BAR.off;
+
+// The left edge (window coordinates) a bar beside `el` stands by, `left` its own (its fillExtentOf's): its own, or, where it
+// stands in a box that draws its own left edge (a quote's border, a callout's or a panel's ground, a disclosure's frame: a
+// background, a left border, a declared box) near that edge (64px: in its first column, not in a column further right of it),
+// that box's, out to the outermost such box around it in the same surface, so that the bars of a block in a quote stand on the
+// line of the blocks around the quote and never just inside the quote's border, where they read as a part of it (the 2026-12-16
+// visual check: a note's bar 4px right of a quote's gray border, "‖"). The bars of an Agent's changes and of a note go by it alike.
+const NEAR_EDGE = 64;
+export function sideEdgeOf(el, left) {
+  let edge = left;
+  const host = layerHostOf(el); // never out of the dialog or the document's surface its bar is drawn in (a record's body)
+  for (let box = el.parentElement?.closest(UNIT) ?? null; box; box = box.parentElement?.closest(UNIT) ?? null) {
+    if (!host.contains(box)) break;
+    if (!drawsLeftEdge(box)) continue;
+    const at = box.getBoundingClientRect().left;
+    if (!(at < edge) || edge - at > NEAR_EDGE) break;
+    edge = at;
+  }
+  return edge;
+}
+function drawsLeftEdge(box) {
+  const style = getComputedStyle(box);
+  if (parseFloat(style.borderLeftWidth) > 0 && style.borderLeftStyle !== "none" && style.borderLeftStyle !== "hidden") return true;
+  return Boolean(ownBoxOf(box));
+}
+
+// Every bar beside a block standing now, of every set of them (createBars): where each should be in the window (sideBarsNow),
+// for a note's bar to keep off them, and a word to those listening (onSideBars) when a block gains one or loses it.
+const barSets = new Set();
+const barListeners = new Set();
+let barsTold = false;
+function barsChanged() {
+  if (barsTold || barListeners.size === 0) return;
+  barsTold = true;
+  queueMicrotask(() => {
+    barsTold = false;
+    for (const listener of barListeners) listener();
+  });
+}
+/** Where every bar beside a block (createBars) should stand now: [{ left, top, right, bottom }] in window coordinates. */
+export function sideBarsNow() {
+  const rects = [];
+  for (const set of barSets) {
+    for (const block of set.blocks()) {
+      const rect = block.isConnected ? set.expected(block) : null;
+      if (rect) rects.push(rect);
+    }
+  }
+  return rects;
+}
+/** `listener()` once (a microtask later) after a block gained a bar beside it or lost it. Returns what stops it. */
+export function onSideBars(listener) {
+  barListeners.add(listener);
+  return () => barListeners.delete(listener);
+}
 
 // Where a bar beside a block measured as `shape` (shapeOf) stands, relative to its layer: { left, top, width,
-// height, cutTop, cutBottom }, cut above and below where the block is (a box that scrolls by itself), never at
-// its sides (the bar is in the margin, outside whatever box cuts the block across).
+// height, cutTop, cutBottom }, beside the box drawing its own left edge it stands in (sideEdgeOf), cut above and below where the
+// block is (a box that scrolls by itself), never at its sides (the bar is in the margin, outside whatever box cuts the block across).
 function barOf(shape) {
   const own = ownBoxOf(shape.target);
   const { top: above, bottom: below } = own ? { top: own.outset, bottom: own.outset } : reachOf(shape.radius, shape.reach, shape.room);
@@ -153,7 +215,8 @@ function barOf(shape) {
   const across = (value) => onDevice(value, origin.left);
   const down = (value) => onDevice(value, origin.top);
   const width = deviceSize(BAR);
-  const left = across(Math.round(rect.left) - BAR_OFF) - width;
+  const edge = sideEdgeOf(shape.target, rect.left + origin.left) - origin.left;
+  const left = across(Math.round(edge) - BAR_OFF) - width;
   const top = down(Math.round(rect.top - above));
   const height = down(Math.round(rect.bottom + below)) - top;
   const cutTop = clip ? Math.max(0, down(clip.top) - top) : 0;
@@ -179,12 +242,17 @@ export function createBars({ kind, className, stands }) {
     return { left: shape.origin.left + left, top: shape.origin.top + top, right: shape.origin.left + left + width, bottom: shape.origin.top + top + height };
   };
 
+  // Those standing now, for a note's bar to keep off them (sideBarsNow).
+  barSets.add({ blocks: () => bars.keys(), expected });
+
   function paint(blocks) {
     const wanted = new Set(blocks);
+    let changed = false;
     for (const [block, bar] of bars) {
       if (wanted.has(block)) continue;
       bar.remove();
       bars.delete(block);
+      changed = true;
     }
     for (const block of wanted) {
       const shape = shapeOf(block);
@@ -198,6 +266,7 @@ export function createBars({ kind, className, stands }) {
         own(node, kind, { owner: block, alive: () => bars.get(block) === node && block.isConnected && stands(block), expected: () => expected(block) });
         bars.set(block, node);
         bar = node;
+        changed = true;
       }
       if (bar.parentNode !== shape.layer) shape.layer.append(bar);
       const { left, top, width, height, cutTop, cutBottom } = barOf(shape);
@@ -207,9 +276,11 @@ export function createBars({ kind, className, stands }) {
         display: cutTop + cutBottom >= height ? "none" : "",
       });
     }
+    if (changed) barsChanged();
   }
 
   function clear() {
+    if (bars.size > 0) barsChanged();
     for (const bar of bars.values()) bar.remove();
     bars.clear();
   }

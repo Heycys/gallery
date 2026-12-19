@@ -1,16 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { serviceLocation } from "./service-location.mjs";
 import { userDirectory } from "./user-directory.mjs";
-import { findWorkspace, layoutOf } from "./workspace.mjs";
+import { distributionOf } from "./distribution.mjs";
 
-// Where everything is on disk, for every system, in two kinds: the workspace's (the user's documents
-// and what Gallery keeps of them: ./workspace.mjs) and the package's (Gallery's own files). Only paths
-// are computed here, at import, and nothing is made: the gallery command sets GALLERY_WORKSPACE (from
-// --workspace, or the workspace it found) before it imports anything that imports this; npm run dev
-// sets it to the default workspace (src/vite.config.ts: the folder GALLERY_DEFAULT_WORKSPACE names, else
-// Gallery in the user's Documents folder), the tests to folders of their own.
+// Where the package's own files are (Gallery's: its kit, its blocks, what the server serves and the checks read), for every
+// system. Only paths are computed here, at import, and nothing is made. What the user keeps (the documents in their folders,
+// the global things of the asset folder and the data folder) is said by ./gallery-paths.mjs and ./places.mjs, never here.
 
 // The package: the folder up from this file whose package.json is @heycys/gallery's (src/shared/ here,
 // a dist/ chunk in the release).
@@ -33,19 +29,11 @@ export const projectRoot = packageRoot;
  */
 export const releaseFile = path.join(packageRoot, "release.json");
 export const release = existsSync(releaseFile);
-
-// The workspace: the user's documents (<workspace>/<slug>/) and what is made of them.
-export const workspaceRoot = path.resolve(process.env.GALLERY_WORKSPACE || findWorkspace().root);
-const workspace = layoutOf(workspaceRoot);
-/** The documents' folder: the workspace's root (its old name, which 60 modules import). */
-export const reportsDirectory = workspaceRoot;
-export const generatedDirectory = workspace.built; // built previews (nothing serves them: the export builds through them)
-export const exportsDirectory = workspace.exports; // the offline deliverables, the user's
-export const qaDirectory = workspace.qa; // gallery qa's pictures of what it flagged in an export
-export const backupsDirectory = workspace.backups; // documents as they were before a migration (add-block-ids.mjs)
-export const editStateDirectory = workspace.state; // the editor's token, snapshots, recent versions…
-// What a server a command started says while it runs (it runs on after that command).
-export const previewLogFile = serviceLocation().serverLog;
+/**
+ * How this Gallery came to the machine (./distribution.mjs distributionOf): "dev" (the source checkout), "desktop" (the release
+ * inside the desktop app: its release.json says "distribution": "desktop"), "npx" (the release in npm's npx cache) or "npm".
+ */
+export const distribution = distributionOf(packageRoot, { release });
 
 // Gallery's own files, which a command never writes (a global install may be read-only): the shared
 // kit and the starter, what the preview serves, what the checks and the import read. In the release
@@ -56,14 +44,14 @@ export const kitSourceDirectory = path.join(packageRoot, "src", "render", "kit")
 export const starterDirectory = inPackage(["starter"], "src", "render", "starter");
 /**
  * Gallery's own block packs (自定义块包), a folder each (src/packs/<pack>/: its pack.json and a folder of each
- * of its blocks, <pack>/<name>/, the scope <pack>): what a workspace's first start installs as any shared
+ * of its blocks, <pack>/<name>/, the scope <pack>): what the server's first start installs into the asset folder as any shared
  * pack is installed, and gallery block add copies a block of (shared/block-packs.mjs, shared/shipped-blocks.mjs).
  */
 export const packsDirectory = inPackage(["packs"], "src", "packs");
 const sandboxAssets = !release && process.env.GALLERY_SANDBOX ? path.join(userDirectory("cache"), "public") : null;
 export const vendorDirectory = sandboxAssets ? path.join(sandboxAssets, "vendor") : inPackage(["vendor"], "public", "vendor");
 export const kitPublicDirectory = sandboxAssets ? path.join(sandboxAssets, "kit") : inPackage(["kit"], "public", "kit");
-/** The editor's browser modules, at their path under src/ (the preview serves them so: src/server/routes.mjs). */
+/** The editor's browser modules, at their path under src/ (the server serves them so: src/server/app-routes.mjs). */
 export const browserDirectory = inPackage(["browser"], "src");
 /** The emoji and icon data (the editor fetches it; the render reads it for a page's icon). */
 export const emojiDataDirectory = path.join(browserDirectory, "shared", "emoji", "data");
@@ -90,7 +78,7 @@ export const previewDirectory = inPackage(["assets", "preview"], "src", "preview
 export const typescriptFile = release ? path.join(packageRoot, "vendor", "typescript", "typescript.js") : null;
 /** Where the type check finds d3's types (the type library d3, and the d3-* it names). */
 export const typeRoots = [inPackage(["vendor", "types", "@types"], "node_modules", "@types")];
-/** pdf.js (a PDF's import: src/transfer/import.mjs): the release's subset; null: the pdfjs-dist package. */
+/** pdf.js (a PDF's import: src/transfer/import.mjs; the PDF reader's files: src/render/pdf-assets.mjs): the release's subset; null: the pdfjs-dist package. */
 export const pdfjsDirectory = release ? path.join(packageRoot, "vendor", "pdfjs") : null;
 /** The thin skill gallery skill install writes: the release's (the source checkout makes it: src/cli/package-skill.mjs). */
 export const skillDirectory = release ? path.join(packageRoot, "skill") : null;

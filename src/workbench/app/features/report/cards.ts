@@ -1,5 +1,5 @@
 import { pushLayer } from '../../lib/layers';
-import { command, sessionStore } from '../../session/sessionStore';
+import { paneConnection, paneStore, type PaneId } from '../../session/panes';
 
 /**
  * 报告页里开着详情卡片时（会话里的 card），工作台自己的侧栏和顶栏也是卡片的背景：弹窗的遮罩盖住整个应用；
@@ -22,9 +22,12 @@ import { command, sessionStore } from '../../session/sessionStore';
  *   那一刻（cardAt），这一块的淡入、淡出就把开始时刻挪到那时（since）。卡片头一帧要画的东西多，浏览器画出那一帧才开始淡，
  *   以前这一块从听到的那一刻起淡，晚了四五十毫秒，报告区已经暗了七成，侧栏和顶栏才开始暗，关上时也晚一截，
  *   暗下去、亮回来都分成两步（2026-11-17）。现在两边同一条曲线、同一刻起步。
+ * 分屏（SV3）时每栏各看各的（pane：这个报告区 view 是哪一栏，看那一栏的会话，close-card 发给那一栏）：开着卡片的那一栏的报告区标上
+ * data-card，只有它抬到这一块上面（report.css），另一栏和侧栏、顶栏一起被盖住；两栏都没有卡片了才拿掉 body.card-open。单栏时就是那一栏，和以前一样。
  * 返回停止的函数。
  */
-export function watchCards(): () => void {
+export function watchCards(view: HTMLElement, pane: PaneId): () => void {
+  const store = paneStore(pane);
   let shown: (() => void) | null = null;
   // 开着的那一块
   let current: HTMLElement | null = null;
@@ -33,7 +36,12 @@ export function watchCards(): () => void {
   // 正在淡出的那一块，和它的淡出
   let leaving: { underlay: HTMLElement; fade: Animation } | null = null;
 
-  const close = () => void command('close-card');
+  const close = () => void paneConnection(pane)?.command('close-card');
+  /** 这一栏的卡片都关上了：它不再抬起来；哪一栏都没有了才拿掉 body.card-open */
+  const settle = () => {
+    delete view.dataset.card;
+    if (!document.querySelector('.report-view[data-card]')) document.body.classList.remove('card-open');
+  };
 
   function show() {
     let underlay: HTMLElement;
@@ -51,6 +59,7 @@ export function watchCards(): () => void {
       document.body.append(underlay);
     }
     current = underlay;
+    view.dataset.card = '';
     document.body.classList.add('card-open');
 
     const press = (event: PointerEvent) => {
@@ -74,7 +83,7 @@ export function watchCards(): () => void {
   function leave(underlay: HTMLElement) {
     const gone = () => {
       underlay.remove();
-      if (!shown) document.body.classList.remove('card-open');
+      if (!shown) settle();
     };
     if (typeof underlay.animate !== 'function') { gone(); return; }
     const from = getComputedStyle(underlay).opacity; // 淡入还没完就关上：从这时的深浅淡出
@@ -98,7 +107,7 @@ export function watchCards(): () => void {
     leaving = null;
     fade.cancel();
     underlay.remove();
-    if (!shown) document.body.classList.remove('card-open');
+    if (!shown) settle();
   }
 
   const hide = () => {
@@ -108,7 +117,7 @@ export function watchCards(): () => void {
   };
 
   const sync = () => {
-    const s = sessionStore.get();
+    const s = store.get();
     const open = s.connected && Boolean(s.card);
     if (open && !shown) show();
     else if (!open && shown) hide();
@@ -119,7 +128,7 @@ export function watchCards(): () => void {
       for (const running of underlay?.getAnimations() ?? []) since(running, s.cardAt);
     }
   };
-  const unsubscribe = sessionStore.subscribe(sync);
+  const unsubscribe = store.subscribe(sync);
   sync();
   return () => {
     unsubscribe();

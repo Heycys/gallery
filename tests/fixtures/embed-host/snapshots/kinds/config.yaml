@@ -1,0 +1,6 @@
+site:
+  title: "季度简报"
+  lang: zh-CN
+build:
+  out: dist
+  minify: true

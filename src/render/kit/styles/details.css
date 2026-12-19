@@ -14,9 +14,12 @@
   border-radius: 10px;
   background: var(--doc-code-background);
 }
-/* Disclosures often come several together: a group gap apart, a group rather than loose panels. */
-.doc-details:has(+ .doc-details) { margin-bottom: var(--doc-group-gap); }
-.doc-details + .doc-details { margin-top: var(--doc-group-gap); }
+/* Disclosures often come several together: a group gap apart, a group rather than loose panels. The second's top
+   margin takes the first's bottom one (--doc-paragraph-gap, above) back to the group gap (no sibling :has(): code.css);
+   after an Obsidian callout, whose own margins are larger, markdown.css. */
+.doc-details + .doc-details { margin-top: calc(var(--doc-group-gap) - var(--doc-paragraph-gap)); }
+/* In a figure card (a grid, no collapsing) the pair stays as far apart as it always was (code.css). */
+.doc-figure > .doc-details + .doc-details { margin-top: 0; }
 
 .doc-details > summary {
   display: grid;

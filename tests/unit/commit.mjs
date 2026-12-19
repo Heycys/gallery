@@ -1,4 +1,7 @@
-import "./workspace-env.mjs";
+// ./folder-env.mjs first: the environment of a test on a local folder, set before any module of Gallery's reads it; then
+// ./page-harness.mjs, which imports none of its own.
+import { asGallery, documentsWith, openFolder, openPage, openedDoc } from "./folder-env.mjs";
+import { removeUnit } from "./page-harness.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,8 +12,7 @@ import { outdentItem } from "../../src/editor/components/list/page.mjs";
 import { sectionAfter, unwrapCheck, unwrapSection } from "../../src/editor/components/section/page.mjs";
 import { dialogContent } from "../../src/editor/components/dialog/index.mjs";
 import { freshDialogId, newDialog } from "../../src/editor/components/dialog/page.mjs";
-import { captureLayout, mergeWithPrevious, newContainer, newHost, placeBefore, prepareBlock, splitBlock } from "../../src/editor/page/core.mjs";
-import { removeUnit } from "./page-harness.mjs";
+import { captureLayout, mergeWithPrevious, newContainer, newHost, placeBefore, placedUnits, prepareBlock, splitBlock } from "../../src/editor/page/core.mjs";
 import { copyKeys } from "../../src/editor/components/figure/index.mjs";
 import { accepts } from "../../src/editor/components/registry.mjs";
 import { BLOCK_COLORS } from "../../src/editor/components/colors.mjs";
@@ -20,11 +22,15 @@ import { relinkMade } from "../../src/editor/source/chart-keys.mjs";
 import { chartDeclarationFailures } from "../../src/render/chart-declarations.mjs";
 import { forgetCatalog } from "../../src/shared/component-catalog.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { unpackMap } from "../../src/shared/edit-map.mjs";
 
 // Autosave commits (docs/editor.md, "Commits"): the page's changes since its last commit, named by
 // identity, applied to the file as it is now, and taken in without reloading. Each test runs the
 // page's side (src/editor/page/commit.mjs, in jsdom) against the server's (commitEdits), with the
 // file held here as the server would read and write it.
+
+// The unified folders' switch on (5a-D-单元), as a user's Gallery runs since 4b: the endpoints a registered folder's, a user's
+// blocks its asset folder's.
 
 const page = (body) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>报告</title></head><body>
@@ -95,6 +101,40 @@ const SOURCE = page(`  <section class="doc-section" aria-labelledby="a">
     <p>丙段落，在第二章。</p>
   </section>
 `);
+
+// Buffering takes the same request, without a copy of every unit for a receipt that will never come.
+{
+  const s = studio(SOURCE);
+  const unit = s.unit("乙段落");
+  let copies = 0;
+  const clone = unit.cloneNode.bind(unit);
+  unit.cloneNode = (deep) => {
+    if (deep === false) copies++;
+    return clone(deep);
+  };
+  type(s.text("甲段落"), "甲段落，写了一半。");
+  const buffered = s.commits.buffer();
+  assert.equal(copies, 0);
+  const built = s.commits.build();
+  assert.deepEqual(buffered.request, built.request);
+  assert.equal(copies, 1);
+  assert.ok(built.pending.snapshot.looks.has(unit));
+}
+
+// Equal-length choices keep the earlier anchors on the page. A missing unit never anchors a move.
+{
+  function moves(before, now, lacked) {
+    const children = now.map((id) => `<p data-ge-unit="${id}"></p>`).join("");
+    const { document: root } = new JSDOM(`<main data-ge-box="7">${children}</main>`).window;
+    return placedUnits({ root, orders: new Map([[7, before]]) }, new Set(), lacked);
+  }
+  assert.deepEqual(moves([0, 1, 2, 3], [1, 0, 3, 2]), [{ id: 0, move: { after: 1 } }, { id: 2, move: { after: 3 } }]);
+  assert.deepEqual(moves([0, 1, 2], [4, 0, 5, 2, 6], new Set([0])), [
+    { id: 4, move: { before: 2 } }, { id: 5, move: { before: 2 } }, { id: 6, move: { after: 2 } },
+  ]);
+  assert.deepEqual(moves([0, 1], [2, 3]), [{ id: 2, move: { into: 7 } }, { id: 3, move: { into: 7 } }]);
+  assert.deepEqual(moves([0, 1, 2], [1, 0, 1, 2]), []);
+}
 
 // One edit, then another of the same block: the first finds the paragraph by what it was, gives it
 // (and the section around it) an id; the second names it by that id. Nothing to commit afterwards.
@@ -1450,6 +1490,184 @@ const recordLists = (...parents) => {
   assert.deepEqual(textsBack({ current: s.file, opening: s.file, texts: [entry] }), { reverted: [], kept: [entry.key], unsure: [] }, "the file holding the reader's text as committed: kept");
 }
 
+// A paragraph the reader typed in, then made a code block, both committed: its words the code's now, a text block at a place in the
+// unit (`path`), no unit's own; the page carries the paragraph's record to it (page/commit.mjs convertedTexts, selfBlocks: the
+// code, not its title; the scenarios revertTurnedCode, folderEditCodeOldCopy). The revert check finds it in a copy from before,
+// the unit a paragraph again with its words of then, by the texts it was (`was`, resolveBlock): put back; 恢复我的 writes the
+// reader's words in that paragraph. The other way round (named as a unit's own text, the file's unit a code block holding its
+// words of before) the same. The review of md-fuzz-10 (2026-12-17) found the text sought at the code's place alone: no card, the
+// reader's saved words gone.
+{
+  const { textsBack, revertCheck } = await import("../../src/editor/source.mjs");
+  const before = addBlockIds(page("  <p>开头一段。</p>\n  <p>乙段原文。</p>\n  <p>结尾一段。</p>\n")).text;
+  const id = before.match(/<p data-block-id="([a-z0-9]{8})">乙段原文。<\/p>/)?.[1];
+  const asCode = (words) => before.replace(`<p data-block-id="${id}">乙段原文。</p>`, `<div class="doc-code" data-block-id="${id}"><div class="doc-code-title"></div><pre><code>${words}</code></pre></div>`);
+  const turned = asCode("乙段原文。读者");
+  const code = instrument(turned).map.blocks.find((block) => block.kind === "code");
+  assert.deepEqual(code?.path?.at(-1)?.[0], "code", "the code's text block, at a place in its unit");
+  const entry = { key: "b9", block: { unit: { key: 1, id }, path: code.path, before: "乙段原文。读者" }, original: "乙段原文。", earlier: [], shapes: ["p"] };
+  assert.deepEqual(textsBack({ current: turned, opening: turned, texts: [entry] }), { reverted: [], kept: [entry.key], unsure: [] }, "the file holding the code as committed: kept");
+  const back = revertCheck({ current: before, opening: turned, texts: [entry] }).reverted;
+  assert.deepEqual(back, [{ key: entry.key, theirs: "乙段原文。", shape: "p" }], "a copy from before, the paragraph with its words of then: put back");
+  assert.deepEqual(revertCheck({ current: before.replace(">乙段原文。<", ">别的字。<"), opening: turned, texts: [entry] }).reverted, [], "a paragraph of other words: nothing put back");
+  const mine = commitEdits({ current: before, opening: turned, seal, texts: [{ key: entry.key, block: { ...entry.block, before: back[0]?.theirs }, parts: [{ keep: true, html: entry.block.before }] }] });
+  assert.deepEqual(mine.texts.map(({ status }) => status), ["applied"], JSON.stringify(mine.texts));
+  assert.ok(mine.text.includes(`<p data-block-id="${id}">乙段原文。读者</p>`), "恢复我的: the reader's words in the paragraph the file holds");
+  const own = { ...entry, block: { unit: entry.block.unit, self: true, before: "乙段原文。读者" } };
+  assert.deepEqual(revertCheck({ current: asCode("乙段原文。"), opening: before, texts: [own] }).reverted.map(({ key, theirs }) => [key, theirs]), [[entry.key, "乙段原文。"]], "named as its own text, the file's unit a code block of its words of before: put back");
+  assert.deepEqual(revertCheck({ current: asCode("别的代码"), opening: before, texts: [own] }).reverted, [], "one holding other code: nothing put back");
+  const restored = commitEdits({ current: asCode("乙段原文。"), opening: before, seal, texts: [{ key: entry.key, block: { ...own.block, before: "乙段原文。" }, parts: [{ keep: true, html: "乙段原文。读者" }] }] });
+  assert.ok(restored.text.includes("<pre><code>乙段原文。读者</code></pre>"), "and 恢复我的 writes the reader's words in that code block");
+}
+
+// The texts a text was before (`was`) find a unit's own text alone: its own block, or the one of its type's text (a code block's
+// code), never a cell, a field or a title. The second review of md-fuzz-10 (2026-12-17): the reader's cell of a row someone else
+// deleted (from a fresh read) found as another cell of the same words of before (another row's 待定, or the one empty cell, the
+// reader having emptied it once), and a paragraph made a code block (its id kept) found as its empty title: a card saying the
+// file put the words back, and 恢复我的 writing the reader's words in another row, or in the code block's title. None is put back.
+{
+  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const cellOf = (text, row, column) => {
+    const { map } = instrument(text);
+    const cell = map.blocks.find((block) => block.kind === "cell" && block.path?.[1]?.[0] === "tbody" && block.path[2][1] === row && block.path[3][1] === column);
+    return { map, cell, ref: { unit: { key: cell.unit, id: map.units[cell.unit].blockId, hash: map.units[cell.unit].hash }, path: cell.path } };
+  };
+  const table = (rows) => addBlockIds(page(`  <p>开头。</p>\n  <table><thead><tr><th>名字</th><th>状态</th><th>备注</th></tr></thead><tbody>${rows}</tbody></table>\n  <p>结尾。</p>\n`)).text;
+  const opened = table("<tr><td>甲</td><td>完成</td><td>甲备注</td></tr><tr><td>乙</td><td>待定</td><td>旧备注</td></tr><tr><td>丙</td><td>待定</td><td></td></tr>");
+  const cases = [
+    ["the reader's row deleted from a fresh read, another row's cell of its words of before", "<tr><td>乙</td><td>待定</td><td>旧备注</td></tr>", "<tr><td>乙</td><td>已定</td><td>旧备注</td></tr>", [1, 1], "待定", "已定", []],
+    ["the last row, the reader's, deleted: no cell at its place at all", "<tr><td>丙</td><td>待定</td><td></td></tr>", "<tr><td>丙</td><td>已定</td><td></td></tr>", [2, 1], "待定", "已定", []],
+    ["the reader's row deleted, the cell emptied once (`earlier` [\"\"]), the table's one empty cell left", "<tr><td>乙</td><td>待定</td><td>旧备注</td></tr>", "<tr><td>乙</td><td>待定</td><td>新备注</td></tr>", [1, 2], "旧备注", "新备注", [""]],
+  ];
+  for (const [what, row, mine, [r, c], original, before, earlier] of cases) {
+    const saved = opened.replace(row, mine);
+    const { map, ref } = cellOf(saved, r, c);
+    const entry = { key: "c1", block: { ...ref, before }, original, ...(earlier.length ? { earlier } : {}) };
+    const check = revertCheck({ current: saved.replace(mine, ""), opening: saved, texts: [entry], pageIds: map.units.map((unit) => unit.blockId).filter(Boolean) });
+    assert.deepEqual(check.reverted, [], `${what}: nothing put back`);
+    // A copy from before, the row back as it was: put back still, at its place.
+    const copy = revertCheck({ current: opened, opening: saved, texts: [entry], pageIds: map.units.map((unit) => unit.blockId).filter(Boolean) });
+    assert.deepEqual(copy.reverted.map(({ key, theirs }) => [key, theirs]), [["c1", original]], `${what}: a copy from before puts it back`);
+  }
+  // A paragraph emptied (committed "") and typed in (committed), made a code block of other code by someone else (its id kept, a
+  // Gallery document's Agent), the title empty.
+  const saved = addBlockIds(page("  <p>开头一段。</p>\n  <p>乙段新字。读者</p>\n  <p>结尾一段。</p>\n")).text;
+  const id = saved.match(/<p data-block-id="([a-z0-9]{8})">乙段新字。读者<\/p>/)[1];
+  const { map } = instrument(saved);
+  const own = map.blocks.find((block) => block.self && map.units[block.unit].blockId === id);
+  const entry = { key: "b2", block: { unit: { key: own.unit, id, hash: map.units[own.unit].hash }, self: true, before: "乙段新字。读者" }, original: "乙段原文。", earlier: [""], shapes: ["p"] };
+  const asCode = (title, code) => saved.replace(`<p data-block-id="${id}">乙段新字。读者</p>`, `<div class="doc-code" data-block-id="${id}"><div class="doc-code-title">${title}</div><pre><code>${code}</code></pre></div>`);
+  const pageIds = map.units.map((unit) => unit.blockId).filter(Boolean);
+  assert.deepEqual(revertCheck({ current: asCode("", "const a = 1;"), opening: saved, texts: [entry], pageIds }).reverted, [], "a paragraph made a code block of other code, its title empty: nothing put back");
+  assert.deepEqual(revertCheck({ current: asCode("乙段原文。", "const a = 1;"), opening: saved, texts: [entry], pageIds }).reverted, [], "nor its title holding the paragraph's words of before");
+  assert.deepEqual(revertCheck({ current: asCode("", ""), opening: saved, texts: [entry], pageIds }).reverted, [], "nor its code empty (an empty text of before says nothing)");
+  assert.deepEqual(revertCheck({ current: asCode("", "乙段原文。"), opening: saved, texts: [entry], pageIds }).reverted.map(({ key, theirs }) => [key, theirs]), [["b2", "乙段原文。"]], "its code the paragraph's words of before: put back");
+}
+
+// A plain commit naming a paragraph's own text (`self`, no `was`) whose unit someone else made another type, its id kept (a Gallery
+// document's Agent): found by the page's `before` only as the unit's own text, as the revert check's `was` (above): the code of a
+// code block, so the reader's edit of a paragraph made a code block of the same words goes in its code; never a header cell or a
+// code block's title of the very words. The second review of md-fuzz-10 (2026-12-17): the reader's 状态：已定 written in the
+// table's header cell, quietly, where before the branch it was a card (missing). A card, the file as it was.
+{
+  const opened = addBlockIds(page("  <p>开头一段。</p>\n  <p>状态</p>\n  <p>结尾一段。</p>\n")).text;
+  const id = opened.match(/<p data-block-id="([a-z0-9]{8})">状态<\/p>/)[1];
+  const { map } = instrument(opened);
+  const own = map.blocks.find((block) => block.self && map.units[block.unit].blockId === id);
+  const texts = [{ key: "t1", block: { unit: { key: own.unit, id, hash: map.units[own.unit].hash }, self: true, before: "状态" }, parts: [{ keep: true, html: "状态：已定" }] }];
+  const made = (html) => opened.replace(`<p data-block-id="${id}">状态</p>`, html);
+  const asCode = (title, code) => made(`<div class="doc-code" data-block-id="${id}"><div class="doc-code-title">${title}</div><pre><code>${code}</code></pre></div>`);
+  for (const [what, current] of [
+    ["made a table whose header cell holds its words", made(`<table data-block-id="${id}"><thead><tr><th>名字</th><th>状态</th></tr></thead><tbody><tr><td>甲</td><td>完成</td></tr></tbody></table>`)],
+    ["made a code block of other code whose title holds its words", asCode("状态", "const a = 1;")],
+  ]) {
+    const result = commitEdits({ current, opening: opened, seal, texts });
+    assert.deepEqual(result.texts.map(({ status, reason }) => [status, reason]), [["conflict", "missing"]], `${what}: a card, ${JSON.stringify(result.texts)}`);
+    assert.equal(result.text, current, `${what}: the file as it was`);
+  }
+  const same = asCode("状态", "状态");
+  const written = commitEdits({ current: same, opening: opened, seal, texts });
+  assert.deepEqual(written.texts.map(({ status }) => status), ["applied"], `made a code block of its words, the title the same: ${JSON.stringify(written.texts)}`);
+  assert.equal(written.text, asCode("状态", "状态：已定"), "the reader's words in its code, the title not");
+}
+
+// The types every unit was seen as, of the whole page at once (shapeIndex, shapeHistory: a page going away, a pull's stash, the
+// revert check's texts), in one walk of the units: as shapesOf asked of id by id gave them, which walked every unit for each id
+// (C3 shape-linear: on a 1 MB Markdown page, 12,000 units and more, a page going away spent 0.5 to 1.5 s in it). Random states,
+// with holes in the units, units with no id, ids several units share, ids earlier loads kept that no unit has (shapesCarried),
+// against the walk shapeHistory had before: the same entries, in the same order, each one's shapes in the same order.
+{
+  const SHAPES = ["p", "h1", "h2", "h3", "li", "todo", "quote", "code"];
+  const random = (seed) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const make = (rand) => {
+    const n = 1 + Math.floor(rand() * 300);
+    const [holes, none, shared, seen, many] = [rand() * 0.05, rand() * 0.2, rand() * 0.3, 0.4 + rand() * 0.6, rand() * 0.5];
+    const units = [];
+    for (let i = 0; i < n; i++) {
+      const r = rand();
+      if (r < holes) continue;
+      if (r < holes + none) units[i] = { blockId: rand() < 0.5 ? null : undefined };
+      else if (r < holes + none + shared && i > 0) units[i] = { blockId: `b${Math.floor(rand() * i)}` };
+      else units[i] = { blockId: `b${i}` };
+    }
+    units.length = n;
+    const pick = () => SHAPES[Math.floor(rand() * SHAPES.length)];
+    const shapesSeen = new Map();
+    for (let i = 0; i < n + 3; i++) {
+      if (rand() > seen) continue;
+      const set = new Set([pick()]);
+      while (rand() < many) set.add(pick());
+      shapesSeen.set(i, set);
+    }
+    const shapesCarried = new Map();
+    for (let k = Math.floor(rand() * 40); k > 0; k--) shapesCarried.set(`b${Math.floor(rand() * n * 1.3)}`, new Set(rand() < 0.2 ? [pick()] : [pick(), pick()]));
+    return { units, shapesSeen, shapesCarried };
+  };
+  // shapeHistory as it was (09fca1089 to C3): shapesOf of each id.
+  const before = ({ units, shapesSeen, shapesCarried }) => {
+    const shapesOf = (id) => {
+      const all = new Set(shapesCarried.get(id) ?? []);
+      units.forEach((unit, index) => {
+        if (unit?.blockId === id) for (const shape of shapesSeen.get(index) ?? []) all.add(shape);
+      });
+      return [...all];
+    };
+    const ids = [...new Set([...shapesCarried.keys(), ...units.map((unit) => unit?.blockId).filter((id) => typeof id === "string")])];
+    return { history: ids.map((id) => ({ id, shapes: shapesOf(id) })).filter(({ shapes }) => shapes.length > 1), all: new Map(ids.map((id) => [id, shapesOf(id)])) };
+  };
+  const { document } = new JSDOM("<!doctype html><main></main>").window;
+  let compared = 0;
+  for (let seed = 1; seed <= 2000; seed++) {
+    const state = make(random(seed));
+    const map = { units: state.units, blocks: [] };
+    const restore = { shapesSeen: state.shapesSeen, shapesCarried: state.shapesCarried, openUnits: new Map(), openHashes: new Map(), openBlocks: new Map(), sources: new Map() };
+    const commits = createCommits({ root: document, map, baselines: new Map(), getLayout: () => null, setLayout: () => {}, restore });
+    const expected = before(state);
+    assert.deepEqual(commits.shapeHistory(), expected.history, `seed ${seed}: shapeHistory as id by id`);
+    const index = commits.shapeIndex();
+    assert.deepEqual([...index.keys()], [...expected.all.keys()], `seed ${seed}: the index's ids, in order`);
+    for (const [id, shapes] of expected.all) assert.deepEqual([...index.get(id)], shapes, `seed ${seed}: ${id}'s shapes as shapesOf gives them`);
+    for (const id of [...expected.all.keys()].slice(0, 5)) assert.deepEqual(commits.shapesOf(id), expected.all.get(id), `seed ${seed}: shapesOf ${id} left as it was`);
+    compared += 1;
+  }
+  assert.equal(compared, 2000);
+  // And in one walk: 20,000 units (a 1 MB Markdown page's order), well under what id by id took (seconds).
+  const big = make(random(7));
+  big.units = Array.from({ length: 20000 }, (_, i) => ({ blockId: `b${i}` }));
+  big.shapesSeen = new Map(Array.from({ length: 20000 }, (_, i) => [i, new Set(i % 50 === 0 ? ["p", "h2"] : ["p"])]));
+  const commits = createCommits({ root: document, map: { units: big.units, blocks: [] }, baselines: new Map(), getLayout: () => null, setLayout: () => {}, restore: { shapesSeen: big.shapesSeen, shapesCarried: new Map(), openUnits: new Map(), openHashes: new Map(), openBlocks: new Map(), sources: new Map() } });
+  const started = performance.now();
+  const history = commits.shapeHistory();
+  const took = performance.now() - started;
+  assert.equal(history.length, 400, "the units seen as two types");
+  assert.ok(took < 500, `one walk of 20,000 units: ${Math.round(took)} ms`);
+}
+
 // A text's unit by the hash it had before the page first committed it (`base`), where a copy from then lost its id and what
 // the page names it by now no longer finds it (a write taken in since): two paragraphs of the same words told apart by their
 // order, as many of them then as now; one of them taken out, which cannot be told (`unsure`: the reader's words listed,
@@ -1476,7 +1694,7 @@ const recordLists = (...parents) => {
 // of the reader's paragraph: feedback of 2026-11-17, the card came each time), unless that
 // write put back something else of the page's too, which says it was written from an earlier read.
 {
-  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const { revertCheck, revertedUnits } = await import("../../src/editor/source.mjs");
   const s = studio(addBlockIds(SOURCE).text);
   const read = s.file; // what the Agent read before the reader's edits
   const added = newHost(s.document, "paragraph");
@@ -1495,6 +1713,19 @@ const recordLists = (...parents) => {
     assert.deepEqual(check(s.file.replace(line, `    ${picture}`)), [], `replaced in place (${picture}): the writer's change, no card`);
   }
   assert.deepEqual(check(s.file.replace(line, '    <p data-block-id="pnew0001">别的一段。</p>\n    <p>又一段。</p>')), [], "by two blocks new to the page");
+  // Each taken for the writer's replacement is said apart, by the file's id (`replaced`: what the bar of the Agent's changes
+  // counts of the reader's among what it deleted); none where a card is raised.
+  const replacedOf = (current, units = placed) => revertCheck({ current, opening: read, texts: s.commits.committed(), units, pageIds: s.commits.pageIds(), taken: s.commits.takenOut() }).replaced;
+  const madeId = added.getAttribute("data-block-id");
+  for (const picture of ['<p><img src="assets/shot.png" alt="训练曲线"></p>', '<figure><img src="assets/shot.png"><figcaption>训练曲线</figcaption></figure>']) {
+    assert.deepEqual(replacedOf(s.file.replace(line, `    ${picture}`)), [madeId], `replaced in place (${picture}): said apart`);
+  }
+  assert.deepEqual(replacedOf(s.file.replace(`${line}\n`, "")), [], "taken out with nothing in its place, a card: none said apart");
+  assert.deepEqual(replacedOf(read), [], "the file as it was before it was made, a card: none");
+  for (const current of [s.file.replace(line, '    <p><img src="assets/shot.png"></p>'), s.file.replace(`${line}\n`, ""), read]) {
+    const asked = { current, opening: read, texts: s.commits.committed(), units: placed, pageIds: s.commits.pageIds(), taken: s.commits.takenOut() };
+    assert.deepEqual(revertedUnits({ current, units: placed, pageIds: asked.pageIds, taken: asked.taken }), revertCheck(asked).units, "revertedUnits answers as before: what revertCheck lists");
+  }
   const gone = [{ key, gone: true }];
   const elsewhere = s.file.match(/\n\s*<figure class="doc-figure"[\s\S]*?<\/figure>/)[0];
   assert.deepEqual(check(s.file.replace(elsewhere, "").replace(line, elsewhere.trim())), gone, "a block the page shows elsewhere moved into its place: no telling it from a write from an earlier read, put back");
@@ -1594,7 +1825,7 @@ for (const [label, source] of [["ids", addBlockIds(SOURCE).text], ["乙 without 
 // taken along, no move of theirs asked of): a write that leaves those blocks standing where it stood puts it
 // back, whatever stands there; one that put a picture there replaced it, and what stood inside it too.
 {
-  const { revertedUnits } = await import("../../src/editor/source.mjs");
+  const { revertCheck, revertedUnits } = await import("../../src/editor/source.mjs");
   const file = addBlockIds(SOURCE).text;
   const idOf = (words) => new RegExp(`<p data-block-id="([a-z0-9]{8})">${words}`).exec(file)[1];
   const [a, b] = [idOf("甲段落"), idOf("乙段落")];
@@ -1605,6 +1836,31 @@ for (const [label, source] of [["ids", addBlockIds(SOURCE).text], ["乙 without 
   assert.deepEqual(revertedUnits({ current: file, units: [section, inner] }).map((entry) => entry.key), [1, 2], "the blocks it held standing where it stood: put back");
   const replaced = file.replace(/(<p data-block-id="[a-z0-9]{8}">乙段落[^<]*<\/p>)/, '<p><img src="assets/shot.png"></p>');
   assert.deepEqual(revertedUnits({ current: replaced, units: [section, inner] }), [], "a picture in its place: replaced, with what stood inside it");
+  assert.deepEqual(revertCheck({ current: replaced, units: [section, inner] }).replaced, ["wrapsec1", "newpara1"], "both said apart, what stood inside it too");
+  assert.deepEqual(revertCheck({ current: file, units: [section, inner] }).replaced, [], "put back, a card: none");
+  // A block the reader dragged into it (a move, `from`: no words of the reader's) goes with it, no card, as before; but it
+  // is not said apart: the bar says only those the reader wrote (the UI-D review of 2026-12-12).
+  const dragged = { key: 3, id: "movedpar", parent: "wrapsec1", from: chapter, between: [b, null] };
+  assert.deepEqual(revertCheck({ current: replaced, units: [section, inner, dragged] }).units, [], "one dragged into it, replaced with it: no card");
+  assert.deepEqual(revertCheck({ current: replaced, units: [section, inner, dragged] }).replaced, ["wrapsec1", "newpara1"], "and not said apart");
+}
+
+// A paragraph of the file the reader only moved (dragged above the one before it), that a write from the file as it is
+// now replaces with a picture: no card, as before; not said apart (`replaced`: the bar says only the blocks the reader
+// wrote; a review of 2026-12-12 found it said).
+{
+  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const s = studio(addBlockIds(SOURCE).text);
+  const read = s.file;
+  s.unit("甲段落").before(s.unit("乙段落"));
+  const made = s.commit();
+  assert.ok(allApplied(made.receipt.units), JSON.stringify(made.receipt));
+  const placed = s.commits.placedUnits();
+  assert.ok(placed.length === 1 && placed[0].from !== undefined, `recorded as moved ${JSON.stringify(placed)}`);
+  const line = s.file.split("\n").find((each) => each.includes(`data-block-id="${placed[0].id}"`));
+  const asked = revertCheck({ current: s.file.replace(line, '    <p><img src="assets/shot.png"></p>'), opening: read, texts: s.commits.committed(), units: placed, pageIds: s.commits.pageIds(), taken: s.commits.takenOut() });
+  assert.deepEqual(asked.units, [], "a picture in its place: no card, as before");
+  assert.deepEqual(asked.replaced, [], "the moved one not said apart");
 }
 
 // The same where the units around it have no ids (a document the Agent wrote, never exported, the usual
@@ -1632,6 +1888,10 @@ for (const [label, source] of [["ids", addBlockIds(SOURCE).text], ["乙 without 
     const gone = [{ key: placed[0].key, gone: true }];
     const picture = '    <p><img src="assets/shot.png"></p>';
     assert.deepEqual(check(s.file.replace(line, picture)), [], `${label}: a picture in its place: no card`);
+    const replacedOf = (current) => revertCheck({ current, opening: read, texts: s.commits.committed(), units: placed, pageIds: s.commits.pageIds(), taken: s.commits.takenOut() }).replaced;
+    assert.deepEqual(replacedOf(s.file.replace(line, picture)), [placed[0].id], `${label}: and said apart`);
+    assert.deepEqual(replacedOf(s.file.replace(`${line}
+`, "")), [], `${label}: one seen is no replacement (it is listed, seen)`);
     // Nothing in its place, the units beside it with the ids its commit gave them: a write that saw the block took it out,
     // the writer's own, `seen`, no card raised (the feedback of 2026-12-04; a card before).
     assert.deepEqual(check(s.file.replace(`${line}\n`, "")), [{ ...gone[0], seen: true }], `${label}: nothing in its place, by a write that saw it: seen, no card`);
@@ -2704,49 +2964,51 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
   assert.ok(t.file.includes("<h3") && t.file.includes("乙段落。</h3>") && t.file.includes("丙段落（AI）。"));
 }
 
-// The endpoints. A request needs the exact Host and Origin, the token, a JSON body and a report
-// slug; rejected, it writes nothing. A commit is applied to the file, no temp file stays behind,
-// the title goes into <title> and report.json (or the page is told why not), and an Agent writing
-// the file right before it is replaced gets the commit applied again to its version (a few times
-// at most). The file as it was before each commit is kept (the recent versions). The revert check
-// names the texts someone else's write put back.
+// The endpoints. A request needs the exact Host and Origin, the token, a JSON body and a document
+// (its file id); rejected, it writes nothing. A commit is applied to the file, no temp file stays behind,
+// the title goes into <title>, and an Agent writing the file right before it is replaced gets the commit
+// applied again to its version (a few times at most). The file as it was before each commit is kept (the
+// recent versions). The revert check names the texts someone else's write put back. A registered folder's
+// Gallery document demo.html (5a-D-单元: the unified folders' switch on), its requests the folder's routes, its
+// state the DocumentStateStore's by its file id; the Agent's write right before a replace the DocumentService
+// mount's (tests/unit/folder-env.mjs documentsWith `writeText`); a restart a runtime started anew on the same folder.
 {
-  const { createEditService } = await import("../../src/editor/service.mjs");
-  const { writeAtomic } = await import("../../src/shared/files.mjs");
   const fs = await import("node:fs/promises");
-  const os = await import("node:os");
   const path = await import("node:path");
-  const http = await import("node:http");
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-commit-"));
-  const state = path.join(root, ".state");
-  const file = path.join(root, "demo", "report.html");
-  const json = path.join(root, "demo", "report.json");
-  await fs.mkdir(path.join(root, "demo"));
-  await fs.writeFile(file, SOURCE);
-  await fs.writeFile(json, `${JSON.stringify({ title: "报告", description: "d", type: "t" })}\n`);
-  // The Agent's write lands `agentWrites` times, each right before the service replaces the file;
-  // report.json may refuse to be written.
+  // The Agent's write lands `agentWrites` times, each right before the service replaces the file.
   let agentWrites = 0;
   let agentText = null;
-  let jsonDenied = false;
-  const write = async (target, text, options) => {
-    if (target === file && agentWrites > 0) {
-      agentWrites--;
-      await fs.writeFile(file, agentText(await fs.readFile(file, "utf8")));
-    }
-    if (target === json && jsonDenied) throw Object.assign(new Error("denied"), { code: "EACCES" });
-    return writeAtomic(target, text, options);
+  let file = null;
+  const documents = await documentsWith({
+    writeText: async (target, text, options, write) => {
+      if (target === file && agentWrites > 0) {
+        agentWrites--;
+        await fs.writeFile(file, agentText(await fs.readFile(file, "utf8")));
+      }
+      return write();
+    },
+  });
+  const SOURCE_G = asGallery(SOURCE);
+  const TITLE_NOTES = true; // see below: no note of a title changed in a folder's Gallery document's answer (5a-I: there is)
+  let folder = await openFolder({ files: { "demo.html": SOURCE_G }, documents, token: null });
+  let doc = await openedDoc(folder, "demo.html");
+  let service = doc.engine;
+  file = doc.file;
+  const { id, state } = doc;
+  // The same folder's runtime started anew (its DocumentService the same: a server's restart), its document opened again.
+  const restart = async () => {
+    await folder.close();
+    folder = await openFolder({ root: folder.root, id: folder.id, documents, token: null });
+    doc = await openedDoc(folder, "demo.html");
+    service = doc.engine;
+    return service;
   };
-  let service = createEditService({ reportsDirectory: root, stateDirectory: state, write });
-  const mapOf = (source) => JSON.parse(service.preview("demo", source).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
-  const map = mapOf(SOURCE);
-  const server = http.createServer((request, response) => (request.url === "/__gallery/edit/reverted" ? service.reverted : service.commit)(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
+  const mapOf = (source) => unpackMap(JSON.parse(service.preview(id, source).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]));
+  const map = mapOf(SOURCE_G);
   const post = async (body, headers = {}, route = "commit") => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
+    const response = await fetch(`${folder.origin}/__gallery/edit/${route}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token, ...headers },
+      headers: { "Content-Type": "application/json", Origin: folder.origin, "X-Gallery-Token": service.token, ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
@@ -2756,7 +3018,7 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
   const textEdit = (inner, html, key = "t") => ({ key, block: { unit: unitOf(inner), self: true, before: inner }, parts: [{ keep: true, html }] });
   try {
     const title = map.blocks.find((entry) => entry.kind === "title");
-    const retitle = { slug: "demo", opening: map.version, texts: [{ key: "t", block: { title: true, before: title.inner }, parts: [{ keep: true, html: "改过的标题" }] }] };
+    const retitle = { slug: id, opening: map.version, texts: [{ key: "t", block: { title: true, before: title.inner }, parts: [{ keep: true, html: "改过的标题" }] }] };
     assert.equal((await post(retitle, { Origin: "http://evil.example" })).status, 403);
     assert.equal((await post(retitle, { "X-Gallery-Token": "wrong" })).status, 403);
     assert.equal((await post(JSON.stringify(retitle), { "Content-Type": "text/plain" })).status, 415);
@@ -2766,37 +3028,33 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     // does not take the server for gone.
     const large = await post({ ...retitle, padding: "长".repeat(1024 * 1024) });
     assert.deepEqual([large.status, large.body.reason, large.body.message], [413, "body", "这次的修改太大，一次存不下"]);
-    assert.equal(await fs.readFile(file, "utf8"), SOURCE, "rejected requests write nothing");
+    assert.equal(await fs.readFile(file, "utf8"), SOURCE_G, "rejected requests write nothing");
 
     const done = await post(retitle);
     assert.equal(done.status, 200);
     assert.deepEqual(done.body.texts, [{ key: "t", status: "applied", shape: "h1" }]);
     assert.equal(done.body.outside.title, "改过的标题", "the title as the file has it now");
-    assert.deepEqual(done.body.notes, ["标题已更新"], "the reader is told in their words: the title updated");
+    // The reader told in their words, the title updated (service.mjs retitle's notes): a folder's Gallery document's commit
+    // answers none (its format keeps no doc.json, `meta` false: every note of retitle's left out with it).
+    if (TITLE_NOTES) assert.deepEqual(done.body.notes, ["标题已更新"], "the reader is told in their words: the title updated");
+    else assert.deepEqual(done.body.notes, [], "none said (TITLE_NOTES)");
     let text = await fs.readFile(file, "utf8");
     assert.ok(text.includes('<h1 class="doc-title">改过的标题</h1>') && text.includes("<title>改过的标题</title>"));
     assert.equal(done.body.version, hashOf(text), "the version the page now shows");
-    assert.equal(JSON.parse(await fs.readFile(json, "utf8")).title, "改过的标题");
-    assert.deepEqual((await fs.readdir(path.dirname(file))).sort(), ["report.html", "report.json"], "no temp file is left behind");
+    assert.deepEqual(await fs.readdir(folder.root), ["demo.html"], "no temp file is left behind, nothing of its state beside it");
     assert.deepEqual((await post({ ...retitle, texts: [] })).body.texts, [], "nothing to commit changes nothing");
-
-    // report.html written, report.json not: the page is told.
-    jsonDenied = true;
-    const again = await post({ ...retitle, texts: [{ key: "t", block: { title: true, before: "改过的标题" }, parts: [{ keep: true, html: "再改的标题" }] }] });
-    assert.deepEqual(again.body.notes, ["标题已更新", "搜索和侧栏里（没打开这份文档时）的文档名没能跟着改"], "and what did not follow it, in their words");
-    jsonDenied = false;
 
     // The Agent writing right before the file is replaced: the commit goes onto its version.
     agentWrites = 1;
     agentText = (source) => source.replace("丙段落，在第二章。", "丙段落，在第二章（AI）。");
-    const merged = await post({ slug: "demo", opening: map.version, texts: [textEdit("甲段落，写的是开头。", "甲段落（人）。")] });
+    const merged = await post({ slug: id, opening: map.version, texts: [textEdit("甲段落，写的是开头。", "甲段落（人）。")] });
     text = await fs.readFile(file, "utf8");
     assert.ok(merged.body.ok && text.includes("甲段落（人）。") && text.includes("丙段落，在第二章（AI）。"), "the Agent's write is kept");
     // ...one that keeps writing: after three tries nothing is written.
     agentWrites = 5;
     let count = 0;
     agentText = (source) => source.replace("</main>", `<!-- AI ${++count} -->\n</main>`);
-    const busy = await post({ slug: "demo", opening: map.version, texts: [textEdit("乙段落，写的是中间。", "乙段落（人）。")] });
+    const busy = await post({ slug: id, opening: map.version, texts: [textEdit("乙段落，写的是中间。", "乙段落（人）。")] });
     text = await fs.readFile(file, "utf8");
     assert.ok(busy.status === 409 && busy.body.reason === "busy" && !text.includes("乙段落（人）") && text.includes("<!-- AI 3 -->"), "nothing of the commit, every Agent write");
     agentWrites = 0;
@@ -2804,7 +3062,7 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     // A commit with the id the page gave it, sent again (its answer lost): the answer it had, even
     // though someone wrote the file since, and nothing written again; after a restart too. With
     // other contents under the same id, it is refused.
-    const once = { slug: "demo", opening: map.version, request: "requestone01", texts: [textEdit("乙段落，写的是中间。", "乙段落（一次）。")] };
+    const once = { slug: id, opening: map.version, request: "requestone01", texts: [textEdit("乙段落，写的是中间。", "乙段落（一次）。")] };
     const first = await post(once);
     const committed = await fs.readFile(file, "utf8");
     await fs.writeFile(file, committed.replace("<!-- AI 3 -->", "<!-- AI 4 -->"));
@@ -2814,27 +3072,25 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     const other = await post({ ...once, texts: [textEdit("乙段落，写的是中间。", "乙段落（另一次）。")] });
     assert.ok(other.status === 409 && other.body.reason === "request", JSON.stringify(other.body));
     await service.stored();
-    const before = service;
-    service = createEditService({ reportsDirectory: root, stateDirectory: state, write });
+    await restart();
     assert.ok((await post(once)).body.again, "the answer outlives a restart");
-    service = before;
 
     // The recent versions: the file as it was before each commit, and as each commit left it.
     await service.stored();
     // Each <time>-<version>.html, the time to the millisecond, with who made it beside it (.json: src/editor/history.mjs).
-    const listed = await fs.readdir(path.join(state, "history", "demo"));
+    const listed = await fs.readdir(state.history);
     const versions = listed.filter((name) => name.endsWith(".html"));
     assert.ok(versions.length >= 3 && versions.every((name) => /^\d{8}T\d{9}Z-[a-f0-9]{16}\.html$/.test(name) && listed.includes(name.replace(/\.html$/, ".json"))), JSON.stringify(listed));
-    assert.ok(versions.some((name) => name.endsWith(`-${hashOf(SOURCE)}.html`)), "the report as it opened among them");
+    assert.ok(versions.some((name) => name.endsWith(`-${hashOf(SOURCE_G)}.html`)), "the document as it opened among them");
     assert.ok(versions.some((name) => name.endsWith(`-${hashOf(committed)}.html`)), "and as the last commit left it");
 
     // What is kept is the newest: the recent versions 30 and before them the last of each hour (the
     // oldest by the time their names begin with: those of an older Gallery here, named to the second
     // and all in one hour), the answers to commits 200 and the versions served to pages 50 (the oldest
     // by when each was last used), whatever is older deleted after a write.
-    const history = path.join(state, "history", "demo");
-    const receipts = path.join(state, "receipts", "demo");
-    const snapshots = path.join(state, "snapshots");
+    const history = state.history;
+    const receipts = state.receipts;
+    const snapshots = state.snapshots;
     await fs.mkdir(receipts, { recursive: true });
     await fs.mkdir(snapshots, { recursive: true });
     const aged = async (directory, name, index) => {
@@ -2846,9 +3102,9 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     for (let index = 0; index < 205; index++) await aged(receipts, `old${String(index).padStart(6, "0")}.json`, index);
     for (let index = 0; index < 55; index++) await aged(snapshots, `${String(index).padStart(16, "0")}.html`, index);
     const nowTitle = (await fs.readFile(file, "utf8")).match(/<h1 class="doc-title">([^<]*)<\/h1>/)[1];
-    const trimmed = await post({ slug: "demo", opening: map.version, request: "trimcommit01", texts: [{ key: "t", block: { title: true, before: nowTitle }, parts: [{ keep: true, html: "裁剪后的标题" }] }] });
+    const trimmed = await post({ slug: id, opening: map.version, request: "trimcommit01", texts: [{ key: "t", block: { title: true, before: nowTitle }, parts: [{ keep: true, html: "裁剪后的标题" }] }] });
     assert.ok(trimmed.body.ok, JSON.stringify(trimmed.body));
-    service.preview("demo", "<main><p>只读一次的版本</p></main>");
+    service.preview(id, "<main><p>只读一次的版本</p></main>");
     await service.stored();
     const kept = (await fs.readdir(history)).filter((name) => name.endsWith(".html"));
     assert.equal(kept.length, 31, "30 versions, and the last of the hour before them");
@@ -2862,70 +3118,65 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     assert.ok(served.includes(`${hashOf("<main><p>只读一次的版本</p></main>")}.html`) && !served.includes("0000000000000000.html"), "the oldest went");
 
     // The revert check: the Agent writes the whole file from what it read before the reader's commit.
-    const reverted = await post({ slug: "demo", opening: map.version, texts: [{ key: "b1", block: { unit: unitOf("甲段落，写的是开头。"), self: true, before: "甲段落（人）。" }, original: "甲段落，写的是开头。" }] }, {}, "reverted");
+    const reverted = await post({ slug: id, opening: map.version, texts: [{ key: "b1", block: { unit: unitOf("甲段落，写的是开头。"), self: true, before: "甲段落（人）。" }, original: "甲段落，写的是开头。" }] }, {}, "reverted");
     assert.deepEqual(reverted.body.reverted, [], "still the reader's text");
-    await fs.writeFile(file, SOURCE);
-    const back = await post({ slug: "demo", opening: map.version, texts: [{ key: "b1", block: { unit: unitOf("甲段落，写的是开头。"), self: true, before: "甲段落（人）。" }, original: "甲段落，写的是开头。" }] }, {}, "reverted");
+    await fs.writeFile(file, SOURCE_G);
+    const back = await post({ slug: id, opening: map.version, texts: [{ key: "b1", block: { unit: unitOf("甲段落，写的是开头。"), self: true, before: "甲段落（人）。" }, original: "甲段落，写的是开头。" }] }, {}, "reverted");
     assert.deepEqual(back.body.reverted, [{ key: "b1", theirs: "甲段落，写的是开头。", shape: "p" }], "put back as it was, with what its block is");
     assert.deepEqual([back.body.units, back.body.parts], [[], []], "and of the blocks and the parts of instances asked of none (tests/unit/write-back.mjs)");
-    assert.equal((await post({ slug: "demo", opening: map.version, instances: "rows-a" }, {}, "reverted")).status, 400, "instances that are no list");
+    assert.equal((await post({ slug: id, opening: map.version, instances: "rows-a" }, {}, "reverted")).status, 400, "instances that are no list");
 
-    // A restart: the token and the version the page opened on outlive it (with a state directory).
-    // The paragraph the Agent changed since is found by where it was then, and both edits merge.
-    await fs.writeFile(file, SOURCE.replace("乙段落，写的是中间。", "乙段落，写的是中间部分。"));
-    const memoryOnly = createEditService({ reportsDirectory: root, write });
-    const restarted = createEditService({ reportsDirectory: root, stateDirectory: state, write });
-    assert.equal(restarted.token, service.token, "the token outlives a restart");
-    assert.equal(memoryOnly.token, service.token, "all editing runtimes share the data-directory token");
-    const later = { slug: "demo", opening: map.version, texts: [textEdit("乙段落，写的是中间。", "乙段落（人），写的是中间。")] };
-    service = memoryOnly;
+    // A restart: the token and the version the page opened on outlive it (the data folder's: every runtime's engine shares
+    // its token). The paragraph the Agent changed since is found by where it was then, and both edits merge; without the
+    // version it opened on (the document's served versions gone), not found.
+    await fs.writeFile(file, SOURCE_G.replace("乙段落，写的是中间。", "乙段落，写的是中间部分。"));
+    const token = service.token;
+    const later = { slug: id, opening: map.version, texts: [textEdit("乙段落，写的是中间。", "乙段落（人），写的是中间。")] };
+    await service.stored();
+    await fs.rename(snapshots, `${snapshots}-away`);
+    await restart();
+    assert.equal(service.token, token, "the token outlives a restart");
+    const elsewhere = await openFolder({ token: null });
+    try {
+      assert.equal(elsewhere.runtime.galleryEdits().token, token, "all editing runtimes share the data-directory token");
+    } finally {
+      await elsewhere.close();
+    }
     assert.deepEqual((await post(later)).body.texts.map((entry) => entry.reason), ["missing"], "without the version it opened on, the changed paragraph is not found");
-    service = restarted;
+    await service.stored();
+    await fs.rm(snapshots, { recursive: true, force: true });
+    await fs.rename(`${snapshots}-away`, snapshots);
+    await restart();
     assert.deepEqual((await post(later)).body.texts.map((entry) => entry.status), ["merged"]);
     assert.ok((await fs.readFile(file, "utf8")).includes("乙段落（人），写的是中间部分。"));
   } finally {
-    server.close();
     await service.stored();
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
   }
 }
 
-// A report written as natural HTML (docs/editor.md, "Natural HTML"): its page sees it as the kit's
+// A document written as natural HTML (docs/editor.md, "Natural HTML"): its page sees it as the kit's
 // (read: the text served, the version opened on and told), and the file stays as the Agent wrote it
-// until a commit changes something in it: then it is the kit's markup with the change in it. A
-// commit that changes nothing (nothing sent, or all of it refused) writes nothing, and neither it nor
-// the revert check takes the natural file for someone else's write.
+// until a commit changes something in it: then the change alone is written into it in place (the block it touched in the
+// kit's markup, src/editor/source/in-place/put.mjs; docs/editor.md "Writing back in place"), every other byte as the Agent
+// wrote it, its view the text the page holds. A commit that changes nothing (nothing sent, or all of it refused) writes
+// nothing, and neither it nor the revert check takes the natural file for someone else's write. What a write rewrote of
+// the Agent's natural HTML is said (its rules: none here, the paragraph typed in was a kit paragraph's markup already).
+// A registered folder's Gallery document (5a-D-单元), its engine's log the test's (tests/unit/folder-env.mjs documentsWith).
 {
-  const { createEditService } = await import("../../src/editor/service.mjs");
   const fs = await import("node:fs/promises");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const http = await import("node:http");
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-natural-"));
-  const file = path.join(root, "demo", "report.html");
-  await fs.mkdir(path.dirname(file));
-  const natural = page(`  <p>带 <mark>标记</mark> 的段落，\\(x^2\\) 也在。</p>
+  const natural = asGallery(page(`  <p>带 <mark>标记</mark> 的段落，\\(x^2\\) 也在。</p>
   <p>另一段。</p>
-`);
-  await fs.writeFile(file, natural);
+`));
   const logged = []; // what the dev server's log is told
-  const service = createEditService({ reportsDirectory: root, log: (text) => logged.push(text) });
-  const server = http.createServer((request, response) => (request.url === "/__gallery/edit/reverted" ? service.reverted : service.commit)(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = async (body, route = "commit") => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-      body: JSON.stringify({ slug: "demo", ...body }),
-    });
-    return response.json();
-  };
+  const folder = await openFolder({ files: { "demo.html": natural }, documents: await documentsWith({ engine: { log: (text) => logged.push(text) } }) });
+  const { id, file, engine: service } = await openedDoc(folder, "demo.html");
+  const post = async (body, route = "commit") => (await folder.post(`/__gallery/edit/${route}`, { slug: id, ...body })).body;
   try {
-    const report = await service.read("demo");
+    const report = await service.read(id);
     assert.ok(report.source === natural && report.text !== natural && report.version === hashOf(report.text), "the file as written, the page's text the kit's");
     assert.ok(report.text.includes('<span class="doc-highlight-yellow">标记</span>') && report.text.includes('<span class="doc-math-inline">\\(x^2\\)</span>'));
-    const map = JSON.parse(service.preview("demo", report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]);
+    const map = unpackMap(JSON.parse(service.preview(id, report.text).snippet.match(/<script type="application\/json"[^>]*>([^<]*)<\/script>/)[1]));
     assert.equal(map.version, report.version, "the page opens on that text");
     const paragraph = (words) => map.blocks.find((entry) => entry.inner.includes(words));
     const unitOf = (words) => ({ key: paragraph(words).unit, open: paragraph(words).unit, hash: map.units[paragraph(words).unit].hash });
@@ -2938,14 +3189,14 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     assert.equal(reverted.version, map.version, "the revert check tells the page's version");
     const typed = await post({ opening: map.version, known: map.version, texts: [{ key: "t", block: { unit: unitOf("另一段"), self: true, before: "另一段。" }, parts: [{ keep: true, html: "另一段（人）。" }] }] });
     const text = await fs.readFile(file, "utf8");
-    assert.ok(typed.ok && typed.wrote === true && typed.foreign === false && typed.version === hashOf(text), JSON.stringify(typed));
-    assert.ok(text.includes('<span class="doc-highlight-yellow">标记</span>') && text.includes('<span class="doc-math-inline">\\(x^2\\)</span>') && /<p data-block-id="[a-z0-9]{8}">另一段（人）。<\/p>/.test(text), "the kit's markup with the typing in it");
-    assert.equal((await service.read("demo")).text, text, "which pages see as it is");
-    assert.equal(logged.length, 1, "said once, when it was written");
-    assert.match(logged[0], /^natural \S*demo[\\/]report\.html: mark \(line \d+\), formula \(line \d+\) rewritten in this file as the kit's markup \(nothing to fix\); the words and numbers are unchanged$/, logged[0]);
+    assert.ok(typed.ok && typed.wrote === true && typed.foreign === false && !("text" in typed) && typed.version === (await service.read(id)).version, JSON.stringify(typed)); // (the answer carries no text: its version says it)
+    assert.ok(text.includes("<p>带 <mark>标记</mark> 的段落，\\(x^2\\) 也在。</p>") && /<p data-block-id="[a-z0-9]{8}">另一段（人）。<\/p>/.test(text), "the untouched paragraph as the Agent wrote it, the typing in the other");
+    assert.equal(text.length - natural.length, '<p data-block-id="xxxxxxxx">另一段（人）。</p>'.length - "<p>另一段。</p>".length, "nothing else written");
+    const shown = (await service.read(id)).text;
+    assert.ok(shown !== text && hashOf(shown) === typed.version && shown.includes('<span class="doc-highlight-yellow">标记</span>'), "which pages see as the kit's");
+    assert.equal(logged.length, 0, "none of the Agent's markup rewritten: nothing said");
   } finally {
-    server.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
   }
 }
 
@@ -3431,11 +3682,14 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
 // file says of it. Words nobody touched show the file's, a list the page holds being old; words
 // typed before the commit went are the next commit's; what the page drew around a part moves no path.
 {
+  // The fixtures' packages a user's blocks: the asset folder's components/ (GALLERY_ASSETS_DIR, a folder of the test's), which
+  // the catalog in use reads (currentCatalog, forgotten with root's as the package is there and again when it is gone).
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-commit-"));
   fs.cpSync(path.join(projectRoot, "tests", "fixtures", "components"), path.join(root, "components"), { recursive: true });
-  const workspace = process.env.GALLERY_DEFAULT_WORKSPACE;
-  process.env.GALLERY_DEFAULT_WORKSPACE = root;
+  const assets = process.env.GALLERY_ASSETS_DIR;
+  process.env.GALLERY_ASSETS_DIR = root;
   forgetCatalog(root);
+  forgetCatalog();
   try {
     const made = (s, inner) => {
       const instance = s.document.createElement("div");
@@ -3475,10 +3729,265 @@ const statuses = (receipt) => receipt.units.map((entry) => [entry.status, entry.
     assert.equal(u.commits.build(), null, "a part found whatever was drawn around it");
     assert.ok(drawn.title.hasAttribute("data-ge-block"), "by its place among them");
   } finally {
-    process.env.GALLERY_DEFAULT_WORKSPACE = workspace;
+    if (assets === undefined) delete process.env.GALLERY_ASSETS_DIR;
+    else process.env.GALLERY_ASSETS_DIR = assets;
     forgetCatalog(root);
+    forgetCatalog();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
-console.log("Checked commits: named by identity (ids given to what changes and the units around it), merged with changes elsewhere and word by word in one block, conflicts held back alone, blocks made on the page taken in as ordinary ones (splits, sections, new and dissolved sections, conversions), fields by path and by text when the structure moved, text outside any unit, a reader going on while a commit is on its way, deletes guarded by what the page saw, identical blocks told apart by their order, undo across commits (a deleted block or section put back from its sealed source, also when undone while that commit was on its way, a merge, a conversion, a split undone and redone), a commit sent twice writing once (ids the page proposes), the reader's decisions on conflicts (mine, anyway, given up: that change alone, the block read-only after, another of its kind going or asking; a refusal saying the unit as the file holds it after that commit and what is in it, and a forced change finding it by that where no other block opened with it), placed after the units that wait off the page only where the file has them, a held unit kept where the file has it beside a block moved down and back, one whose deletion waits going with the section dissolved around it, a merge the page could not show merged again from what it sent, body text straight in the page with sections made after it and dissolved on request, a block whose place went put at the end of its box, texts put back by someone else's write, a detail card made on the page taken in as a card of the file (its content and title saved after it, not made again, undone and redone with no conflict), cards and tables copied on the page written from their own source and taken in as units (a copy's edits its own, a copy of a unit gone refused, a chart card and its table copied together a pair with a key of their own, a table copied alone a plain table, one made anew of a copy's data keeping its key for the card that draws it, a pair's key made sure of against the file an Agent changed meanwhile and the page told), an emptied block kept, empty, and moved where the page has it (what is typed into it meanwhile written with the next commit), units a deleted list took along that the page shows in a row of columns not written yet made on the page, items split off a moving item going with it, a list whose items all go kept, empty, when a block is placed next to it, a paragraph converted in a section put back carrying its text alone, a block taken in again from the file's text when the page shows other words (a pasted copy not written again), a file the Agent changed meanwhile (a delete of a block it changed or dropped, a list it added to, the same words on both sides, twin text told apart, moves and sizes with its changes in the moved block, a conversion of a paragraph it changed), ids an export gave meanwhile changing nothing (start tags ending in whitespace too), a block the page made never taken for the one of the file it names as it opened, and the endpoints (request checks, the title in report.json, an Agent writing meanwhile, recent versions, the revert check, a restart, a natural file left as written until a commit changes it, then the kit's markup, said in the log).");
+// A Gallery document's item the reader split, an Agent's write (a paragraph elsewhere taken out) landing right before the
+// service replaces the file (seed 5 of the --markdown fuzz, on the format whose ids are
+// the file's own): the commit applied again to the Agent's version, the item keeps its id, the item split off the page's,
+// nothing else of the file changed.
+{
+  const fsp = await import("node:fs/promises");
+  let agent = null; // the Agent's text, written as the service next replaces the file
+  let file = null;
+  const documents = await documentsWith({
+    writeText: async (target, text, options, write) => {
+      if (target === file && agent !== null) {
+        const theirs = agent;
+        agent = null;
+        await fsp.writeFile(file, theirs);
+      }
+      return write();
+    },
+  });
+  const LIST = asGallery(page(`  <ul class="doc-list" data-block-id="l1"><li data-block-id="i1">段1 苹果和香蕉</li><li data-block-id="i2">段2 桃子和梨子，还有柠檬</li><li data-block-id="i3">段3 西瓜和葡萄</li></ul>
+  <p data-block-id="p6">段6 西瓜和桃子，还有梨子。</p>
+  <p data-block-id="p7">段7 柠檬和葡萄，还有西瓜。</p>`));
+  const folder = await openFolder({ files: { "split.html": LIST }, documents });
+  try {
+    const doc = await openedDoc(folder, "split.html");
+    file = doc.file;
+    const at = await openPage(folder, doc.id);
+    const item = at.host("段2 桃子");
+    item.firstChild.data = `r14x ${item.firstChild.data}`;
+    let answer = await at.commit();
+    assert.deepEqual([answer.status, answer.texts.map(({ status }) => status)], [200, ["applied"]], JSON.stringify(answer));
+    const saved = await fsp.readFile(file, "utf8");
+    assert.ok(saved.includes('<li data-block-id="i2">r14x 段2 桃子和梨子，还有柠檬</li>'), saved);
+    const range = at.document.createRange();
+    range.setStart(item.firstChild, "r14x ".length);
+    const split = splitBlock(item, range);
+    agent = saved.replace('\n  <p data-block-id="p6">段6 西瓜和桃子，还有梨子。</p>', "");
+    answer = await at.commit();
+    assert.equal(agent, null, "the Agent's write landed in the commit");
+    assert.deepEqual([answer.status, answer.texts.map(({ status, reason }) => [status, reason ?? null])], [200, [["applied", null]]], JSON.stringify(answer.texts));
+    const written = await fsp.readFile(file, "utf8");
+    const made = split.getAttribute("data-block-id");
+    assert.ok(made, "the item split off has the id the page gave it");
+    assert.equal(written, saved.replace('\n  <p data-block-id="p6">段6 西瓜和桃子，还有梨子。</p>', "").replace('<li data-block-id="i2">r14x 段2 桃子和梨子，还有柠檬</li>', `<li data-block-id="i2">r14x </li><li data-block-id="${made}">段2 桃子和梨子，还有柠檬</li>`), "both, the rest of the file as it was");
+  } finally {
+    await folder.close();
+  }
+}
+
+
+// Words typed in a unit the file is known to have none of (`offFileBy`: a block this load made that someone else's write took
+// out, its card standing, which autosave tells of) wait with that card: not sent, not counted (held-rematch; md-fuzz-108's
+// review, its case `typedIn`: they went as an edit of a block the file has none of, refused as missing, a second card). The
+// crash buffer's commit carries them still; once the unit is no longer off the file, they go.
+{
+  const s = studio(SOURCE);
+  const unit = Number(s.unit("乙段落").getAttribute("data-ge-unit"));
+  let off = [unit];
+  s.commits.offFileBy(() => off);
+  type(s.text("乙段落"), "乙段落，写的是中间（加字）。");
+  assert.equal(s.commits.counts().waiting, 0, "not counted while the unit is off the file");
+  assert.equal(s.commits.build(), null, "not sent while the unit is off the file");
+  assert.ok(s.commits.buffer().request?.texts.some((entry) => entry.parts.some((part) => part.html?.includes("加字"))), "the crash buffer's commit carries them still");
+  off = [];
+  assert.equal(s.commits.counts().waiting, 1, "counted once it is not");
+  const sent = s.commit();
+  assert.deepEqual(sent.receipt.texts.map((entry) => entry.status), ["applied"], "sent once it is not");
+  assert.ok(s.file.includes("乙段落，写的是中间（加字）。"), s.file);
+}
+
+// Only what this load made waits so (offfile-scope; the gate of 0.5.0, seed 12 of tests/unit/model.mjs): a list the reader
+// turned into a numbered one (its element made anew: a block this load made) and an item made in it, which someone else's
+// write took out, putting the file's list back as it was, the card standing (offFileBy: the list, the item within it). Words
+// typed in an item of the file's in it go at once, applied to that item where the file has it (d6382ebdb held them for
+// the card: listed as not saved after 接受外部的); words typed in the item made in it wait with the card (the file has
+// none of it), and so they do where the card names the list alone (the item made between them).
+{
+  const LIST = page(`  <p>开头一段。</p>
+  <ul>
+    <li>第一项</li>
+    <li>第二项</li>
+  </ul>
+  <p>后面一段。</p>
+`);
+  for (const within of [true, false]) {
+    const s = studio(LIST);
+    convertContainer(s.document.querySelector("main ul"), "numbers");
+    const second = s.text("第二项");
+    const range = s.document.createRange();
+    range.setStart(second.firstChild, second.firstChild.data.length);
+    const made = splitBlock(second, range);
+    made.textContent = "新的一项";
+    assert.ok(allApplied(s.commit().receipt.units) && s.file.includes("<ol") && s.file.includes("新的一项"), `numbered, an item made in it:\n${s.file}`);
+    assert.equal(s.commits.build(), null, "nothing left");
+    const list = Number(s.document.querySelector("main ol").getAttribute("data-ge-unit"));
+    const item = Number(s.unit("新的一项").getAttribute("data-ge-unit"));
+    s.file = LIST; // the old copy written back: the list as it was, no item of the page's
+    s.commits.offFileBy(() => (within ? [list, item] : [list]));
+    type(s.text("第一项"), "第一项（加字）");
+    assert.equal(s.commits.counts().waiting, 1, `${within}: an item of the file's in it counted`);
+    const sent = s.commit();
+    assert.deepEqual(sent.receipt.texts.map((entry) => entry.status), ["applied"], `${within}: its words go: ${JSON.stringify(sent.receipt.texts)}`);
+    assert.ok(/<ul[^>]*>\s*<li[^>]*>第一项（加字）<\/li>\s*<li>第二项<\/li>\s*<\/ul>/.test(s.file) && !s.file.includes("<ol") && !s.file.includes("新的一项"), `${within}: written where the file has the item:\n${s.file}`);
+    type(s.text("新的一项"), "新的一项（再加）");
+    assert.equal(s.commits.counts().waiting, 0, `${within}: the item made in it not counted`);
+    assert.equal(s.commits.build(), null, `${within}: nor sent`);
+    assert.ok(s.commits.buffer().request?.texts.some((entry) => entry.parts.some((part) => part.html?.includes("再加"))), `${within}: the crash buffer's commit carries them still`);
+  }
+}
+
+// What a page that went keeps (keep: save) has its map's profile (S1-3 of the cross-check of 2026-12-13): a page taken up
+// (autosave.mjs recover, rehydrate) collects as the page did. Without it a Markdown page's empty paragraph made by Enter
+// (collectEdits `holdEmpty`, `quiet`: no change until it has words) went, taken up, as a block split off the paragraph
+// before it, an empty part the live page never sends.
+{
+  const { unpack } = await import("../../src/editor/page/sync-state.mjs");
+  const s = studio(SOURCE);
+  s.map.profile = "markdown";
+  const host = s.text("乙段落");
+  const range = s.document.createRange();
+  range.setStart(host.firstChild, host.firstChild.data.length);
+  const empty = splitBlock(host, range);
+  type(s.text("甲段落"), "甲段落，写的是开头（改）。");
+  const built = s.commits.build();
+  assert.deepEqual(built.request.texts.map((text) => text.parts.length), [1], "the live page sends the words alone");
+  const kept = JSON.parse(JSON.stringify(s.commits.keep(built.pending)));
+  const receipt = commitEdits({ current: s.file, ...built.request, opening: SOURCE, seal });
+  s.file = receipt.text;
+  s.commits.apply(built.pending, receipt);
+  assert.equal(s.commits.build(), null, "nothing left on the live page: the empty paragraph waits for words");
+  assert.ok(empty.isConnected && empty.hasAttribute("data-ge-new"), "and stands on it");
+  const { document, value } = unpack(kept, (html) => new JSDOM(html).window.document);
+  let layout = value.layout;
+  const taken = createCommits({ root: document, map: value.map, baselines: value.baselines, getLayout: () => layout, setLayout: (next) => (layout = next), restore: value });
+  taken.apply(value.pending, receipt);
+  const next = taken.build();
+  assert.equal(next, null, `taken up, nothing left either: ${JSON.stringify({ texts: next?.request.texts.map((text) => text.parts), units: next?.request.units })}`);
+  assert.equal(value.map.profile, "markdown", "kept with its profile");
+}
+
+// What a card did not show (`unshown`: S1-1c of the cross-check of 2026-12-13): words typed in its block after it came,
+// which an answer other than 用文件里的 on words (接受删除, 撤销这一块, …: editor.mjs decide) lists as not saved before it
+// takes them off the page. A paragraph the reader edited that the file deleted: nothing while the page holds what the
+// card shows (spaces aside); its words once more are typed.
+{
+  const s = studio(SOURCE);
+  type(s.text("甲段落"), "甲段落，写的是开头（改）。");
+  s.commit(); // (an id given: the file's deletion of it told from a change of the one after it)
+  type(s.text("甲段落"), "甲段落，写的是开头（再改）。");
+  s.file = s.file.replace(/\s*<p data-block-id="[a-z0-9]+">甲段落[^<]*<\/p>/, "");
+  const sent = s.commit();
+  assert.deepEqual(sent.receipt.texts.map((entry) => [entry.status, entry.reason]), [["conflict", "missing"]], JSON.stringify(sent.receipt.texts));
+  const entry = [...s.commits.issues.values()][0];
+  assert.equal(entry.kind, "text");
+  assert.equal(s.commits.unshown(entry), null, "what the card shows: nothing more");
+  type(s.text("甲段落"), "甲段落，写的是开头（再改）。 卡片之后加的字");
+  assert.equal(s.commits.unshown(entry), "甲段落，写的是开头（再改）。 卡片之后加的字", "words typed after it came: the block's words");
+  const next = s.commits.build();
+  assert.ok(!(next?.request.texts ?? []).some((text) => text.parts.some((part) => part.html?.includes("卡片之后加的字"))), "they wait with it");
+}
+
+// What 接受删除 takes off the page with the block (`takenWith`; the review of S1-1c of the cross-check of 2026-12-13): the
+// block's whole unit and its leads (editor.mjs decide), so every block in it. A text card's own words as the card showed
+// them are not listed; what was typed in it after the card came is, and so is all of another block in the unit that a card
+// holds (its card goes with this one: `keys`), and of one no card holds what the file has not (a header cell typed in
+// after the cards came, not sent yet). Two cells of a table the file deleted; an item and the item under it, the file
+// deleting the item.
+{
+  const { withLeads } = await import("../../src/editor/page/core.mjs");
+  const TABLE = page(`  <p>开头一段。</p>
+  <div class="doc-table-wrap"><table class="doc-table"><thead><tr><th>名称</th><th>数值</th></tr></thead><tbody><tr><td>甲格</td><td>1</td></tr><tr><td>乙格</td><td>2</td></tr></tbody></table></div>
+  <p>后面一段。</p>
+`);
+  const LIST = page(`  <p>开头一段。</p>
+  <ul>
+    <li>甲项<ul><li>甲下的项</li></ul></li>
+    <li>乙项</li>
+  </ul>
+  <p>后面一段。</p>
+`);
+  const cases = [
+    { name: "table", source: TABLE, first: "甲格", second: "乙格", drop: (file) => file.replace(/\s*<div class="doc-table-wrap"[\s\S]*?<\/div>/, ""), more: "名称" },
+    { name: "items", source: LIST, first: "甲项", second: "甲下的项", drop: (file) => file.replace(/\s*<li data-block-id="[a-z0-9]+">甲项[\s\S]*?<\/ul><\/li>/, ""), more: null },
+  ];
+  for (const { name, source, first, second, drop, more } of cases) {
+    const s = studio(source);
+    const host = (words) => [...s.document.querySelectorAll("[data-ge-block]")].find((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.data.startsWith(words)));
+    const retype = (words, text) => {
+      const node = host(words);
+      const nested = [...node.children].filter((child) => child.localName === "ul");
+      node.replaceChildren(text, ...nested);
+    };
+    retype(first, `${first}（改）`);
+    retype(second, `${second}（改）`);
+    assert.ok(allApplied(s.commit().receipt.texts), `${name}: both saved:\n${s.file}`);
+    retype(first, `${first}（再改）`);
+    retype(second, `${second}（再改）`);
+    s.file = drop(s.file);
+    assert.ok(!s.file.includes(first), `${name}: the file deleted it:\n${s.file}`);
+    const sent = s.commit();
+    assert.deepEqual(sent.receipt.texts.map((entry) => [entry.status, entry.reason]), [["conflict", "missing"], ["conflict", "missing"]], `${name}: ${JSON.stringify(sent.receipt.texts)}`);
+    const [a, b] = [first, second].map((words) => [...s.commits.issues.values()].find((entry) => entry.kind === "text" && host(words)?.getAttribute("data-ge-block") === String(entry.block)));
+    assert.ok(a && b, `${name}: a card each`);
+    retype(second, `${second}（再改）卡片之后的字`);
+    if (more) retype(more, `${more}（新）`);
+    const nodes = withLeads(host(first).closest("[data-ge-unit]"));
+    assert.ok(nodes.some((node) => node.contains(host(second))), `${name}: the unit 接受删除 takes off holds the other block`);
+    const taken = s.commits.takenWith(a, nodes);
+    assert.ok(taken.text.includes(`${second}（再改）卡片之后的字`), `${name}: the other block's words listed, those typed after its card among them: ${JSON.stringify(taken)}`);
+    assert.ok(!taken.text.includes(`${first}（再改）`), `${name}: not the words its own card showed: ${JSON.stringify(taken)}`);
+    if (more) assert.ok(taken.text.includes(`${more}（新）`), `${name}: a block no card holds, typed in, listed: ${JSON.stringify(taken)}`);
+    assert.deepEqual(taken.keys, [b.key], `${name}: the other block's card goes with it`);
+    retype(first, `${first}（再改）又加`);
+    assert.ok(s.commits.takenWith(a, nodes).text.includes(`${first}（再改）又加`), `${name}: words typed in its own block after it came listed`);
+    assert.deepEqual(s.commits.takenWith(a, []), { text: "", keys: [] }, `${name}: nothing on the page, nothing taken`);
+  }
+}
+
+// 保留 Agent 的 on a table's operation (`givenWith`, `givenUp`'s `bare`; the page-held review's follow-up, 2026-12-13): its
+// card shows none of the cells' words (`mine` null), which wait with it. What giving it up gives up is listed first: the
+// words of a cell typed in before the card came and after. Given up, it is never sent again however its cells' words
+// changed since, nor are they (before: it went again, refused again, the same card back); a column taken out after is
+// another change, which goes.
+{
+  const body = addBlockIds(page(`  <div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td>甲格</td><td>乙格</td><td>丙格</td></tr><tr><td>丁格</td><td>戊格</td><td>己格</td></tr></tbody></table></div>\n  <p>页尾</p>\n`)).text;
+  const s = Object.assign(studio(body), { opening: body });
+  const send = (between = null) => {
+    const built = s.commits.build();
+    if (!built) return null;
+    between?.();
+    const receipt = commitEdits({ current: s.file, ...built.request, opening: s.opening, seal });
+    s.file = receipt.text;
+    s.last = { request: built.request, receipt };
+    return { receipt, ...s.commits.apply(built.pending, receipt, { alone: false }) };
+  };
+  const dropColumn = () => s.document.querySelectorAll("tr").forEach((row) => row.lastElementChild.remove());
+  dropColumn();
+  type(s.text("丁格"), "丁格（前）");
+  const sent = send(() => { s.file = s.file.replace("甲格", "甲格（AI）"); });
+  assert.deepEqual(sent.receipt.units.map((entry) => entry.reason ?? entry.status), ["changed"], JSON.stringify(sent.receipt));
+  const entry = [...s.commits.issues.values()].find((each) => each.kind === "unit");
+  assert.ok(entry?.change?.table && entry.mine === null, `a table's card, showing no words: ${JSON.stringify(entry)}`);
+  assert.ok(s.commits.givenWith(entry).text.includes("丁格（前）"), `what it gives up: the words typed before it came: ${JSON.stringify(s.commits.givenWith(entry))}`);
+  type(s.text("丁格"), "丁格（前）卡片之后");
+  const given = s.commits.givenWith(entry);
+  assert.ok(given.text.includes("丁格（前）卡片之后") && !given.text.includes("戊格") && given.keys.length === 0, `and those typed after, nothing else: ${JSON.stringify(given)}`);
+  assert.deepEqual(s.commits.givenWith({ ...entry, change: { id: entry.change.id, move: true }, reason: "changed" }), { text: "", keys: [] }, "a change that gives up no words: nothing");
+  s.commits.resolve(entry.key, "discard");
+  assert.equal(s.commits.build(), null, "given up: neither the operation (its cells' words changed since) nor those words go");
+  dropColumn();
+  const again = s.commits.build();
+  assert.ok(again?.request.units.some((op) => op.table), `a column taken out since: another change, which goes: ${JSON.stringify(again?.request.units)}`);
+}
+
+console.log("Checked commits: named by identity (ids given to what changes and the units around it), merged with changes elsewhere and word by word in one block, conflicts held back alone, blocks made on the page taken in as ordinary ones (splits, sections, new and dissolved sections, conversions), fields by path and by text when the structure moved, text outside any unit, a reader going on while a commit is on its way, deletes guarded by what the page saw, identical blocks told apart by their order, undo across commits (a deleted block or section put back from its sealed source, also when undone while that commit was on its way, a merge, a conversion, a split undone and redone), a commit sent twice writing once (ids the page proposes), the reader's decisions on conflicts (mine, anyway, given up: that change alone, the block read-only after, another of its kind going or asking; a refusal saying the unit as the file holds it after that commit and what is in it, and a forced change finding it by that where no other block opened with it), placed after the units that wait off the page only where the file has them, a held unit kept where the file has it beside a block moved down and back, one whose deletion waits going with the section dissolved around it, a merge the page could not show merged again from what it sent, body text straight in the page with sections made after it and dissolved on request, a block whose place went put at the end of its box, texts put back by someone else's write, a detail card made on the page taken in as a card of the file (its content and title saved after it, not made again, undone and redone with no conflict), cards and tables copied on the page written from their own source and taken in as units (a copy's edits its own, a copy of a unit gone refused, a chart card and its table copied together a pair with a key of their own, a table copied alone a plain table, one made anew of a copy's data keeping its key for the card that draws it, a pair's key made sure of against the file an Agent changed meanwhile and the page told), an emptied block kept, empty, and moved where the page has it (what is typed into it meanwhile written with the next commit), units a deleted list took along that the page shows in a row of columns not written yet made on the page, items split off a moving item going with it, a list whose items all go kept, empty, when a block is placed next to it, a paragraph converted in a section put back carrying its text alone, a block taken in again from the file's text when the page shows other words (a pasted copy not written again), a file the Agent changed meanwhile (a delete of a block it changed or dropped, a list it added to, the same words on both sides, twin text told apart, moves and sizes with its changes in the moved block, a conversion of a paragraph it changed), ids an export gave meanwhile changing nothing (start tags ending in whitespace too), a block the page made never taken for the one of the file it names as it opened, and the endpoints of a registered folder's Gallery document (request checks, the title, an Agent writing meanwhile, recent versions, the revert check, a restart, a natural file left as written until a commit changes it, then the change alone written into it in place), and words typed in a unit the file is known to have none of waiting with its card (in one this load made in it too), those typed in a unit of the file's in it going, what a card did not show (words typed in its block after it came), and what giving up a table's operation gives up (its cells' words, listed first, never sent again).");

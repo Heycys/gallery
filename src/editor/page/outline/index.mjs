@@ -760,7 +760,7 @@ export function createOutline({ slug }) {
     if (!form) return;
     if (touchesOutline(records)) dirty = true;
     wake();
-  }).observe(main, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open", "aria-selected", "data-block-id", "data-sheet-tab", "data-ge-unit-kind"] });
+  }).observe(main, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open", "data-md-folded", "aria-selected", "data-block-id", "data-sheet-tab", "data-ge-unit-kind"] });
   // Where the headings are changes without a scroll too (a picture loaded, a disclosure opened, the window resized).
   new ResizeObserver(wake).observe(main);
   addEventListener("resize", wake);

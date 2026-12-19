@@ -1,0 +1,118 @@
+# electron-builder 26 (docs/desktop.md): `npm run desktop:build` stages release/npm and the official Node into desktop/stage/ first
+# (scripts/stage.mjs), then runs `electron-builder --publish never` for the platform it is on. Not signed (see the plan: signing
+# comes with the certificates); macOS is built on a Mac only (the GitHub Actions workflow of D7).
+appId: com.heycys.gallery
+productName: Gallery
+copyright: Copyright (c) 2026 Heycys
+directories:
+  output: dist
+  buildResources: build
+asar: true
+files:
+  - package.json
+  - main/**
+  - preload.cjs
+# What the installer carries beside the app: the package (the same files as the npm package), the Node it runs on, the command
+# (desktop/bin as scripts/stage.mjs copies it: `gallery` made executable there, whatever mode the checkout gave it).
+extraResources:
+  - from: stage/gallery
+    to: gallery
+  - from: stage/node
+    to: node
+  - from: stage/bin
+    to: bin
+  # What the uninstaller runs (the installer carries its own copy): nsis/installer.nsh. The helper, and the list of file types its
+  # AssocRemove reads beside the record AssocAdd kept (the app reads the list from its asar, main/**).
+  - from: nsis/gallery-installer.ps1
+    to: installer/gallery-installer.ps1
+  - from: main/file-types.json
+    to: installer/file-types.json
+# Electron's fuses: another program cannot use Gallery's executable as a Node, the app loads only its own asar, and the
+# asar is checked as it is read.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+win:
+  # The Node the installer carries is the OpenJS Foundation's, signed by it: not signed again (nor changed) with Gallery's own certificate.
+  signExts:
+    - "!node.exe"
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  # The installer's and uninstaller's own steps: stop what runs from the folder, the PATH, the login item, Gallery a candidate for the
+  # file types of main/file-types.json (nsis/installer.nsh).
+  include: nsis/installer.nsh
+  installerLanguages:
+    - en_US
+    - zh_CN
+  artifactName: Gallery-Setup-${version}-${arch}.${ext}
+mac:
+  category: public.app-category.productivity
+  # The files the system offers Gallery for (docs/desktop.md "Opening files from the system"): Info.plist's CFBundleDocumentTypes, an alternate
+  # of each (rank Alternate: Finder's 打开方式 lists Gallery, no file's default program is changed by it; no UTI is declared: the
+  # extension alone is). Made of the format registry's open.associate by desktop/scripts/file-types.mjs --mac, held to it by
+  # tests/unit/desktop-assoc.mjs. No fileAssociations at the top or under win: electron-builder's NSIS would write each extension's default
+  # program (and delete and write it again at every update); Windows's registration is Gallery's own, a candidate only (docs/desktop.md).
+  fileAssociations:
+    - ext: [md, markdown]
+      name: Markdown document
+      role: Editor
+      rank: Alternate
+    - ext: [html, htm]
+      name: HTML document
+      role: Editor
+      rank: Alternate
+    - ext: [csv]
+      name: CSV table
+      role: Editor
+      rank: Alternate
+    - ext: [tsv]
+      name: TSV table
+      role: Editor
+      rank: Alternate
+    - ext: [jsonl, ndjson]
+      name: JSON Lines data
+      role: Editor
+      rank: Alternate
+    - ext: [txt]
+      name: Text document
+      role: Editor
+      rank: Alternate
+    - ext: [log]
+      name: Log file
+      role: Editor
+      rank: Alternate
+    - ext: [json]
+      name: JSON file
+      role: Editor
+      rank: Alternate
+    - ext: [yaml, yml]
+      name: YAML file
+      role: Editor
+      rank: Alternate
+  # The hardened runtime, and what the Node the app carries (resources/node/bin/node) needs under it: it is signed with the app's
+  # identity (binaries), with the same entitlements as the app's helpers (build/entitlements.mac.plist).
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  binaries:
+    - Contents/Resources/node/bin/node
+  artifactName: Gallery-${version}-${arch}.${ext}
+  target:
+    - dmg
+    - zip
+# The official release source for the desktop checker and installer.
+publish:
+  provider: github
+  owner: Heycys
+  repo: gallery

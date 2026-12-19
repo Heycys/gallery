@@ -1,5 +1,5 @@
 import { fillHeld, lineAt, lineBoxes } from "../chip-fills.mjs";
-import { DETAILS, DIALOG } from "../../components/kit.mjs";
+import { DETAILS, DIALOG, MD_CALLOUT } from "../../components/kit.mjs";
 import { boxRole } from "../../components/registry.mjs";
 import { UNIT, can, isEmpty, isHost, mergeInto, partsOf, removalTarget, takeOut, textEnd, unitElement } from "../core.mjs";
 import { atomOf, caretAt, caretAtOffset, dragPlace, editable, hosts, pointRange, select } from "../caret.mjs";
@@ -37,7 +37,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 // bar shows for it once the press ends (format-bar/: its text formatted, piece by piece, one undo
 // step; its blocks turned into another type together, drawn again over them; no link, formula or
 // card), and its keys format it too; a press on the bar keeps it. Ctrl+A selects the blocks of the
-// first container holding all it touches (select-all/). Anything else (a press, Ctrl+Z) lets it go.
+// first container holding all it touches (select-all/). Ctrl+Alt+M annotates it (annotate/, which lets it go
+// once its card has it). Anything else (a press, Ctrl+Z) lets it go.
 
 const NAME = "ge-cross"; // its ranges (what it holds; the scenarios read them), drawn by the strips below
 const SHOWN = "ge-cross-shown"; // the same, drawn by the browser: in a modal dialog, which the page's layer is under
@@ -57,7 +58,7 @@ const SHOWN = "ge-cross-shown"; // the same, drawn by the browser: in a modal di
 // one way selected in a block and another across blocks; one look, the browser's, gaps and all.
 const SELECTED = "var(--ge-select)";
 const STYLE = `
-  ${gestureLock("data-ge-cross-held", { select: true })}
+  ${gestureLock("data-ge-cross-held", { select: true, whole: true })}
   html[data-ge-cross] [contenteditable="true"]:focus { caret-color: transparent; }
   :is([data-ge-block], [data-ge-new])::selection, :is([data-ge-block], [data-ge-new]) ::selection { color: inherit; background-color: ${SELECTED}; }
   ::highlight(${NAME}) { color: inherit; background-color: transparent; }
@@ -271,11 +272,13 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
   // blocks it takes whole (outermost), each in page order.
   function piecesOf(selection) {
     const range = rangeOf(selection);
-    // A closed disclosure it holds all of is taken whole (its content folded away is no text to
-    // draw); in one it holds a part of (from its title on), what is folded away is no piece either.
-    const closed = [...document.querySelectorAll(`main ${DETAILS.match}:not([open])`)];
+    // A closed disclosure (or a folded Obsidian callout: its title row alone shows) it holds all of is
+    // taken whole (its content folded away is no text to draw); in one it holds a part of (from its
+    // title on), what is folded away is no piece either.
+    const closed = [...document.querySelectorAll(`main ${DETAILS.match}:not([open]), main ${MD_CALLOUT.folded}`)];
     const wholeClosed = closed.filter((details) => holds(range, details) && !closed.some((other) => other !== details && other.contains(details) && holds(range, other)));
-    const folded = (host) => closed.some((details) => details.contains(host) && (wholeClosed.includes(details) || !details.querySelector(DETAILS.label)?.contains(host)));
+    const titleOf = (fold) => fold.querySelector(fold.matches(MD_CALLOUT.folded) ? MD_CALLOUT.head : DETAILS.label);
+    const folded = (host) => closed.some((details) => details.contains(host) && (wholeClosed.includes(details) || !titleOf(details)?.contains(host)));
     // A text block between its ends has all its own text in it; one holding an end (a list item, a
     // flowchart's step, holding the block the selection starts or ends in) only the part of its own
     // text it reaches: none when its text stands before the start (the selection begun in a block the
@@ -696,6 +699,7 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     const key = event.key;
     const mod = event.ctrlKey || event.metaKey;
     if (["Shift", "Control", "Meta", "Alt"].includes(key) || (mod && ["c", "x", "v"].includes(key.toLowerCase()))) return; // the clipboard's events do it
+    if (mod && event.altKey && !event.shiftKey && event.code === "KeyM") return; // its 批注 (annotate/ key): let go here, the caret's block was annotated instead
     if (key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -786,6 +790,8 @@ export function createTextSelection({ isEditing, struct, say, keepText, selectUn
     texts: () => (cross ? piecesOf(cross).texts : null),
     /** The blocks it takes whole (outermost, page order), or null when there is none. */
     wholes: () => (cross ? piecesOf(cross).wholes : null),
+    /** What a copy of it is made of ({ range, pieces }: its range, and its texts and the blocks it takes whole, as `copy` gets them), or null when there is none (复制为富文本: clipboard/rich.mjs). */
+    selected: () => (cross ? { range: rangeOf(cross), pieces: piecesOf(cross) } : null),
     redraw,
     reselect,
     letGo,

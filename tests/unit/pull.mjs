@@ -4,14 +4,17 @@ import { JSDOM } from "jsdom";
 import { pendingKey, recover } from "../../src/editor/page/autosave.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
 import { createHistory } from "../../src/editor/page/history.mjs";
-import { captureLayout, editableAhead, markFrames, matchesSource, prepareBlock } from "../../src/editor/page/core.mjs";
+import { captureLayout, editableAhead, markFrames, matchesSource, newHost, prepareBlock } from "../../src/editor/page/core.mjs";
 import { HOSTS } from "../../src/editor/components/registry.mjs";
 import { CODE } from "../../src/editor/components/kit.mjs";
 import { connectPages } from "../../src/editor/page/page-objects.mjs";
 import { createPull, kitMissing } from "../../src/editor/page/pull/apply.mjs";
 import { COMMON_CELLS, ordersIn, planPull } from "../../src/editor/page/pull/plan.mjs";
 import { commitEdits, hashOf, instrument, shownSource } from "../../src/editor/source.mjs";
-import { withKitTags } from "../../src/render/assets.mjs";
+import { assetTags, publicPathOf, withKitTags } from "../../src/render/assets.mjs";
+import { COMPONENTS } from "../../src/shared/components/index.mjs";
+import { bringKit, watchKit } from "../../src/editor/page/kit.mjs";
+import { loadScript } from "../../src/editor/page/ui.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
 import { frameShell, unitShell } from "../../src/editor/source/units.mjs";
 import { advance, browser, clock, open, page, play, removeUnit, seal, server, stop, storage } from "./page-harness.mjs";
@@ -82,6 +85,19 @@ const studio = (source) => {
   return { document, map, commits, baselines };
 };
 const plan = (source, next, patchable = () => true) => planPull(studio(source).commits.pullView(), served(next).file, { patchable });
+{
+  // A unit the file's map names `guessed` (a local folder's Markdown written outside, its shadow id matched to the page's by
+  // its words alone: editor/formats.mjs, stage P3a), paired by its id: a guess, whose words' undo steps the pull refuses.
+  const IDS = page(`  <p data-block-id="para0001">甲段落，写的是开头。</p>\n  <p data-block-id="para0002">乙段落，写的是中间。</p>`);
+  const changed = IDS.replace("乙段落，写的是中间。", "乙段落，写的是中间，改过。");
+  const pageView = studio(IDS).commits.pullView();
+  const unitOf = (id) => pageView.units.find((unit) => unit.blockId === id)?.id;
+  const sure = planPull(pageView, served(changed).file, { patchable: () => true });
+  assert.ok(sure.ok && sure.guessed.size === 0, "paired by ids the file's map does not name: no guess");
+  const guessed = planPull(studio(IDS).commits.pullView(), { ...served(changed).file, guessed: ["para0002"] }, { patchable: () => true });
+  assert.ok(guessed.ok && guessed.units.size === 2, guessed.reason);
+  assert.deepEqual([...guessed.guessed], [unitOf("para0002")], "the one the map names guessed is a guess, paired all the same");
+}
 {
   const same = plan(SOURCE, SOURCE);
   assert.ok(same.ok && same.same && same.changes.length === 0, "the file as the page opened on it: nothing to show");
@@ -369,6 +385,51 @@ try {
     assert.deepEqual(order(), ["甲段落。", "乙段落。", "拆出的段。"], "moved where the file has it");
     try { history.undo(); } catch {} // (the harness's selection has no ranges to put back)
     assert.deepEqual(order(), ["甲段落。", "乙段落。"], "the undo of the split takes it out, wherever the Agent put it");
+  }
+
+  // The reader deletes a paragraph, saved; someone else's write puts it back by its id (an old copy of a Gallery document,
+  // whose ids are its file's; a Markdown block taken out by a write of theirs while the reader's deletion waited, put back
+  // by its shadow id: editor/formats.mjs `revived`), taken in: the undo of the deletion is refused ("pulled"), never putting
+  // the deleted element back beside the one the write put in, two blocks of one id (C3b's second review: the page then
+  // waited for good, the words typed in the second written nowhere). Its redo the same, after an undo.
+  for (const redo of [false, true]) {
+    const net = server(SOURCE.replace("<p>乙段落", '<p data-block-id="bbbb1111">乙段落'));
+    const whole = net.file;
+    const t = opened(net);
+    const refused = [];
+    const history = createHistory({ changed: () => {}, beforeUndo: () => {}, blocks: () => ({ select() {}, clear() {} }), afterText: () => {}, refuse: (why) => refused.push(why), mergedOff: (hosts) => t.commits.unseen(hosts) });
+    t.pull = createPull({ commits: () => t.commits, merged: (host) => history.merged(host), rebased: (moved) => history.pulled(moved), after: () => {}, win: t.document.defaultView, read: async () => page2(t.net) });
+    const host = t.text("乙段落");
+    if (redo) {
+      // Made by the reader (Enter), saved, undone (saved): its redo puts it back.
+      net.file = whole.replace(/\n\s*<p[^>]*>乙段落，写的是中间。<\/p>/, "");
+      assert.equal((await t.pull({ accept: () => true, ready: () => true, store: () => {} })).outcome, "applied");
+      assert.ok(!t.text("乙段落"));
+      const before = t.text("丙段落");
+      history.struct([before.parentElement], [], () => {
+        before.before(host);
+        return { touched: [] };
+      });
+      t.change(true);
+      await t.autosave.flush();
+      try { history.undo(); } catch {}
+    } else {
+      history.struct([host.parentElement], [], () => {
+        host.remove();
+        return { touched: [] };
+      });
+    }
+    t.change(true);
+    await t.autosave.flush();
+    assert.ok(!net.file.includes("乙段落"), "the reader's deletion saved");
+    net.file = whole.replace("丙段落，在后面。", "丙段落，在后面（AI）。");
+    assert.equal((await t.pull({ accept: () => true, ready: () => true, store: () => {} })).outcome, "applied", "the write putting it back taken in");
+    const ids = () => [...t.document.querySelectorAll("main [data-block-id]")].map((node) => node.getAttribute("data-block-id"));
+    assert.equal(ids().filter((id) => id === "bbbb1111").length, 1, "its id on the page once");
+    try { redo ? history.redo() : history.undo(); } catch {}
+    assert.equal(ids().filter((id) => id === "bbbb1111").length, 1, `${redo ? "redo" : "undo"}: its id on the page once still (${ids().join(" ")})`);
+    assert.deepEqual(refused, ["pulled"], "refused: the write put it back");
+    assert.equal(t.commits.build(), null, "nothing to commit");
   }
 
   // A unit the file has another of in its place (a section the Agent made a callout of: not paired, taken out, a
@@ -718,6 +779,107 @@ try {
       assert.deepEqual([browser.reloads - reloads, t.conflicts.map((entry) => entry.reason)], [0, ["missing"]], "a card, no reload");
       assert.equal(net.file, after, "the Agent's paragraph untouched");
       assert.ok(t.text("读者补充"), "the reader's words still on the page");
+    }
+  }
+
+  // C3 (src/server/announce.mjs: a run of writes told while its writer writes on, the stream's "other early"; autosave.mjs
+  // heardEarly). The Agent takes out the paragraph the reader is typing in, told early: no commit goes for it at once (a pull
+  // that would commit first waits for the next word), nothing written, no card; the Agent puts it back, told early again:
+  // taken in around the reader's words, which go in at their own pace where they were, no card. The same write told as any
+  // (once quiet): committed first, a card, as before.
+  for (const early of [true, false]) {
+    const net = server(SOURCE.replace("<p>乙段落", '<p data-block-id="bbbb1111">乙段落'));
+    const whole = net.file;
+    const t = opened(net, undefined, { pull: (one) => pulls(one) });
+    const commits = () => net.posts.filter((post) => !post.url.includes("/reverted")).length;
+    type(t.text("乙段落"), "乙段落（读者），写的是中间。");
+    t.change();
+    net.file = whole.replace(/\n\s*<p[^>]*>乙段落，写的是中间。<\/p>/, "");
+    const reloads = browser.reloads;
+    t.autosave.heard(hashOf(net.file), false, clock.now, true, undefined, early);
+    await advance(500);
+    if (!early) {
+      assert.equal(commits(), 1, "told as any: committed first, at once");
+      assert.deepEqual(t.conflicts.map((entry) => entry.reason), ["missing"], "a card: the file has the block no more, as before");
+      continue;
+    }
+    assert.deepEqual([commits(), t.conflicts.length, browser.reloads - reloads], [0, 0, 0], "told early: no commit at once, no card, no reload");
+    assert.ok(t.text("乙段落（读者）"), "the reader's words on the page");
+    net.file = whole.replace("丙段落，在后面。", "丙段落，在后面（AI）。");
+    t.autosave.heard(hashOf(net.file), false, clock.now, true, undefined, true);
+    await advance(300);
+    assert.equal(t.text("丙段落").textContent, "丙段落，在后面（AI）。", "put back, and another change: taken in around the reader's words");
+    await advance(3000);
+    assert.ok(net.file.includes("乙段落（读者），写的是中间。") && net.file.includes("丙段落，在后面（AI）。"), "the reader's words written where they were, at their own pace");
+    assert.deepEqual([t.conflicts.length, browser.reloads - reloads], [0, 0], "no card at any time, no reload");
+  }
+  // Told early, the caret in the paragraph the Agent takes out (nothing typed): asked again later, never shown anew for it
+  // while the writer writes on, however long the reader stays; the same write told once quiet: shown anew, as before.
+  {
+    const net = server(SOURCE.replace("<p>乙段落", '<p data-block-id="bbbb1111">乙段落'));
+    const t = opened(net, undefined, { pull: (one) => pulls(one) });
+    const host = t.text("乙段落");
+    const range = t.document.createRange();
+    range.setStart(host.firstChild, 2);
+    const selection = t.document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const real = globalThis.getSelection;
+    globalThis.getSelection = () => t.document.getSelection();
+    globalThis.document = t.document; // where the page shown anew keeps the caret (autosave.mjs viewNow)
+    try {
+      net.file = net.file.replace(/\n\s*<p[^>]*>乙段落，写的是中间。<\/p>/, "");
+      const reloads = browser.reloads;
+      t.autosave.heard(hashOf(net.file), false, clock.now, true, undefined, true);
+      await advance(20000);
+      assert.ok(browser.reloads === reloads && host.isConnected, `told early: the caret's paragraph kept, no reload (${browser.reloads - reloads})`);
+      t.autosave.heard(hashOf(net.file), false, clock.now, true);
+      await advance(20000);
+      assert.equal(browser.reloads, reloads + 1, "told once quiet: shown anew once the reader paused, as before");
+    } finally {
+      globalThis.getSelection = real;
+      delete globalThis.document;
+    }
+  }
+  // Told early (the caret held as above), then the reader's words elsewhere committed over the Agent's write that took the
+  // caret's paragraph out (the commit landing in the run's quiet): the run's closing telling is of the page's own version
+  // (announce.mjs `closing`), heard as one of its own. The run is over: shown anew once the reader paused, as if told once
+  // quiet. Before, never (C3b's second review: heardEarly was cleared by someone else's telling alone, none came).
+  {
+    const net = server(SOURCE.replace("<p>乙段落", '<p data-block-id="bbbb1111">乙段落'));
+    const t = opened(net, undefined, { pull: (one) => pulls(one) });
+    const host = t.text("乙段落");
+    const real = globalThis.getSelection;
+    globalThis.getSelection = () => t.document.getSelection();
+    globalThis.document = t.document; // where the page shown anew keeps the caret (autosave.mjs viewNow)
+    try {
+      const told = net.file.replace("丙段落，在后面。", "丙段落，在后面（AI）。");
+      net.file = told;
+      t.autosave.heard(hashOf(net.file), false, clock.now, true, undefined, true);
+      await advance(500);
+      assert.equal(t.text("丙段落").textContent, "丙段落，在后面（AI）。", "told early: taken in");
+      type(t.text("丙段落"), "丙段落，在后面（AI）（读者）。");
+      t.change();
+      const range = t.document.createRange();
+      range.setStart(host.firstChild, 2);
+      const selection = t.document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      net.file = net.file.replace(/\n\s*<p[^>]*>乙段落，写的是中间。<\/p>/, ""); // the Agent's last write, untold
+      const reloads = browser.reloads;
+      await t.autosave.flush(); // the reader's commit, over it
+      assert.ok(net.file.includes("（读者）") && !net.file.includes("乙段落"), "the reader's words written, the Agent's write kept");
+      await advance(5000);
+      assert.ok(browser.reloads === reloads && host.isConnected, "the caret's paragraph held while the run may go on");
+      t.autosave.heard(hashOf(net.file), false, clock.now, false, undefined, true); // the page's own version told early ("early")
+      await advance(5000);
+      assert.ok(browser.reloads === reloads && host.isConnected, "its own version told early: the run goes on, still held");
+      t.autosave.heard(hashOf(net.file), false, clock.now, false, undefined, false); // the closing telling: the page's own version
+      await advance(5000);
+      assert.equal(browser.reloads, reloads + 1, "the run closed by the page's own write: shown anew once the reader paused");
+    } finally {
+      globalThis.getSelection = real;
+      delete globalThis.document;
     }
   }
 
@@ -1179,6 +1341,91 @@ try {
     }
   }
 
+  // pull-empty-place (2026-12-14). An empty paragraph a Markdown page holds until it has words (collectEdits `quiet`: the
+  // map's profile, made by Enter) stays between the units it stood between when the write takes units out and puts
+  // others in around it (a paragraph made a heading: not paired, replaced): right after the one before it where that one
+  // stays, else right before the one after it; with both gone, as many units into what was put in their place as it
+  // stood after of those taken out; above them all where it stood above them all. arrange() placed units by units alone,
+  // so one put in after the unit before it went in front of it (main: the empty paragraph at the end of its box, or at its
+  // top). Nothing to commit after it (it waits still), and two waiting side by side keep their order.
+  {
+    const four = page("  <p>一段。</p>\n  <p>二段。</p>\n  <p>三段。</p>\n  <p>四段。</p>\n");
+    const heading = (words) => (source) => source.replace(`<p>${words}</p>`, `<h2>${words.replace("。", "（标题）")}</h2>`);
+    const cases = [
+      { label: "the one after it replaced", after: "二段", change: heading("三段。"), order: ["一段。", "二段。", "", "三段（标题）", "四段。"] },
+      { label: "the one before it replaced", after: "二段", change: heading("二段。"), order: ["一段。", "二段（标题）", "", "三段。", "四段。"] },
+      { label: "both replaced", after: "二段", change: (source) => heading("三段。")(heading("二段。")(source)), order: ["一段。", "二段（标题）", "", "三段（标题）", "四段。"] },
+      { label: "above every unit, the first replaced", after: null, change: heading("一段。"), order: ["", "一段（标题）", "二段。", "三段。", "四段。"] },
+      { label: "the last replaced, it after it", after: "四段", change: heading("四段。"), order: ["一段。", "二段。", "三段。", "四段（标题）", ""] },
+      { label: "two side by side, the one after them replaced", after: "二段", twice: true, change: heading("三段。"), order: ["一段。", "二段。", "", "", "三段（标题）", "四段。"] },
+    ];
+    for (const { label, after, twice, change, order } of cases) {
+      const net = server(four);
+      const t = opened(net);
+      t.map.profile = "markdown"; // as a local folder's Markdown page: an empty paragraph made on it waits for words
+      const made = [];
+      for (let count = twice ? 2 : 1; count > 0; count--) {
+        const empty = newHost(t.document, "paragraph");
+        empty.__mine = made.length;
+        made.push(empty);
+        if (after) (made.length > 1 ? made.at(-2) : t.text(after)).after(empty);
+        else t.text("一段").before(empty);
+      }
+      t.change(true);
+      net.file = change(net.file);
+      const result = await pullNow(t);
+      assert.equal(result.outcome, "applied", `${label}: ${result.reason}`);
+      const shown = [...t.document.querySelectorAll("main > p, main > h2")].map((node) => node.textContent);
+      assert.deepEqual(shown, order, label);
+      assert.ok(made.every((node) => node.isConnected), `${label}: the same elements`);
+      assert.deepEqual([...t.document.querySelectorAll("main > [data-ge-new]")].map((node) => node.__mine), made.map((node) => node.__mine), `${label}: in their order`);
+      assert.equal(t.commits.build(), null, `${label}: nothing to commit, it waits for words still`);
+    }
+  }
+  // Its review: the empty paragraph put back (placed) goes only into the lists of the undo steps that held it. A step
+  // recorded before it was made (the reader's paragraph made and saved before it, in the same box) took it in too, so
+  // that undoing that step, after the empty paragraph's own Enter was undone, put it back on the page, where no undo took
+  // it out again (an empty paragraph out of nowhere, the redo of that step putting it back with it).
+  {
+    const net = server(page("  <p>一段。</p>\n  <p>二段。</p>\n  <p>三段。</p>\n"));
+    const t = opened(net);
+    t.map.profile = "markdown";
+    const history = createHistory({ changed: () => {}, beforeUndo: () => {}, blocks: () => ({ select() {}, clear() {} }), afterText: () => {}, mergedOff: (hosts) => t.commits.unseen(hosts) });
+    t.pull = createPull({ commits: () => t.commits, merged: (host) => history.merged(host), rebased: (moved) => history.pulled(moved), after: () => {}, win: t.document.defaultView, read: async () => page2(t.net) });
+    const first = t.text("一段");
+    let made;
+    history.struct([first.parentElement], [first], () => {
+      made = newHost(t.document, "paragraph");
+      made.textContent = "读者段。";
+      first.after(made);
+      return { touched: [first, made], focus: made };
+    });
+    t.change(true);
+    await t.autosave.flush();
+    assert.ok(net.file.includes("读者段。"), "the reader's paragraph saved");
+    history.struct([made.parentElement], [made], () => {
+      const empty = newHost(t.document, "paragraph");
+      made.after(empty);
+      return { touched: [made, empty], focus: empty };
+    });
+    t.change(true);
+    net.file = net.file.replace(/<p([^>]*)>二段。<\/p>/, "<h2$1>二段（标题）</h2>");
+    assert.equal((await pullNow(t)).outcome, "applied");
+    const shown = () => [...t.document.querySelectorAll("main > p, main > h2")].map((node) => node.textContent);
+    assert.deepEqual(shown(), ["一段。", "读者段。", "", "二段（标题）", "三段。"], "between its neighbours");
+    const steps = [];
+    for (const step of ["undo", "undo", "redo", "redo"]) {
+      try { history[step](); } catch {} // (the harness's selection has no ranges to put back)
+      steps.push(shown());
+    }
+    assert.deepEqual(steps, [
+      ["一段。", "读者段。", "二段（标题）", "三段。"],
+      ["一段。", "二段（标题）", "三段。"],
+      ["一段。", "读者段。", "二段（标题）", "三段。"],
+      ["一段。", "读者段。", "", "二段（标题）", "三段。"],
+    ], "undone and redone: the empty paragraph out and back with its own Enter alone");
+  }
+
 } finally {
   stop();
 }
@@ -1198,6 +1445,86 @@ try {
   assert.equal(named["甲段落，写的是开头。"], map.blocks.find((block) => block.inner === "甲段落，写的是开头。").unit, "a unit it opened on: its number then");
   assert.equal(named["丙段落，在后面。"], -1, "one past the count it kept: none");
   void seal;
+}
+
+// 5a-Y. What comes onto the page brings the files of the kit it uses (page/kit.mjs), by the render's rule (shared/components/
+// index.mjs usedComponents, which render/assets.mjs usedAssets asks of a page it serves), as the map lists them for each of the
+// kit's components (`kit`: their tags as the render writes them, src/editor/service.mjs blockKit): a page served without a file
+// has every one a load of it would be served with once a block made on it (data-ge-new) uses it, and none other, so the pull's
+// kitMissing finds nothing (until then a custom block whose template holds a <table> left the page without tables.js, and the
+// next write of someone else's showed it anew, its undo steps gone: 5a-X's D2); what a custom block writes into its parts
+// brings them too; and no file comes twice, whichever of the editor's loads comes first (ui.mjs loadScript, by its path).
+{
+  const href = (asset) => `${publicPathOf(asset)}?v=1`;
+  const kit = Object.fromEntries(COMPONENTS.filter((component) => (component.assets ?? []).length > 0).map((component) => [component.id, assetTags(component.assets, href)]));
+  const served = (body) => new JSDOM(withKitTags(page(body), { href })).window.document;
+  const marks = (doc) => [...doc.querySelectorAll("[data-doc-kit], [data-doc-vendor]")].map((node) => node.getAttribute("data-doc-kit") ?? node.getAttribute("data-doc-vendor")).sort();
+  const BASE = "  <p>前面一段。</p>\n";
+  const ROWS = '<div class="rows" data-doc-component="local/rows"><h3>表</h3><table><thead><tr><th>事项</th></tr></thead><tbody><tr><td>第一行</td></tr></tbody></table></div>';
+  // A block made on the page: put in as the editor puts one, then the observer's turn.
+  const make = async (doc, markup) => {
+    const template = doc.createElement("template");
+    template.innerHTML = markup;
+    const made = template.content.firstElementChild;
+    made.setAttribute("data-ge-new", "");
+    doc.querySelector("main").append(...template.content.childNodes);
+    await new Promise((resolve) => setImmediate(resolve));
+    return made;
+  };
+  const scripts = (doc, path) => [...doc.querySelectorAll("script[src]")].filter((node) => node.getAttribute("src").split("?")[0] === path).length;
+
+  // No file twice (first, while ui.mjs has loaded nothing in this run): a tag put for a block, then the editor's own load of
+  // that file; and the editor's own load first (a code block made: components/code/page.mjs), then a block that uses it.
+  {
+    const shown = served(BASE);
+    watchKit(kit, shown);
+    const was = Object.getOwnPropertyDescriptor(globalThis, "document");
+    globalThis.document = shown;
+    try {
+      await make(shown, ROWS);
+      assert.equal(scripts(shown, "/kit/tables.js"), 1, "the block brought tables.js");
+      void loadScript("/kit/tables.js", () => false);
+      assert.equal(scripts(shown, "/kit/tables.js"), 1, "the editor's load of it after waits for that tag");
+      void loadScript("/kit/code.js", () => false);
+      await make(shown, '<div class="doc-code"><pre><code>let a = 1;</code></pre></div>');
+      assert.equal(scripts(shown, "/kit/code.js"), 1, "one the editor loaded by its address is the page's: not put again");
+    } finally {
+      if (was) Object.defineProperty(globalThis, "document", was);
+      else delete globalThis.document;
+    }
+  }
+
+  const cases = {
+    "a custom block's table, in a part it writes": ROWS,
+    "a chart": '<figure class="doc-figure"><div data-doc-chart="bar">[]</div><figcaption>图</figcaption></figure>',
+    "a formula": "<p>面积是 \\(\\pi r^2\\)。</p>",
+    "a detail card": '<dialog class="doc-dialog" id="card"><h2>卡</h2><p>内容。</p></dialog>',
+    "a Sheet area": '<div class="doc-sheets" data-doc-sheets="s"><div class="doc-sheet-tabs"><button class="doc-sheet-tab" data-sheet-tab="a">甲</button></div><section class="doc-sheet-panel" data-sheet-panel="a"><p>甲。</p></section></div>',
+    "a sample that names a table, a formula and a code block": "<pre><code>&lt;table&gt; doc-table doc-code \\(x\\)</code></pre>",
+  };
+  for (const [label, markup] of Object.entries(cases)) {
+    const shown = served(BASE);
+    watchKit(kit, shown);
+    await make(shown, markup);
+    const after = served(BASE + markup);
+    assert.deepEqual(kitMissing(after, shown), [], `${label}: the page has every file a load of it is served with`);
+    assert.deepEqual(marks(shown), marks(after), `${label}: and none other`);
+  }
+  assert.ok(marks(served(BASE + cases["a chart"])).includes("charts"), "the cases say something: a chart's page is served with charts.js");
+
+  // What a custom block writes (installed/page.mjs drafted: bringKit on its instance), on a page whose file holds it.
+  {
+    const shown = served(BASE + ROWS);
+    watchKit(kit, shown);
+    const instance = shown.querySelector('[data-doc-component="local/rows"]');
+    instance.querySelector("td").textContent = "\\(x^2\\)";
+    const after = served(BASE + instance.outerHTML);
+    assert.deepEqual(kitMissing(after, shown), ["katex-styles", "katex", "katex-auto-render", "math"], "what it wrote uses KaTeX, which the page lacks");
+    assert.deepEqual(bringKit(instance), ["katex-styles", "katex", "katex-auto-render", "math"], "brought, in their order");
+    assert.deepEqual(kitMissing(after, shown), [], "the page has them now");
+    assert.deepEqual(bringKit(instance), [], "and brings nothing twice");
+  }
+  watchKit({}, served(BASE));
 }
 
 console.log("pull: ok");

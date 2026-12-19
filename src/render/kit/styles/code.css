@@ -26,9 +26,13 @@
   /* A line's height, and the least a line takes (the editor's gutter and open code read it too). */
   --doc-code-line-height: 20px;
 }
-/* Code blocks often come several together: a group gap apart, as disclosures (details.css). */
-:is(.doc-code, .doc-diff):has(+ :is(.doc-code, .doc-diff)) { margin-bottom: var(--doc-group-gap); }
-:is(.doc-code, .doc-diff) + :is(.doc-code, .doc-diff) { margin-top: var(--doc-group-gap); }
+/* Code blocks often come several together: a group gap apart, as disclosures (details.css). The second's top margin
+   takes the first's bottom one (--doc-block-gap, above) back to the group gap, the two collapsing to 16 + (8 - 16) =
+   8px; never a sibling :has() for it (one restyles every block it may apply to as any block of the page comes, goes or
+   changes: 1.4 to 2.5 million elements restyled opening a 704 KB Markdown file; a unit test holds the kit to it). */
+:is(.doc-code, .doc-diff) + :is(.doc-code, .doc-diff) { margin-top: calc(var(--doc-group-gap) - var(--doc-block-gap)); }
+/* A figure card is a grid, whose margins never collapse: there the pair stays the 16px apart it always was. */
+.doc-figure > :is(.doc-code, .doc-diff) + :is(.doc-code, .doc-diff) { margin-top: 0; }
 
 /* The header: the arrow (no fill under the pointer, a short one while pressed), the
    title, the toolbar. */
@@ -77,6 +81,14 @@
    Gallery, the page's lang in a file of its own; tokens.css holds it). */
 .doc-code-title:empty::before { content: var(--doc-word-code-title); }
 .doc-code:has(> .doc-code-range) > .doc-code-title { grid-column-end: 3; }
+
+/* A code block written without a title (a local folder's Markdown: a fence has no place for one) has no header: its
+   code from its top edge, as far from it as its last line from its bottom edge is (the room below that line kept: the
+   place to edit it), its toolbar over its top right corner while the pointer is over it, no fold arrow (folded, nothing
+   of it would show). */
+.doc-code:not(:has(> .doc-code-title)) > pre { grid-area: 1 / 1 / 2 / -1; border-radius: 10px; padding-top: 14px; scroll-padding-top: 14px; }
+.doc-code:not(:has(> .doc-code-title)) > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
+.doc-code:not(:has(> .doc-code-title)) > .doc-code-fold { display: none; }
 
 /* An excerpt's lines (data-line-start), beside its title: 第 120–139 行 (code.js, from its first
    line's number and its count), after a dot, in its line numbers' color, never cut: the title's
@@ -137,7 +149,6 @@
   color: var(--doc-code-chrome);
   background: transparent;
   cursor: pointer;
-  transition: background .1s ease-in-out;
 }
 :is(.doc-code-copy, .doc-code-wrap) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 :is(.doc-code-copy, .doc-code-wrap):hover { background: var(--doc-hover); }
@@ -255,7 +266,7 @@
    fills soft, a thin strip at their left. */
 .doc-diff .doc-code-toolbar { background: none; box-shadow: none; }
 .doc-diff .doc-code-separator { display: none; }
-.doc-diff .doc-code-copy { opacity: 0; transition: opacity .2s ease, background .1s ease-in-out; }
+.doc-diff .doc-code-copy { opacity: 0; transition: opacity .2s ease; }
 .doc-diff:hover .doc-code-copy, .doc-diff .doc-code-copy:focus-visible { opacity: 1; }
 .doc-code-line.has-accent { border-left: 2px solid transparent; }
 .doc-code-line--added { background: var(--doc-diff-added-fill); }

@@ -2,15 +2,19 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { refusal, said, saying } from "../shared/i18n/index.mjs";
+import { PURPOSE, resolveResource, uploadName, uploadRef } from "../core/resources.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { extensionOf as extensionOfName, imageExtension, imageFile, mediaTypeOf, UPLOAD_LIMITS } from "../shared/media.mjs";
-import { slugPattern } from "../shared/reports.mjs";
-import { documentDirectory, documentFiles, layoutOf } from "../shared/workspace.mjs";
+import { globalPlaces } from "../shared/gallery-paths.mjs";
+import { slugPattern } from "../shared/places.mjs";
 import { fetchWeb, readWhole } from "./net-fetch.mjs";
 import { frameable as framed, unfurl as readPage } from "./unfurl.mjs";
 
-// The media store: what a report keeps in its own folder, <workspace>/<slug>/assets/, which its doc.html
-// refers to as assets/<file> (the preview serves them, an export embeds them: src/render/media-ref.mjs),
-// and the workspace's library of custom emojis. A file's name is its content's hash, so the same file is
+// The media store: what a document keeps of its own, where a new upload goes by default (the ResourceResolver's
+// uploadRef, src/core/resources.mjs: assets/ beside the document's source, which it refers to as assets/<file>: the
+// preview serves them, an export embeds them, src/render/media-ref.mjs), and the library of custom emojis (the asset folder's: src/shared/gallery-paths.mjs).
+// A document is found by its place (`places`: placeOf(slug), the runtime's or the edit service's store's), never by a
+// path put together here. A file's name is its content's hash (uploadName), so the same file is
 // kept once. What may be uploaded is the one table KINDS (its limits are shared/media.mjs UPLOAD_LIMITS):
 //   icon    a page's icon (components/icon/): an image, 2 MB at most, icon-<hash>.<extension>
 //   image   an image block's picture (components/image/): an image, 10 MB at most, image-<hash>.<extension>
@@ -18,8 +22,8 @@ import { frameable as framed, unfurl as readPage } from "./unfurl.mjs";
 //   embed   an embed block's file (components/embed/): an HTML or PDF file, 20 MB at most, embed-<hash>.<extension>
 // An image is any of PNG, JPEG, GIF, WebP, AVIF, SVG (shown as an image, whose scripts never run) or ICO,
 // by its bytes. A file comes from the page's 上传 (a file, a pasted or dropped one, or a link the server
-// downloads: an export may not reach the web), or, for an icon, from the library, <workspace>/.gallery/emoji-library/
-// (library.json and the images), which any report may take one from: copied into its folder then.
+// downloads: an export may not reach the web), or, for an icon, from the library (the asset folder's emoji-library/:
+// library.json and the images), which any report may take one from: copied into its folder then.
 // A bookmark's icon and cover are kept the same way (bookmark-icon-…, bookmark-cover-…).
 
 // The extension of the name a file came with (a link's query left off), or "".
@@ -87,33 +91,59 @@ const KINDS = {
  * The import (src/transfer/) keeps its files so, with no size limit: they come with their pages.
  */
 export function keptName(kind, hash, head, given) {
-  const extension = KINDS[kind].extension(head, given);
-  return `${kind}-${hash.slice(0, 12)}${extension ? `.${extension}` : ""}`;
+  return uploadName({ kind, sha256: hash, extension: KINDS[kind].extension(head, given) });
 }
 
-export function createMediaStore({ reportsDirectory }) {
-  const libraryDirectory = layoutOf(reportsDirectory).emojiLibrary;
-  // A document's folder, when it holds a document (its doc.html, or an old one's report.html), else null.
+// The adds to each emoji library (its library.json, by its full path) one at a time, whichever store asks: each reads the
+// list and writes it back, and the app host's store and every folder runtime's (5a-J) add to the one library of the asset
+// folder, so two at once would keep only the second. The last add's run, settled, per library.
+const libraryAdds = new Map();
+function oneAtATime(file, job) {
+  const key = path.resolve(file);
+  const run = (libraryAdds.get(key) ?? Promise.resolve()).then(job);
+  const settled = run.then(() => {}, () => {});
+  libraryAdds.set(key, settled);
+  settled.then(() => { if (libraryAdds.get(key) === settled) libraryAdds.delete(key); });
+  return run;
+}
+
+/**
+ * The media store of the documents `places` finds (placeOf(slug) -> a DocumentPlace, null for none: the runtime's
+ * resolver of places, or the edit service's store's), its emoji library the folder `emojiLibrary` (the asset folder's,
+ * src/shared/gallery-paths.mjs globalPlaces, where it is given none).
+ */
+export function createMediaStore({ emojiLibrary = null, places = null } = {}) {
+  const libraryDirectory = emojiLibrary ?? globalPlaces().emojiLibrary;
+  // A document's place, when its source is there, else null.
   const documentOf = async (slug) => {
-    const directory = documentDirectory(slug, reportsDirectory);
-    return (await fs.stat(documentFiles(directory).html).catch(() => null)) ? directory : null;
+    const place = places?.placeOf(slug) ?? null;
+    return place && (await fs.stat(place.sourcePath).catch(() => null)) ? place : null;
   };
   const libraryFile = path.join(libraryDirectory, "library.json");
   const failure = (status, reason, message) => [status, { ok: false, reason, ...saying(message) }];
 
-  // A file kept in a folder under its hash: its file name. `extension(bytes, given)` tells (or refuses)
-  // its extension, before the size is looked at.
-  async function keep(directory, bytes, { stem, limit, words = PICTURE, extension = pictureExtension, given }) {
+  // A file kept under its hash (uploadName: <stem>-<12 hex>.<extension>): in the document at `place` where a new upload
+  // goes (uploadRef: assets/ beside it), answering the reference the document writes; or right in `directory` (the
+  // emoji library), answering its file name. `extension(bytes, given)` tells (or refuses) its extension, before the size
+  // is looked at.
+  async function keep({ place = null, directory = null }, bytes, { stem, limit, words = PICTURE, extension = pictureExtension, given }) {
     const kind = extension(bytes, given);
     if (bytes.length > limit) throw refused("size", words.big(limit / 1024 / 1024));
-    const name = `${stem}-${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}${kind ? `.${kind}` : ""}`; // keptName's, for any stem
-    await fs.mkdir(directory, { recursive: true });
-    const file = path.join(directory, name);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const kept = place ? uploadRef(place, { kind: stem, sha256, extension: kind }) : null;
+    // A document's upload goes where its reference resolves with the disk (src/core/resources.mjs): its folder's real path in
+    // the document's root, before the folder is made and after (assets/ a junction out of it is no place to write: the
+    // route would not hand the file back, and the write would land outside).
+    const placed = () => resolveResource(place, kept.ref, PURPOSE.file, diskFiles);
+    if (kept && !placed().allowed) throw refused("outside", "这篇文档的附件文件夹指向文档外面，没有存");
+    const file = kept?.path ?? path.join(directory, uploadName({ kind: stem, sha256, extension: kind }));
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    if (kept && !placed().allowed) throw refused("outside", "这篇文档的附件文件夹指向文档外面，没有存");
     if (!(await fs.stat(file).catch(() => null))) await fs.writeFile(file, bytes);
-    return name;
+    return kept ? kept.ref : path.basename(file);
   }
-  // An image kept under `stem`: a bookmark's icon and cover, a custom emoji.
-  const keepPicture = (directory, bytes, stem, limit = UPLOAD_LIMITS.icon) => keep(directory, bytes, { stem, limit });
+  // An image kept under `stem`: a bookmark's icon and cover (`where` a document's place), a custom emoji (the library).
+  const keepPicture = (where, bytes, stem, limit = UPLOAD_LIMITS.icon) => keep(where, bytes, { stem, limit });
 
   // A link's file, downloaded (10 s, `limit` bytes at most, none of the rest read).
   async function download(url, limit, words = PICTURE) {
@@ -144,8 +174,8 @@ export function createMediaStore({ reportsDirectory }) {
     const { slug, data, url, library } = body ?? {};
     const kind = Object.hasOwn(KINDS, body?.kind) ? body.kind : "icon";
     if (typeof slug !== "string" || !slugPattern.test(slug)) return failure(400, "body");
-    const directory = await documentOf(slug);
-    if (!directory) return failure(404, "missing");
+    const place = await documentOf(slug);
+    if (!place) return failure(404, "missing");
     const { limit, words, extension, named } = KINDS[kind];
     try {
       let bytes;
@@ -161,8 +191,8 @@ export function createMediaStore({ reportsDirectory }) {
         if (!entry) return failure(404, "library", "这个自定义表情已不在表情库里");
         bytes = await fs.readFile(path.join(libraryDirectory, entry.file));
       } else return failure(400, "body");
-      const file = await keep(path.join(directory, "assets"), bytes, { stem: kind, limit, words, extension, given });
-      return [200, { ok: true, path: `assets/${file}`, ...(named ? { name: nameOf(given), size: bytes.length } : {}) }];
+      const kept = await keep({ place }, bytes, { stem: kind, limit, words, extension, given });
+      return [200, { ok: true, path: kept, ...(named ? { name: nameOf(given), size: bytes.length } : {}) }];
     } catch (error) {
       return failure(422, error.reason ?? "write", error);
     }
@@ -177,10 +207,10 @@ export function createMediaStore({ reportsDirectory }) {
   async function unfurl(body) {
     const { slug, url, parts = "all" } = body ?? {};
     if (typeof slug !== "string" || !slugPattern.test(slug) || typeof url !== "string" || !["all", "icon", "title"].includes(parts)) return failure(400, "body");
-    const directory = await documentOf(slug);
-    if (!directory) return failure(404, "missing");
+    const place = await documentOf(slug);
+    if (!place) return failure(404, "missing");
     try {
-      const page = await readPage(url, async (bytes, stem) => `assets/${await keepPicture(path.join(directory, "assets"), bytes, stem, UPLOAD_LIMITS.image)}`, { icon: parts !== "title", cover: parts === "all" });
+      const page = await readPage(url, (bytes, stem) => keepPicture({ place }, bytes, stem, UPLOAD_LIMITS.image), { icon: parts !== "title", cover: parts === "all" });
       return [200, { ok: true, ...page }];
     } catch (error) {
       return failure(422, error.reason ?? "download", error);
@@ -196,9 +226,11 @@ export function createMediaStore({ reportsDirectory }) {
   /**
    * POST /__gallery/edit/emoji-library { slug, name, url } | { name, data }: a custom emoji added to the
    * library, its image copied from the report's folder (url assets/<file>), downloaded, or given (data:
-   * the file, base64: gallery emoji add's local file); answers { ok, entry }.
+   * the file, base64: gallery emoji add's local file); answers { ok, entry }. One at a time with every add to that library
+   * (oneAtATime).
    */
-  async function addEmoji(body) {
+  const addEmoji = (body) => oneAtATime(libraryFile, () => addEmojiNow(body));
+  async function addEmojiNow(body) {
     const { slug, name, url, data } = body ?? {};
     if (typeof name !== "string" || !/^[\p{Ll}\p{Lo}\d_-]{1,49}$/u.test(name) || (typeof url !== "string" && typeof data !== "string")) return failure(400, "body");
     const list = await readLibrary();
@@ -206,9 +238,9 @@ export function createMediaStore({ reportsDirectory }) {
     try {
       let bytes;
       if (typeof data === "string") bytes = Buffer.from(data, "base64");
-      else if (imageFile(url) && typeof slug === "string" && slugPattern.test(slug)) bytes = await fs.readFile(path.join(documentDirectory(slug, reportsDirectory), url));
+      else if (typeof slug === "string" && slugPattern.test(slug) && resolveResource(places?.placeOf(slug), url, PURPOSE.picture).allowed) bytes = await fs.readFile(resolveResource(places.placeOf(slug), url, PURPOSE.picture, diskFiles).path ?? "");
       else bytes = await download(url, UPLOAD_LIMITS.icon);
-      const file = await keepPicture(libraryDirectory, bytes, "emoji");
+      const file = await keepPicture({ directory: libraryDirectory }, bytes, "emoji");
       const entry = { id: randomUUID(), name, file, created: Date.now() };
       await fs.writeFile(libraryFile, `${JSON.stringify([...list, entry], null, 2)}\n`);
       return [200, { ok: true, entry: entryOut(entry) }];

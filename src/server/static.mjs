@@ -52,14 +52,15 @@ export function fileIn(folder, relative) {
  * Answer `request` with a static file of `web` (the built workbench), `kit` or `vendor`; false when its
  * path is none of theirs. A GET or HEAD only.
  */
-export async function serveStatic(request, response, { web, kit, vendor }) {
+export async function serveStatic(request, response, { web, kit, vendor, workbench = null }) {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
   const pathname = new URL(request.url || "/", "http://localhost").pathname;
   let file = null;
   let headers = null;
   if (pathname === "/" || pathname === "/index.html") {
     if (!web) return false;
-    [file, headers] = [path.join(web, "index.html"), { "Cache-Control": "no-store", ...FRAMED_BY }]; // framed by Gallery's own pages alone
+    // Framed by Gallery's own pages alone, and framing Gallery's origin and the chart sandbox's alone (./web-frame.mjs workbenchPolicy).
+    [file, headers] = [path.join(web, "index.html"), { "Cache-Control": "no-store", ...FRAMED_BY, ...(workbench ? { "Content-Security-Policy": workbench } : {}) }];
   } else {
     const routes = [["/assets/", web && path.join(web, "assets"), "max-age=31536000, immutable"], ["/kit/", kit, "no-cache"], ["/vendor/", vendor, "no-cache"]];
     const route = routes.find(([prefix, folder]) => folder && pathname.startsWith(prefix));

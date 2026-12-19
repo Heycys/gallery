@@ -1,0 +1,5 @@
+LF line
+CRLF line
+lone CR lineLF again
+CRLF again
+last line, CRLF

@@ -4,10 +4,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
 import { SETTING_TYPES, changesProblem, isSettingKey, settingsOf, settingsProblem, settingsValues, storedAfter } from "../../src/shared/extension-settings.mjs";
 import { listCapabilities, readManifest, setExtensionEnabled, setExtensionSettings, settingsFile } from "../../src/shared/extension-manifest.mjs";
-import { dropGoneExtensions, readOutline } from "../../src/shared/outline.mjs";
+import { appOutlineAndFile, dropGoneExtensions } from "../../src/shared/outline.mjs";
+import { globalPlaces } from "../../src/shared/gallery-paths.mjs";
 import { installExtension, removeExtension } from "../../src/server/extension-install.mjs";
 import { startProductionServer } from "../../src/server/production.mjs";
 
@@ -62,17 +62,18 @@ const message = (problem) => problem?.message ?? null;
 }
 
 const root = await fs.mkdtemp(path.join(process.env.GALLERY_DATA_DIR + "-settings-"));
-const previous = { home: process.env.GALLERY_DEFAULT_WORKSPACE, data: process.env.GALLERY_DATA_DIR };
+const previous = { home: process.env.GALLERY_DEFAULT_WORKSPACE, data: process.env.GALLERY_DATA_DIR, assets: process.env.GALLERY_ASSETS_DIR };
 process.env.GALLERY_DEFAULT_WORKSPACE = path.join(root, "home");
 process.env.GALLERY_DATA_DIR = path.join(root, "data");
-const home = process.env.GALLERY_DEFAULT_WORKSPACE;
+process.env.GALLERY_ASSETS_DIR = path.join(root, "assets"); // the extensions installed in a folder of the test's own
+// The settings in the data folder's settings.json (globalPlaces' settings), the extensions in the asset folder, the sidebar's
+// outline the data folder's workbench.json (globalPlaces' workbench), the backend's file in the data folder's extensions/<id>/.
+const outlineFile = () => globalPlaces().workbench;
 let service, pid;
 const running = (value) => { try { process.kill(value, 0); return true; } catch { return false; } };
 const cli = (...args) => promisify(execFile)(process.execPath, [path.resolve("src/cli/bin.mjs"), "extension", ...args], { env: { ...process.env, GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_BROWSER: "1" }, timeout: 30000 });
-const config = async () => JSON.parse(await fs.readFile(path.join(home, "gallery.json"), "utf8"));
+const config = async () => JSON.parse(await fs.readFile(globalPlaces().settings, "utf8"));
 try {
-  await ensureWorkspace(home);
-
   // ---------- the manifest ----------
   const source = path.join(root, "yuque-publish"); await fs.mkdir(source);
   const manifest = {
@@ -88,7 +89,7 @@ try {
   await fs.writeFile(path.join(broken, "extension.json"), JSON.stringify({ settings: [{ key: "mode", type: "select", label: "模式", default: "a" }] }));
   await assert.rejects(readManifest(broken), /settings\[0\]\.type 不认识："select"/, "an unknown type fails the manifest");
   await assert.rejects(installExtension(broken), /type 不认识/, "and its install");
-  const placed = path.join(layoutOf(home).extensions, "broken");
+  const placed = path.join(globalPlaces().extensions, "broken");
   await fs.mkdir(placed, { recursive: true }); await fs.copyFile(path.join(broken, "extension.json"), path.join(placed, "extension.json"));
   const check = await cli("check", "broken").catch((error) => error);
   assert.ok(check.code === 1 && /FAIL .*extension\.json: settings\[0\]\.type 不认识："select"/.test(check.stderr), `gallery extension check fails on it, saying why: ${check.stderr}`);
@@ -104,9 +105,9 @@ try {
   await setExtensionEnabled({ id, enabled: true });
 
   // ---------- the outline as the server starts: the columns of extensions that are gone taken out ----------
-  await fs.mkdir(path.join(layoutOf(home).extensions, "sleeper", "columns"), { recursive: true }); // there, switched off
-  await fs.writeFile(path.join(layoutOf(home).extensions, "sleeper", "extension.json"), "{}");
-  await fs.writeFile(path.join(layoutOf(home).extensions, "sleeper", "columns", "wiki.json"), JSON.stringify({ title: "睡", entries: [] }));
+  await fs.mkdir(path.join(globalPlaces().extensions, "sleeper", "columns"), { recursive: true }); // there, switched off
+  await fs.writeFile(path.join(globalPlaces().extensions, "sleeper", "extension.json"), "{}");
+  await fs.writeFile(path.join(globalPlaces().extensions, "sleeper", "columns", "wiki.json"), JSON.stringify({ title: "睡", entries: [] }));
   const stale = {
     version: 2, children: { "": [] }, head: ["search", "new"], favorites: ["kept"],
     groups: [
@@ -119,17 +120,17 @@ try {
       { id: "ext-other", extension: "yuque", title: "x" }, // not an extension's (its id is not its source's): the user's
     ],
   };
-  await fs.mkdir(path.dirname(layoutOf(home).outline), { recursive: true });
-  await fs.writeFile(layoutOf(home).outline, JSON.stringify(stale, null, 2));
-  assert.ok(!(await readOutline(home)).groups.some((group) => ["ext-yuque", "ext-gone:wiki"].includes(group.id)), "the read never shows a gone extension's column (no empty column in the sidebar)");
+  await fs.mkdir(path.dirname(outlineFile()), { recursive: true });
+  await fs.writeFile(outlineFile(), JSON.stringify(stale, null, 2));
+  assert.ok(!(await appOutlineAndFile()).outline.groups.some((group) => ["ext-yuque", "ext-gone:wiki"].includes(group.id)), "the read never shows a gone extension's column (no empty column in the sidebar)");
 
   service = await startProductionServer({ port: 0, web: null, signals: false, watch: false, log: { log() {}, warn: console.warn, error: console.error } });
-  const ids = async () => JSON.parse(await fs.readFile(layoutOf(home).outline, "utf8")).groups.map((group) => group.id);
+  const ids = async () => JSON.parse(await fs.readFile(outlineFile(), "utf8")).groups.map((group) => group.id);
   for (const until = Date.now() + 5000; (await ids()).includes("ext-yuque") && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
-  const pruned = JSON.parse(await fs.readFile(layoutOf(home).outline, "utf8"));
+  const pruned = JSON.parse(await fs.readFile(outlineFile(), "utf8"));
   assert.deepEqual(pruned.groups.map((group) => group.id), ["docs", `ext-${id}:docs`, "ext-sleeper:wiki", "ext-mine", "ext-other"], "as Gallery starts, the columns of gone extensions leave the file: a disabled one's and the user's stay");
   assert.deepEqual([pruned.head, pruned.favorites, pruned.groups.at(-2)], [stale.head, stale.favorites, stale.groups[5]], "and nothing else of the file changes");
-  assert.deepEqual(await dropGoneExtensions(home), [], "nothing more to take out: nothing written");
+  assert.deepEqual(await dropGoneExtensions(), [], "nothing more to take out: nothing written");
 
   // ---------- the backend reads its file; a change needs no restart ----------
   const origin = `http://127.0.0.1:${service.port}`;
@@ -139,7 +140,7 @@ try {
   const set = (values) => fetch(origin + "/__gallery/extensions/settings", { method: "POST", headers, body: JSON.stringify({ id, values }) });
   let answer = await ask(); pid = answer.pid;
   assert.equal(answer.file, settingsFile(id));
-  assert.equal(answer.file, path.join(home, ".gallery", "extensions", id, "settings.json"), "GALLERY_EXTENSION_SETTINGS: the default workspace's .gallery/extensions/<id>/settings.json");
+  assert.equal(answer.file, path.join(process.env.GALLERY_DATA_DIR, "extensions", id, "settings.json"), "GALLERY_EXTENSION_SETTINGS: the data folder's extensions/<id>/settings.json");
   assert.deepEqual(answer.settings, { uniformLook: true, compact: false }, "written before it started, the defaults filled in");
   assert.deepEqual(await config().then((value) => value.extensions[id]), { enabled: true }, "nothing chosen yet: nothing kept");
   const switched = await set({ uniformLook: false });
@@ -201,5 +202,7 @@ try {
   await service?.close();
   if (pid && running(pid)) process.kill(pid);
   process.env.GALLERY_DEFAULT_WORKSPACE = previous.home; process.env.GALLERY_DATA_DIR = previous.data;
+  if (previous.assets === undefined) delete process.env.GALLERY_ASSETS_DIR;
+  else process.env.GALLERY_ASSETS_DIR = previous.assets;
   await fs.rm(root, { recursive: true, force: true });
 }

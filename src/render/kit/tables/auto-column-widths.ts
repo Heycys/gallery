@@ -199,7 +199,12 @@ function linesOf(text: string, room: number, breaks: RegExp, measure: (text: str
   }
   return lines;
 }
-export function allocateColumnWidths(columns: ColumnInput[], options: ColumnWidthOptions): ColumnLayout[] {
+/**
+ * `measureText`: the texts' widths in `options.font` (createTextMeasurer's, each kept), the page's own where it keeps
+ * one for the font (the kit's tables/layout.js: a measurer per font, gone when a face of it loads), so that a table laid
+ * out again does not measure its words again; a measurer of its own, made for the call, without one.
+ */
+export function allocateColumnWidths(columns: ColumnInput[], options: ColumnWidthOptions, measureText?: (text: string) => number): ColumnLayout[] {
   const config = {...defaults, ...options};
   if (!Number.isFinite(config.totalWidth) || config.totalWidth <= 0) throw new Error('totalWidth must be positive and finite.');
   for (const key of ['percentile', 'hardMinWidth', 'narrativeMinWidth', 'tokenHeavyMinWidth', 'compactMaxProtectedWidth', 'cellPadding', 'columnOverhead'] as const) {
@@ -212,7 +217,7 @@ export function allocateColumnWidths(columns: ColumnInput[], options: ColumnWidt
   if (typeof config.font !== 'string' || !config.font.trim()) throw new Error('font must be a nonempty string.');
   if (!Array.isArray(columns)) throw new Error('columns must be an array.');
   const keys = new Set<string>();
-  const measure = createTextMeasurer(config.font);
+  const measure = measureText ?? createTextMeasurer(config.font);
   const compactTargets: Array<{column: ColumnLayout; width: number}> = [];
   // A short text column's floors by its words: `whole` each word whole, `least` down to its median word;
   // `long`: values wider than its protection (they wrap at its floor already).

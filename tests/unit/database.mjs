@@ -9,16 +9,20 @@ import { JSDOM } from "jsdom";
 import { loadKitFile } from "../../src/render/kit-build.mjs";
 import { ICONS_CLASS, cellText, cellValue, fileDate, fileNumber, isDate, layoutOf, newDatabase, numberText, optionIcons, optionName, optionNames, problemSaid, readDatabase, readElement, safeAddress, tableMarkup, writeDatabase } from "../../src/shared/database.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { NEW_KEYS } from "../../src/shared/renamed-storage.mjs";
 import { allOf, fullRows, nodesOf, openForReading, viewOf } from "../../src/transfer/read-view.mjs";
 import { EN } from "../../src/render/kit/database/words-en.js";
+import { EN as CORE_EN } from "../../src/shared/grid/words.mjs";
+import { atDay } from "./fixtures/fixed-day.mjs";
+import { placed } from "./fixtures/placed.mjs";
 
 // A database (多维表格: src/shared/database.mjs, render/kit/database/): the file's values read and written
 // back as they were (a number as its value, an option by its name, several apart by ", ", a date, ✓),
 // what is no value of its kind kept as written, a table with no JSON read as columns of words, options a
 // cell names that its column does not list added and not written until the column changes, the markup of
-// its table read back as itself; the formula language and a view's filters, sorts, groups and counts (the
-// kit's data modules, bundled here as the kit bundles them); every word the drawing says in Chinese with
-// its English and none left over; the kit's files, React bundled in with its licence; gallery read's rows.
+// its table read back as itself; the formula language and a view's filters, sorts, groups and counts (a table's core,
+// src/shared/grid/, and the kit's data modules, bundled here as the kit bundles them); every word the drawing and the
+// core say in Chinese with its English and none left over; the kit's files, React bundled in with its licence; gallery read's rows.
 
 // ---------- values ----------
 {
@@ -113,6 +117,19 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   const grouped = readDatabase({ json: groups, header: [{ column: "t", name: "任务" }, { column: "g", name: "组" }], rows: [["a", "C D"]] });
   assert.deepEqual([grouped.views[0].filters[0].value, grouped.views[0].boardHidden], [["cd", "e"], ["cd"]], "an option a view names by a name of 、 found");
   assert.deepEqual([writeDatabase(grouped).json.views[0].filters[0].value, writeDatabase(grouped).json.views[0].boardHidden], [["cd", "e"], ["cd"]], "and written back by its id, none lost");
+  // "我" of a filter ("__me": the option of the reader's own name) is kept in a select's or a multi's filter as it is written, as "__none"
+  // is, and so is a range of days (op within, its value a word); a board's hidden columns do not take it.
+  const meFile = JSON.stringify({
+    columns: [{ id: "t", name: "任务", type: "title" }, { id: "g", name: "负责人", type: "select", options: [{ id: "a", name: "张三", color: "blue" }, { id: "b", name: "李四", color: "red" }] }, { id: "m", name: "协作", type: "multi", options: [{ name: "甲", color: "blue" }] }, { id: "d", name: "读完", type: "date" }],
+    views: [
+      { id: "v1", layout: "table", filters: [{ id: "f1", prop: "g", op: "is", value: ["__me"] }, { id: "f2", prop: "m", op: "nhas", value: ["__me", "甲"] }, { id: "f3", prop: "d", op: "within", value: "this_month" }, { id: "f4", prop: "t", op: "contains", value: "__me" }, { id: "f5", prop: "g", op: "isnot", value: ["__me", "__none", "王五"] }] },
+      { id: "v2", layout: "board", boardBy: "g", boardHidden: ["__me", "李四"] },
+    ],
+  });
+  const withMe = readDatabase({ json: meFile, header: [{ column: "t", name: "任务" }, { column: "g", name: "负责人" }, { column: "m", name: "协作" }, { column: "d", name: "读完" }], rows: [["写", "张三", "甲", "2026-12-03"]] });
+  assert.deepEqual(withMe.views[0].filters.map((filter) => filter.value), [["__me"], ["__me", "甲"], "this_month", "__me", ["__me", "__none"]], "__me read where an option is named (a name that is none left out), a range and a text filter's words as written");
+  assert.deepEqual(writeDatabase(withMe).json.views[0].filters.map((filter) => filter.value), [["__me"], ["__me", "甲"], "this_month", "__me", ["__me", "__none"]], "and written back as they were read");
+  assert.deepEqual(withMe.views[1].boardHidden, ["b"], "a board's hidden columns are options: __me is none of them");
   // The table's markup, read back by a browser's parser as itself.
   const markup = tableMarkup(written, layoutOf("\n        <thead>"));
   const { document } = new JSDOM("<!doctype html><body></body>").window;
@@ -133,6 +150,18 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   host.innerHTML = `<table>${oddMarkup}</table>`;
   assert.equal(host.querySelector("table").innerHTML, oddMarkup);
   assert.equal(readElement(host).rows[0][0], "x & y\nz", "a line break written as <br> and read back");
+}
+
+// ---------- 固定列: a table's first columns that stay as it scrolls sideways (a view's frozen, 1 unless it says) ----------
+{
+  const header = [{ column: "t", name: "任务" }, { column: "s", name: "状态" }];
+  const json = (views) => JSON.stringify({ columns: [{ id: "t", name: "任务", type: "title" }, { id: "s", name: "状态", type: "text" }], views });
+  const frozenOf = (views) => readDatabase({ json: json(views), header, rows: [["a", "b"]] }).views.map((view) => view.frozen);
+  assert.deepEqual(frozenOf([{ id: "a", layout: "table" }, { id: "b", layout: "table", frozen: 0 }, { id: "c", layout: "table", frozen: 3 }, { id: "d", layout: "table", frozen: 1 }]), [1, 0, 3, 1], "read: 1 unless it says, 0 none, 3 more than there are columns kept (the table shows those it has)");
+  assert.deepEqual(frozenOf([{ id: "a", layout: "table", frozen: "2" }, { id: "b", layout: "table", frozen: -1 }, { id: "c", layout: "table", frozen: 1.5 }, { id: "d", layout: "table", frozen: null }]), [1, 1, 1, 1], "a value of no whole number from 0: read as 1");
+  const written = (views) => writeDatabase(readDatabase({ json: json(views), header, rows: [["a", "b"]] })).json.views.map((view) => view.frozen);
+  assert.deepEqual(written([{ id: "a", layout: "table" }, { id: "b", layout: "table", frozen: 1 }, { id: "c", layout: "table", frozen: 0 }, { id: "d", layout: "table", frozen: 3 }, { id: "e", layout: "table", frozen: "x" }]), [undefined, undefined, 0, 3, undefined], "written: 1 (the default) and a bad value not, 0 and 3 as they are");
+  assert.equal(writeDatabase({ ...readDatabase({ json: json([{ id: "a", layout: "table" }]), header, rows: [] }), views: [{ id: "n", name: "新", layout: "table", hidden: [], filters: [], sorts: [], groupBy: null, calc: {} }] }).json.views[0].frozen, undefined, "a view the page made, no frozen in it: none written");
 }
 
 // ---------- an option's icon: kept as written, written back, never read-only; its pictures carried by the page ----------
@@ -162,15 +191,38 @@ import { EN } from "../../src/render/kit/database/words-en.js";
       const store = document.querySelector(`.doc-database > .${ICONS_CLASS}`);
       return store && { hidden: store.hidden, last: store === store.parentElement.lastElementChild, shown: [...store.children].map((span) => [span.getAttribute("data-icon"), span.firstElementChild?.localName ?? "text", span.querySelector("img")?.getAttribute("src").slice(0, 22) ?? null]) };
     };
-    const exported = embedDatabaseIcons(page, { slug: "doc", mode: "export", reportsDirectory: root });
+    const exported = embedDatabaseIcons(page, { ...placed("doc", root), mode: "export" });
     assert.deepEqual(pictures(exported), { hidden: true, last: true, shown: [["🚀", "img", "data:image/svg+xml;bas"], ["/icons/airplane_blue.svg", "svg", null], ["assets/icon-0123456789ab.png", "img", "data:image/png;base64,"]] }, "an export: each a picture held in the file, rocket none");
-    const previewed = pictures(embedDatabaseIcons(page, { slug: "doc", mode: "preview", reportsDirectory: root }));
+    const previewed = pictures(embedDatabaseIcons(page, { ...placed("doc", root), mode: "preview" }));
     assert.ok(previewed.shown[2][2].startsWith("/__gallery/edit/asset"), `the preview: the image where the server serves it: ${previewed.shown[2][2]}`);
     assert.equal(undoExport(exported), page, "an import of the export takes the pictures out, the file as it was");
     fs.rmSync(path.join(root, "doc", "assets", "icon-0123456789ab.png"));
-    assert.deepEqual(pictures(embedDatabaseIcons(page, { slug: "doc", mode: "export", reportsDirectory: root })).shown.map(([value]) => value), ["🚀", "/icons/airplane_blue.svg"], "an image whose file is not there: none");
+    assert.deepEqual(pictures(embedDatabaseIcons(page, { ...placed("doc", root), mode: "export" })).shown.map(([value]) => value), ["🚀", "/icons/airplane_blue.svg"], "an image whose file is not there: none");
     const plain = page.replace(/"icon":\s*("[^"]*"|\{[^}]*\})/g, '"x": 0');
-    assert.equal(embedDatabaseIcons(plain, { slug: "doc", mode: "export", reportsDirectory: root }), plain, "a database of no icons: the page as it is");
+    assert.equal(embedDatabaseIcons(plain, { ...placed("doc", root), mode: "export" }), plain, "a database of no icons: the page as it is");
+    // A local folder's Gallery document (5a-N): its page's own files made by its own place first (report-html.mjs showOwnFiles,
+    // the folder runtime's galleryFiles: a single .html in its folder, the relative rule), its picture of the folder served
+    // where the folder serves it; the pipeline's stand-in place after it (a folder where nothing is) leaves that database as
+    // it is, no second element of pictures, none of them lost. Without the first, a board the page drew as it opened (its view
+    // remembered) asked for the picture before the editor listened and showed the default mark.
+    fs.writeFileSync(path.join(root, "doc", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    const { makePlace } = await import("../../src/core/documents/place.mjs");
+    const { showOwnFiles } = await import("../../src/render/report-html.mjs");
+    const own = makePlace({ fileId: "abcdefghijklmnopqrstuvwxyz", folderId: "folder", sourcePath: path.join(root, "doc", "任务.html"), baseDir: path.join(root, "doc"), resourceRoot: root, locationRevision: "1" });
+    const shownOwn = showOwnFiles(page, { place: own, mode: "preview" });
+    const ownPictures = pictures(shownOwn);
+    assert.deepEqual(ownPictures.shown.map(([value, tag]) => `${value} ${tag}`), ["🚀 img", "/icons/airplane_blue.svg svg", "assets/icon-0123456789ab.png img"], "a folder's Gallery document: each icon's picture made by its own place");
+    const ownSrc = /data-icon="assets\/icon-0123456789ab\.png"><img src="([^"]*)"/.exec(shownOwn)?.[1] ?? "";
+    assert.ok(ownSrc.startsWith("/__gallery/edit/asset/abcdefghijklmnopqrstuvwxyz/") && ownSrc.includes("icon-0123456789ab.png"), `its picture where the folder serves it: ${ownSrc}`);
+    // The folder's page then (src/server/folder-view.mjs servedView, which points a picture of the file at the folder's file
+    // route): the picture marked as served (data-ge-src) is left where it is, never read as a path of the folder.
+    const { servedView } = await import("../../src/server/folder-view.mjs");
+    assert.equal(/data-icon="assets\/icon-0123456789ab\.png"><img src="([^"]*)"/.exec(servedView(shownOwn, { docId: "abcdefghijklmnopqrstuvwxyz" }))?.[1], ownSrc, "the folder's page leaves it where it is served");
+    const standIn = makePlace({ fileId: "abcdefghijklmnopqrstuvwxyz", folderId: "folder", sourcePath: path.join(root, "state", "abcdefghijklmnopqrstuvwxyz", "doc.html"), baseDir: path.join(root, "state", "abcdefghijklmnopqrstuvwxyz"), resourceRoot: path.join(root, "state", "abcdefghijklmnopqrstuvwxyz"), locationRevision: "1" });
+    const again = embedDatabaseIcons(shownOwn, { place: standIn, mode: "preview" });
+    assert.equal(again, shownOwn, "the stand-in place after it: the database carrying its pictures left as it is");
+    assert.equal((again.match(new RegExp(`class="${ICONS_CLASS}"`, "g")) ?? []).length, 1, "one element of pictures");
+    assert.deepEqual(pictures(embedDatabaseIcons(page, { place: standIn, mode: "preview" })).shown.map(([value]) => value), ["🚀", "/icons/airplane_blue.svg"], "the stand-in place alone: the folder's picture none (what the page had to make)");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -217,12 +269,50 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   }
 }
 
-// ---------- the kit's data modules: the formula language, a view's records ----------
+// ---------- a formula's numberFormat; the words of a link in a column that is no url's ----------
+{
+  const head = [{ column: "t", name: "任务" }, { column: "used", name: "已用" }, { column: "plan", name: "预计" }];
+  const columns = (formula) => [{ id: "t", name: "任务", type: "title" }, { id: "used", name: "已用", type: "number" }, { id: "plan", name: "预计", type: "number" }, formula];
+  const rows = [["甲", "3", "4"]];
+  // One that says no numberFormat has none read and none written: a file that says nothing of it is read and written the same.
+  const plain = { id: "done", name: "完成度", type: "formula", formula: "{used} / {plan}" };
+  const unsaid = readDatabase({ json: JSON.stringify({ columns: columns(plain) }), header: head, rows });
+  assert.equal(unsaid.columns.find((column) => column.id === "done").numberFormat, undefined, "a formula with no numberFormat has none");
+  assert.deepEqual(writeDatabase(unsaid).json.columns.find((column) => column.id === "done"), { id: "done", name: "完成度", type: "formula", formula: "{used} / {plan}" }, "and is written with none");
+  // One that says it is read as a number's is, and written back as the JSON had it; a default one not written.
+  const said = { ...plain, numberFormat: { format: "percent", decimals: 0, display: "bar" } };
+  const read = readDatabase({ json: JSON.stringify({ columns: columns(said) }), header: head, rows });
+  assert.deepEqual(read.columns.find((column) => column.id === "done").numberFormat, { format: "percent", decimals: 0, display: "bar" }, "a formula's numberFormat read");
+  assert.deepEqual(writeDatabase(read).json.columns.find((column) => column.id === "done"), { id: "done", name: "完成度", type: "formula", formula: "{used} / {plan}", numberFormat: { format: "percent", decimals: 0, display: "bar" } }, "a formula's numberFormat written back");
+  const partly = readDatabase({ json: JSON.stringify({ columns: columns({ ...plain, numberFormat: { format: "usd", display: "stars", decimals: 9 } }) }), header: head, rows });
+  assert.deepEqual(partly.columns.find((column) => column.id === "done").numberFormat, { format: "usd", decimals: null, display: "stars" }, "its fields checked as a number's are");
+  const same = readDatabase({ json: JSON.stringify({ columns: columns({ ...plain, numberFormat: { format: "number", decimals: null, display: "number" } }) }), header: head, rows });
+  assert.equal(writeDatabase(same).json.columns.find((column) => column.id === "done").numberFormat, undefined, "the default one is not written");
+  const stray = readDatabase({ json: JSON.stringify({ columns: columns({ ...plain, numberFormat: "percent" }) }), header: head, rows });
+  assert.equal(stray.columns.find((column) => column.id === "done").numberFormat, undefined, "one that is no object is none");
+  // A link in a column that is no url's: the database reads only (a link problem said), and the cell's value is the link's words, not its address.
+  const hostOf = (html) => {
+    const { document } = new JSDOM("<!doctype html><body></body>").window;
+    const host = document.createElement("div");
+    host.className = "doc-database";
+    host.innerHTML = html;
+    return host;
+  };
+  const linked = readDatabase(readElement(hostOf(`<script type="application/json">${JSON.stringify({ columns: [{ id: "t", name: "任务", type: "title" }, { id: "n", name: "数", type: "number" }, { id: "d", name: "说明", type: "text" }, { id: "u", name: "网址", type: "url" }] })}</script><table><thead><tr><th data-column="t">任务</th><th data-column="n">数</th><th data-column="d">说明</th><th data-column="u">网址</th></tr></thead><tbody><tr><td>甲</td><td><a href="https://example.com/n">4</a></td><td><a href="https://example.com/spec">见设计稿</a></td><td><a href="https://example.com/u">官网</a></td></tr><tr><td>乙</td><td><a href="https://example.com/m">很多</a></td><td></td><td></td></tr></tbody></table>`)));
+  assert.equal(linked.readOnly, true, "a link in a column that is no url's: read-only still");
+  assert.ok(linked.problems.some((problem) => problem.code === "link"), "and said as a link");
+  assert.deepEqual(linked.rows[0].values, { t: "甲", n: 4, d: "见设计稿", u: "https://example.com/u" }, "the value of a link elsewhere is its words (a number read from them), a url's its address");
+  assert.equal(linked.rows[1].values.n, "很多", "words that are no number kept as they are, not the address");
+}
+
+// ---------- the formula language, a view's records (a table's core and the kit's data modules) ----------
 {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-database-"));
   const entry = path.join(folder, "entry.ts");
   const kit = path.join(projectRoot, "src", "render", "kit", "database", "data").split(path.sep).join("/");
-  fs.writeFileSync(entry, `export * from "${kit}/formula";\nexport * from "${kit}/query";\nexport * from "${kit}/values";\n`);
+  const grid = path.join(projectRoot, "src", "shared", "grid").split(path.sep).join("/");
+  // The core's, and the database's own view of its records over them (its matchFilter: "我" among a filter's options).
+  fs.writeFileSync(entry, ["formula", "types", "query", "clipboard"].map((name) => `export * from "${grid}/${name}.mjs";\n`).join("") + `export * from "${kit}/me";\nexport { applyView, canGroupBy, chipParts, defaultsFromFilters, groupKeys, groupRows, matchFilter } from "${kit}/query";\n`);
   const out = path.join(folder, "data.mjs");
   await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent" });
   const data = await import(pathToFileURL(out).href);
@@ -238,6 +328,42 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.equal(value('"共 " & {est} & " 小时"', { est: 3 }, [est]), "共 3 小时");
   assert.equal(value("DAYS(\"2026-12-01\", \"2026-11-24\")"), 7);
   assert.equal(value("MAX(1, 4, 2) + MIN(3, 5) * 2"), 10);
+  // YEAR, MONTH, DAY: a date's parts; none for what is no day of the calendar or no date (as DAYS), TODAY()'s today's.
+  assert.deepEqual([value('YEAR("2026-12-05")'), value('MONTH("2026-12-05")'), value('DAY("2026-12-05")')], [2026, 12, 5], "a date's year, month and day");
+  assert.deepEqual([value('YEAR("2026-02-30")'), value('MONTH("2026-02-30")'), value('DAY("2026-02-30")')], [null, null, null], "none of a day that is none");
+  assert.deepEqual([value('YEAR("")'), value('MONTH("很快")'), value("DAY({d})", { d: null }, [{ id: "d", name: "d", type: "date" }])], [null, null, null], "none of nothing or words");
+  const now = data.todayStr();
+  assert.deepEqual([value("YEAR(TODAY())"), value("MONTH(TODAY())"), value("DAY(TODAY())")], [+now.slice(0, 4), +now.slice(5, 7), +now.slice(8, 10)], "the parts of TODAY()");
+  const finished = { id: "d", name: "读完", type: "date" };
+  const thisMonth = "AND(YEAR({d}) = YEAR(TODAY()), MONTH({d}) = MONTH(TODAY()))";
+  assert.deepEqual([value(thisMonth, { d: now }, [finished]), value(thisMonth, { d: "2020-01-02" }, [finished]), value(thisMonth, { d: null }, [finished])], [true, false, false], "the month's formula of the skill: this month's, not another's, none for none");
+  assert.deepEqual(["YEAR", "MONTH", "DAY"].map((name) => [Boolean(data.FUNCS[name]), data.FUNCS[name]?.sig]), [[true, "YEAR(日期)"], [true, "MONTH(日期)"], [true, "DAY(日期)"]], "listed in the formula's functions");
+  assert.deepEqual(Object.keys(data.FUNCS).filter((name) => /^(?:WEEKDAY|HOUR)$/.test(name)), [], "no more than the three");
+  // A formula's number: to two decimals as it always showed where its column says no format; as the format says where it does.
+  const ratio = { id: "r", name: "完成度", type: "formula", formula: "{u} / {p}" };
+  const shown = (format, number = 1 / 3) => data.displayText(number, format ? { ...ratio, numberFormat: format } : ratio);
+  assert.deepEqual([shown(null), shown(null, 1234.5), shown(null, -0.001), shown(null, 7)], ["0.33", "1234.5", "0", "7"], "no format: to two decimals, as before");
+  assert.equal(shown({ format: "number", decimals: null, display: "bar" }), "0.33", "the default format with a bar: the same words");
+  assert.deepEqual([shown({ format: "percent", decimals: 0, display: "bar" }, 0.456), shown({ format: "percent", decimals: null, display: "number" }, 0.45678), shown({ format: "thousands", decimals: null, display: "number" }, 1234.5678), shown({ format: "number", decimals: 1, display: "number" }), shown({ format: "usd", decimals: null, display: "number" }, 1234.5), shown({ format: "cny", decimals: 0, display: "number" }, 1234.5)], ["46%", "45.68%", "1,234.57", "0.3", "$1,234.50", "¥1,235"], "a format as a number column's, its automatic decimals two at most");
+  assert.equal(data.displayText("文字", ratio), "文字", "a result that is no number as it is");
+  // Counted (the totals), the same.
+  const byFormula = { u: { id: "u", name: "已用", type: "number" }, p: { id: "p", name: "预计", type: "number" }, r: { ...ratio, numberFormat: { format: "percent", decimals: 0, display: "number" } } };
+  const forTotals = [{ id: "1", values: { u: 1, p: 2 } }, { id: "2", values: { u: 3, p: 4 } }];
+  assert.deepEqual([data.calc(forTotals, byFormula.r, "sum", byFormula), data.calc(forTotals, byFormula.r, "avg", byFormula), data.calc(forTotals, ratio, "sum", { ...byFormula, r: ratio })], ["125%", "63%", "1.25"], "totals of a formula by its format; with none as before");
+  // A bar's whole: a percent's 1, else the largest of the column's numbers over every record (a formula's worked out), found again when a record or a column changes.
+  const used = byFormula.u;
+  const store = { doc: { rows: forTotals, props: Object.values(byFormula) }, byId: byFormula };
+  const bars = { format: "number", decimals: null, display: "bar" };
+  assert.equal(data.barWhole(store, { ...used, numberFormat: bars }), 3, "a number column's largest");
+  assert.equal(data.barWhole(store, { ...ratio, numberFormat: bars }), 0.75, "a formula's largest");
+  assert.equal(data.barWhole(store, { ...ratio, numberFormat: { ...bars, format: "percent" } }), 1, "a percent's whole is 1");
+  const more = { doc: { rows: [...forTotals, { id: "3", values: { u: 9, p: 10 } }], props: store.doc.props }, byId: byFormula };
+  const column = { ...used, numberFormat: bars };
+  assert.deepEqual([data.barWhole(store, column), data.barWhole(more, column), data.barWhole(store, column)], [3, 9, 3], "another record there: found again");
+  const formula = { ...ratio, numberFormat: bars };
+  const other = { doc: { rows: forTotals, props: [...store.doc.props] }, byId: { ...byFormula, p: { ...byFormula.p, name: "总数" } } };
+  assert.equal(data.barWhole(other, formula), 0.75, "the same records and its own column the same: its whole kept");
+  assert.equal(data.barWhole({ doc: { rows: [{ id: "1", values: { u: -3 } }, { id: "2", values: { u: "x" } }], props: [] }, byId: { u: used } }, column), 0, "none above 0: 0");
   assert.deepEqual(value("1 / 0"), { error: "除以 0" }, "a division by 0 is a failure, not Infinity");
   assert.ok(value("{nothing} + 1").error.includes("nothing"), "an unknown column said");
   assert.ok(value("SUM(1, ").error, "a formula cut short");
@@ -295,6 +421,77 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.equal(data.calc(dated, due, "latest", dueBy), data.friendlyDate("2026-02-28"), "the latest is a real day");
   assert.equal(data.friendlyDate("2026-02-30"), "2026-02-30", "no day's words for what is no day");
   assert.equal(value('DAYS("2026-02-30", "2026-02-28")'), null, "no difference of days from what is no day");
+  // A range of days that moves with today (op within): the first and the last day of each, as the day stands; a week is Monday to
+  // Sunday, a month and a year those of the calendar, the 7 and 30 days with today in them. Held on days that tell: a Monday and a
+  // Sunday, the end of a month, of a leap February, of a year.
+  const ranges = (today) => Object.fromEntries(data.RANGES.map((id) => [id, data.dateRange(id, today).join(" ")]));
+  assert.deepEqual(data.RANGES, ["this_week", "this_month", "this_year", "last_week", "last_month", "past_7_days", "past_30_days", "next_week", "next_month", "next_7_days", "next_30_days"], "the 11 there are, by the id a file writes");
+  assert.deepEqual(ranges("2026-12-07"), {
+    this_week: "2026-12-07 2026-12-13", last_week: "2026-11-30 2026-12-06", next_week: "2026-12-14 2026-12-20",
+    this_month: "2026-12-01 2026-12-31", last_month: "2026-11-01 2026-11-30", next_month: "2027-01-01 2027-01-31", this_year: "2026-01-01 2026-12-31",
+    past_7_days: "2026-12-01 2026-12-07", past_30_days: "2026-11-08 2026-12-07", next_7_days: "2026-12-07 2026-12-13", next_30_days: "2026-12-07 2027-01-05",
+  }, "a Monday: its week starts today");
+  assert.deepEqual([data.dateRange("this_week", "2026-12-06"), data.dateRange("next_week", "2026-12-06")], [["2026-11-30", "2026-12-06"], ["2026-12-07", "2026-12-13"]], "a Sunday: its week ends today");
+  assert.deepEqual([data.dateRange("this_month", "2026-01-31"), data.dateRange("last_month", "2026-01-31"), data.dateRange("next_month", "2026-01-31")], [["2026-01-01", "2026-01-31"], ["2025-12-01", "2025-12-31"], ["2026-02-01", "2026-02-28"]], "the last day of January: the month before is the year before's December, the month after a short February");
+  assert.deepEqual([data.dateRange("next_month", "2028-01-31"), data.dateRange("last_month", "2028-03-15"), data.dateRange("this_month", "2028-02-29")], [["2028-02-01", "2028-02-29"], ["2028-02-01", "2028-02-29"], ["2028-02-01", "2028-02-29"]], "a leap February has its 29th");
+  assert.deepEqual(ranges("2026-12-31"), {
+    this_week: "2026-12-28 2027-01-03", last_week: "2026-12-21 2026-12-27", next_week: "2027-01-04 2027-01-10",
+    this_month: "2026-12-01 2026-12-31", last_month: "2026-11-01 2026-11-30", next_month: "2027-01-01 2027-01-31", this_year: "2026-01-01 2026-12-31",
+    past_7_days: "2026-12-25 2026-12-31", past_30_days: "2026-12-02 2026-12-31", next_7_days: "2026-12-31 2027-01-06", next_30_days: "2026-12-31 2027-01-29",
+  }, "the last day of the year: a week and the days after it cross into the next");
+  assert.deepEqual([data.dateRange("this_year", "2027-01-01"), data.dateRange("last_month", "2027-01-01"), data.dateRange("past_7_days", "2027-01-01")], [["2027-01-01", "2027-12-31"], ["2026-12-01", "2026-12-31"], ["2026-12-26", "2027-01-01"]], "the first day of the year");
+  assert.deepEqual([data.dateRange("soon", "2026-12-07"), data.dateRange("this_month", "2026-02-30"), data.dateRange("this_month", "")], [null, null, null], "none for a range there is not or a day there is not");
+  // A filter by one: a record whose date is in it, both ends in; what is no date (empty, words, 2026-02-30) is not; today is the reader's, and a
+  // day on, the range is the next (the month turns at midnight).
+  const dates = [{ id: "a", values: { d: "2026-12-01" } }, { id: "b", values: { d: "2026-12-31" } }, { id: "c", values: { d: "2026-11-30" } }, { id: "d", values: { d: "2027-01-01" } }, { id: "e", values: { d: null } }, { id: "f", values: { d: "下周" } }, { id: "g", values: { d: "2026-02-30" } }, { id: "h", values: { d: "2026-12-14" } }];
+  const when = { id: "d", name: "读完", type: "date" };
+  const keeps = (value, day) => atDay(day, () => dates.filter((row) => data.matchFilter(row, { id: "f", prop: "d", op: "within", value }, { d: when })).map((row) => row.id).join(""));
+  assert.equal(keeps("this_month", "2026-12-15"), "abh", "this month: both ends, no other month, no words");
+  assert.equal(keeps("this_month", "2026-12-31"), "abh", "the last evening of the month: still this month's");
+  assert.equal(keeps("this_month", "2027-01-01"), "d", "a day on: the new month's");
+  assert.equal(keeps("last_month", "2026-12-15"), "c", "last month");
+  assert.equal(keeps("this_year", "2026-12-15"), "abch", "this year");
+  assert.equal(keeps("this_week", "2026-12-14"), "h", "this week from Monday");
+  assert.equal(keeps("past_7_days", "2026-12-07"), "a", "the past 7 days, today in");
+  assert.equal(keeps("next_30_days", "2026-12-14"), "bdh", "the next 30 days, today in");
+  assert.equal(keeps("this_quarter", "2026-12-15"), "abcdefgh", "a range there is not: no value, the filter filters nothing");
+  assert.equal(data.isActive({ id: "f", prop: "d", op: "within" }, when), false, "no value yet: it filters nothing");
+  assert.equal(data.isActive({ id: "f", prop: "d", op: "within", value: "this_month" }, when), true, "a range chosen filters");
+  assert.deepEqual(atDay("2026-12-15", () => data.chipParts({ id: "f", prop: "d", op: "within", value: "this_month" }, when)), { name: "读完", op: "", value: "本月" }, "its chip says the range, no condition");
+  assert.deepEqual(data.opsOf("date").map((op) => op.op), ["on", "before", "after", "onbefore", "onafter", "within", "empty", "nempty"], "after the date's others");
+  assert.deepEqual(data.defaultsFromFilters([{ id: "f", prop: "d", op: "within", value: "this_month" }], { d: when }), {}, "a record made in such a view takes no date from it");
+  // "我" of a filter ("__me"): the option of the reader's name, spaces round it and letter case not counted; where the column has none, no one.
+  const owner = { id: "g", name: "负责人", type: "select", options: [{ id: "a", name: "张三", color: "blue" }, { id: "b", name: "李四", color: "red" }, { id: "c", name: "Zhang San", color: "green" }] };
+  const crew = { id: "m", name: "协作", type: "multi", options: owner.options };
+  const tasks = [{ id: "1", values: { g: "a", m: ["a", "b"] } }, { id: "2", values: { g: "b", m: ["b"] } }, { id: "3", values: { g: null, m: [] } }, { id: "4", values: { g: "c", m: ["c"] } }];
+  const byOwner = { g: owner, m: crew };
+  const mine = (op, value, prop = "g") => tasks.filter((row) => data.matchFilter(row, { id: "f", prop, op, value }, byOwner)).map((row) => row.id).join("");
+  assert.equal(data.myName(), "", "no name where nothing has set one (gallery check counts no one)");
+  assert.deepEqual([mine("is", ["__me"]), mine("isnot", ["__me"]), mine("has", ["__me"], "m"), mine("nhas", ["__me"], "m")], ["", "1234", "", "1234"], "no name: is 我 keeps none, is not 我 every record");
+  assert.equal(data.meOption(owner), null);
+  const heard = [];
+  const stop = data.onMyName((name) => heard.push(name));
+  data.setMyName("  张三 ");
+  assert.equal(data.myName(), "张三", "the name kept without the spaces round it");
+  assert.deepEqual([mine("is", ["__me"]), mine("isnot", ["__me"]), mine("has", ["__me"], "m"), mine("nhas", ["__me"], "m")], ["1", "234", "1", "234"], "the name of an option: is 我 keeps the records it is, is not 我 the others (the empty too)");
+  assert.deepEqual([mine("is", ["__me", "b"]), mine("is", ["__me", "__none"]), mine("isnot", ["__me", "b"], "g")], ["12", "13", "34"], "我 beside other options and the one of no value");
+  data.setMyName("zhang san");
+  assert.equal(data.meOption(owner)?.id, "c", "letter case not counted");
+  assert.equal(mine("is", ["__me"]), "4");
+  data.setMyName("王五");
+  assert.equal(data.meOption(owner), null, "a name that is no option of the column");
+  assert.deepEqual([mine("is", ["__me"]), mine("isnot", ["__me"]), mine("is", ["__me", "b"])], ["", "1234", "2"], "no one in this database: is 我 keeps none, is not 我 every record, and the other options are as they were");
+  data.setMyName("王五");
+  stop();
+  data.setMyName("李四");
+  assert.deepEqual(heard, ["张三", "zhang san", "王五"], "told each change, not the same name again, and not after it stopped listening");
+  assert.deepEqual([data.chipParts({ id: "f", prop: "g", op: "is", value: ["__me", "a"] }, owner), data.chipParts({ id: "f", prop: "g", op: "isnot", value: ["__me"] }, owner)].map((part) => [part.op, part.value]), [["", "我、张三"], ["不是", "我"]], "its chip says 我 with the others");
+  assert.deepEqual([data.defaultsFromFilters([{ id: "f", prop: "g", op: "is", value: ["__me"] }], byOwner), data.defaultsFromFilters([{ id: "f", prop: "m", op: "has", value: ["__me"] }], byOwner)], [{ g: "b" }, { m: ["b"] }], "a record made in a view of 我 is the reader's");
+  data.setMyName("王五");
+  assert.deepEqual(data.defaultsFromFilters([{ id: "f", prop: "g", op: "is", value: ["__me"] }, { id: "g", prop: "m", op: "has", value: ["__me"] }], byOwner), {}, "none where the name matches no option");
+  assert.deepEqual(data.defaultsFromFilters([{ id: "f", prop: "m", op: "has", value: ["__me", "a"] }], byOwner), { m: ["a"] }, "the other options of the filter, 我 none");
+  data.setMyName("");
+  assert.equal(data.ME_KEY, NEW_KEYS.databaseMe, "the key the kit keeps the name under is the one renamed-storage lists");
   // A url's value is a link only where it is no address of code.
   assert.deepEqual([data.safeHref("https://example.com/a"), data.safeHref("javascript:alert(1)"), data.safeHref(" data:text/html,x"), data.safeHref(3)], ["https://example.com/a", null, null, null]);
   // A column's kind changed: every value kept, as a file's cell of that kind reads its words.
@@ -319,30 +516,46 @@ import { EN } from "../../src/render/kit/database/words-en.js";
 }
 
 // ---------- its words: each in Chinese with its English, none left over ----------
+// The drawing's (render/kit/database/, w) and a table's core's (src/shared/grid/, say): a word either says has its
+// English in its own table (words-en.js, src/shared/grid/words.mjs), a word both say in the core's alone (the drawing's
+// w reads it there too), and every English is of a word said.
 {
-  const folder = path.join(projectRoot, "src", "render", "kit", "database");
-  const said = new Set();
-  const walk = (directory) => fs.readdirSync(directory, { withFileTypes: true }).forEach((entry) => {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) return walk(full);
-    if (!/\.(ts|tsx|js)$/.test(entry.name) || /^words(-en)?\.js$/.test(entry.name)) return;
-    const text = fs.readFileSync(full, "utf8");
-    for (const found of text.matchAll(/\bw\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) said.add(found[2]);
-    if (entry.name === "formula.js") for (const found of text.matchAll(/(?:sig|desc): '([^']*)'/g)) said.add(found[1]);
-    // No Chinese the drawing shows outside w(): in its modules' code (their comments aside), every Chinese
-    // word goes through it. The data modules read what a reader types (今天, 2026年3月4日) and are left out.
-    if (full.includes(`${path.sep}data${path.sep}`)) return;
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:'"`])\/\/.*$/gm, "$1").replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
-    const loose = code.split("\n").filter((line) => /[一-鿿]/.test(line) && !/\bw\(/.test(line) && !/(?:sig|desc): '/.test(line));
-    assert.deepEqual(loose, [], `${entry.name}: Chinese outside w()`);
-  });
-  walk(folder);
-  const missing = [...said].filter((key) => !(key in EN));
-  assert.deepEqual(missing, [], "every word said has its English (words-en.js)");
+  const words = (folder, call, data) => {
+    const said = new Set();
+    const walk = (directory) => fs.readdirSync(directory, { withFileTypes: true }).forEach((entry) => {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      if (!/\.(ts|tsx|js|mjs)$/.test(entry.name) || /^words(-en)?\.(js|mjs)$/.test(entry.name)) return;
+      const text = fs.readFileSync(full, "utf8");
+      for (const found of text.matchAll(new RegExp(`\\b${call}\\(\\s*(['"])((?:\\\\.|(?!\\1).)*)\\1`, "g"))) said.add(found[2]);
+      if (/^formula\.m?js$/.test(entry.name)) for (const found of text.matchAll(/(?:sig|desc): '([^']*)'/g)) said.add(found[1]);
+      // No Chinese the drawing shows outside w() (the core's outside say()): in its modules' code (their comments
+      // aside), every Chinese word goes through it. The data modules read what a reader types (今天, 2026年3月4日) and
+      // are left out.
+      if (data(full, entry.name)) return;
+      const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:'"`])\/\/.*$/gm, "$1").replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+      const loose = code.split("\n").filter((line) => /[一-鿿]/.test(line) && !new RegExp(`\\b${call}\\(`).test(line) && !/(?:sig|desc): '/.test(line));
+      assert.deepEqual(loose, [], `${entry.name}: Chinese outside ${call}()`);
+    });
+    walk(folder);
+    return said;
+  };
+  const said = words(path.join(projectRoot, "src", "render", "kit", "database"), "w", (full) => full.includes(`${path.sep}data${path.sep}`));
+  const DATA = new Set(["types.mjs", "formula.mjs", "query.mjs", "clipboard.mjs", "detect.mjs"]);
+  const coreSaid = words(path.join(projectRoot, "src", "shared", "grid"), "say", (full, name) => DATA.has(name));
+  assert.ok(coreSaid.size > 150 && said.size > 150, `both say their words: ${coreSaid.size}, ${said.size}`);
+  const missing = [...said].filter((key) => !(key in EN) && !(key in CORE_EN));
+  assert.deepEqual(missing, [], "every word the drawing says has its English (words-en.js, or the core's words.mjs)");
+  const coreMissing = [...coreSaid].filter((key) => !(key in CORE_EN));
+  assert.deepEqual(coreMissing, [], "every word the core says has its English (src/shared/grid/words.mjs)");
   const unsaid = Object.keys(EN).filter((key) => !said.has(key));
-  assert.deepEqual(unsaid, [], "every English is of a word said");
+  assert.deepEqual(unsaid, [], "every English of words-en.js is of a word the drawing says");
+  const coreUnsaid = Object.keys(CORE_EN).filter((key) => !coreSaid.has(key));
+  assert.deepEqual(coreUnsaid, [], "every English of the core's is of a word the core says");
+  const twice = Object.keys(EN).filter((key) => key in CORE_EN);
+  assert.deepEqual(twice, [], "no word in both tables (one the core says is the core's)");
   const placeholders = (text) => [...String(text).matchAll(/\{(\d+)\}/g)].map((found) => found[1]).sort().join();
-  for (const [key, english] of Object.entries(EN)) {
+  for (const [key, english] of [...Object.entries(EN), ...Object.entries(CORE_EN)]) {
     if (typeof english === "string") assert.equal(placeholders(english), placeholders(key), `"${key}": the same {0}, {1}… in English`);
     else assert.ok(!/[一-鿿]/.test(english(1, 2)) && !/[一-鿿]/.test(english(3, 4)), `"${key}": its English counts`);
   }
@@ -354,7 +567,7 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   const css = await loadKitFile("database.css");
   assert.ok(script.includes('component({id:"database"') || /component\(\{\s*id:\s*"database"/.test(script), "database.js registers the database");
   assert.ok(!/react|__SECRET_INTERNALS|process\.env/i.test(script), "no UI framework and no Node global in the bundle");
-  assert.ok(script.length < 280_000, `database.js stays small: ${script.length}`); // raised a step as features land (the board look, its column icons and the cards' body words: 271 KB)
+  assert.ok(script.length < 320_000, `database.js stays small: ${script.length}`); // raised a step as features land (the board look, its column icons and the cards' body words: 271 KB; the whole page and a record's link: 280 KB; a formula's format, a board's hidden columns, a date's span and 我: 291 KB; 固定列, its menu items and its page: 303 KB; the table's controls in the core, its paste reading a web page's table: 313 KB; a second press closing what a column's icon and the header's ＋ opened, a card kept off its anchor: 316 KB)
   assert.ok(css.includes(".doc-database[data-doc-database] > table") && !/:root\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")), "database.css hides the file's table while it draws, and sets nothing of the page's root");
 }
 
@@ -390,6 +603,14 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.ok(texts.some((text) => text.includes("多维表格 · 3 列（公式 1 列） · 3 条记录")), texts.join("\n"));
   assert.ok(texts.some((text) => text.includes("列：任务（title · 标题） · 状态（status · 单选：进行中；格子里另写了（JSON 没列）：完成） · 两倍（twice · 公式：= LEN({任务}) * 2）")), texts.join("\n"));
   assert.ok(texts.some((text) => text.includes("视图：全部（v1 · 表格）")), texts.join("\n"));
+  // A table's 固定列 said where it is not the first column alone (its default): 固定前 N 列, 不固定列.
+  const frozenTexts = async (views) => {
+    const opened = await openForReading(withFormula.replace('"views": [{ "id": "v1", "name": "全部", "layout": "table" }]', `"views": ${JSON.stringify(views)}`));
+    const model = nodesOf(opened);
+    return fullRows(model.roots, viewOf(opened, model)).map((row) => row.text);
+  };
+  const frozenSaid = await frozenTexts([{ id: "v1", name: "全部", layout: "table", frozen: 2 }, { id: "v2", name: "滚", layout: "table", frozen: 0 }, { id: "v3", name: "板", layout: "board", boardBy: "status", frozen: 0 }]);
+  assert.ok(frozenSaid.some((text) => text.includes("视图：全部（v1 · 表格 · 固定前 2 列）、滚（v2 · 表格 · 不固定列）、板（v3 · 看板）")), frozenSaid.join("\n"));
   // A number column's format and its bar or stars said beside its kind.
   const drawn = withFormula.replace('{ "id": "twice"', '{ "id": "rate", "name": "进度", "type": "number", "numberFormat": { "format": "percent", "display": "bar" } }, { "id": "score", "name": "评分", "type": "number", "numberFormat": { "display": "stars" } }, { "id": "twice"');
   const drawnOpened = await openForReading(drawn);
@@ -702,7 +923,7 @@ import { EN } from "../../src/render/kit/database/words-en.js";
   assert.ok(written.includes('<script type="application/JSON">{ "columns": [1] }</script>') && (written.match(/<script/g) ?? []).length === 1, `written inside it, its spelling kept, no second script: ${written}`);
 }
 
-console.log("Checked the database: values read and written back (numbers, options, dates, checkboxes, what is none kept as written), a whole read, written and read back byte for byte, an Agent's table with no JSON, options a cell adds not written, the formula language and a view's filters, sorts, groups and counts, every word in Chinese and English, the kit's files, gallery read's rows; a clipboard's database taken only as its format, cells the reader did not change written as they were, a table the format cannot hold and JSON that does not read read-only and said by gallery check, an empty JSON part none; attributes that change nothing it holds kept where they were, its JSON's type in any case.");
+console.log("Checked the database: values read and written back (numbers, options, dates, checkboxes, what is none kept as written), a whole read, written and read back byte for byte, an Agent's table with no JSON, options a cell adds not written, the formula language and a view's filters (a range of days that moves with today, held on a Monday, a Sunday, a month's, a leap February's and a year's end; 我, the option of the reader's own name, whatever the name is or is not in the column), sorts, groups and counts, every word in Chinese and English, the kit's files, gallery read's rows; a clipboard's database taken only as its format, cells the reader did not change written as they were, a table the format cannot hold and JSON that does not read read-only and said by gallery check, an empty JSON part none; attributes that change nothing it holds kept where they were, its JSON's type in any case.");
 
 // ---------- its records' bodies ----------
 // A row's data-record is its record's id (the first of an id, an id's form alone; the others by their place, none a
@@ -795,3 +1016,100 @@ console.log("Checked the database: values read and written back (numbers, option
   assert.equal(cleanDatabase(template.content.firstElementChild, window.document), null, "a slot with anything else on it is no database of its format");
 }
 console.log("Checked its records' bodies: a row's id, its pages read, the scan's record boxes, a body made by its first block's commit (and its pages), taken out once emptied, no database in one, a copy's markup of empty slots, a clipboard's database made anew with its ids and pages.");
+
+// ---------- its record template ----------
+// A slot of its pages named "template" (TEMPLATE_SLOT) is its record template: read as none of a record's, the
+// first alone; the scan's box of kind "record" keyed "template"; a commit putting its first block in makes its slot
+// first in the pages (and the pages where there are none), one emptying it takes it out, the bodies left as they were;
+// no database in it; a copy's markup may carry it (its blocks apart), a clipboard's database made anew keeps it first;
+// gallery read says it after the records' bodies, and its --format json names its blocks.
+{
+  const { databasePages, templateOf, cleanDatabase, bodySlot, TEMPLATE_SLOT } = await import("../../src/shared/database.mjs");
+  assert.equal(TEMPLATE_SLOT, "template");
+  assert.ok(bodySlot("template") && bodySlot("record:a") && !bodySlot("templates") && !bodySlot("record:no id"), "a body's slot or the template's");
+  const { parse } = await import("parse5");
+  const { scan } = await import("../../src/editor/source/blocks.mjs");
+  const { commitEdits } = await import("../../src/editor/source/commit.mjs");
+  const FILES = (await import("../../src/editor/components/database/file.mjs")).default.database;
+  const page = (inner) => [
+    "<!doctype html>",
+    '<html><head><title>t</title></head><body><main class="doc-page">',
+    '  <header class="doc-header"><h1 class="doc-title">T</h1></header>',
+    '  <div class="doc-database" data-block-id="database1">',
+    '    <script type="application/json">{ "columns": [{ "id": "t", "name": "任务", "type": "title" }], "views": [{ "id": "v1", "layout": "table" }] }</script>',
+    "    <table>",
+    '      <thead><tr><th data-column="t">任务</th></tr></thead>',
+    "      <tbody>",
+    '        <tr data-record="ra"><td>甲</td></tr>',
+    "      </tbody>",
+    `    </table>${inner}`,
+    "  </div>",
+    "</main></body></html>",
+    "",
+  ].join("\n");
+  const find = (node) => {
+    if (node.tagName === "div" && node.attrs.some(({ value }) => value === "doc-database")) return node;
+    for (const child of node.childNodes ?? []) {
+      const found = find(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const both = page(["", '    <div class="doc-database-pages">', '      <div data-doc-slot="template">', "        <h2>目标</h2>", "        <p>写在这里</p>", "      </div>", '      <div data-doc-slot="record:ra">', "        <p>甲的正文</p>", "      </div>", '      <div data-doc-slot="template">', "        <p>第二个</p>", "      </div>", "    </div>"].join("\n"));
+  const host = find(parse(both, { sourceCodeLocationInfo: true }));
+  assert.deepEqual(databasePages(host).slots.map((slot) => [slot.name, slot.record, slot.template, slot.first]), [["template", null, true, true], ["record:ra", "ra", false, true], ["template", null, true, false]], "the template read as none of a record's; the second of its name not first");
+  assert.equal(templateOf(host), databasePages(host).slots[0].node, "its template: the first slot named so");
+  const scanned = scan(both);
+  const database = scanned.units.find((unit) => unit.kind === "database");
+  const boxes = scanned.boxes.filter((each) => each.unit === database.id && each.kind === "record").map((each) => each.key);
+  assert.deepEqual(boxes, ["template", "record:ra"], "its template a box of kind record, keyed template, as a body is; the second none");
+  const box = scanned.boxes.find((each) => each.unit === database.id && each.key === "template");
+  assert.deepEqual(scanned.units.filter((unit) => unit.box === box.id).map((unit) => unit.kind), ["heading", "paragraph"], "its blocks are the document's units");
+
+  // Its first block's commit makes its slot first in the pages, before the bodies; the pages too where there are none.
+  const insert = (key, html, type = "paragraph") => ({ key: "n1", insert: { type, html }, place: { into: { unit: { key: 1, id: "database1" }, kind: "record", key } } });
+  const withBody = page(["", '    <div class="doc-database-pages">', '      <div data-doc-slot="record:ra">', "        <p>甲的正文</p>", "      </div>", "    </div>"].join("\n"));
+  const made = commitEdits({ current: withBody, units: [insert("template", "模板的话")] });
+  assert.equal(made.units[0].status, "applied");
+  assert.match(made.text, /<div class="doc-database-pages">\n {6}<div data-doc-slot="template">\n {8}<p data-block-id="[a-z0-9]+">模板的话<\/p>\n {6}<\/div>\n {6}<div data-doc-slot="record:ra">\n {8}<p>甲的正文<\/p>/, `the template made first in the pages, on lines of its own: ${made.text.slice(made.text.indexOf("</table>"), made.text.indexOf("</main>"))}`);
+  const bare = page("");
+  const first = commitEdits({ current: bare, units: [insert("template", "")] });
+  assert.equal(first.units[0].status, "applied");
+  assert.match(first.text, /<\/table>\n {4}<div class="doc-database-pages">\n {6}<div data-doc-slot="template">\n {8}<p data-block-id="[a-z0-9]+"><\/p>\n {6}<\/div>\n {4}<\/div>\n {2}<\/div>/, `an empty paragraph made in it: its pages made after the table: ${first.text.slice(first.text.indexOf("</table>"), first.text.indexOf("</main>"))}`);
+  // Emptied by a commit: its slot taken out, the bodies left; the pages too where it was all they held.
+  const id = /data-block-id="([a-z0-9]+)">模板的话/.exec(made.text)[1];
+  assert.equal(commitEdits({ current: made.text, units: [{ key: 7, unit: { key: 7, id }, remove: true }] }).text, withBody, "the template emptied is taken out, the body as it was");
+  const emptyId = /data-doc-slot="template">\n {8}<p data-block-id="([a-z0-9]+)">/.exec(first.text)[1];
+  assert.equal(commitEdits({ current: first.text, units: [{ key: 7, unit: { key: 7, id: emptyId }, remove: true }] }).text, bare, "and its pages with it where it was all they held");
+  // No database in it.
+  const nested = commitEdits({ current: both, units: [insert("template", '<div class="doc-database">\n<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>x</td></tr></tbody></table>\n</div>', "database")] });
+  assert.equal(nested.units[0].status, "conflict", "a database put in the template is refused");
+
+  // A copy's markup may carry it, empty, its blocks apart; a clipboard's database made anew keeps it, first.
+  const copy = (pages) => `<div class="doc-database">\n<table><thead><tr><th>a</th></tr></thead><tbody><tr data-record="ra"><td>x</td></tr></tbody></table>\n${pages}\n</div>`;
+  const written = (value) => value;
+  assert.ok(FILES.source({ html: copy('<div class="doc-database-pages">\n  <div data-doc-slot="template"></div>\n  <div data-doc-slot="record:ra"></div>\n</div>'), children: [{ type: "paragraph", html: "模板" }, { type: "paragraph", html: "p" }], boxKeys: ["template", "record:ra"] }, { written }), "a copy with its template and a body: its slots empty, their blocks apart");
+  assert.equal(FILES.source({ html: copy('<div class="doc-database-pages"><div data-doc-slot="template"></div><div data-doc-slot="template"></div></div>'), children: [{ type: "paragraph", html: "p" }, { type: "paragraph", html: "q" }], boxKeys: ["template", "template"] }, { written }), null, "two templates in a copy's markup are refused");
+  const { window } = new JSDOM("");
+  const holder = window.document.createElement("template");
+  holder.innerHTML = copy('<div class="doc-database-pages"><div data-doc-slot="record:ra"></div><div data-doc-slot="template"></div></div>');
+  const anew = cleanDatabase(holder.content.firstElementChild, window.document);
+  assert.deepEqual(databasePages(anew).slots.map((slot) => slot.name), ["template", "record:ra"], "made anew: its template kept, first");
+  assert.equal(templateOf(anew)?.getAttribute("data-doc-slot"), "template", "templateOf on a DOM's element");
+
+  // gallery read: after the records' bodies, its template; --format json names its blocks.
+  const opened = await openForReading(both);
+  const model = nodesOf(opened);
+  const texts = fullRows(model.roots, viewOf(opened, model)).map((row) => row.text);
+  const at = (words) => texts.findIndex((each) => each.includes(words));
+  assert.ok(at("记录模板") > at("甲的正文") && at("写在这里") > at("记录模板"), texts.join("\n"));
+  assert.ok(!texts.some((each) => each.includes("第二个")) || at("第二个") > at("写在这里"), "the second template is no record's body");
+  const node = allOf(model.roots).find((each) => each.kind === "database");
+  const { READS } = await import("../../src/editor/components/registry.mjs");
+  const read = READS.database.data(node);
+  assert.equal(read.template?.slot, "template", "--format json: its template");
+  assert.equal(read.template.blocks.length, 2, "its two blocks");
+  const none = READS.database.data(allOf(nodesOf(await openForReading(withBody)).roots).find((each) => each.kind === "database"));
+  assert.equal(none.template, null, "none where it has none");
+}
+console.log("Checked its record template: read as none of a record's, the first alone; the scan's box keyed template; made first in the pages by its first block's commit (the pages too), taken out once emptied; no database in it; a copy's markup carrying it; made anew, first; gallery read after the bodies, and its JSON.");

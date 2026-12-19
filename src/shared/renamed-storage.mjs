@@ -62,8 +62,13 @@ export const OLD_KEYS = {
 };
 /** Keys made after the rename (localStorage, unless a comment says sessionStorage): no old name, nothing to carry. */
 export const NEW_KEYS = {
+  reduceMotion: "gallery/workbench:reduceMotion", // workbench/app/lib/motion.ts, in addition to the system preference
   updated: "gallery/workbench:updated", // workbench/app/state/updates.ts: pages someone else wrote, not seen yet
   shown: "gallery-workbench:shown", // sessionStorage, shared/kept-view.mjs: the page the workbench's report area showed as it went, for its next load to tell the same page loaded anew (short-lived, one tab's)
+  databaseMe: "gallery:database-me", // render/kit/database/data/me.js: the name the reader is among a database's options ("我" of a filter), kept in this browser (the kit holds the key written out: tests/unit/database.mjs keeps the two the same)
+  webWidths: "gallery:web-widths", // editor/page/web-page.mjs (MF-4): the width each plain page of a folder is previewed at, by its file id, { <file id>: "desktop" | "tablet" | "phone" } (a page at the window's width has none), the 200 last kept
+  pdfPlaces: "gallery:pdf-places", // workbench/app/features/preview/pdf-place.ts (the media plan's P5b): where each PDF was read, by its folder id and path (a file looked at by itself: its grant id), { <key>: { page, at, scale, panel } }, the 200 last kept
+  tabs: "gallery-workbench:tabs", // sessionStorage, workbench/app/state/tabSession.ts (TB8, the desktop app): the window's tabs ({ v, active, tabs }: state/tabs.ts serialize), for the page loaded again (Ctrl+R, F5) to open the same tabs (one window's, while it is open)
 };
 /** IndexedDB, new and old names (the workbench's chosen export folder: workspace/exportFolder.ts). */
 export const DATABASES = { workbench: "gallery-workbench" };

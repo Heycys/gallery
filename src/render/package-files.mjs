@@ -39,11 +39,12 @@ export function packagesOf(html, catalog = null, tree = null) {
   return [...ids].map((id) => packages.get(id)).filter(Boolean);
 }
 
-/** The page with the tags of `packages`, after the kit's. */
-export function withPackageTags(html, packages) {
+/** The page with the tags of `packages`, after the kit's; each script carrying `nonce` (the trusted page's: an installed package is Gallery's to run). */
+export function withPackageTags(html, packages, { nonce = null } = {}) {
   if (packages.length === 0) return html;
   const tags = packages.map(packageTags);
-  return afterKitTags(html, { styles: tags.flatMap(({ styles }) => styles), scripts: tags.flatMap(({ scripts }) => scripts) });
+  const scripts = tags.flatMap(({ scripts }) => scripts).map((tag) => (nonce ? tag.replace(/^<script\b([^>]*)>/, (_, attributes) => `<script${attributes} nonce="${nonce}">`) : tag));
+  return afterKitTags(html, { styles: tags.flatMap(({ styles }) => styles), scripts });
 }
 
 /** A file of a package as words, no byte-order mark, or null. */

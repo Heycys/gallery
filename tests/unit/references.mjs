@@ -15,6 +15,7 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 import { exportPage } from "../../src/transfer/export.mjs";
 import { readZip } from "../../src/transfer/zip.mjs";
 import { newNames } from "../../src/shared/new-names.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -61,7 +62,7 @@ const url = (name) => `data:${TYPES[name.split(".").pop()]};base64,${FILES[name]
 // A page whose body starts on line 11 (`body` line n is line 10 + n of the file).
 const page = (body) => `<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width">\n<title>T</title>\n<link rel="icon" href="assets/a.png">\n</head>\n<body>\n<main class="doc-page" data-doc-id="alpha">\n${body}\n</main>\n</body>\n</html>\n`;
 const failuresOf = (body) => assetReferenceFailures({ html: page(body), directory });
-const shown = (html, mode) => embedReferences(html, { slug: "alpha", mode, reportsDirectory: root });
+const shown = (html, mode) => embedReferences(html, { ...placed("alpha", root), mode });
 
 // ---------- every kind, exported: each a data: URL of its file ----------
 const every = [
@@ -77,7 +78,7 @@ const every = [
 {
   const html = page(every);
   assert.deepEqual(exportFailures({ slug: "alpha", html, directory }), [], "every kind passes what an export needs");
-  const exported = renderReportHtml(html, { slug: "alpha", reportsDirectory: root }).html;
+  const exported = renderReportHtml(html, { ...placed("alpha", root) }).html;
   assert.ok(!/assets\//.test(exported), `no assets/ left in the export: ${exported.match(/.{40}assets\/.{40}/)?.[0]}`);
   // Each data: URL holds the bytes of a file of the folder.
   const urls = [...exported.matchAll(/data:([a-z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)/g)];
@@ -107,7 +108,7 @@ const every = [
     ["the tab's icon", `<link rel="icon" href="${url("a.png")}">`],
   ]) assert.ok(exported.includes(written), `${what}: ${written.slice(0, 120)}`);
   // `files` false (the workbench's 导出 without its files): every reference stays a link to the folder.
-  assert.equal(renderReportHtml(html, { slug: "alpha", files: false, reportsDirectory: root }).html.match(/assets\//g).length, html.match(/assets\//g).length);
+  assert.equal(renderReportHtml(html, { ...placed("alpha", root), files: false }).html.match(/assets\//g).length, html.match(/assets\//g).length);
 }
 
 // ---------- the preview: each where the server serves the folder ----------
@@ -229,8 +230,8 @@ const every = [
     '<figure><img src="assets/c.png" alt="三"><figcaption>见 <a class="doc-link-mention" href="https://example.com/"><img class="doc-link-mention-icon" src="assets/a.png" alt="">示例站</a></figcaption></figure>',
     '<p><img src="assets/a.png" alt="a](evil) ![b"> 文字</p>',
   ];
-  await fs.writeFile(path.join(directory, "report.html"), page([every, ...more].join("\n")));
-  const site = { reportsDirectory: root, titleOf: async () => "甲报告", childrenOf: async () => [], links: async () => ({ links: new Map() }), offline: async () => assert.fail("no offline file for Markdown"), check: async () => {} };
+  await fs.writeFile(path.join(directory, "doc.html"), page([every, ...more].join("\n")));
+  const site = { places: documentsOf(root).places, titleOf: async () => "甲报告", childrenOf: async () => [], links: async () => ({ links: new Map() }), offline: async () => assert.fail("no offline file for Markdown"), check: async () => {} };
   const { name, data } = await exportPage("alpha", { format: "markdown" }, site);
   const entries = readZip(data);
   assert.deepEqual(entries.map((file) => file.name).filter((file, index, all) => all.indexOf(file) !== index), [], "each file once in the zip, however often the page shows it");
@@ -253,12 +254,12 @@ const every = [
 // ---------- the Component Catalog and the sample: the media blocks' output alone ----------
 {
   const reports = [
-    { slug: "component-catalog", html: newNames(await fs.readFile(path.join(projectRoot, "tests", "fixtures", "component-catalog", "doc.html"), "utf8")) }, // as the tools read it (its old names new)
-    { slug: "sample", html: await fs.readFile(path.join(projectRoot, "tests", "browser", "fixtures", "sample", "doc.html"), "utf8"), reportsDirectory: path.join(projectRoot, "tests", "browser", "fixtures") },
+    { slug: "component-catalog", html: newNames(await fs.readFile(path.join(projectRoot, "tests", "fixtures", "component-catalog", "doc.html"), "utf8")), folder: path.join(projectRoot, "tests", "fixtures") }, // as the tools read it (its old names new)
+    { slug: "sample", html: await fs.readFile(path.join(projectRoot, "tests", "browser", "fixtures", "sample", "doc.html"), "utf8"), folder: path.join(projectRoot, "tests", "browser", "fixtures") },
   ];
-  for (const { slug, html, reportsDirectory } of reports) {
+  for (const { slug, html, folder } of reports) {
     for (const mode of ["preview", "export"]) {
-      const options = { slug, mode, ...(reportsDirectory ? { reportsDirectory } : {}) };
+      const options = { ...placed(slug, folder), mode };
       const { html: kept, used } = pruneUnusedKitTags(html);
       const media = embedFrames(embedFiles(embedImages(embedIcon(withKitTags(kept, { used }), options), options), options), options);
       assert.equal(renderReportHtml(html, options).html, media, `${slug} (${mode}): as its media blocks make it, byte for byte`);

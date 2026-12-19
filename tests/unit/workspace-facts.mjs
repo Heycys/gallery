@@ -1,18 +1,17 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { createRoutes } from "../../src/server/routes.mjs";
 import { ACTIVITY_VERSION, KEEP_DAYS, createActivity, dayAfter, dayOf } from "../../src/workbench/activity.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
-import { createIndex, readOf, todosOf } from "../../src/workbench/index.mjs";
+import { createIndex, todosOf } from "../../src/workbench/index.mjs";
 import { fileVersion } from "../../src/shared/todos.mjs";
 import { FACT_KINDS, QUERY_KINDS, QUERY_LIMITS, SNAPSHOT_LIMITS, queryOptions } from "../../src/shared/workspace-query.mjs";
-import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
+import { galleryText, openFolder, openedDoc } from "./folder-env.mjs";
 
-// The workspace's facts (src/workbench/index.mjs), its record of edits (src/workbench/activity.mjs) and
+// The facts the blocks read of the documents (src/workbench/index.mjs; a scratch folder's index here, <root>/<slug>/doc.html with
+// doc.json beside it, which a command's picture of a block reads), the record of edits (src/workbench/activity.mjs) and
 // what workspace.query answers (decided 2026-11-07):
 // a document's to-dos as its pages show them (the headings above each, which of the same words under the
 // same path it is, its block id, done), its words and title; read again when its file's time changes and
@@ -26,12 +25,13 @@ import { ensureWorkspace, layoutOf } from "../../src/shared/workspace.mjs";
 // last told (a query between a write and its announcement hiding none of them); the record counting a write that
 // changed a file, the reader's and the Agent's apart, the words a day added, a write of the same text none,
 // what was written while no server ran counted on its file's day as a start catches up, a record that
-// does not read starting again that day, 53 weeks kept (every day a query asks); and the page's live script, which ignores a message
-// it does not know (it once reloaded the page for any) and tells the kit "data <kind>".
+// does not read starting again that day, 53 weeks kept (every day a query asks); and the live script of a folder's Gallery document's
+// page, which ignores a message it does not know (it once reloaded the page for any) and tells the kit "data <kind>".
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-facts-"));
-const workspace = path.join(root, "workspace");
-await ensureWorkspace(workspace);
+const root = removedAtExit(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-facts-")));
+const workspace = path.join(root, "scratch");
+fs.mkdirSync(workspace, { recursive: true });
+const activityFile = path.join(workspace, ".gallery", "state", "activity.json");
 const page = (title, body, { icon = null } = {}) => `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>${title}</title></head>
@@ -89,7 +89,7 @@ try {
     const source = await fs.promises.readFile(path.join(workspace, slug, "doc.html"), "utf8").catch(() => null);
     return source === null ? null : { source, text: source };
   };
-  const activity = createActivity({ file: layoutOf(workspace).activity, now: () => now, wait: 5 });
+  const activity = createActivity({ file: activityFile, now: () => now, wait: 5 });
   const index = createIndex({ root: workspace, read, activity, now: () => now });
   const ask = async (kind, options) => {
     const [status, answer] = await index.query(kind, options);
@@ -171,8 +171,14 @@ try {
   const tableReads = reads;
   await ask("table", { slug: "tasks", key: "q4" });
   assert.equal(reads, tableReads, "read once until the file changes");
-  // Which tables a document's instances asked for (&doc=), kept on disk, and what an export of it embeds.
+  // Which tables a document's instances asked for (said by its page: remember; a query is a read alone, whatever it is handed:
+  // Astra's security review of 2026-12-12), kept on disk, and what an export of it embeds.
   assert.equal((await index.query("table", { slug: "tasks", key: "q4" }, { doc: "plan" }))[0], 200);
+  await index.stored();
+  assert.equal(fs.existsSync(path.join(workspace, ".gallery", "cache", "workspace", "plan.json")), false, "a query keeps nothing");
+  assert.deepEqual(await index.remember("plan", "table", "tasks#q4"), [200, { ok: true }]);
+  assert.equal((await index.remember("plan", "table", "tasks"))[0], 400, "a table of no shape");
+  assert.equal((await index.remember("plan", "nothing"))[0], 400, "a kind it does not know");
   await index.stored();
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(workspace, ".gallery", "cache", "workspace", "plan.json"), "utf8")), { tables: ["tasks#q4"] }, "the table plan's instance asked for, kept");
   const shot = await index.snapshot("plan");
@@ -214,18 +220,18 @@ try {
   fs.rmSync(path.join(workspace, "old"), { recursive: true });
   assert.deepEqual(await index.changed("old", { source: null }), ["todos", "recent", "stats", "table", "document"], "a document gone: its lists, no edit counted");
   await activity.flush();
-  const kept = JSON.parse(fs.readFileSync(layoutOf(workspace).activity, "utf8"));
+  const kept = JSON.parse(fs.readFileSync(activityFile, "utf8"));
   assert.equal(kept.version, ACTIVITY_VERSION);
-  assert.deepEqual(kept.days[dayOf(now)], { plan: { reader: [1, 4] }, notes: { agent: [1, -11] } }, ".gallery/state/activity.json: by day and document, [edits, words] the reader's and the Agent's apart");
+  assert.deepEqual(kept.days[dayOf(now)], { plan: { reader: [1, 4] }, notes: { agent: [1, -11] } }, "activity.json: by day and document, [edits, words] the reader's and the Agent's apart");
   assert.ok(kept.seen.old && kept.seen.plan.hash && Number.isInteger(kept.seen.plan.words), "what was seen of each document (a document gone kept, for the trash may give it back)");
   assert.deepEqual([kept.seen.plan.by, kept.seen.notes.by], ["reader", "agent"], "and who made its last change of text");
 
   // A start: what was written while no server ran counted on its file's day, the Agent's (the record kept
   // since a week ago: a day before it started is counted on the day it did).
-  fs.writeFileSync(layoutOf(workspace).activity, JSON.stringify({ ...kept, since: dayAfter(dayOf(now), -7) }));
+  fs.writeFileSync(activityFile, JSON.stringify({ ...kept, since: dayAfter(dayOf(now), -7) }));
   writeDocument("notes", "随记", "<p>短短的一段话</p>", { icon: "📝", at: day(-2, 20) });
   writeDocument("fresh", "新文档", "<p>一二三</p>", { at: day(-1, 8) });
-  const later = createActivity({ file: layoutOf(workspace).activity, now: () => now, wait: 5 });
+  const later = createActivity({ file: activityFile, now: () => now, wait: 5 });
   const restarted = createIndex({ root: workspace, read, activity: later, now: () => now });
   assert.equal(await restarted.start(), 2, "two documents written while none ran: counted");
   const byDay = new Map(later.days(7).map((entry) => [entry.date, entry]));
@@ -233,27 +239,27 @@ try {
   assert.deepEqual(byDay.get(dayOf(day(-1))).agent, { edits: 1, words: 3 }, "one never seen: all its words");
   assert.deepEqual([later.writer("notes"), later.writer("fresh"), later.writer("plan")], ["agent", "agent", "reader"], "written while none ran: the Agent's; one unchanged keeps its writer, read back from the file");
   await later.flush();
-  assert.equal(await createIndex({ root: workspace, read, activity: createActivity({ file: layoutOf(workspace).activity, now: () => now }), now: () => now }).start(), 0, "nothing written since: nothing counted");
+  assert.equal(await createIndex({ root: workspace, read, activity: createActivity({ file: activityFile, now: () => now }), now: () => now }).start(), 0, "nothing written since: nothing counted");
 
   // days(): from the day the record started, a day of none 0; a year kept; one that does not read starts again.
   assert.equal(later.since, dayAfter(dayOf(now), -7), "the day the record started, as its file says");
   assert.deepEqual(later.days(365).map(({ date }) => date), Array.from({ length: 8 }, (_, back) => dayAfter(dayOf(now), back - 7)), "nothing before the day it started, a day of none 0");
   assert.deepEqual(later.days(365)[0], { date: dayAfter(dayOf(now), -7), edits: 0, words: 0, reader: { edits: 0, words: 0 }, agent: { edits: 0, words: 0 } });
-  fs.writeFileSync(layoutOf(workspace).activity, "{ half");
-  const lost = createActivity({ file: layoutOf(workspace).activity, now: () => now, wait: 5 });
+  fs.writeFileSync(activityFile, "{ half");
+  const lost = createActivity({ file: activityFile, now: () => now, wait: 5 });
   assert.equal(await createIndex({ root: workspace, read, activity: lost, now: () => now }).start(), 0, "a record that does not read: starts again, nothing counted for what came before");
   await lost.flush();
-  assert.equal(JSON.parse(fs.readFileSync(layoutOf(workspace).activity, "utf8")).since, dayOf(now), "written again, from today");
+  assert.equal(JSON.parse(fs.readFileSync(activityFile, "utf8")).since, dayOf(now), "written again, from today");
   const yearAgo = dayAfter(dayOf(now), -400);
-  fs.writeFileSync(layoutOf(workspace).activity, JSON.stringify({ version: 1, since: yearAgo, days: { [yearAgo]: { plan: { reader: [3, 30] } }, [dayAfter(dayOf(now), -3)]: { plan: { agent: [2, 20] } } }, seen: {} }));
-  const long = createActivity({ file: layoutOf(workspace).activity, now: () => now, wait: 5 });
+  fs.writeFileSync(activityFile, JSON.stringify({ version: 1, since: yearAgo, days: { [yearAgo]: { plan: { reader: [3, 30] } }, [dayAfter(dayOf(now), -3)]: { plan: { agent: [2, 20] } } }, seen: {} }));
+  const long = createActivity({ file: activityFile, now: () => now, wait: 5 });
   await long.load();
   const year = long.days(400);
   assert.ok(KEEP_DAYS === 53 * 7 && year.length === KEEP_DAYS && year[0].date === dayAfter(dayOf(now), -(KEEP_DAYS - 1)) && year.at(-1).date === dayOf(now), "53 weeks at most, to today");
   assert.deepEqual(year.find(({ date }) => date === dayAfter(dayOf(now), -3)), { date: dayAfter(dayOf(now), -3), edits: 2, words: 20, reader: { edits: 0, words: 0 }, agent: { edits: 2, words: 20 } });
   long.record("plan", { hash: "another", words: 1, mtime: 1, by: "reader" });
   await long.flush();
-  const pruned = JSON.parse(fs.readFileSync(layoutOf(workspace).activity, "utf8"));
+  const pruned = JSON.parse(fs.readFileSync(activityFile, "utf8"));
   assert.ok(!pruned.days[yearAgo] && pruned.since === dayAfter(dayOf(now), -(KEEP_DAYS - 1)), "the days before the year go as it is written");
 
   // A read between a write and its announcement (a page's query, the menu's count, the search's lines) reads
@@ -284,39 +290,46 @@ try {
     assert.deepEqual(await between.changed("ided", await read("ided")), ["recent", "stats", "table", "document"], "twins that have ids are found by them: no to-do told");
   }
 
-  // Never a file held half written: the facts read a document as its pages are served it (readOf, the edit
-  // service's readTaken, as the server's facts do), so that while the Agent is between two edits of one
-  // change its to-dos and words are those of what the preview last took, which the document's page shows;
-  // read again each time until it is taken, its file's time the same then.
+  // Never a file held half written: a folder's cards read a document as its page is served it (the engine's readTaken), so that
+  // while the Agent is between two edits of one change its to-dos and words are those of what the preview last took, which the
+  // document's page shows; read again each time until it is taken, its file's time the same then.
   {
-    const edits = createEditService({ reportsDirectory: workspace, settling: { hold: 600, wait: 0 } });
-    const served = createIndex({ root: workspace, read: readOf(edits), now: () => now });
-    const file = path.join(workspace, "moved", "doc.html");
     const list = '<ul class="doc-todo"><li>一</li></ul>';
-    writeDocument("moved", "搬家", `<p>清单</p>\n${list}`);
-    const texts = async () => (await served.facts("moved")).todos.map(({ text }) => text);
-    assert.deepEqual(await texts(), ["一"], "taken");
-    // The Agent moves the list into a disclosure in two edits: first the disclosure and a copy (its end comes with the next).
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("<p>清单</p>", `<details><summary>清单</summary>${list}`));
-    const caught = Date.now();
-    assert.deepEqual(await texts(), ["一"], "held half written: what its page is served, the list once");
-    assert.equal((await served.query("todos", { slugs: ["moved"] }))[1].data.length, 1, "a query too");
-    assert.deepEqual(todosOf((await edits.readTaken("moved", { wait: 0 })).text).map(({ text }) => text), ["一"], "as the page is served it");
-    assert.ok(Date.now() - caught < 600, "read while it was held");
-    await new Promise((resolve) => setTimeout(resolve, 700 - (Date.now() - caught)));
-    assert.deepEqual(await texts(), ["一", "一"], "held no longer (its author's, odd as it is): read again though its time is the same, as its page is served it now");
+    const at = await openFolder({ files: { "搬家.html": await galleryText("搬家", { body: `<p>清单</p>\n${list}` }) }, settling: { hold: 600, wait: 0 } });
+    try {
+      const doc = await openedDoc(at, "搬家.html");
+      await at.page(doc.id); // its page served (the editor's): taken
+      const texts = async () => {
+        const { status, body } = await at.get(`/__gallery/workspace/query?kind=todos&options=${encodeURIComponent(JSON.stringify({ slugs: [doc.id] }))}`);
+        assert.equal(status, 200, JSON.stringify(body));
+        return body.data.map(({ text }) => text);
+      };
+      assert.deepEqual(await texts(), ["一"], "taken");
+      // The Agent moves the list into a disclosure in two edits: first the disclosure and a copy (its end comes with the next).
+      // (the file written, the runtime told nothing: the cards read the file as they are asked)
+      fs.writeFileSync(doc.file, fs.readFileSync(doc.file, "utf8").replace("<p>清单</p>", `<details><summary>清单</summary>${list}`));
+      const caught = Date.now();
+      assert.deepEqual(await texts(), ["一"], "held half written: what its page is served, the list once");
+      assert.deepEqual(todosOf((await doc.engine.readTaken(doc.id, { wait: 0 })).text).map(({ text }) => text), ["一"], "as the page is served it");
+      assert.ok(Date.now() - caught < 600, "read while it was held");
+      await new Promise((resolve) => setTimeout(resolve, 700 - (Date.now() - caught)));
+      assert.deepEqual(await texts(), ["一", "一"], "held no longer (its author's, odd as it is): read again though its time is the same, as its page is served it now");
+    } finally {
+      await at.close();
+    }
   }
 
   // ---------- the page's live script ----------
-  // A document's page (one of the test's workspace) as the server serves it: its live script run with
-  // an EventSource of the test's, every message it does not know ignored, "data <kind>" told to the kit.
-  writeDocument("live", "实时", "<p>一段正文</p>");
-  const routes = createRoutes({ reportsDirectory: workspace, logger: { info() {}, warn() {}, error() {} } });
-  const served = await new Promise((resolve, reject) => {
-    const response = { statusCode: 200, setHeader() {}, end: (body) => resolve(String(body)) };
-    routes.handle({ url: "/generated/live.html", method: "GET", headers: { host: "127.0.0.1:4999" }, socket: { localPort: 4999 } }, response, (error) => reject(error ?? new Error("passed on")));
-  });
-  const script = [...served.matchAll(/<script(?: data-doc-dev)?>([\s\S]*?)<\/script>/g)].map((found) => found[1]).find((text) => text.includes("new EventSource"));
+  // A Gallery document's page (a folder's) as the server serves it: its live script run with an EventSource of the test's, every
+  // message it does not know ignored, "data <kind>" told to the kit.
+  const live = await openFolder({ files: { "实时.html": await galleryText("实时", { body: "<p>一段正文</p>" }) } });
+  let served;
+  try {
+    served = await live.page(live.idOf("实时.html"));
+  } finally {
+    await live.close();
+  }
+  const script = [...served.matchAll(/<script(?: data-doc-dev)?(?: nonce="[^"]*")?>([\s\S]*?)<\/script>/g)].map((found) => found[1]).find((text) => text.includes("new EventSource"));
   assert.ok(script, "the page's live script");
   const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { runScripts: "outside-only", url: "http://127.0.0.1:4999/generated/live.html" });
   const { window } = dom;
@@ -339,7 +352,6 @@ try {
   window.__source.onerror();
   window.__source.onopen();
   assert.deepEqual(told.data.slice(2), FACT_KINDS, "the stream back after it was lost: each kind told as changed, the blocks read again");
-  await routes.close();
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

@@ -7,9 +7,11 @@ import dialog from "./dialog/file.mjs";
 import embed from "./embed/file.mjs";
 import file from "./file/file.mjs";
 import flowchart from "./flowchart/file.mjs";
+import footnote from "./footnote/file.mjs";
 import image from "./image/file.mjs";
 import installed from "./installed/file.mjs";
 import list from "./list/file.mjs";
+import quote from "./quote/file.mjs";
 import sheets from "./sheets/file.mjs";
 import table from "./table/file.mjs";
 
@@ -57,7 +59,7 @@ import table from "./table/file.mjs";
 //                           (source/commit.mjs, before the commit's blocks go in), or null
 //
 // Only the server loads these (the preview never serves a file.mjs or this module).
-export const FILES = { ...bookmark, ...code, ...columns, ...database, ...details, ...dialog, ...embed, ...file, ...flowchart, ...image, ...installed, ...list, ...sheets, ...table };
+export const FILES = { ...bookmark, ...code, ...columns, ...database, ...details, ...dialog, ...embed, ...file, ...flowchart, ...footnote, ...image, ...installed, ...list, ...quote, ...sheets, ...table };
 
 const FIELD_OWNERS = Object.entries(FILES).flatMap(([type, own]) => (own.fields ?? []).map((field) => [field, type]));
 

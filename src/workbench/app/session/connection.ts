@@ -1,5 +1,5 @@
 import { uid } from '../lib/util';
-import { IDLE, OLD_PROTOCOL, PROTOCOL, VERSION, isReportMessage, type DocLook, type Notice, type PageFocus, type PagePlace, type PageSpot, type ProtocolId, type Reply, type SessionFlags } from './protocol';
+import { IDLE, OLD_PROTOCOL, PROTOCOL, VERSION, isReportMessage, type DataBar, type DocLook, type Notice, type PageDatabase, type PageFocus, type PagePlace, type PageSpot, type ProtocolId, type Reply, type SessionFlags } from './protocol';
 
 /**
  * 与 iframe 里的报告页之间的会话。
@@ -32,6 +32,14 @@ export interface SessionSnapshot {
   focus?: PageFocus;
   /** 报告页请过重新显示（reload）：它已经停下，换上新页面之前不该再请它走动（navigation.ts stepTo） */
   reloading?: boolean;
+  /** 本地文件夹里 CSV、JSONL 的查看器交给顶栏的视图、工具和统计（protocol.ts DataBar）；别的页面没有 */
+  bar?: DataBar;
+  /** 报告页上的多维表格（侧栏列在这篇文档那一行下面：protocol.ts PageDatabase）；页面不说（不是编辑器的页面，旧页面）时没有 */
+  databases?: PageDatabase[];
+  /** 整页打开着的那个多维表格的 key（databases 里的）；没有为 null；页面不说时没有 */
+  full?: string | null;
+  /** 这份文档里有 Gallery 不运行的脚本、行内事件或 javascript: 链接（服务端的判断，页面一读就说）：顶栏「更多」里的「隔离预览」只在这时出现；页面不说时没有 */
+  unrun?: boolean;
   flags: SessionFlags;
 }
 
@@ -43,7 +51,7 @@ export interface SessionConnection {
 
 export interface ConnectOptions {
   slug: string;
-  /** 页面自己的 slug（消息里的 slug）：别处的底稿是它在自己工作区里的 slug，slug 是它在侧栏里的条目（~ws-xxxxxx/slug）；默认同 slug */
+  /** 页面自己的 slug（消息里的 slug）：文件夹里的文档是它的文件 id，slug 是它在侧栏里的条目（~fp-<文件夹 id>/<文件 id>）；默认同 slug */
   pageSlug?: string;
   /** 每次连上（ready）之后：发主题、登记快捷键这类每个页面都要重新告诉它的事 */
   onReady: (command: SessionConnection['command']) => void;
@@ -53,21 +61,36 @@ export interface ConnectOptions {
   onNotice: (notice: Notice) => void;
   /** 报告页底部的面板占到离框底多高变了（提示条站在它上面） */
   onNoticeRoom?: (room: number) => void;
-  /** 报告页请工作台重新显示这份报告（文件变了；它自己不再刷新） */
-  onReload?: () => void;
-  /** 报告页里的链接要去另一份文档 */
-  onOpen?: (place: PagePlace) => void;
+  /** 报告页请工作台重新显示这份报告（文件变了；它自己不再刷新）；live：这期间它照样能操作（分屏里跟着的页面，protocol.ts 的 reload） */
+  onReload?: (live: boolean) => void;
+  /** 报告页里的链接要去另一份文档；tab：页面说在新标签里开（按着 Ctrl、⌘ 或中键点的） */
+  onOpen?: (place: PagePlace, tab: boolean) => void;
   /** 报告页里的链接要去本页的一个块：加一条历史，place 是点之前读者在的地方 */
   onJump?: (block: string, place: PageSpot) => void;
   /** 这个页面下新建了子页面，页面本身不动 */
-  onWorkspace?: () => void;
+  onSubpage?: (doc: string, dir: string) => void;
   /** 读者在报告页里删掉了批注（items：撤销时放回去的那些） */
   onAnnotationsRemoved?: (items: unknown[]) => void;
   /** 页面上一个块请读者允许它联网（卡片上的「允许访问」） */
   onConsent?: (block: string) => void;
+  /** 网页顶上「这个页面要联网」说的「文件夹设置」被点了：打开这个文件夹的设置卡片，focus 说停在哪一项（allow-net：允许联网），at 是点的位置（框里的坐标） */
+  onFolderSettings?: (ask: { focus: string | null; at: { x: number; y: number } | null }) => void;
+  /** 页面替这个文件要的一件事（Excel 工作簿的出错页）：copy-path、reveal、external */
+  onFileAction?: (action: 'copy-path' | 'reveal' | 'external') => void;
+  /** 页面上的按钮请换到这个文件的另一个视图（face：source、raw，null 是文档视图；B2） */
+  onFace?: (face: string | null) => void;
+  /** 跟着的页面说读者要在这里写：请把这个文件的写入权交给它（分屏 split-live，state/splitHand.ts） */
+  onEditHere?: () => void;
 }
 
-export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, onReady, onKey, onNotice, onNoticeRoom, onReload, onOpen, onJump, onWorkspace, onAnnotationsRemoved, onConsent }: ConnectOptions): SessionConnection {
+/** 页面报的多维表格列表：形状不对的丢掉；和上一次说的一样时还是上一次那个数组（侧栏的行不为一条没变的状态重画） */
+function databasesOf(told: unknown, before?: PageDatabase[]): PageDatabase[] | undefined {
+  if (!Array.isArray(told)) return undefined;
+  const list = told.filter((one): one is PageDatabase => !!one && typeof one.key === 'string' && one.key !== '' && typeof one.name === 'string');
+  return before && before.length === list.length && before.every((one, at) => one.key === list[at].key && one.name === list[at].name) ? before : list;
+}
+
+export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, onReady, onKey, onNotice, onNoticeRoom, onReload, onOpen, onJump, onSubpage, onAnnotationsRemoved, onConsent, onFolderSettings, onFileAction, onFace, onEditHere }: ConnectOptions): SessionConnection {
   /** 消息里的 slug：页面自己的 */
   const slug = pageSlug ?? entry;
   const listeners = new Set<(s: SessionSnapshot) => void>();
@@ -87,7 +110,7 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
     readyDoc = null;
     speaks = null;
     pending.forEach(finish => finish({ ok: false, reason: 'gone' }));
-    emit({ connected: false, reloading: false, title: undefined, icon: undefined, look: undefined, focus: undefined, commands: [], flags: IDLE, annotations: undefined, outline: undefined, card: false, cardAt: undefined });
+    emit({ connected: false, reloading: false, title: undefined, icon: undefined, look: undefined, focus: undefined, commands: [], flags: IDLE, annotations: undefined, outline: undefined, card: false, cardAt: undefined, bar: undefined, databases: undefined, full: undefined, unrun: undefined });
   };
 
   function watchDocument() {
@@ -120,11 +143,11 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
     switch (msg.type) {
       case 'ready':
         watchDocument();
-        emit({ connected: true, reloading: false, focus: undefined, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, commands: msg.commands, flags: msg.state, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: undefined });
+        emit({ connected: true, reloading: false, focus: undefined, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, commands: msg.commands, flags: msg.state, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: undefined, bar: msg.bar, databases: databasesOf(msg.databases), full: msg.full ?? (msg.databases ? null : undefined), unrun: msg.unrun === true });
         onReady(command);
         break;
       case 'state':
-        emit({ flags: msg.state, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: typeof msg.cardAt === 'number' ? msg.cardAt : undefined });
+        emit({ flags: msg.state, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: typeof msg.cardAt === 'number' ? msg.cardAt : undefined, bar: msg.bar, databases: databasesOf(msg.databases, snapshot.databases), full: msg.full ?? (msg.databases ? null : undefined), unrun: msg.unrun === true });
         break;
       case 'reply':
         pending.get(msg.id)?.(msg);
@@ -140,16 +163,16 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
         break;
       case 'reload':
         emit({ reloading: true });
-        onReload?.();
+        onReload?.(msg.live === true);
         break;
       case 'open':
-        onOpen?.(msg);
+        onOpen?.(msg, msg.tab === true);
         break;
       case 'jump':
         if (typeof msg.block === 'string' && msg.place && typeof msg.place === 'object') onJump?.(msg.block, msg.place);
         break;
-      case 'workspace':
-        onWorkspace?.();
+      case 'subpage':
+        if (typeof msg.doc === 'string' && typeof msg.dir === 'string') onSubpage?.(msg.doc, msg.dir);
         break;
       case 'annotations-removed':
         onAnnotationsRemoved?.(msg.items);
@@ -159,6 +182,18 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
         break;
       case 'consent':
         if (typeof msg.block === 'string') onConsent?.(msg.block);
+        break;
+      case 'face':
+        onFace?.(typeof msg.face === 'string' && msg.face ? msg.face : null);
+        break;
+      case 'edit-here':
+        onEditHere?.();
+        break;
+      case 'folder-settings':
+        onFolderSettings?.({ focus: typeof msg.focus === 'string' ? msg.focus : null, at: msg.at && Number.isFinite(msg.at.x) && Number.isFinite(msg.at.y) ? { x: msg.at.x, y: msg.at.y } : null });
+        break;
+      case 'file-action':
+        if (msg.action === 'copy-path' || msg.action === 'reveal' || msg.action === 'external') onFileAction?.(msg.action);
         break;
     }
   };

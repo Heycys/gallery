@@ -1,4 +1,4 @@
-// gallery-soft/stats (工作区统计, 柔光风格): Gallery 风格's gallery/stats in the soft look, the same numbers.
+// gallery-soft/stats (文档统计, 柔光风格): Gallery 风格's gallery/stats in the soft look, the same numbers.
 // Four numbers of the workspace, read through context.workspace.query("stats") (its manifest's needs hold
 // "workspace"): its documents, the words of all its documents, its to-dos done of all, and the documents
 // edited this week (since Monday, 0:00); a workspace with none of them shows each 0. Under each number a small

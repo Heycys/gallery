@@ -1,9 +1,10 @@
 import fs from "node:fs";
-import path from "node:path";
+import { PURPOSE, locateResource, resolveResource, resourcesIn } from "../core/resources.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { referencedFiles } from "./asset-references.mjs";
 import { pictureTask } from "../shared/export-pictures.mjs";
 import { attr, walk } from "../shared/html-tree.mjs";
-import { extensionOf, imageFile, mediaTypeOf } from "../shared/media.mjs";
+import { extensionOf, mediaTypeOf } from "../shared/media.mjs";
 import { parseReport } from "./report-tree.mjs";
 
 // Pictures of a report's folder that make its export heavy: an export embeds a picture as a data: URL
@@ -153,8 +154,8 @@ const timesOf = (count) => (count === 2 ? "twice" : `${count} times`);
  * export makes no copy (`copies`: why, not true: no Chrome or Edge on this machine, --original-images), such a
  * picture is weighed as before, its note saying why after what it holds.
  */
-export function largePictureNotes({ html, directory, tree = parseReport(html), ceiling = 1424, copies = true }) {
-  const { embedded, unserved } = referencedFiles({ html, directory, tree });
+export function largePictureNotes({ html, directory, place = resourcesIn(directory), tree = parseReport(html), ceiling = 1424, copies = true }) {
+  const { embedded, unserved } = referencedFiles({ html, place, tree });
   const pictured = new Set(); // the files an <img> of the page shows
   walk(tree, (node) => {
     if (node.tagName === "img" && attr(node, "src")) pictured.add(attr(node, "src"));
@@ -168,11 +169,12 @@ export function largePictureNotes({ html, directory, tree = parseReport(html), c
     entry.at.push(line);
     if (!icon) entry.shows += 1;
   };
-  for (const { file, line, icon } of embedded) if (imageFile(file)) add(file, line, true, icon);
+  for (const { file, line, icon } of embedded) if (resolveResource(place, file, PURPOSE.picture).allowed) add(file, line, true, icon);
   for (const { file, line } of unserved) if (mediaTypeOf(file).startsWith("image/")) add(file, line, false);
   const notes = [];
   for (const [file, { at, shows, served }] of [...lines].sort(([, a], [, b]) => Math.min(...a.at) - Math.min(...b.at))) {
-    const read = headOf(path.join(directory, file));
+    const found = locateResource(place, file, diskFiles);
+    const read = found && headOf(found);
     if (!read) continue; // a failure of its own (not there)
     const { length, head } = read;
     const size = pictureSize(head);

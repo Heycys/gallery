@@ -7,7 +7,7 @@
 // A page id has the look of a block id (shared/ids.mjs) and is worked out from the folder name, the
 // document's identity, which a title never changes: a hash of the name, but for a name of the shape
 // doc-<eight> (DOC_SLUG), which has those eight as its id. The workbench names a new document so
-// (shared/workspace.mjs newDocSlug: doc- and a random id no name of the workspace has), so that the
+// (an old workspace's: doc- and a random id no name of the workspace had), so that the
 // folder and the address read alike (doc-tacti90g, #反馈文档-tacti90g); every name made before has the
 // id it had, but for one of that very shape (an Agent's slug may be doc-overview), which keeps the
 // address it had besides: its hash opens it too (earlierId, pageOfLink). So nothing is kept anywhere:
@@ -107,6 +107,104 @@ export function earlierLink(slug, link) {
 }
 
 /**
+ * The link of a document of a project (a local folder's, `project` its fp-<folder id>: docs/folders.md "Ids") in a
+ * workbench's address, what stands after #: ~<project id>/ and its link, by its file's name (`name`, its last extension
+ * off: the words the sidebar's row and the workbench's address show, store.ts learnFolderDocs), not its title; its page id
+ * worked out from its file id (`slug`). With no name, its page id alone, which opens it all the same (5a-L).
+ * @param {string} project
+ * @param {{ slug: string, name?: string | null }} doc
+ */
+export function projectLink(project, { slug, name = null }) {
+  const file = String(name ?? "");
+  return `~${project}/${pageLink({ slug, title: file.lastIndexOf(".") > 0 ? file.slice(0, file.lastIndexOf(".")) : file })}`;
+}
+
+// The eight-character page id is derived from the stable file id. The server can resolve it from
+// the existing file registry on a cold start. The previous sixteen-character form disambiguates
+// different folders. Within one folder only the complete file id can disambiguate a collision.
+const LONG_LINK = /^~(fp-[a-z2-7]{26})\/((?:[\p{L}\p{M}\p{N}_-]+-)?)([a-z][a-z0-9]{7})((?:[/?].*)?)$/u;
+const SHORT_LINK = /^((?:[\p{L}\p{M}\p{N}_-]+-)?)([a-z2-7]{8})([a-z][a-z0-9]{7})((?:[/?].*)?)$/u;
+const PAGE_LINK = /^((?:[\p{L}\p{M}\p{N}_-]+-)?)([a-z][a-z0-9]{7})((?:[/?].*)?)$/u;
+/** The unqualified eight-character id, without any block, view or line. @param {string} link */
+export const shortPageId = (link) => PAGE_LINK.exec(link)?.[2] ?? null;
+/** @param {string} link */
+export const isShortFolderLink = (link) => PAGE_LINK.test(link) || SHORT_LINK.test(link);
+
+/**
+ * Only the rare collisions need to travel with a folder listing. Keep the project once per
+ * distinct file so a second match in the same project is detectable too.
+ * @param {Iterable<[string, string]>} files pairs of project id and file id
+ */
+export function folderPageIndex(files) {
+  /** @type {Map<string, string>} */
+  const entries = new Map();
+  /** @type {Record<string, string[]>} */
+  const conflicts = Object.create(null);
+  for (const [project, file] of files) {
+    const id = pageId(file);
+    const entry = `~${project}/${file}`;
+    const prior = entries.get(id);
+    if (!prior) entries.set(id, entry);
+    else if (prior !== entry) (conflicts[id] ??= [prior.slice(1, prior.indexOf("/"))]).push(project);
+  }
+  return { conflicts, resolve: (id) => conflicts[id] ? null : entries.get(id) ?? null };
+}
+
+/** @param {string} key @param {Iterable<string>} folders */
+function onlyFolder(key, folders) {
+  let found = null;
+  for (const id of folders) {
+    if (!id.startsWith("fp-" + key) || id.length !== 29) continue;
+    if (found && found !== id) return null;
+    found = id;
+  }
+  return found;
+}
+
+/**
+ * @param {string} link
+ * @param {Iterable<string>} folders
+ * @param {Record<string, string[]> | null} [conflicts] the registry's complete collision list, null on a read error, absent before it arrives
+ * @param {string} [file] full id for a collision within the same folder
+ * @param {Record<string, string[]>} [visible] additional collisions in the current page list
+ */
+export function shortFolderLink(link, folders, conflicts, file, visible) {
+  const match = LONG_LINK.exec(link);
+  if (!match) return link;
+  const [, folder, words, id, tail] = match;
+  if (conflicts === null) return file ? `~${folder}/${file}${tail}` : link;
+  const matches = conflicts?.[id] ?? visible?.[id];
+  if (!matches && conflicts !== undefined) {
+    // Eight-character links carry no folder prefix. A prefix collision is irrelevant once the
+    // registry has confirmed that the page id is unique and the folder is still registered.
+    for (const project of folders) if (project === folder) return words + id + tail;
+    return link;
+  }
+  if (matches && file && [matches, visible?.[id]].some((list) => list && list.filter((project) => project === folder).length > 1)) return `~${folder}/${file}${tail}`;
+  const key = folder.slice(3, 11);
+  if (onlyFolder(key, folders) !== folder) return link;
+  return words + (matches ? key : "") + id + tail;
+}
+
+/**
+ * @param {string} link
+ * @param {Iterable<string>} folders
+ * @param {(id: string) => string | null} [resolve] unique entry, or null until the server has found it
+ */
+export function expandFolderLink(link, folders, resolve) {
+  const page = PAGE_LINK.exec(link);
+  if (page) {
+    const entry = resolve?.(page[2]);
+    return entry ? entry.slice(0, entry.indexOf("/") + 1) + link : link;
+  }
+  const match = SHORT_LINK.exec(link);
+  if (!match) return link;
+  const [, words, key, id, tail] = match;
+  const folder = onlyFolder(key, folders);
+  return folder ? "~" + folder + "/" + words + id + tail : link;
+}
+
+/**
  * Each document's link: a Map of slug to link, which is also the list of documents an address is read
  * against (pageOfLink).
  * @param {{ slug: string, title?: string }[]} pages
@@ -128,6 +226,21 @@ export function pageOfLink(links, value) {
   for (const slug of links.keys()) if (pageId(slug) === id) return slug;
   for (const slug of links.keys()) if (earlierId(slug) === id) return slug;
   return null;
+}
+
+/**
+ * Every document `value` names of those in `links`, as pageOfLink reads it (its folder name; else each whose page id, or
+ * earlier id, is the one after the last dash): [] for none, two or more where page ids are alike (eight characters of a
+ * hash: a local folder's documents, whose slugs are their file ids, may meet), which a caller says rather than take the
+ * first. Their slugs.
+ * @param {Map<string, string>} links
+ * @param {string} value
+ */
+export function pagesOfLink(links, value) {
+  if (links.has(value)) return [value];
+  const id = value.slice(value.lastIndexOf("-") + 1);
+  const own = [...links.keys()].filter((slug) => pageId(slug) === id);
+  return own.length ? own : [...links.keys()].filter((slug) => earlierId(slug) === id);
 }
 
 /**

@@ -1,0 +1,3341 @@
+{
+ "about": "What the gauge (tests/probes/obsidian-look.mjs) is held to: for each row of the alignment table that has a number, `now` is what Gallery drew when the gauge was made, `target` what Obsidian 1.15.1 draws (its numbers of 1.14.5 and 1.15.0 where 1.15.1 was not measured), `verdict` what the table said of the two (一致, 不一致, 没有, 故意不同, 基准没测). A `both` is the light and the dark page, `light` and `dark` one. A value is what the browser computes, as text or a number; `$same:ID.key` is what the page drew for another key, `$absent` that there is none. A writing's `now` is the tags it is drawn as; its `target` is words, not compared.",
+ "items": {
+  "A1": {
+   "what": "正文字号、字重、行高",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "fontSize": "16px",
+     "fontWeight": "400",
+     "lineHeight": "26px"
+    }
+   },
+   "target": {
+    "both": {
+     "fontSize": "16px",
+     "fontWeight": "400",
+     "lineHeight": "24px"
+    }
+   }
+  },
+  "A2": {
+   "what": "正文颜色",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "color": "rgb(45, 45, 45)"
+    },
+    "dark": {
+     "color": "rgb(243, 243, 243)"
+    }
+   },
+   "target": {
+    "light": {
+     "color": "rgb(34, 34, 34)"
+    },
+    "dark": {
+     "color": "rgb(218, 218, 218)"
+    }
+   }
+  },
+  "A3": {
+   "what": "段距",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "marginBottom": "12px"
+    }
+   },
+   "target": {
+    "both": {
+     "marginBottom": "16px"
+    }
+   }
+  },
+  "A4": {
+   "what": "正文栏宽",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "width": 712
+    }
+   },
+   "target": {
+    "both": {
+     "width": 700
+    }
+   }
+  },
+  "A6": {
+   "what": "粗体字重",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "fontWeight": "700"
+    }
+   },
+   "target": {
+    "both": {
+     "fontWeight": "600"
+    }
+   }
+  },
+  "A7": {
+   "what": "H1–H6 字号、字重、行高",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "h1": {
+      "fontSize": "26px",
+      "fontWeight": "700",
+      "lineHeight": "36px"
+     },
+     "h2": {
+      "fontSize": "22px",
+      "fontWeight": "700",
+      "lineHeight": "31px"
+     },
+     "h3": {
+      "fontSize": "20px",
+      "fontWeight": "700",
+      "lineHeight": "28px"
+     },
+     "h4": {
+      "fontSize": "16px",
+      "fontWeight": "700",
+      "lineHeight": "24px"
+     },
+     "h5": {
+      "fontSize": "14px",
+      "fontWeight": "700",
+      "lineHeight": "20px"
+     },
+     "h6": {
+      "fontSize": "14px",
+      "fontWeight": "700",
+      "lineHeight": "20px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "h1": {
+      "fontSize": "25.888px",
+      "fontWeight": "700",
+      "lineHeight": "31.07px"
+     },
+     "h2": {
+      "fontSize": "23.392px",
+      "fontWeight": "680",
+      "lineHeight": "28.07px"
+     },
+     "h3": {
+      "fontSize": "21.088px",
+      "fontWeight": "660",
+      "lineHeight": "27.41px"
+     },
+     "h4": {
+      "fontSize": "19.008px",
+      "fontWeight": "640",
+      "lineHeight": "26.61px"
+     },
+     "h5": {
+      "fontSize": "17.216px",
+      "fontWeight": "620",
+      "lineHeight": "25.82px"
+     },
+     "h6": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px"
+     }
+    }
+   }
+  },
+  "A8": {
+   "what": "标题上下外边距",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "h1": {
+      "marginTop": "32px",
+      "marginBottom": "10px"
+     },
+     "h2": {
+      "marginTop": "28px",
+      "marginBottom": "8px"
+     },
+     "h3": {
+      "marginTop": "24px",
+      "marginBottom": "8px"
+     },
+     "h4": {
+      "marginTop": "18px",
+      "marginBottom": "12px"
+     },
+     "h5": {
+      "marginTop": "18px",
+      "marginBottom": "12px"
+     },
+     "h6": {
+      "marginTop": "18px",
+      "marginBottom": "12px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "h2": {
+      "marginTop": "40px",
+      "marginBottom": "16px"
+     }
+    }
+   }
+  },
+  "A9": {
+   "what": "标题字距",
+   "verdict": "基准没测",
+   "now": {
+    "both": {
+     "h1": {
+      "letterSpacing": "-0.39px"
+     },
+     "h2": {
+      "letterSpacing": "-0.33px"
+     },
+     "h3": {
+      "letterSpacing": "-0.2px"
+     }
+    }
+   }
+  },
+  "A11": {
+   "what": "H6 颜色",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "h6Color": "rgb(113, 110, 105)"
+    }
+   },
+   "target": {
+    "light": {
+     "h6Color": "rgb(34, 34, 34)"
+    },
+    "dark": {
+     "h6Color": "rgb(218, 218, 218)"
+    }
+   }
+  },
+  "A12": {
+   "what": "页面底色",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "pageBackground": "rgb(255, 255, 255)"
+    },
+    "dark": {
+     "pageBackground": "rgb(24, 24, 24)"
+    }
+   },
+   "target": {
+    "light": {
+     "pageBackground": "rgb(255, 255, 255)"
+    },
+    "dark": {
+     "pageBackground": "rgb(28, 28, 28)"
+    }
+   }
+  },
+  "A13": {
+   "what": "段内单个换行",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "brCount": 1
+    }
+   },
+   "target": {
+    "both": {
+     "brCount": 1
+    }
+   }
+  },
+  "B1": {
+   "what": "引用的左线",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "borderLeftWidth": "3px",
+     "borderLeftStyle": "solid"
+    },
+    "light": {
+     "borderLeftColor": "color(srgb 0.443137 0.431373 0.411765 / 0.4)"
+    },
+    "dark": {
+     "borderLeftColor": "color(srgb 0.647059 0.635294 0.611765 / 0.46)"
+    }
+   },
+   "target": {
+    "both": {
+     "borderLeftWidth": "2px"
+    },
+    "light": {
+     "borderLeftColor": "rgb(152, 115, 247)"
+    },
+    "dark": {
+     "borderLeftColor": "rgb(138, 92, 245)"
+    }
+   }
+  },
+  "B2": {
+   "what": "引用的左内边距",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "paddingTop": "2px",
+     "paddingBottom": "2px",
+     "paddingLeft": "14px"
+    }
+   },
+   "target": {
+    "both": {
+     "paddingLeft": "24px"
+    }
+   }
+  },
+  "B3": {
+   "what": "引用的文字颜色",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "color": "rgb(113, 110, 105)"
+    }
+   },
+   "target": {
+    "light": {
+     "color": "rgb(34, 34, 34)"
+    },
+    "dark": {
+     "color": "rgb(218, 218, 218)"
+    }
+   }
+  },
+  "B4": {
+   "what": "引用的上下外边距",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "marginTop": "16px",
+     "marginBottom": "16px"
+    }
+   },
+   "target": {
+    "both": {
+     "marginTop": "16px",
+     "marginBottom": "16px"
+    }
+   }
+  },
+  "B5": {
+   "what": "引用里的段间距",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "marginBottom": "4px"
+    }
+   },
+   "target": {
+    "both": {
+     "marginBottom": "16px"
+    }
+   }
+  },
+  "B6": {
+   "what": "嵌套引用",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "marginTop": "4px",
+     "marginBottom": "4px",
+     "borderLeftWidth": "3px"
+    }
+   }
+  },
+  "C8": {
+   "what": "不认识的类型用 note 的图标",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "custom": {
+      "iconMask": "none",
+      "type": "custom"
+     },
+     "badTypeTwo": {
+      "iconMask": "none"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "custom": {
+      "iconMask": "$same:C8.note.iconMask"
+     },
+     "badTypeTwo": {
+      "iconMask": "$same:C8.note.iconMask"
+     }
+    }
+   }
+  },
+  "C9": {
+   "what": "元数据 [!note|wide]",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "wide": {
+      "type": "note|wide",
+      "labelDefault": "Note|wide"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "wide": {
+      "type": "note",
+      "labelDefault": "Note"
+     }
+    }
+   }
+  },
+  "C10": {
+   "what": "默认标题",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "badTypeTwo": {
+      "labelDefault": "Bad-type-two"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "badTypeTwo": {
+      "labelDefault": "Bad type two"
+     }
+    }
+   }
+  },
+  "C11": {
+   "what": "折叠记号",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "closed": {
+      "open": false,
+      "fold": "-"
+     },
+     "opened": {
+      "open": true,
+      "fold": "+"
+     },
+     "plain": {
+      "fold": null
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "closed": {
+      "open": false,
+      "fold": "-"
+     },
+     "opened": {
+      "open": true,
+      "fold": "+"
+     },
+     "plain": {
+      "fold": null
+     }
+    }
+   }
+  },
+  "C15": {
+   "what": "标题末尾的 ^id",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "labelText": "标题末尾块 id ^cid"
+    }
+   }
+  },
+  "C16": {
+   "what": "外框",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "note": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "abstract": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "info": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "todo": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "tip": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "success": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "question": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "warning": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "failure": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "danger": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "bug": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "example": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "quote": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "faq": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "custom": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "note": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "abstract": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "info": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "todo": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "tip": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "success": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "question": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "warning": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "failure": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "danger": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "bug": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "example": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "quote": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "faq": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     },
+     "custom": {
+      "paddingTop": "12px",
+      "paddingRight": "12px",
+      "paddingBottom": "12px",
+      "paddingLeft": "24px",
+      "borderTopLeftRadius": "4px",
+      "borderLeftWidth": "0px"
+     }
+    }
+   }
+  },
+  "C17": {
+   "what": "底色（类型色 10%）",
+   "verdict": "一致",
+   "now": {
+    "light": {
+     "note": {
+      "backgroundColor": "oklch(0.550587 0.189745 256.787 / 0.1)"
+     },
+     "warning": {
+      "backgroundColor": "oklch(0.688771 0.175867 52.5446 / 0.1)"
+     }
+    },
+    "dark": {
+     "note": {
+      "backgroundColor": "oklch(0.602893 0.217554 257.503 / 0.1)"
+     },
+     "warning": {
+      "backgroundColor": "oklch(0.744355 0.140765 64.0894 / 0.1)"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "note": {
+      "backgroundColor": "oklch(0.550587 0.189745 256.787 / 0.1)"
+     },
+     "warning": {
+      "backgroundColor": "oklch(0.688771 0.175867 52.5446 / 0.1)"
+     }
+    },
+    "dark": {
+     "note": {
+      "backgroundColor": "oklch(0.602893 0.217554 257.503 / 0.1)"
+     },
+     "warning": {
+      "backgroundColor": "oklch(0.744355 0.140765 64.0894 / 0.1)"
+     }
+    }
+   }
+  },
+  "C18": {
+   "what": "上下外边距",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "note": {
+      "marginTop": "16px",
+      "marginBottom": "16px"
+     },
+     "abstract": {
+      "marginTop": "16px",
+      "marginBottom": "16px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "note": {
+      "marginTop": "16px",
+      "marginBottom": "16px"
+     }
+    }
+   }
+  },
+  "C19": {
+   "what": "标题行",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "note": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "abstract": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "info": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "todo": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "tip": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "success": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "question": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "warning": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "failure": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "danger": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "bug": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "example": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "quote": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "faq": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "custom": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "note": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "abstract": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "info": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "todo": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "tip": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "success": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "question": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "warning": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "failure": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "danger": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "bug": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "example": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "quote": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "faq": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     },
+     "custom": {
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "20.8px",
+      "labelRelX": 44,
+      "labelRelY": 12
+     }
+    }
+   }
+  },
+  "C20": {
+   "what": "图标框和位置",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "note": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "abstract": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "info": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "todo": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "tip": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "success": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "question": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "warning": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "failure": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "danger": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "bug": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "example": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "quote": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "faq": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "custom": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "note": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "abstract": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "info": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "todo": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "tip": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "success": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "question": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "warning": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "failure": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "danger": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "bug": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "example": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "quote": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "faq": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     },
+     "custom": {
+      "width": "16px",
+      "height": "20.8px",
+      "relX": 24,
+      "relY": 12,
+      "gap": "4px"
+     }
+    }
+   }
+  },
+  "C21": {
+   "what": "13 种颜色",
+   "verdict": "一致",
+   "now": {
+    "light": {
+     "note": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "abstract": {
+      "titleColor": "#00bfbc",
+      "iconBackground": "#00bfbc"
+     },
+     "info": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "todo": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "tip": {
+      "titleColor": "#00bfbc",
+      "iconBackground": "#00bfbc"
+     },
+     "success": {
+      "titleColor": "#08b94e",
+      "iconBackground": "#08b94e"
+     },
+     "question": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "warning": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "failure": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "danger": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "bug": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "example": {
+      "titleColor": "#7852ee",
+      "iconBackground": "#7852ee"
+     },
+     "quote": {
+      "titleColor": "#9e9e9e",
+      "iconBackground": "#9e9e9e"
+     },
+     "faq": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "custom": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     }
+    },
+    "dark": {
+     "note": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "abstract": {
+      "titleColor": "#53dfdd",
+      "iconBackground": "#53dfdd"
+     },
+     "info": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "todo": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "tip": {
+      "titleColor": "#53dfdd",
+      "iconBackground": "#53dfdd"
+     },
+     "success": {
+      "titleColor": "#44cf6e",
+      "iconBackground": "#44cf6e"
+     },
+     "question": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "warning": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "failure": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "danger": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "bug": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "example": {
+      "titleColor": "#a882ff",
+      "iconBackground": "#a882ff"
+     },
+     "quote": {
+      "titleColor": "#9e9e9e",
+      "iconBackground": "#9e9e9e"
+     },
+     "faq": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "custom": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "note": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "abstract": {
+      "titleColor": "#00bfbc",
+      "iconBackground": "#00bfbc"
+     },
+     "info": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "todo": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     },
+     "tip": {
+      "titleColor": "#00bfbc",
+      "iconBackground": "#00bfbc"
+     },
+     "success": {
+      "titleColor": "#08b94e",
+      "iconBackground": "#08b94e"
+     },
+     "question": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "warning": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "failure": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "danger": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "bug": {
+      "titleColor": "#e93147",
+      "iconBackground": "#e93147"
+     },
+     "example": {
+      "titleColor": "#7852ee",
+      "iconBackground": "#7852ee"
+     },
+     "quote": {
+      "titleColor": "#9e9e9e",
+      "iconBackground": "#9e9e9e"
+     },
+     "faq": {
+      "titleColor": "#ec7500",
+      "iconBackground": "#ec7500"
+     },
+     "custom": {
+      "titleColor": "#086ddd",
+      "iconBackground": "#086ddd"
+     }
+    },
+    "dark": {
+     "note": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "abstract": {
+      "titleColor": "#53dfdd",
+      "iconBackground": "#53dfdd"
+     },
+     "info": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "todo": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     },
+     "tip": {
+      "titleColor": "#53dfdd",
+      "iconBackground": "#53dfdd"
+     },
+     "success": {
+      "titleColor": "#44cf6e",
+      "iconBackground": "#44cf6e"
+     },
+     "question": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "warning": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "failure": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "danger": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "bug": {
+      "titleColor": "#fb464c",
+      "iconBackground": "#fb464c"
+     },
+     "example": {
+      "titleColor": "#a882ff",
+      "iconBackground": "#a882ff"
+     },
+     "quote": {
+      "titleColor": "#9e9e9e",
+      "iconBackground": "#9e9e9e"
+     },
+     "faq": {
+      "titleColor": "#e9973f",
+      "iconBackground": "#e9973f"
+     },
+     "custom": {
+      "titleColor": "#027aff",
+      "iconBackground": "#027aff"
+     }
+    }
+   }
+  },
+  "C23": {
+   "what": "折叠箭头",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "closed": {
+      "paddingRight": "8px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "closed": {
+      "paddingRight": "8px"
+     }
+    }
+   }
+  },
+  "C24": {
+   "what": "收起时箭头的角度",
+   "verdict": "基准没测",
+   "now": {
+    "both": {
+     "closed": {
+      "open": false,
+      "foldTransform": "matrix(0, -1, 1, 0, 0, 0)"
+     }
+    }
+   }
+  },
+  "C25": {
+   "what": "收起后的高度",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "closed": {
+      "height": 44.8
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "closed": {
+      "height": 44.78
+     }
+    }
+   }
+  },
+  "C26": {
+   "what": "只有标题、没有正文",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "titleOnly": {
+      "height": 44.8,
+      "contentDisplay": "$absent"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "titleOnly": {
+      "height": 44.78
+     }
+    }
+   }
+  },
+  "C27": {
+   "what": "正文和标题、和底边的距离",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "note": {
+      "titleToFirstLine": 7,
+      "lastToBottom": 12,
+      "height": 77.8
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "note": {
+      "titleToFirstLine": 16,
+      "lastToBottom": 28
+     }
+    }
+   }
+  },
+  "C28": {
+   "what": "正文段距、行高",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "outer": {
+      "paragraphMarginBottom": "4px",
+      "paragraphLineHeight": "26px"
+     },
+     "note": {
+      "paragraphLineHeight": "26px"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "outer": {
+      "paragraphMarginBottom": "16px",
+      "paragraphLineHeight": "24px"
+     }
+    }
+   }
+  },
+  "C29": {
+   "what": "嵌套 callout 的间距",
+   "verdict": "基准没测",
+   "now": {
+    "both": {
+     "inner": {
+      "marginTop": "20px"
+     }
+    }
+   }
+  },
+  "C30": {
+   "what": "长标题换行时图标的位置",
+   "verdict": "基准没测",
+   "now": {
+    "light": {
+     "narrow": {
+      "boxWidth": 392,
+      "summaryHeight": 62.39,
+      "labelHeight": 62.39,
+      "lines": 3,
+      "iconHeight": "20.7969px",
+      "glyphTopRelative": 0
+     }
+    }
+   }
+  },
+  "C36": {
+   "what": "类型里带空白 [!My Type]",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "block": {
+      "kind": "blockquote[callout=my-type]"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "block": {
+      "kind": "blockquote[callout=my-type]"
+     }
+    }
+   }
+  },
+  "C37": {
+   "what": "标题下面第一行是 ---",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "block": {
+      "kind": "blockquote[callout=note]"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "block": {
+      "kind": "blockquote[callout=note]"
+     }
+    }
+   }
+  },
+  "D1": {
+   "what": "==高亮==",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "visible": false,
+     "markElements": 2
+    }
+   },
+   "target": {
+    "both": {
+     "visible": false
+    }
+   }
+  },
+  "D3": {
+   "what": "<mark> 的底色",
+   "verdict": "不一致",
+   "now": {
+    "light": {
+     "backgroundColor": "oklch(0.770907 0.157719 86.6498 / 0.3)"
+    },
+    "dark": {
+     "backgroundColor": "oklch(0.88004 0.131911 107.863 / 0.3)"
+    }
+   },
+   "target": {
+    "light": {
+     "backgroundColor": "oklch(0.770907 0.157719 86.6498 / 0.3)"
+    },
+    "dark": {
+     "backgroundColor": "oklch(0.88004 0.131911 107.863 / 0.3)"
+    }
+   }
+  },
+  "D4": {
+   "what": "#标签",
+   "verdict": "没有",
+   "now": {
+    "light": {
+     "visibleTag": true,
+     "visibleNested": true,
+     "tagCount": 2,
+     "tagWords": "#标签 #嵌套/标签",
+     "tag": {
+      "color": "rgb(138, 92, 245)",
+      "backgroundColor": "oklch(0.653792 0.189218 293.559 / 0.1)",
+      "fontSize": "14px",
+      "lineHeight": "14px",
+      "paddingTop": "3.5px",
+      "paddingLeft": "9.1px",
+      "borderTopLeftRadius": "28px",
+      "textDecorationLine": "none",
+      "borderTopWidth": "0px",
+      "fontWeight": "400"
+     },
+     "hover": {
+      "backgroundColor": "oklch(0.653792 0.189218 293.559 / 0.2)"
+     }
+    },
+    "dark": {
+     "visibleTag": true,
+     "visibleNested": true,
+     "tagCount": 2,
+     "tagWords": "#标签 #嵌套/标签",
+     "tag": {
+      "color": "rgb(166, 138, 249)",
+      "backgroundColor": "oklch(0.603458 0.21722 292.49 / 0.1)",
+      "fontSize": "14px",
+      "lineHeight": "14px",
+      "paddingTop": "3.5px",
+      "paddingLeft": "9.1px",
+      "borderTopLeftRadius": "28px",
+      "textDecorationLine": "none",
+      "borderTopWidth": "0px",
+      "fontWeight": "400"
+     },
+     "hover": {
+      "backgroundColor": "oklch(0.603458 0.21722 292.49 / 0.2)"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "visibleTag": true,
+     "tagCount": 2,
+     "tag": {
+      "color": "rgb(138, 92, 245)",
+      "backgroundColor": "oklch(0.653792 0.189218 293.559 / 0.1)",
+      "fontSize": "14px",
+      "lineHeight": "14px",
+      "paddingTop": "3.5px",
+      "paddingLeft": "9.1px",
+      "borderTopLeftRadius": "28px",
+      "textDecorationLine": "none",
+      "borderTopWidth": "0px"
+     },
+     "hover": {
+      "backgroundColor": "oklch(0.653792 0.189218 293.559 / 0.2)"
+     }
+    },
+    "dark": {
+     "visibleTag": true,
+     "tagCount": 2,
+     "tag": {
+      "color": "rgb(166, 138, 249)",
+      "backgroundColor": "oklch(0.603458 0.21722 292.49 / 0.1)",
+      "fontSize": "14px",
+      "lineHeight": "14px",
+      "paddingTop": "3.5px",
+      "paddingLeft": "9.1px",
+      "borderTopLeftRadius": "28px",
+      "textDecorationLine": "none",
+      "borderTopWidth": "0px"
+     },
+     "hover": {
+      "backgroundColor": "oklch(0.603458 0.21722 292.49 / 0.2)"
+     }
+    }
+   }
+  },
+  "D6": {
+   "what": "单个 ~ 的删除线",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "strikeCount": 1
+    }
+   },
+   "target": {
+    "both": {
+     "strikeCount": 1
+    }
+   }
+  },
+  "D11": {
+   "what": "带颜色的高亮",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "visible": false
+    }
+   },
+   "target": {
+    "both": {
+     "visible": false
+    }
+   }
+  },
+  "D16": {
+   "what": "行内 HTML 的样子",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "fontElement": 0,
+     "smallElement": 1,
+     "smallVisible": false,
+     "small.fontSize": "13.3333px",
+     "big.fontSize": "19.2px",
+     "var.fontStyle": "italic",
+     "samp.fontFamily": "monospace",
+     "tt.fontFamily": "monospace",
+     "font.color": "rgb(255, 0, 0)",
+     "span.color": "rgb(255, 0, 0)",
+     "both.color": "rgb(233, 49, 71)",
+     "both.backgroundColor": "rgba(255, 255, 255, 0.2)",
+     "unsafe.color": "rgb(255, 0, 0)",
+     "unsafe.position": "static",
+     "unsafe.backgroundImage": "none",
+     "handlers": 0
+    }
+   },
+   "target": {
+    "both": {
+     "smallElement": 1,
+     "smallVisible": false,
+     "small.fontSize": "13.3333px",
+     "big.fontSize": "19.2px",
+     "var.fontStyle": "italic",
+     "samp.fontFamily": "monospace",
+     "tt.fontFamily": "monospace",
+     "font.color": "rgb(255, 0, 0)",
+     "span.color": "rgb(255, 0, 0)",
+     "both.color": "rgb(233, 49, 71)",
+     "both.backgroundColor": "rgba(255, 255, 255, 0.2)",
+     "unsafe.color": "rgb(255, 0, 0)"
+    }
+   }
+  },
+  "E1": {
+   "what": "双链的颜色和下划线",
+   "verdict": "不一致",
+   "now": {
+    "light": {
+     "found": {
+      "color": "rgb(56, 125, 201)",
+      "textDecorationLine": "none",
+      "fontWeight": "400",
+      "opacity": "1",
+      "kind": "wikilink"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(94, 135, 201)",
+      "textDecorationLine": "none",
+      "fontWeight": "400",
+      "opacity": "1"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "found": {
+      "color": "rgb(138, 92, 245)",
+      "textDecorationLine": "underline"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(166, 138, 249)",
+      "textDecorationLine": "underline"
+     }
+    }
+   }
+  },
+  "E2": {
+   "what": "双链的悬停",
+   "verdict": "不一致",
+   "now": {
+    "light": {
+     "found": {
+      "color": "rgb(56, 125, 201)"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(94, 135, 201)"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "found": {
+      "color": "rgb(166, 138, 249)",
+      "textDecorationLine": "underline"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(197, 182, 252)",
+      "textDecorationLine": "underline"
+     }
+    }
+   }
+  },
+  "E3": {
+   "what": "找不到的双链",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "missing": {
+      "opacity": "1"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "missing": {
+      "opacity": "0.7"
+     }
+    }
+   }
+  },
+  "E4": {
+   "what": "带小节的显示",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "section": {
+      "text": "另一篇 > 小节"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "section": {
+      "text": "另一篇 > 小节"
+     }
+    }
+   }
+  },
+  "E9": {
+   "what": "块引用打开后定位",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "paragraph": {
+      "block": "p 带块 id 的段落。 ^para1"
+     },
+     "ownLine": {
+      "block": "p 单独块 id 的前一段。"
+     },
+     "otherNote": {
+      "block": "p 另一篇的第一段。 ^tgt"
+     },
+     "notThere": {
+      "block": "missing"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "paragraph": {
+      "block": "p 带块 id 的段落。 ^para1"
+     },
+     "ownLine": {
+      "block": "p 单独块 id 的前一段。"
+     },
+     "otherNote": {
+      "block": "p 另一篇的第一段。 ^tgt"
+     },
+     "notThere": {
+      "block": "missing"
+     }
+    }
+   }
+  },
+  "E10": {
+   "what": "多级小节打开后定位",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "nested": {
+      "block": "h3 标题三 H3"
+     },
+     "wrongWay": {
+      "block": "missing"
+     },
+     "underTitle": {
+      "block": "h2 小节"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "nested": {
+      "block": "h3 标题三 H3"
+     },
+     "wrongWay": {
+      "block": "missing"
+     },
+     "underTitle": {
+      "block": "h2 小节"
+     }
+    }
+   }
+  },
+  "E12": {
+   "what": "外链",
+   "verdict": "不一致",
+   "now": {
+    "light": {
+     "external": {
+      "color": "rgb(56, 125, 201)",
+      "textDecorationLine": "none"
+     }
+    },
+    "dark": {
+     "external": {
+      "color": "rgb(94, 135, 201)",
+      "textDecorationLine": "none"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "external": {
+      "color": "rgb(138, 92, 245)",
+      "textDecorationLine": "underline"
+     }
+    },
+    "dark": {
+     "external": {
+      "color": "rgb(166, 138, 249)",
+      "textDecorationLine": "underline"
+     }
+    }
+   }
+  },
+  "E14": {
+   "what": "嵌入笔记、小节（![[另一篇]]、![[另一篇#小节]]）。Obsidian 的数取 TR 的 preview.embed、embed.title、embed.link、embed.content 和变量；左边线照声明的 2px（--embed-border-start，实测的 1.379px 是那次的缩放）；笔记的字离左边线外缘 2 + 24",
+   "verdict": "没有",
+   "now": {
+    "light": {
+     "whole": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(152, 115, 247)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(92, 92, 92)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     },
+     "section": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(152, 115, 247)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(92, 92, 92)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     }
+    },
+    "dark": {
+     "whole": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(138, 92, 245)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(179, 179, 179)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     },
+     "section": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(138, 92, 245)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(179, 179, 179)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "whole": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(152, 115, 247)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(92, 92, 92)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     },
+     "section": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(152, 115, 247)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(92, 92, 92)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     }
+    },
+    "dark": {
+     "whole": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(138, 92, 245)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(179, 179, 179)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     },
+     "section": {
+      "opened": true,
+      "display": "block",
+      "borderLeftWidth": "2px",
+      "borderLeftStyle": "solid",
+      "borderLeftColor": "rgb(138, 92, 245)",
+      "paddingLeft": "24px",
+      "fontSize": "16px",
+      "fontWeight": "600",
+      "lineHeight": "24px",
+      "button": {
+       "w": 24,
+       "h": 24,
+       "top": 4,
+       "right": 4,
+       "opacity": "0.85",
+       "color": "rgb(179, 179, 179)"
+      },
+      "bodyInset": 26,
+      "bodyMaxHeight": "4000px",
+      "bodyEditable": false
+     }
+    }
+   }
+  },
+  "E15": {
+   "what": "图片嵌入",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "plain": {
+      "alt": "pic.png",
+      "w": 120,
+      "h": 80
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "plain": {
+      "w": 120,
+      "h": 80
+     }
+    }
+   }
+  },
+  "E16": {
+   "what": "图片尺寸 |60、|60x40",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "widthOnly": {
+      "w": 60,
+      "h": 40
+     },
+     "widthAndHeight": {
+      "w": 60,
+      "h": 40
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "widthOnly": {
+      "w": 60,
+      "h": 40
+     },
+     "widthAndHeight": {
+      "w": 60,
+      "h": 40
+     }
+    }
+   }
+  },
+  "E18": {
+   "what": "Markdown 图片的尺寸",
+   "verdict": "没有",
+   "now": {
+    "both": {
+     "markdown": {
+      "alt": "替代",
+      "w": 50,
+      "h": 33.33
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "markdown": {
+      "alt": "替代",
+      "w": 50
+     }
+    }
+   }
+  },
+  "E19": {
+   "what": "图片的圆角",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "borderTopLeftRadius": "2px"
+    }
+   },
+   "target": {
+    "both": {
+     "borderTopLeftRadius": "4px"
+    }
+   }
+  },
+  "E23": {
+   "what": "只有空白的双链",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "emptyLink": "$absent"
+    }
+   },
+   "target": {
+    "both": {
+     "emptyLink": "$absent"
+    }
+   }
+  },
+  "E26": {
+   "what": "指向库里文件的 Markdown 链接",
+   "verdict": "不一致",
+   "now": {
+    "light": {
+     "found": {
+      "tag": "a",
+      "color": "rgb(56, 125, 201)",
+      "textDecorationLine": "none"
+     },
+     "missing": {
+      "tag": "a",
+      "color": "rgb(56, 125, 201)",
+      "textDecorationLine": "none"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(94, 135, 201)"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "found": {
+      "color": "rgb(138, 92, 245)",
+      "textDecorationLine": "underline"
+     },
+     "missing": {
+      "opacity": "0.7"
+     }
+    },
+    "dark": {
+     "found": {
+      "color": "rgb(166, 138, 249)",
+      "textDecorationLine": "underline"
+     }
+    }
+   }
+  },
+  "F1": {
+   "what": "列表间距和缩进",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "list": {
+      "paddingLeft": "26px",
+      "marginTop": "10px",
+      "marginBottom": "16px"
+     }
+    }
+   }
+  },
+  "F5": {
+   "what": "自定义任务状态",
+   "verdict": "没有",
+   "now": {
+    "light": {
+     "slashVisible": false,
+     "questionVisible": false,
+     "tasks": {
+      "open": {
+       "task": true,
+       "checked": false,
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(142, 139, 134)"
+      },
+      "done": {
+       "task": true,
+       "checked": true,
+       "markerBackgroundColor": "rgb(74, 129, 212)",
+       "markerBorderTopColor": "rgb(74, 129, 212)",
+       "decoration": "line-through"
+      },
+      "slash": {
+       "task": true,
+       "checked": true,
+       "color": "color(srgb 0.176471 0.176471 0.176471 / 0.65)",
+       "decoration": "line-through",
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(74, 129, 212)",
+       "markerBackgroundColor": "rgb(74, 129, 212)"
+      },
+      "question": {
+       "task": true,
+       "checked": true,
+       "color": "color(srgb 0.176471 0.176471 0.176471 / 0.65)",
+       "decoration": "line-through",
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(74, 129, 212)",
+       "markerBackgroundColor": "rgb(74, 129, 212)"
+      },
+      "plain": {
+       "task": false,
+       "markerWidth": "5.5px"
+      }
+     }
+    },
+    "dark": {
+     "slashVisible": false,
+     "questionVisible": false,
+     "tasks": {
+      "open": {
+       "task": true,
+       "checked": false,
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(173, 169, 163)"
+      },
+      "done": {
+       "task": true,
+       "checked": true,
+       "markerBackgroundColor": "rgb(79, 127, 203)",
+       "markerBorderTopColor": "rgb(79, 127, 203)",
+       "decoration": "line-through"
+      },
+      "slash": {
+       "task": true,
+       "checked": true,
+       "color": "color(srgb 0.952941 0.952941 0.952941 / 0.65)",
+       "decoration": "line-through",
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(79, 127, 203)",
+       "markerBackgroundColor": "rgb(79, 127, 203)"
+      },
+      "question": {
+       "task": true,
+       "checked": true,
+       "color": "color(srgb 0.952941 0.952941 0.952941 / 0.65)",
+       "decoration": "line-through",
+       "markerWidth": "16px",
+       "markerHeight": "16px",
+       "markerBorderTopLeftRadius": "5px",
+       "markerBorderTopWidth": "1px",
+       "markerBorderTopColor": "rgb(79, 127, 203)",
+       "markerBackgroundColor": "rgb(79, 127, 203)"
+      },
+      "plain": {
+       "task": false,
+       "markerWidth": "5.5px"
+      }
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "tasks": {
+      "slash": {
+       "task": true,
+       "checked": true
+      },
+      "question": {
+       "task": true,
+       "checked": true
+      }
+     }
+    }
+   }
+  },
+  "F7": {
+   "what": "复选框的样子",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "open": {
+      "markerWidth": "16px",
+      "markerHeight": "16px",
+      "markerBorderTopLeftRadius": "5px",
+      "markerBorderTopWidth": "1px",
+      "markerBorderTopColor": "rgb(142, 139, 134)"
+     },
+     "done": {
+      "markerBackgroundColor": "rgb(74, 129, 212)"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "open": {
+      "markerWidth": "16px",
+      "markerHeight": "16px",
+      "markerBorderTopLeftRadius": "4px",
+      "markerBorderTopWidth": "1px",
+      "markerBorderTopColor": "rgb(171, 171, 171)"
+     },
+     "done": {
+      "markerBackgroundColor": "rgb(152, 115, 247)"
+     }
+    },
+    "dark": {
+     "done": {
+      "markerBackgroundColor": "rgb(138, 92, 245)"
+     }
+    }
+   }
+  },
+  "F8": {
+   "what": "完成的任务的字",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "done": {
+      "color": "color(srgb 0.176471 0.176471 0.176471 / 0.65)",
+      "decoration": "line-through"
+     }
+    }
+   },
+   "target": {
+    "light": {
+     "done": {
+      "color": "rgb(92, 92, 92)",
+      "decoration": "line-through"
+     }
+    },
+    "dark": {
+     "done": {
+      "color": "rgb(179, 179, 179)",
+      "decoration": "line-through"
+     }
+    }
+   }
+  },
+  "F9": {
+   "what": "表格的格子",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "table": {
+      "borderCollapse": "separate",
+      "fontSize": "15px"
+     },
+     "th": {
+      "paddingTop": "10px",
+      "paddingLeft": "9px",
+      "fontSize": "15px",
+      "lineHeight": "20px",
+      "fontWeight": "700",
+      "backgroundColor": "rgb(240, 239, 237)",
+      "borderTopWidth": "0px"
+     },
+     "td": {
+      "paddingTop": "10px",
+      "paddingLeft": "9px",
+      "fontSize": "15px",
+      "lineHeight": "20px",
+      "fontWeight": "400"
+     },
+     "cellHeight": 41
+    },
+    "dark": {
+     "th": {
+      "backgroundColor": "rgb(44, 44, 43)",
+      "fontWeight": "700"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "th": {
+      "paddingTop": "4px",
+      "paddingLeft": "8px",
+      "fontSize": "16px",
+      "lineHeight": "20.8px",
+      "fontWeight": "600",
+      "borderTopWidth": "1px"
+     },
+     "td": {
+      "paddingTop": "4px",
+      "paddingLeft": "8px",
+      "fontSize": "16px",
+      "lineHeight": "20.8px"
+     }
+    },
+    "light": {
+     "th": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "borderTopColor": "rgb(228, 228, 228)"
+     }
+    }
+   }
+  },
+  "F10": {
+   "what": "表格对齐",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "right": "right",
+     "center": "center"
+    }
+   },
+   "target": {
+    "both": {
+     "right": "right",
+     "center": "center"
+    }
+   }
+  },
+  "F12": {
+   "what": "分隔线",
+   "verdict": "故意不同",
+   "now": {
+    "both": {
+     "borderTopWidth": "1px",
+     "marginTop": "20px",
+     "marginBottom": "20px"
+    },
+    "light": {
+     "borderTopColor": "rgba(44, 44, 43, 0.12)"
+    },
+    "dark": {
+     "borderTopColor": "rgba(243, 243, 243, 0.13)"
+    }
+   },
+   "target": {
+    "both": {
+     "borderTopWidth": "2px",
+     "marginTop": "32px",
+     "marginBottom": "32px"
+    },
+    "light": {
+     "borderTopColor": "rgb(228, 228, 228)"
+    },
+    "dark": {
+     "borderTopColor": "rgb(51, 51, 51)"
+    }
+   }
+  },
+  "G3": {
+   "what": "脚注引用的样子",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "supText": "1",
+     "shown": "[1]"
+    }
+   },
+   "target": {
+    "both": {
+     "shown": "[1]"
+    }
+   }
+  },
+  "G4": {
+   "what": "没定义的脚注",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "undefinedVisible": false
+    }
+   },
+   "target": {
+    "both": {
+     "undefinedVisible": false
+    }
+   }
+  },
+  "G6": {
+   "what": "文末脚注区",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "fontSize": "14px",
+     "lineHeight": "20px",
+     "color": "rgb(113, 110, 105)"
+    }
+   }
+  },
+  "G7": {
+   "what": "属性的标签",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "chip": {
+      "fontSize": "13px",
+      "paddingLeft": "6px",
+      "borderTopLeftRadius": "4px",
+      "backgroundColor": "rgba(55, 53, 47, 0.09)",
+      "height": "20px"
+     }
+    }
+   }
+  },
+  "H1": {
+   "what": "行内注释 %%",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "commentVisible": true,
+     "blockCommentVisible": true
+    }
+   },
+   "target": {
+    "both": {
+     "commentVisible": true,
+     "blockCommentVisible": true
+    }
+   }
+  },
+  "H3": {
+   "what": "HTML 注释",
+   "verdict": "不一致",
+   "now": {
+    "both": {
+     "htmlCommentVisible": true
+    },
+    "light": {
+     "block": {
+      "color": "rgb(171, 171, 171)"
+     },
+     "inline": {
+      "color": "rgb(171, 171, 171)"
+     }
+    },
+    "dark": {
+     "block": {
+      "color": "rgb(102, 102, 102)"
+     },
+     "inline": {
+      "color": "rgb(102, 102, 102)"
+     }
+    }
+   },
+   "target": {
+    "both": {
+     "htmlCommentVisible": true
+    },
+    "light": {
+     "block": {
+      "color": "rgb(171, 171, 171)"
+     },
+     "inline": {
+      "color": "rgb(171, 171, 171)"
+     }
+    },
+    "dark": {
+     "block": {
+      "color": "rgb(102, 102, 102)"
+     },
+     "inline": {
+      "color": "rgb(102, 102, 102)"
+     }
+    }
+   }
+  },
+  "H5": {
+   "what": "块 id",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "paragraphIdVisible": true,
+     "lineIdVisible": true
+    }
+   },
+   "target": {
+    "both": {
+     "paragraphIdVisible": true,
+     "lineIdVisible": true
+    }
+   }
+  },
+  "I1": {
+   "what": "行内代码",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "fontSize": "13.6px",
+     "paddingTop": "2.72px",
+     "paddingLeft": "5.44px",
+     "borderTopLeftRadius": "4px",
+     "backgroundColor": "rgba(0, 0, 0, 0.05)",
+     "color": "rgb(45, 45, 45)"
+    }
+   },
+   "target": {
+    "light": {
+     "fontSize": "14px",
+     "paddingTop": "2.1px",
+     "paddingLeft": "4.2px",
+     "borderTopLeftRadius": "4px",
+     "backgroundColor": "rgb(250, 250, 250)"
+    }
+   }
+  },
+  "I2": {
+   "what": "代码块",
+   "verdict": "故意不同",
+   "now": {
+    "light": {
+     "block": {
+      "borderTopLeftRadius": "10px",
+      "backgroundColor": "rgba(66, 35, 3, 0.03)",
+      "marginTop": "16px",
+      "marginBottom": "16px"
+     },
+     "code": {
+      "fontSize": "14px",
+      "lineHeight": "20px",
+      "whiteSpace": "pre"
+     },
+     "language": "JavaScript"
+    }
+   },
+   "target": {
+    "light": {
+     "block": {
+      "borderTopLeftRadius": "4px",
+      "backgroundColor": "rgb(250, 250, 250)",
+      "marginTop": "16px",
+      "marginBottom": "16px"
+     },
+     "code": {
+      "whiteSpace": "pre-wrap"
+     }
+    }
+   }
+  },
+  "I8": {
+   "what": "行内公式",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "inlineMath": 1
+    }
+   },
+   "target": {
+    "both": {
+     "inlineMath": 1
+    }
+   }
+  },
+  "I9": {
+   "what": "$5$5",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "dollarVisible": true
+    }
+   },
+   "target": {
+    "both": {
+     "dollarVisible": true
+    }
+   }
+  },
+  "I10": {
+   "what": "公式块",
+   "verdict": "基准没测",
+   "now": {
+    "both": {
+     "fontSize": "17.28px",
+     "marginTop": "8px",
+     "textAlign": "center"
+    }
+   }
+  },
+  "K1": {
+   "what": "什么算库",
+   "verdict": "一致",
+   "now": {
+    "both": {
+     "dialectOk": true,
+     "obsidian": true
+    }
+   },
+   "target": {
+    "both": {
+     "dialectOk": true,
+     "obsidian": true
+    }
+   }
+  }
+ },
+ "writings": {
+  "C1#1": {
+   "md": ">[!tip] no space after marker\n> body",
+   "now": "<blockquote data-md-callout=\"tip\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Tip\">no space after marker</span></div> <p>body</p> </blockquote>"
+  },
+  "C2#1": {
+   "md": "> [!tip]Title without space\n> body",
+   "now": "<details class=\"doc-details\" data-md-callout=\"tip\" open><summary><span class=\"doc-details-summary-label\" data-md-default=\"Tip\">Title without space</span></summary><div class=\"doc-details-content\"> <p>body</p> </div></details>",
+   "target": "不是 callout，普通引用"
+  },
+  "C3#1": {
+   "md": "> [! bad] spaced type\n> body",
+   "now": "<blockquote data-md-callout=\"bad\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Bad\">spaced type</span></div> <p>body</p> </blockquote>",
+   "target": "callout，类型 bad，标题 spaced type"
+  },
+  "C4#1": {
+   "md": "> [! ]\n> body",
+   "now": "<blockquote data-md-callout><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default></span></div> <p>body</p> </blockquote>",
+   "target": "callout，空类型，默认标题空"
+  },
+  "C4#2": {
+   "md": "> [!   ]\n> body",
+   "now": "<blockquote data-md-callout><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default></span></div> <p>body</p> </blockquote>",
+   "target": "同上"
+  },
+  "C5#1": {
+   "md": "> [!]\n> body",
+   "now": "<blockquote> <p>[!]<br>body</p> </blockquote>"
+  },
+  "C6#1": {
+   "md": "> [!NOTE] upper case\n> body",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">upper case</span></div> <p>body</p> </blockquote>"
+  },
+  "C6#2": {
+   "md": "> [!summary]\n> body",
+   "now": "<blockquote data-md-callout=\"summary\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Summary\"></span></div> <p>body</p> </blockquote>"
+  },
+  "C9#1": {
+   "md": "> [!note|wide] meta\n> body",
+   "now": "<blockquote data-md-callout=\"note\" data-md-meta=\"wide\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">meta</span></div> <p>body</p> </blockquote>",
+   "target": "类型 note，元数据 wide 另存，标题 meta"
+  },
+  "C9#2": {
+   "md": "> [!warning|wide] meta\n> body",
+   "now": "<blockquote data-md-callout=\"warning\" data-md-meta=\"wide\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Warning\">meta</span></div> <p>body</p> </blockquote>",
+   "target": "类型 warning，元数据 wide 另存"
+  },
+  "C10#1": {
+   "md": "> [!bad-type-two]\n> body",
+   "now": "<blockquote data-md-callout=\"bad-type-two\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Bad type two\"></span></div> <p>body</p> </blockquote>",
+   "target": "默认标题 Bad type two"
+  },
+  "C10#2": {
+   "md": "> [!NOTE-X]\n> body",
+   "now": "<blockquote data-md-callout=\"note-x\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note x\"></span></div> <p>body</p> </blockquote>",
+   "target": "默认标题 Note x"
+  },
+  "C10#3": {
+   "md": "> [!bad_type]\n> body",
+   "now": "<blockquote data-md-callout=\"bad_type\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Bad_type\"></span></div> <p>body</p> </blockquote>"
+  },
+  "C12#1": {
+   "md": "> [!note] -\n> body",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">-</span></div> <p>body</p> </blockquote>"
+  },
+  "C13#1": {
+   "md": "> [!note] # h\n> body",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\"># h</span></div> <p>body</p> </blockquote>"
+  },
+  "C14#1": {
+   "md": "> [!note] Title *emph* `code` [[x]]\n> body",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">Title <em>emph</em> <code>code</code> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"x\">x</span></span></div> <p>body</p> </blockquote>"
+  },
+  "C36#1": {
+   "md": "> [!My Type] title\n> body",
+   "now": "<blockquote data-md-callout=\"my-type\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"My type\">title</span></div> <p>body</p> </blockquote>",
+   "target": "callout，类型 my-type，标题 title"
+  },
+  "C37#1": {
+   "md": "> [!note] T\n> ---",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">T</span></div> <hr> </blockquote>",
+   "target": "callout，正文一条分隔线"
+  },
+  "C37#2": {
+   "md": "> [!note] T\n> ===",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">T</span></div> <p>===</p> </blockquote>",
+   "target": "callout，正文一段 ==="
+  },
+  "C37#3": {
+   "md": "> [!note] T\n> | a | b |\n> |---|---|\n> | 1 | 2 |",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">T</span></div> <div class=\"doc-table-wrap\"><table class=\"doc-table\"><thead><tr><th class=\"doc-bold doc-highlight-gray\">a</th><th class=\"doc-bold doc-highlight-gray\">b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div> </blockquote>"
+  },
+  "C38#1": {
+   "md": "> [!a\"onclick=\"y] title",
+   "now": "<blockquote data-md-callout=\"a\"onclick=\"y\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"A\"onclick=\"y\">title</span></div> </blockquote>"
+  },
+  "C38#2": {
+   "md": "> [!note|\"onclick=\"y] title",
+   "now": "<blockquote data-md-callout=\"note\" data-md-meta=\"\"onclick=\"y\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">title</span></div> </blockquote>"
+  },
+  "B7#1": {
+   "md": "> [!note] T\nlazy line",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">T</span></div> <p>lazy line</p> </blockquote>"
+  },
+  "C-nest#1": {
+   "md": "> [!note] Outer\n> > [!warning] Inner\n> > text",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">Outer</span></div> <blockquote data-md-callout=\"warning\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Warning\">Inner</span></div> <p>text</p> </blockquote> </blockquote>"
+  },
+  "C-nest#2": {
+   "md": "> [!note] Outer\n> - item\n>   > [!tip] inner\n>   > text",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\">Outer</span></div> <ul> <li>item<blockquote data-md-callout=\"tip\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Tip\">inner</span></div> <p>text</p> </blockquote></li> </ul> </blockquote>"
+  },
+  "C-id#1": {
+   "md": "> [!note]\n> body\n> ^id",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\"></span></div> <p>body<br>^id</p> </blockquote>"
+  },
+  "C-id#2": {
+   "md": "> [!note]\n> ^onlyid",
+   "now": "<blockquote data-md-callout=\"note\"><div class=\"doc-md-callout-title\"><span class=\"doc-md-callout-label\" data-md-default=\"Note\"></span></div> <p>^onlyid</p> </blockquote>"
+  },
+  "D1#1": {
+   "md": "a ==x== b",
+   "now": "<p>a <span class=\"doc-highlight-yellow\">x</span> b</p>",
+   "target": "mark 高亮，两边的 == 不显示"
+  },
+  "D2#1": {
+   "md": "a ===triple=== b",
+   "now": "<p>a <span class=\"doc-highlight-yellow\">=triple</span>= b</p>",
+   "target": "mark 里是 =triple，后面多一个 ="
+  },
+  "D2#2": {
+   "md": "a ~~~x~~~ and ===x===",
+   "now": "<p>a ~~~x~~~ and <span class=\"doc-highlight-yellow\">=x</span>=</p>"
+  },
+  "D2#3": {
+   "md": "a == b == c",
+   "now": "<p>a == b == c</p>"
+  },
+  "D1#2": {
+   "md": "==a **b** c== and **==d==**",
+   "now": "<p><span class=\"doc-highlight-yellow\">a <strong>b</strong> c</span> and <strong><span class=\"doc-highlight-yellow\">d</span></strong></p>",
+   "target": "高亮里套粗体"
+  },
+  "D6#1": {
+   "md": "a ~one~ b ~~two~~ c",
+   "now": "<p>a ~one~ b <s>two</s> c</p>",
+   "target": "~one~ 是字，~~two~~ 是删除线"
+  },
+  "D4#1": {
+   "md": "**b**#tag x#no #123 #a/b",
+   "now": "<p><strong>b</strong><span class=\"doc-md-atom\" data-md-kind=\"tag\">#tag</span> x#no #123 <span class=\"doc-md-atom\" data-md-kind=\"tag\">#a/b</span></p>",
+   "target": "#tag 是标签（紧跟粗体之后也算），#no 不是，#123 不是，#a/b 是"
+  },
+  "D5#1": {
+   "md": "#Bob#Alice is two. #bob's and #tag.",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"tag\">#Bob</span><span class=\"doc-md-atom\" data-md-kind=\"tag\">#Alice</span> is two. <span class=\"doc-md-atom\" data-md-kind=\"tag\">#bob</span>'s and <span class=\"doc-md-atom\" data-md-kind=\"tag\">#tag</span>.</p>",
+   "target": "#Bob、#Alice 两个标签，#bob 和 #tag 到标点为止"
+  },
+  "D5#2": {
+   "md": "# heading #tagged",
+   "now": "<h1>heading <span class=\"doc-md-atom\" data-md-kind=\"tag\">#tagged</span></h1>",
+   "target": "一级标题，里面 #tagged 是标签"
+  },
+  "D8#1": {
+   "md": "`code`#tag [[l]]#t",
+   "now": "<p><code>code</code><span class=\"doc-md-atom\" data-md-kind=\"tag\">#tag</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"l\">l</span><span class=\"doc-md-atom\" data-md-kind=\"tag\">#t</span></p>"
+  },
+  "D9#1": {
+   "md": "10%% today",
+   "now": "<p>10%% today</p>"
+  },
+  "D11#1": {
+   "md": "==🔴Important==",
+   "now": "<p><span class=\"doc-highlight-red\">Important</span></p>",
+   "target": "红色高亮，🔴 不显示"
+  },
+  "D12#1": {
+   "md": "Heading\n==",
+   "now": "<title>Heading</title>"
+  },
+  "D13#1": {
+   "md": "<div>\n[[x]] #t ==h== %%c%%\n</div>",
+   "now": "<div class=\"doc-md-raw\" data-md-kind=\"html\"><div class=\"doc-md-html\"><div> <span class=\"doc-md-words\">[[x]] #t ==h== %%c%%</span> </div></div></div>"
+  },
+  "D14#1": {
+   "md": "a_b_ and x__y__z",
+   "now": "<p>a_b_ and x__y__z</p>",
+   "target": "a<em>b</em>，x<strong>y</strong>z（不改）"
+  },
+  "D15#1": {
+   "md": "&copy and &copy;",
+   "now": "<p>&copy and ©</p>"
+  },
+  "D16#1": {
+   "md": "<big>big</big> <ins>ins</ins> <del>del</del> <s>s</s> <samp>samp</samp> <var>var</var> <tt>tt</tt> <font color=\"red\">font</font> <abbr title=\"x\">ab</abbr> <q>q</q> <cite>c</cite> <i>i</i> <em>e</em> <br> <mark>mk</mark>",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"html\"><big class=\"doc-md-look\">big</big></span> <u class=\"doc-underline-plain doc-underline-thin\">ins</u> <s>del</s> <s>s</s> <span class=\"doc-md-atom\" data-md-kind=\"html\"><samp class=\"doc-md-look\">samp</samp></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><var class=\"doc-md-look\">var</var></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><tt class=\"doc-md-look\">tt</tt></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><span class=\"doc-md-look\" style=\"color: red\">font</span></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><abbr class=\"doc-md-look\" title=\"x\">ab</abbr></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><q class=\"doc-md-look\">q</q></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><cite class=\"doc-md-look\">c</cite></span> <em>i</em> <em>e</em> <br> <span class=\"doc-highlight-yellow\">mk</span></p>",
+   "target": "各个标签照 1.15.0 的样子画"
+  },
+  "D16#2": {
+   "md": "<kbd>Ctrl</kbd> <sup>2</sup> <sub>1</sub> <u>u</u> <small>s</small> <span style=\"color:red\">r</span> <b>b</b>",
+   "now": "<p><code>Ctrl</code> <sup>2</sup> <sub>1</sub> <u class=\"doc-underline-plain doc-underline-thin\">u</u> <span class=\"doc-md-atom\" data-md-kind=\"html\"><small class=\"doc-md-look\">s</small></span> <span class=\"doc-md-atom\" data-md-kind=\"html\"><span class=\"doc-md-look\" style=\"color: red\">r</span></span> <strong>b</strong></p>",
+   "target": "同上"
+  },
+  "D17#1": {
+   "md": "\\![[Note]]",
+   "now": "<p>![[Note]]</p>"
+  },
+  "H1#1": {
+   "md": "%%comment%% after",
+   "now": "<p>%%comment%% after</p>"
+  },
+  "H1#2": {
+   "md": "%%a%% _i_",
+   "now": "<p>%%a%% <em>i</em></p>"
+  },
+  "H3#1": {
+   "md": "<!-- c --> after",
+   "now": "<div class=\"doc-md-raw\" data-md-kind=\"html\"><div class=\"doc-md-html\"><span class=\"doc-md-comment\"><!-- c --></span> <span class=\"doc-md-words\">after</span></div></div>",
+   "target": "注释显示、变淡"
+  },
+  "H3#2": {
+   "md": "a <!-- inline --> b",
+   "now": "<p>a <span class=\"doc-md-atom\" data-md-kind=\"comment\"><!-- inline --></span> b</p>",
+   "target": "行内注释显示、变淡"
+  },
+  "H3#3": {
+   "md": "<!-- block -->\n\npara\n\n<!-- gallery\n{\"table\":1,\"head\":[\"H\"],\"wide\":\"on\"}\n-->",
+   "now": "<div class=\"doc-md-raw\" data-md-kind=\"comment\"><pre><!-- block --></pre></div> <p>para</p>",
+   "target": "单独一块的注释显示、变淡；Gallery 自己的表格样式注释不显示"
+  },
+  "H3#4": {
+   "md": "<!-- markdownlint-disable -->\n# Big title\n\npara",
+   "now": "<div class=\"doc-md-raw\" data-md-kind=\"comment\"><pre><!-- markdownlint-disable --></pre></div> <h1>Big title</h1> <p>para</p>",
+   "target": "实时预览：文件名当标题，注释在一级标题上面，和文件的顺序一样"
+  },
+  "H5#1": {
+   "md": "para ^abc-1",
+   "now": "<p>para ^abc-1</p>"
+  },
+  "H5#2": {
+   "md": "# Heading ^abc",
+   "now": "<title>Heading ^abc</title>"
+  },
+  "H6#1": {
+   "md": "a\n^abc\n\n- l1\n- l2\n\n^lid",
+   "now": "<p>a<br>^abc</p> <ul> <li>l1</li> <li>l2</li> </ul> <p>^lid</p>"
+  },
+  "I8#1": {
+   "md": "inline $a^2$ math",
+   "now": "<p>inline <span class=\"doc-math-inline\">\\(a^2\\)</span> math</p>"
+  },
+  "I9#1": {
+   "md": "a $5$5 b",
+   "now": "<p>a $5$5 b</p>"
+  },
+  "I9#2": {
+   "md": "$100/$200",
+   "now": "<p>$100/$200</p>"
+  },
+  "I9#3": {
+   "md": "Inline $$x^2$$ here",
+   "now": "<p>Inline <span class=\"doc-math-inline\">\\(x^2\\)</span> here</p>"
+  },
+  "I7#1": {
+   "md": "```mermaid\ngraph TD; A-->B\n```",
+   "now": "<div class=\"doc-code\" data-language=\"mermaid\"><pre><code>graph TD; A-->B</code></pre></div>",
+   "target": "Mermaid 画成图（这一轮不做）"
+  },
+  "E4#1": {
+   "md": "[[A#B]] [[A#B#C]] [[#Local]] [[A#^id]] [[A|x|y]]",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"A#B\">A > B</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"A#B#C\">A > B > C</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"#Local\">Local</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"A#^id\">A > ^id</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"A\">x|y</span></p>",
+   "target": "A > B、A > B > C、本篇小节只显示小节名、A > ^id"
+  },
+  "E13#1": {
+   "md": "[md [[x]] link](u)",
+   "now": "<p><a href=\"u\">md <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"x\">x</span> link</a></p>"
+  },
+  "E16#1": {
+   "md": "![[a.png|60]] ![[a.png|60x40]]",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"embed\"><img src=\"a.png\" alt=\"a.png\" width=\"60\"></span> <span class=\"doc-md-atom\" data-md-kind=\"embed\"><img src=\"a.png\" alt=\"a.png\" width=\"60\" height=\"40\" style=\"--doc-image-ratio: 60 / 40\"></span></p>",
+   "target": "宽 60（保持比例）、60 × 40"
+  },
+  "E17#1": {
+   "md": "![[a.png|alt|200]]",
+   "now": "<figure class=\"doc-image\" style=\"--doc-span: 0.281\"><img src=\"a.png\" alt=\"alt\"><figcaption></figcaption></figure>",
+   "target": "alt 取 alt，宽 200"
+  },
+  "E18#1": {
+   "md": "![x|100](a.png) ![200x100](a.png)",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"image\"><img src=\"a.png\" alt=\"x\" width=\"100\"></span> <span class=\"doc-md-atom\" data-md-kind=\"image\"><img src=\"a.png\" alt=\"200x100\" width=\"200\" height=\"100\" style=\"--doc-image-ratio: 200 / 100\"></span></p>",
+   "target": "alt x，宽 100；alt 200x100，200 × 100"
+  },
+  "E23#1": {
+   "md": "[[ Note ]] [[]] [[ ]]",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"Note\">Note</span> [[]] [[ ]]</p>",
+   "target": "[[ ]] 和 [[]] 不是链接"
+  },
+  "E23#2": {
+   "md": "[[ |x]] [[#]]",
+   "now": "<p>[[ |x]] <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"#\">[[#]]</span></p>",
+   "target": "[[ |x]] 照字显示（[[#]] 没测）"
+  },
+  "E24#1": {
+   "md": "[[foo]](bar)",
+   "now": "<p><a href=\"bar\">[foo]</a></p>"
+  },
+  "E25#1": {
+   "md": "![[Note]] ![[doc.pdf#page=3]] ![[a.mp3]] ![[v.mp4]]",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"embed\" data-md-href=\"Note\">Note</span> <span class=\"doc-md-atom\" data-md-kind=\"embed\" data-md-href=\"doc.pdf#page=3\">doc.pdf > page=3</span> <span class=\"doc-md-atom\" data-md-kind=\"embed\" data-md-href=\"a.mp3\">a.mp3</span> <span class=\"doc-md-atom\" data-md-kind=\"embed\" data-md-href=\"v.mp4\">v.mp4</span></p>"
+  },
+  "E26#1": {
+   "md": "[x](Note.md) [y](<My Note.md>) [z](https://e.com)",
+   "now": "<p><a href=\"Note.md\">x</a> <a href=\"My Note.md\">y</a> <a href=\"https://e.com\">z</a></p>",
+   "target": "内部链接的样子（x、y），z 是外链"
+  },
+  "E26#2": {
+   "md": "[h](Note.md#小节) [u](Note%20two.md)",
+   "now": "<p><a href=\"Note.md#小节\">h</a> <a href=\"Note%20two.md\">u</a></p>"
+  },
+  "E27#1": {
+   "md": "[[Inlines.md]] [[Inlines.md#H]] [[Inlines.md|alias]]",
+   "now": "<p><span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"Inlines.md\">Inlines.md</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"Inlines.md#H\">Inlines.md > H</span> <span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"Inlines.md\">alias</span></p>",
+   "target": "写了扩展名照写的显示：Inlines.md、Inlines.md > H；别名照别名"
+  },
+  "E-auto#1": {
+   "md": "www.example.com and me@example.com",
+   "now": "<p><a href=\"http://www.example.com\">www.example.com</a> and <a href=\"mailto:me@example.com\">me@example.com</a></p>"
+  },
+  "E-auto#2": {
+   "md": "a https://e.com/x\"y b",
+   "now": "<p>a <a href=\"https://e.com/x\"y\">https://e.com/x\"y</a> b</p>"
+  },
+  "F3#1": {
+   "md": "- [ ]\n- [/] slash\n- [X] big",
+   "now": "<ul> <li>[ ]</li> <li data-md-task data-checked>slash</li> <li data-md-task data-checked>big</li> </ul>",
+   "target": "[ ] 后面没有字：普通项；[/] slash 是勾上的任务；[X] 是勾上的任务"
+  },
+  "F5#1": {
+   "md": "- [x]\ttab",
+   "now": "<ul class=\"doc-todo\"> <li data-md-task data-checked>tab</li> </ul>"
+  },
+  "F5#2": {
+   "md": "- [ab] two\n- [] e",
+   "now": "<ul> <li>[ab] two</li> <li>[] e</li> </ul>"
+  },
+  "F5#3": {
+   "md": "1. a\n2. b\n\n- [/] half\n- [-] no",
+   "now": "<ol> <li>a</li> <li>b</li> </ol> <ul class=\"doc-todo\"> <li data-md-task data-checked>half</li> <li data-md-task data-checked>no</li> </ul>",
+   "target": "[/]、[-] 是勾上的任务"
+  },
+  "F11#1": {
+   "md": "| a | b |\n|---|---|\n| `a\\|b` | x |",
+   "now": "<div class=\"doc-table-wrap\"><table class=\"doc-table\"><thead><tr><th class=\"doc-bold doc-highlight-gray\">a</th><th class=\"doc-bold doc-highlight-gray\">b</th></tr></thead><tbody><tr><td><code>a|b</code></td><td>x</td></tr></tbody></table></div>"
+  },
+  "F11#2": {
+   "md": "a | b\n-- | --\n[[Note\\|Alias]] | ![[pic.png\\|200]]",
+   "now": "<div class=\"doc-table-wrap\"><table class=\"doc-table\"><thead><tr><th class=\"doc-bold doc-highlight-gray\">a</th><th class=\"doc-bold doc-highlight-gray\">b</th></tr></thead><tbody><tr><td><span class=\"doc-md-atom\" data-md-kind=\"wikilink\" data-md-href=\"Note\">Alias</span></td><td><span class=\"doc-md-atom\" data-md-kind=\"embed\"><img src=\"pic.png\" alt=\"pic.png\" width=\"200\"></span></td></tr></tbody></table></div>"
+  },
+  "F11#3": {
+   "md": "| a |\n| - |\n| [[Note|Alias]] |",
+   "now": "<div class=\"doc-table-wrap\"><table class=\"doc-table\"><thead><tr><th class=\"doc-bold doc-highlight-gray\">a</th></tr></thead><tbody><tr><td>[[Note</td></tr></tbody></table></div>"
+  },
+  "F13#1": {
+   "md": "- item\n> quote\n> more",
+   "now": "<ul> <li>item</li> </ul> <blockquote> <p>quote<br>more</p> </blockquote>"
+  },
+  "G3#1": {
+   "md": "text[^nope] and ^[inline]",
+   "now": "<p>text<span class=\"doc-md-atom\" data-md-kind=\"footnote-undefined\">nope</span> and ^[inline]</p>",
+   "target": "[^nope] 显示 nope；行内脚注编号（这一轮不做）"
+  },
+  "G4#1": {
+   "md": "x[^nope] \\[^esc] y[^1]\n\n[^1]: one",
+   "now": "<p>x<span class=\"doc-md-atom\" data-md-kind=\"footnote-undefined\">nope</span> [^esc] y<span class=\"doc-md-atom\" data-md-kind=\"footnote\" data-md-fn=\"1\"><sup>1</sup></span></p> <section class=\"doc-md-footnotes\"> <div class=\"doc-md-footnote\"> <p>one</p> </div> </section>",
+   "target": "[^nope] 显示 nope；转义的照字；定义了的照常是脚注"
+  },
+  "G4#2": {
+   "md": "# Title[^nope]\n\npara",
+   "now": "<h1>Title<span class=\"doc-md-atom\" data-md-kind=\"footnote-undefined\">nope</span></h1> <p>para</p>",
+   "target": "文件名当标题，一级标题照 G4 显示 Titlenope"
+  },
+  "G11#1": {
+   "md": "x[^Note]\n\n[^note]: y",
+   "now": "<p>x<span class=\"doc-md-atom\" data-md-kind=\"footnote\" data-md-fn=\"note\"><sup>Note</sup></span></p> <section class=\"doc-md-footnotes\"> <div class=\"doc-md-footnote\"> <p>y</p> </div> </section>"
+  },
+  "G12#1": {
+   "md": "only[^1]\n\n[^1]: one\n[^2]: never used",
+   "now": "<p>only<span class=\"doc-md-atom\" data-md-kind=\"footnote\" data-md-fn=\"1\"><sup>1</sup></span></p> <section class=\"doc-md-footnotes\"> <div class=\"doc-md-footnote\"> <p>one</p> </div> <div class=\"doc-md-footnote\"> <p>never used</p> </div> </section>"
+  },
+  "G9#1": {
+   "md": "---\na: 1\n...\nbody",
+   "now": "<hr> <p>a: 1<br>...<br>body</p>"
+  },
+  "G9#2": {
+   "md": "---\na: [\n---\nbody",
+   "now": "<div class=\"doc-md-front\" data-md-kind=\"yaml\"><details><summary><span class=\"doc-md-line\"><span class=\"doc-md-pair\"><span class=\"doc-md-k\">a</span><span class=\"doc-md-v\"></span></span><span class=\"doc-md-more\"></span></span></summary><dl class=\"doc-md-props\"><div><dt>a</dt><dd></dd></div></dl></details></div> <p>body</p>"
+  },
+  "G9#3": {
+   "md": "---\n---\nbody",
+   "now": "<div class=\"doc-md-front\" data-md-kind=\"yaml\"><details><summary><span class=\"doc-md-line\"><span class=\"doc-md-more\"></span></span></summary><dl class=\"doc-md-props\"></dl></details></div> <p>body</p>"
+  },
+  "G10#1": {
+   "md": "﻿---\na: 1\n---\nbody",
+   "now": "<div class=\"doc-md-front\" data-md-kind=\"yaml\"><details><summary><span class=\"doc-md-line\"><span class=\"doc-md-pair\"><span class=\"doc-md-k\">a</span><span class=\"doc-md-v\">1</span></span><span class=\"doc-md-more\"></span></span></summary><dl class=\"doc-md-props\"><div><dt>a</dt><dd>1</dd></div></dl></details></div> <p>body</p>"
+  },
+  "G-em#1": {
+   "md": "***x***",
+   "now": "<p><em><strong>x</strong></em></p>"
+  },
+  "L1#1": {
+   "md": "---\nup: \"[[A]]\"\nrel:\n  - \"[[A|A]]\"\n---\n\nSee [[A|A]] [[A|other]] and [[A]] and [[A#H|alias]] and [A](A.md) and [[#Local]].\n",
+   "now": "---\nup: \"[[A]]\"\nrel:\n  - \"[[A|A]]\"\n---\n\nSee [[B|A]] [[B|other]] and [[B]] and [[B#H|alias]] and [A](B.md) and [[#Local]].\n"
+  }
+ }
+}

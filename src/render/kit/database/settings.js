@@ -1,22 +1,31 @@
 // A view's settings: one card of pages, as wide as Gallery's menus, its titles Gallery's small gray headings
 // (nothing to close it but a press outside or Esc), each page going back to the one it came from:
 // the view's name, its layout (and what the layout goes by), the columns it shows (dragged into their
-// order), its filters and sorts (the filter bar's cards), its groups, a table's own switches, the columns
+// order), its filters and sorts (the filter bar's cards), its groups, a table's own switches and its columns that stay as it
+// scrolls sideways (固定列: none, or up to one of them, those the frame has no room for gray), the columns
 // themselves (each its name, kind and editor), the view as a CSV file, a copy of the view, delete it; a chart's
-// kind, categories, measure and colors.
+// kind, categories, measure and colors; a board's columns shown or hidden (布局: each a row, its eye).
 import { CHART_COLORS, shadeOf, shadeSteps } from "./data/chart.js";
-import { canGroupBy, isActive, toCSV } from "./data/query.js";
-import { TYPE_ORDER, colorLabel, convertProp, typeLabel } from "./data/values.js";
+import { canGroupBy } from "./data/query.js";
+import { isActive } from "../../../shared/grid/query.mjs";
+import { toCSV } from "../../../shared/grid/clipboard.mjs";
+import { TYPE_ORDER, colorLabel, convertProp, typeLabel } from "../../../shared/grid/types.mjs";
+import { createPictures } from "./icons.js";
 import { LAYOUTS, applyLayout, defaultOpen, layoutLabel, viewName } from "./layouts.js";
-import { deleteProp, hasEditPage, nameField, newPropMenu, propEditor } from "./props.js";
-import { colorStyle, SEQUENCE } from "./ui/colors.js";
-import { composing, h, keyed, kids } from "./ui/dom.js";
-import { icon, typeIcon } from "./ui/icons.js";
-import { checkItem, field, FORMULA_WIDTH, heading, isWide, item, MENU_WIDTH, pageHead, pop, sep, seg } from "./ui/menu.js";
-import { moveItem, startReorder } from "./ui/reorder.js";
+import { deleteProp, gridHost } from "./grid-host.js";
+import { hasEditPage, newPropMenu, propEditor } from "../../../shared/grid/column-menu.mjs";
+import { nameField } from "../../../shared/grid/name-field.mjs";
+import { colorStyle, paint, SEQUENCE } from "../../../shared/grid/colors.mjs";
+import { composing, h, keyed, kids } from "../../../shared/grid/dom.mjs";
+import { icon, typeIcon } from "../../../shared/grid/icons.mjs";
+import { checkItem, field, FORMULA_WIDTH, heading, isWide, item, MENU_WIDTH, note, pageHead, pop, sep, seg } from "../../../shared/grid/menu.mjs";
+import { moveItem, startReorder } from "../../../shared/grid/reorder.mjs";
+import { mark } from "./views/board.js";
+import { boardColumnList, hideColumn, hiddenKey } from "./views/model.js";
 import { w } from "./words.js";
+import { frozenOf, templateOf } from "../../../shared/database.mjs";
 
-const pageTitle = (page) => ({ main: w("视图设置"), layout: w("布局"), chart: w("编辑图表"), props: w("显示哪些属性"), group: w("分组"), edit: w("编辑属性"), newView: w("新视图") })[page] ?? "";
+const pageTitle = (page) => ({ main: w("视图设置"), layout: w("布局"), chart: w("编辑图表"), props: w("显示哪些属性"), group: w("分组"), freeze: w("固定列"), edit: w("编辑属性"), newView: w("新视图") })[page] ?? "";
 
 /**
  * The settings card of the view shown, over `anchor`; `start`: its first page ("newView": a view just
@@ -47,6 +56,7 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
       else if (page.id === "chart") { if (back) card.append(...kids(pageHead(pageTitle("chart"), back))); layoutPage(card, api, view, push, { grid: false }); }
       else if (page.id === "props") { card.append(...kids(pageHead(w("在{0}中显示", layoutLabel(view.layout)), back))); propsPage(card, api, view); }
       else if (page.id === "group") { card.append(...kids(pageHead(pageTitle("group"), back))); groupPage(card, view, () => { stack.pop(); turn(); }); }
+      else if (page.id === "freeze") { card.append(...kids(pageHead(pageTitle("freeze"), back))); freezePage(card, view, () => { stack.pop(); turn(); }); }
       else if (page.id === "edit") { card.append(...kids(pageHead(pageTitle("edit"), back))); editPage(card, api, push); }
       else if (page.id === "prop" && prop) { card.append(...kids(pageHead(prop.name, back))); propPage(card, api, prop, () => { stack.pop(); turn(); }); }
       else if (page.id === "pick") { card.append(...kids(pageHead(pickTitle(page.pick), back))); pickPage(card, view, page.pick, () => { stack.pop(); turn(); }); }
@@ -75,6 +85,7 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
         now.layout === "table" && store.editable ? [
           sep(),
           heading(w("表格")),
+          item({ icon: "pin", label: w("固定列"), right: frozenSaid(now), chevron: true, onClick: () => push({ id: "freeze" }) }),
           checkItem({ look: "switch", icon: "cursor", label: w("单击格子先选中"), on: !now.clickEdit, tip: w("勾上：点一下先选中，再点或直接打字才编辑。不勾：点一下就编辑"), onChange: (on) => db.updateView({ clickEdit: on ? undefined : true }) }),
           checkItem({ look: "switch", icon: "sigma", label: w("显示计算行"), on: Boolean(now.showCalc), tip: w("表格底部的计数、求和、平均等，分组时也显示在每组标题上"), onChange: (on) => db.updateView({ showCalc: on || undefined }) }),
           checkItem({ look: "switch", icon: "wrap", label: w("内容换行显示"), on: Boolean(now.wrap), onChange: (on) => db.updateView({ wrap: on || undefined }) }),
@@ -82,6 +93,8 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
         sep(),
         heading(w("数据表")),
         store.editable ? item({ icon: "sliders", label: w("编辑属性"), right: store.doc.props.length, chevron: true, onClick: () => push({ id: "edit" }) }) : null,
+        // Its record template (the whole database's, whatever view shows): made where it has none, then opened (app.js openTemplate).
+        store.editable ? item({ icon: "template", label: w("记录模板"), right: templateOf(store.host) ? w("已设置") : w("未设置"), chevron: true, onClick: () => { api.close(); db.openTemplate(); } }) : null,
         item({ icon: "download", label: w("导出当前视图为 CSV"), onClick: exportCSV }),
         store.editable ? [
           sep(),
@@ -122,6 +135,8 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
   function layoutPage(card, api, view, push, { grid = true } = {}) {
     const rest = h("div");
     card.append(...kids(rest));
+    // The pictures of the columns' own icons (the page's: ../icons.js), drawn again as they come.
+    const pictures = createPictures(store.host, () => draw());
     const draw = () => {
       const now = db.view();
       const chart = now.chart || { kind: "column", x: null, agg: "count", y: null };
@@ -130,6 +145,7 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
       rest.replaceChildren(...kids(
         grid ? layoutGrid(now) : null,
         now.layout === "board" ? item({ icon: "board", label: w("分栏依据"), right: now.boardBy ? store.byId[now.boardBy]?.name : w("未选"), chevron: true, onClick: () => push({ id: "pick", pick: "boardBy" }) }) : null,
+        now.layout === "board" ? boardColumnsSection(now, pictures) : null,
         now.layout === "calendar" ? item({ icon: "date", label: w("日期依据"), right: now.dateBy ? store.byId[now.dateBy]?.name : w("未选"), chevron: true, onClick: () => push({ id: "pick", pick: "dateBy" }) }) : null,
         now.layout === "board" || now.layout === "gallery" ? staticRow("gallery", w("卡片大小"), seg({ value: now.cardSize || "m", onChange: (value) => db.updateView({ cardSize: value }), options: [{ value: "s", label: w("小") }, { value: "m", label: w("中") }, { value: "l", label: w("大") }] })) : null,
         now.layout === "chart" ? [
@@ -145,6 +161,32 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
     };
     draw();
     api.update = draw;
+  }
+
+  // A board's columns, each a row (its mark, its name, how many records it holds, its eye: shown or hidden): a press
+  // on it shows or hides the column (the view's `boardHidden`, one step of undo each); 全部隐藏 where all are shown,
+  // 全部显示 where some are hidden. The column of no value is listed only while it holds records or is hidden.
+  function boardColumnsSection(now, pictures) {
+    const gp = now.boardBy ? store.byId[now.boardBy] : null;
+    if (gp?.type !== "select") return null;
+    const list = boardColumnList(store.rowsOf(now).rows, gp, store.byId, now.boardHidden);
+    if (!list.length) return null;
+    const allShown = list.every((group) => !group.hidden);
+    const toggleAll = h("button", { type: "button", class: "link-btn sm", "data-field": "board-columns-all", on: { click: () => db.updateView({ boardHidden: allShown ? list.map((group) => hiddenKey(group.key)) : undefined }) } }, allShown ? w("全部隐藏") : w("全部显示"));
+    const rows = list.map((group) => {
+      const option = (gp.options || []).find((each) => each.id === group.key);
+      const row = item({
+        icon: mark(pictures, gp, option, group.key),
+        label: option?.name ?? group.label,
+        right: h("span", { class: "col-right" }, h("span", { class: "col-n" }, String(group.rows.length)), h("span", { class: "col-eye" }, icon(group.hidden ? "eyeOff" : "eye", 15))),
+        cls: `board-col-row${group.hidden ? " col-hidden" : ""}`,
+        data: { col: group.key },
+        onClick: () => db.updateView({ boardHidden: hideColumn(db.view().boardHidden, group.key, !group.hidden) }),
+      });
+      row.setAttribute("aria-pressed", String(!group.hidden));
+      return paint(row, option ? option.color : "default");
+    });
+    return [heading(w("显示哪些列"), toggleAll), h("div", { class: "menu-scroll", "data-scroll": "board-columns" }, rows), sep()];
   }
 
   // A function declaration, hoisted: the card is built (above, in `return pop(…)`) before any line after it runs.
@@ -229,9 +271,31 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
       h("div", { class: "muted sm menu-pad" }, w("分组后可以折叠；打开“显示计算行”时，统计也会显示在每组的标题上。"))));
   }
 
+  // The columns a table shows, in their order (the title always; notes never): those 固定列 counts.
+  function shownColumns(view) {
+    return store.doc.props.filter((prop) => !prop.notes && (prop.type === "title" || !view.hidden.includes(prop.id)));
+  }
+  // How many of them stay as it scrolls sideways, said: 不固定, or 前 2 列.
+  function frozenSaid(view) {
+    const count = Math.min(frozenOf(view.frozen), shownColumns(view).length);
+    return count ? w("前 {0} 列", count) : w("不固定");
+  }
+
+  // 固定列: none, or up to a column (it and those left of it stay as the table scrolls sideways); more than the table's
+  // frame has room for gray, and said why (Notion's "Insufficient space to freeze columns").
+  function freezePage(card, view, done) {
+    const shown = shownColumns(view);
+    const count = Math.min(frozenOf(view.frozen), shown.length);
+    const fits = shown.map((_, at) => db.frozenFits(at + 1));
+    card.append(...kids(
+      item({ label: w("不固定"), checked: count === 0, onClick: () => { db.updateView({ frozen: 0 }); done(); } }),
+      ...shown.map((prop, at) => item({ icon: typeIcon(prop.type, 20), label: prop.name, checked: count === at + 1, disabled: !fits[at] && count !== at + 1, onClick: () => { db.updateView({ frozen: at + 1 }); done(); } })),
+      fits.every(Boolean) ? h("div", { class: "muted sm menu-pad" }, w("横向滚动时，选中的列和它左边的列不动。")) : note(w("窗口太窄，固定不下这么多列"))));
+  }
+
   function editPage(card, api, push) {
     const list = h("div", { class: "menu-scroll tall", "data-scroll": "edit" });
-    const add = item({ icon: "plus", label: w("新建属性"), onClick: () => newPropMenu(store, db, { anchor: add, onCreated: (id) => push({ id: "prop", prop: id }) }) });
+    const add = item({ icon: "plus", label: w("新建属性"), onClick: () => newPropMenu(gridHost(store, db), { anchor: add, onCreated: (id) => push({ id: "prop", prop: id }) }) });
     card.append(...kids(list, sep(), add));
     const draw = () => list.replaceChildren(...kids(...store.doc.props.map((prop) => item({ icon: typeIcon(prop.type, 20), label: prop.name, right: typeLabel(prop.type), chevron: true, onClick: () => push({ id: "prop", prop: prop.id }) }))));
     draw();
@@ -239,13 +303,13 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
   }
 
   function propPage(card, api, prop, onDeleted) {
-    const name = nameField(store, prop, { focus: false });
+    const name = nameField(gridHost(store, db), prop, { focus: false });
     const rest = h("div");
     card.append(...kids(name, rest));
     const draw = () => {
       const now = store.byId[prop.id];
       if (!now) return onDeleted();
-      const editor = hasEditPage(now) ? propEditor(store, db, now) : null;
+      const editor = hasEditPage(now) ? propEditor(gridHost(store, db), now) : null;
       const kind = item({ icon: "swap", label: w("类型"), right: typeLabel(now.type), chevron: true, onClick: () => typeMenu(kind, now) });
       rest.replaceChildren(...kids(
         now.type !== "title" ? kind : null,
@@ -322,7 +386,8 @@ export function openSettings(store, db, { anchor, start = "main", onClose }) {
     const current = which === "boardBy" ? view.boardBy : which === "dateBy" ? view.dateBy : which === "chartX" ? chart.x : chart.y;
     const list = store.doc.props.filter(fits[which]);
     card.append(...kids(...list.map((prop) => item({ icon: typeIcon(prop.type, 20), label: prop.name, checked: current === prop.id, onClick: () => {
-      if (which === "boardBy") db.updateView({ boardBy: prop.id });
+      // Another column to go by: the hidden ones were the old column's options, so none stays hidden.
+      if (which === "boardBy") db.updateView(prop.id === view.boardBy ? { boardBy: prop.id } : { boardBy: prop.id, boardHidden: undefined });
       else if (which === "dateBy") db.updateView({ dateBy: prop.id });
       else if (which === "chartX") db.updateView({ chart: { ...chart, x: prop.id } });
       else db.updateView({ chart: { ...chart, y: prop.id } });

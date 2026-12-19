@@ -6,6 +6,7 @@
 // holding one selected, filled block by block.
 import fs from "node:fs/promises";
 import path from "node:path";
+import { docArg } from "./scenarios/sidebar-places.mjs";
 
 // GALLERY_TEST_SHOTS=<folder> keeps the pictures the scenarios take (none taken without it).
 const SHOTS = process.env.GALLERY_TEST_SHOTS || null;
@@ -58,7 +59,7 @@ function database(id, columns, { more = "", views = null } = {}) {
 // narrow one (#narrow3), one of twelve in a disclosure (#inside); a database in a section (#db3: 1000px of table, wider
 // than the text), a narrow one (#dbnarrow: 600px), one whose two table views differ (#dbtwo: its first hides two
 // columns, 400px; its second 800px) and one with a board alone (#dbboard). `table` and `db` go on #wide12's frame and
-// #db3; `look`: doc.json's.
+// #db3; `look`: the author's (doc.json's, the folder studio's head: t.writeFacts).
 async function wideBlocksDocument(t, { look = null, table = "", db = "" } = {}) {
   const body = `
     <p>这一段正文标出正文栏的左右两边。</p>
@@ -92,12 +93,22 @@ async function wideBlocksDocument(t, { look = null, table = "", db = "" } = {}) 
     <p>最后一段正文。</p>`;
   t.newReport("wideb", "宽块");
   const starter = await t.read("wideb");
-  await t.write(starter.replace(/\n[ \t]*<!-- Starter content:[^\n]*-->\n[ \t]*<section\b[^>]*\sdata-doc-placeholder\b[\s\S]*?<\/section>/, body), "wideb");
-  if (look) {
-    const file = path.join(t.root, "reports", "wideb", "doc.json");
-    await fs.writeFile(file, `${JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), look }, null, 2)}\n`);
-  }
+  // The starter's placeholder section and the comment over it, or a Gallery document's (gallery new <file>: the empty paragraph
+  // after its header), as scenarios.mjs filledStarter. The look the author's (t.writeFacts: the head's).
+  const old = /\n[ \t]*<!-- Starter content:[^\n]*-->\n[ \t]*<section\b[^>]*\sdata-doc-placeholder\b[\s\S]*?<\/section>/;
+  await t.write(old.test(starter) ? starter.replace(old, body) : starter.replace(/(<\/header>)\s*<p><\/p>/, (all, header) => `${header}${body}`), "wideb");
+  if (look) await t.writeFacts({ look }, "wideb");
 }
+
+// 批注 written by hand into document `slug`'s (t.state: its annotations.json, the folder studio's documents/<file id>/).
+async function writeNotesOf(t, value, slug) {
+  const file = t.statePath("annotations", slug);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(value));
+}
+
+// `gallery set` of document `slug`: by its file.
+const setArgs = (t, slug) => ["set", t.path(slug)];
 
 // What a page (or a frame) of wideBlocksDocument shows: the text's column, each table's frame and each database's
 // drawing (its edges, whether it is placed past the text, the width its views take as it says).
@@ -272,7 +283,7 @@ export const wideBlockScenarios = {
     await t.settle();
     t.check(ownWords(await t.read("wideb")).wide12 === "on" && await waitFor(t, async () => (await page.evaluate(wideMeasure)).tables.wide12.across), "Ctrl+Y: on again");
 
-    const read = t.gallery("read", "wideb");
+    const read = t.gallery("read", docArg(t, "wideb")); // (the folder studio's by its path: scenarios/sidebar-places.mjs)
     t.check(/表格 ·[^\n]*data-doc-wide="on"/.test(read), "gallery read says it on the table's line", read.split("\n").filter((line) => line.includes("表格 ·")).join("\n"));
 
     const url = t.exportReport("wideb");
@@ -348,7 +359,7 @@ export const wideBlockScenarios = {
     await t.sleep(300);
     await t.settle();
 
-    const read = t.gallery("read", "wideb");
+    const read = t.gallery("read", t.path("wideb")); // by its file
     t.check(/多维表格 ·[^\n]*data-doc-wide="on"/.test(read), "gallery read says it on the database's line", read.split("\n").filter((line) => line.includes("多维表格 ·")).join("\n"));
 
     await page.evaluate(() => { const head = document.querySelector("#db3 .doc-database-app .db-head"); head?.setAttribute("tabindex", "-1"); head?.focus(); });
@@ -366,18 +377,20 @@ export const wideBlockScenarios = {
     const { page } = t;
     await page.setViewport({ width: 1440, height: 900 });
     await wideBlocksDocument(t, { look: { tables: "wide" }, table: ' data-doc-wide="off"', db: ' data-doc-wide="off"' });
+    // The workbench at the document: address its
+    // link (#~fp-<id>/<link>), a fresh load (the page may be at the workbench already). Its frame the generated page's.
+    const shown = new URL(t.url("wideb")).pathname;
     const homePage = async () => {
-      await page.goto(t.home(), { waitUntil: "load" });
-      await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
-      await page.evaluate(() => { location.hash = "wideb"; });
-      await page.waitForFunction(() => {
+      if (page.url().split("#")[0] === t.home().split("#")[0]) await t.blank();
+      await page.goto(`${t.home()}#${t.link("wideb")}`, { waitUntil: "load" });
+      await page.waitForFunction((shown) => {
         const frame = document.querySelector("iframe.report-frame:not([data-pending])");
-        return frame?.getAttribute("src") === "/generated/wideb.html" && frame.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]");
-      }, { timeout: 20000 });
+        return frame?.getAttribute("src") === shown && frame.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]");
+      }, { timeout: 20000 }, shown);
       await t.sleep(600);
     };
     await homePage();
-    const frame = () => page.frames().find((each) => each.url().includes("/generated/wideb.html") && !each.isDetached() && each.parentFrame() === page.mainFrame());
+    const frame = () => page.frames().find((each) => each.url().includes(shown) && !each.isDetached() && each.parentFrame() === page.mainFrame());
     const measure = () => frame().evaluate(wideMeasure);
     await frame().waitForFunction(() => document.querySelectorAll(".doc-database-app").length === 4, { timeout: 15000 });
     let now = await measure();
@@ -399,7 +412,7 @@ export const wideBlockScenarios = {
     t.check(ownWords(file).wide12 === null && ownWords(file).db3 === "off", "宽表格 flipped: the table's own word gone from doc.html, the database's kept", JSON.stringify(ownWords(file)));
     await flip("宽表格"); // on again
     t.check(await waitFor(t, async () => (await measure()).tables.wide12.across), "on: the table past the text, its own word no more");
-    t.check(await waitFor(t, async () => (await t.readJson("wideb")).look?.tables === "wide"), "look.tables written as ever");
+    t.check(await waitFor(t, async () => (await t.readerLook("wideb"))?.tables === "wide"), "look.tables written as ever");
 
     await flip("宽多维表格");
     t.check(await waitFor(t, async () => (await measure()).databases.db3.wide), "宽多维表格 on: the database past the text, its own off gone");
@@ -423,7 +436,7 @@ export const wideBlockScenarios = {
 
     await t.write((await t.read("wideb")).replace(/(<div class="doc-table-wrap")([^>]*>\s*<table class="doc-table" id="wide12")/, '$1 data-doc-wide="on"$2'), "wideb");
     t.check(await waitFor(t, async () => (await measure()).tables.wide12.across), "an Agent's data-doc-wide=\"on\" taken in: past the text");
-    const said = t.gallery("set", "wideb", "--wide-tables", "off");
+    const said = t.gallery(...setArgs(t, "wideb"), "--wide-tables", "off");
     t.check(/1 block's own wide tables setting taken away/.test(said) && ownWords(await t.read("wideb")).wide12 === null && ownWords(await t.read("wideb")).db3 === "off", "gallery set --wide-tables takes the tables' words away and says so, the database's kept", said);
   },
 
@@ -471,12 +484,14 @@ export const wideBlockScenarios = {
   // extentOf: the drawing is past its host's box), a wide table's left of its frame; the bar of the section a wide block
   // stands in where it always stood, at the text's right edge, along the section, dotted across the block
   // (wideSectionBar has its pieces to the pixel), the pointer over the block there lighting no bar (the block keeps
-  // it); a 批注's marker beside the database's line and the bar beside its block right of the drawing (annotate/
-  // pastText), in a window with no room for the cards. Light and dark, at 1280 and at 940.
+  // it); the 批注 markers right of the table and the database (annotate/ pastText), the database's block bar left
+  // of its drawing, in a window with no room for the cards. Light and dark, at 1280 and at 940.
   async wideBlocksBeside(t) {
     const { page } = t;
     await page.setViewport({ width: 1280, height: 900 });
-    await wideBlocksDocument(t, { look: { tables: "wide", databases: "wide" } });
+    // A text annotation names its block. Without that id and with empty context the quote must span a whole
+    // block (findAmong), which a word in the middle of this twelve-column table cannot do.
+    await wideBlocksDocument(t, { look: { tables: "wide", databases: "wide" }, table: ' data-block-id="tbblk012"' });
     await t.open("wideb");
     await page.waitForFunction(() => document.querySelectorAll(".doc-database-app.is-wide").length === 2, { timeout: 15000 });
     await t.sleep(400);
@@ -512,12 +527,24 @@ export const wideBlockScenarios = {
     }
 
     await page.setViewport({ width: 940, height: 900 });
-    await fs.writeFile(path.join(t.root, "reports", "wideb", "annotations.json"), JSON.stringify({ v: 1, items: [
-      { id: "wide0001", created: "2026-11-20T10:00:00.000Z", updated: "2026-11-20T10:00:00.000Z", text: "核对线下门店", anchor: { kind: "text", blocks: [], quote: "线下门店收入", prefix: "", suffix: "" } },
+    await writeNotesOf(t, { v: 1, items: [
+      { id: "wide0001", created: "2026-11-20T10:00:00.000Z", updated: "2026-11-20T10:00:00.000Z", text: "核对线下门店", anchor: { kind: "text", blocks: ["tbblk012"], quote: "线下门店收入", prefix: "", suffix: "" } },
       { id: "wide0002", created: "2026-11-20T10:00:00.000Z", updated: "2026-11-20T10:00:00.000Z", text: "多维表格的批注", anchor: { kind: "blocks", blocks: ["dbblk003"], quote: "多维表格" } },
-    ] }));
-    t.check(await waitFor(t, () => page.evaluate(() => document.querySelectorAll(".ge-note-marker").length >= 2), 15000), "at 940 the 批注 are markers (no room for their cards)");
+    ] }, "wideb");
+    t.check(await waitFor(t, () => page.evaluate(() => {
+      const markers = [...document.querySelectorAll(".ge-note-marker")];
+      return innerWidth === 940 && markers.map((node) => node.dataset.note).sort().join() === "wide0001,wide0002"
+        && markers.every((node) => !node.hidden && node.dataset.status === "open" && node.getClientRects().length > 0);
+    }), 15000), "at 940 the table text and database block each have their own open 批注 marker", await page.evaluate(() => JSON.stringify({ markers: [...document.querySelectorAll(".ge-note-marker")].map((node) => [node.dataset.note, node.hidden, node.dataset.status]), bars: [...document.querySelectorAll(".ge-note-bar")].map((node) => node.dataset.note), marks: document.querySelectorAll(".ge-note-mark, [data-ge-note]").length, width: innerWidth })));
     await t.sleep(500);
+    const textNote = await page.evaluate(() => {
+      const table = document.getElementById("wide12");
+      const cell = [...table.querySelectorAll("td")].find((node) => node.textContent === "线下门店收入");
+      const marker = document.querySelector('.ge-note-marker[data-note="wide0001"]');
+      return { cell: cell?.getBoundingClientRect().toJSON(), marker: marker?.getBoundingClientRect().toJSON(), right: table.closest(".doc-table-wrap").getBoundingClientRect().right, width: document.documentElement.clientWidth };
+    });
+    t.check(textNote.cell && textNote.marker && textNote.marker.bottom > textNote.cell.top && textNote.marker.top < textNote.cell.bottom
+      && textNote.marker.left >= textNote.right && textNote.marker.right <= textNote.width, "the text marker beside 线下门店收入, clear of the table and inside the window", JSON.stringify(textNote));
     await page.evaluate(() => document.getElementById("db3").scrollIntoView({ block: "center" }));
     await t.sleep(400);
     const placed = await page.evaluate(() => {
@@ -528,7 +555,7 @@ export const wideBlockScenarios = {
       return { drawing, markers, bars, wide: document.querySelector("#db3 > .doc-database-app").classList.contains("is-wide"), width: document.documentElement.clientWidth };
     });
     t.check(placed.wide && placed.markers.length === 1 && placed.markers[0].left >= placed.drawing.right && placed.markers[0].right <= placed.width, "its 批注's marker right of the wide database, in the window", JSON.stringify(placed));
-    t.check(placed.bars.length > 0 && placed.bars.every((one) => one.left >= placed.drawing.right), "the bar beside its block right of the drawing too", JSON.stringify(placed));
+    t.check(placed.bars.length > 0 && placed.bars.every((one) => one.right <= placed.drawing.left && one.left >= 0), "the bar beside its block left of the drawing (where an Agent change's bar stands)", JSON.stringify(placed));
     await page.mouse.move(5, 5);
     for (const which of ["light", "dark"]) {
       await theme(t, which);
@@ -589,11 +616,7 @@ export const wideBlockScenarios = {
       await page.waitForFunction((wide) => document.querySelectorAll(".doc-database-app").length === 4 && document.querySelectorAll(".doc-database-app.is-wide").length === wide, { timeout: 15000 }, wide);
       await t.sleep(400);
     };
-    const lookOf = async (look) => {
-      const file = path.join(t.root, "reports", "wideb", "doc.json");
-      const { look: _, ...rest } = JSON.parse(await fs.readFile(file, "utf8"));
-      await fs.writeFile(file, `${JSON.stringify(look ? { ...rest, look } : rest, null, 2)}\n`);
-    };
+    const lookOf = (look) => t.writeFacts({ look: look ?? null }, "wideb");
 
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1.25 });
     await wideBlocksDocument(t, { look: { tables: "wide", databases: "wide" } });
@@ -664,11 +687,7 @@ export const wideBlockScenarios = {
       await page.waitForFunction((wide) => document.querySelectorAll(".doc-database-app").length === 4 && document.querySelectorAll(".doc-database-app.is-wide").length === wide, { timeout: 15000 }, wide);
       await t.sleep(400);
     };
-    const lookOf = async (look) => {
-      const file = path.join(t.root, "reports", "wideb", "doc.json");
-      const { look: _, ...rest } = JSON.parse(await fs.readFile(file, "utf8"));
-      await fs.writeFile(file, `${JSON.stringify(look ? { ...rest, look } : rest, null, 2)}\n`);
-    };
+    const lookOf = (look) => t.writeFacts({ look: look ?? null }, "wideb");
 
     await page.setViewport({ width: 1280, height: 900 });
     await wideBlocksDocument(t, { look: { tables: "wide", databases: "wide" } });

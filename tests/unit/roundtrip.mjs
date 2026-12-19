@@ -3,31 +3,26 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { createEditService } from "../../src/editor/service.mjs";
 import { withNeededKitTags } from "../../src/render/assets.mjs";
-import { createReportFromStarter } from "../../src/render/reports.mjs";
-import { DOC_SLUG } from "../../src/shared/page-links.mjs";
+import { exportedSource, naturalize } from "../../src/editor/source.mjs";
+import { starterPage } from "../../src/render/reports.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { CARRIED_SOURCE_MOST, beforeBodyEnd, carriedCeiling, carriedElement, carriedOf, offlineMarkdown } from "../../src/transfer/carry.mjs";
-import { writeImportedPages } from "../../src/transfer/pages.mjs";
-import { createTransferService } from "../../src/transfer/service.mjs";
-import { createWorkspaceService } from "../../src/workbench/service.mjs";
+import { importIntoDirectory, inertPlaces, missingPictures } from "../../src/transfer/folder-import.mjs";
 import { pngOf, writeRoundTripReport } from "./fixtures/roundtrip.mjs";
 
 // The import's round trip (docs/workbench.md "Import and export"): a report exported as one offline
-// file (gallery export) and imported into a new studio, through the transfer service as the
-// workbench calls it (POST upload, POST import), four times:
+// file (gallery export) and imported into a new folder (src/transfer/folder-import.mjs: what gallery import writes, and a folder's runtime's route), four times:
 //   as exported, on the computer that exported it: the export carries the document as written
 //   (src/transfer/carry.mjs), signed by this computer's export key, and is the file it was made as, so the
 //   report is the source as the export read it (the hand-in's: the kit's markup and block ids), byte for
 //   byte, its scripts with it, but for its main's data-doc-id (the new report's slug) and a cropped picture's
 //   original, which no export holds (its data-original and data-crop go); each file back under its own name
-//   with its bytes (an Agent's names too), a data: URL the source wrote kept as it is; its doc.json's title,
-//   icon, description and type the source's. Exported again: the first export but for its slug, the crop, the
+//   with its bytes (an Agent's names too), a data: URL the source wrote kept as it is; its head's title and
+//   description the source's. Exported again: the first export but for its Native ID, the crop, the
 //   sha256 it says and what it carries (which holds the slug).
 //   as exported, on another computer (another export key): the same, but made inert (own-report.mjs
 //   inertPage): each script but one of data gone
@@ -48,9 +43,18 @@ import { pngOf, writeRoundTripReport } from "./fixtures/roundtrip.mjs";
 
 const run = promisify(execFile);
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-roundtrip-"));
-const exportIn = async (studio, slug) => {
-  await run(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "export", slug], { cwd: projectRoot, env: { ...process.env, GALLERY_WORKSPACE: path.join(studio, "reports") } });
-  return fs.readFile(path.join(studio, "reports", "exports", `${slug}.html`), "utf8");
+const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
+const NATIVE_ID = "6c0d8f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6";
+// An old report's text as a Gallery document's (its head's gallery:format and gallery:id, its main's data-doc-id the Native ID).
+const galleryOf = (text, id) => text
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="${id}">`)
+  .replace(/(<main class="doc-page" data-doc-id=")[^"]*(")/, `$1${id}$2`);
+// A Gallery document that is one .html exported by its path (the offline file, its pictures as they are: no browser asked), written to `out`.
+const exportFile = async (file, out) => {
+  await run(process.execPath, [bin, "export", file, "--out", out, "--original-images"], { cwd: path.dirname(file), env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" } });
+  return fs.readFile(out, "utf8");
 };
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 
@@ -90,62 +94,79 @@ const extras = (text, photo) => text
           <button class="doc-sheet-tab" type="button" data-sheet-tab="c" data-tab-icon="🎯" style="--doc-tab-icon: url('${TAB_URL}')">丙页</button>`)
   .replace('<div data-doc-sheet="b"><p>第二页的话。</p></div>', '<div data-doc-sheet="b"><p>第二页的话。</p></div>\n        <div data-doc-sheet="c"><p>第三页的话。</p></div>');
 
-// A source written (`crlf`: its line breaks CRLF), exported, imported into a new studio, exported again.
+// 导入 into a folder of the disk (src/transfer/folder-import.mjs importIntoDirectory: what gallery import writes with no server running, the
+// route of a folder's runtime writing the same pages: tests/unit/folder-import.mjs): the file `text` named `upload` made a Gallery document
+// of folder <studio>/folder, its pictures and files in assets/ beside it. The answer as the workbench's import route gave it.
+async function importIntoFolderOf(studio, text, upload) {
+  const input = path.join(studio, "in", upload);
+  const folder = path.join(studio, "folder");
+  await fs.mkdir(path.dirname(input), { recursive: true });
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(input, text);
+  const result = await importIntoDirectory(folder, { file: input, language: "zh" });
+  const answer = { ok: true, pages: result.made.length, reports: result.made.map(({ relative }) => relative), skipped: result.skipped, missing: missingPictures(result.pages), inert: inertPlaces(result.pages) };
+  return { answer, reportsDirectory: folder, slug: answer.reports[0], directory: folder, file: result.made[0]?.file };
+}
+
+// A source written (`crlf`: its line breaks CRLF), exported, imported into a new place, exported again: a Gallery document that is one .html of a
+// folder (its assets/ beside it), exported by its path and imported into a folder (src/transfer/folder-import.mjs).
 async function roundTrip(name, { crlf }) {
   const first = path.join(root, name, "first");
-  await fs.mkdir(path.join(first, "reports"), { recursive: true });
-  await createReportFromStarter("source", "往返", "导入闭环的源报告", { directory: path.join(first, "reports") });
-  const sourceDirectory = path.join(first, "reports", "source");
-  const assets = await writeRoundTripReport(sourceDirectory);
-  for (const [file, bytes] of Object.entries(EXTRA_FILES)) await fs.writeFile(path.join(sourceDirectory, "assets", file), bytes);
+  await fs.mkdir(first, { recursive: true });
+  // The report the fixture writes, made from the starter in a folder of its own (doc.html and doc.json).
+  const reportsHome = path.join(first, "scratch");
+  await fs.mkdir(reportsHome, { recursive: true });
+  const starting = await starterPage("source", "往返", "导入闭环的源报告");
+  await fs.mkdir(path.join(reportsHome, "source"), { recursive: true });
+  await fs.writeFile(path.join(reportsHome, "source", "doc.html"), starting.html);
+  await fs.writeFile(path.join(reportsHome, "source", "doc.json"), `${JSON.stringify(starting.metadata, null, 2)}\n`);
+  const reportDirectory = path.join(reportsHome, "source");
+  const assets = await writeRoundTripReport(reportDirectory);
+  for (const [file, bytes] of Object.entries(EXTRA_FILES)) await fs.writeFile(path.join(reportDirectory, "assets", file), bytes);
   const photo = Object.values(assets).find(({ kind }) => kind === "image").kept;
-  const written = extras(await fs.readFile(path.join(sourceDirectory, "doc.html"), "utf8"), photo);
+  const starter = await fs.readFile(path.join(reportDirectory, "doc.html"), "utf8");
+  const written = extras(galleryOf(starter, NATIVE_ID), photo);
   assert.ok(written.includes("doc-kicker") && written.includes("data-original") && written.includes("丙页") && written.includes("另存"), `${name}: the extras were written`);
-  await fs.writeFile(path.join(sourceDirectory, "doc.html"), crlf ? written.replace(/\r?\n/g, "\r\n") : written);
-  const exported = await exportIn(first, "source");
-  const source = await fs.readFile(path.join(sourceDirectory, "doc.html"), "utf8"); // as the export read it: handed in
-  assert.ok(/<div class="doc-table-wrap" data-block-id="[a-z0-9]{8}">/.test(source) && /<details class="doc-details"/.test(source), `${name}: the hand-in wrote the natural HTML as the kit's, with block ids`);
+  // Where the source is: a file beside its assets/ (a document of a folder).
+  const sourceFile = path.join(first, "source.html");
+  await fs.cp(path.join(reportDirectory, "assets"), path.join(first, "assets"), { recursive: true });
+  await fs.rm(reportsHome, { recursive: true, force: true });
+  await fs.writeFile(sourceFile, crlf ? written.replace(/\r?\n/g, "\r\n") : written);
+  const exported = await exportFile(sourceFile, path.join(first, "exported.html"));
+  const raw = await fs.readFile(sourceFile, "utf8"); // as the export read it: never written (2a)
+  assert.equal(raw, crlf ? written.replace(/\r?\n/g, "\r\n") : written, `${name}: the export wrote nothing of the file`);
+  // What an import gives back of it: the file as written, its natural HTML the kit's (as an import writes a document it brings in).
+  const source = naturalize(raw).text;
+  // What the export was made of (in memory: every block an id), which an import worked back from the page gives back.
+  const made = exportedSource(raw, { finish: withNeededKitTags }).text;
+  assert.ok(/<div class="doc-table-wrap" data-block-id="[a-z0-9]{8}">/.test(exported) && /<details class="doc-details"/.test(exported), `${name}: the export made of the natural HTML as the kit's, with block ids`);
   assert.ok(!/["'(]assets\//.test(exported.replace(/data-original="assets\//, "").replace(/^[ \t]*<script type="[^"]*" data-doc-(?:copy|source)(?:="[0-9a-f]*")?>.*$/gm, "")) && exported.includes('data-doc-kit="runtime-inline"') && exported.includes("Content-Security-Policy"), `${name}: the export holds its files (but the original), the kit and its policy`);
   assert.equal(/\r\n/.test(source), crlf, `${name}: the source's line breaks`);
   const sourceSha = (html) => /<meta name="doc-export-source" content="sha256:([0-9a-f]{64})">/.exec(html)?.[1];
   const fullHash = async (file) => createHash("sha256").update(await fs.readFile(file)).digest("hex");
-  assert.equal(sourceSha(exported), await fullHash(path.join(sourceDirectory, "doc.html")), `${name}: the export says the sha256 of the report.html it was made from`);
+  assert.equal(sourceSha(exported), await fullHash(sourceFile), `${name}: the export says the sha256 of the file it was made from`);
 
-  // Imported into a new studio, as the workbench's 导入 does it: { slug, directory, imported (its doc.html), answer }.
-  // `trusted`: whether it keeps its scripts (an export this computer made, as it was made), else it is made inert.
-  const importInto = async (studio, text, { trusted = false, check = true, name: upload = "往返.html" } = {}) => {
-    const reportsDirectory = path.join(root, name, studio, "reports");
-    await fs.mkdir(reportsDirectory, { recursive: true });
-    const edits = createEditService({ reportsDirectory, stateDirectory: path.join(reportsDirectory, ".gallery", "state"), finish: withNeededKitTags });
-    const create = (slug, title, description) => createReportFromStarter(slug, title, description, { directory: reportsDirectory, blank: true });
-    const workspace = createWorkspaceService({ edits, reports: { create }, reportsDirectory });
-    const transfer = createTransferService({ edits, workspace, reports: { create }, reportsDirectory, offline: async () => { throw new Error("not exported here"); } });
-    const server = http.createServer((request, response) => transfer.handle(request, response, new URL(request.url, "http://localhost").pathname.split("/").pop()));
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const host = `127.0.0.1:${server.address().port}`;
-    const post = async (route, body, type = "application/json") => (await fetch(`http://${host}/__gallery/transfer/${route}`, {
-      method: "POST", headers: { "Content-Type": type, Origin: `http://${host}`, "X-Gallery-Token": edits.token }, body,
-    })).json();
-    let answer;
-    try {
-      const { id } = await post(`upload?name=${encodeURIComponent(upload)}`, text, "application/octet-stream");
-      answer = await post("import", JSON.stringify({ uploads: [id], parent: "" }));
-    } finally {
-      server.close();
-    }
-    if (!check) return { answer, reportsDirectory };
-    assert.deepEqual({ ...answer, reports: answer.reports.length, inert: answer.inert > 0 }, { ok: true, pages: 1, reports: 1, skipped: [], missing: [], inert: !trusted }, `${name} ${studio}: one page, a new report, no picture missing, ${trusted ? "nothing" : "what would run"} taken out`);
-    const slug = answer.reports[0];
-    assert.match(slug, DOC_SLUG, `${name} ${studio}: its folder is doc- and its page id (what the workbench names a new document)`);
-    const directory = path.join(reportsDirectory, slug);
-    const imported = await fs.readFile(path.join(directory, "doc.html"), "utf8");
+  // What an import makes: the page's name (a document of a folder: its Native ID,
+  // which an import gives it anew on its head and its main) is taken out of both sides of a comparison, and a document of a folder's
+  // head, which an import writes (its description and look: gallery:look), is read apart.
+  const standIn = (text, id = "ID") => text.replace(/(<meta name="gallery:id" content=")[^"]*(">)/, `$1${id}$2`).replace(/(<main class="doc-page" data-doc-id=")[^"]*(")/, `$1${id}$2`).replace(/^[ \t]*<meta name="(?:description|gallery:look)" content="[^"]*">\r?\n/gm, "");
+  // Imported into a new place, as the workbench's 导入 does it (a folder's runtime: ./folder-import.mjs importIntoFolder, here the import's
+  // own write into a folder of the disk): { slug (the name the document has), directory (where its assets/ is),
+  // file (its text's), imported, reportsDirectory (the place it is in), answer }. `trusted`: whether it keeps its scripts (an export this
+  // computer made, as it was made), else it is made inert.
+  const importInto = async (studio, text, { trusted = false, check = true, name: upload = "往返.html", base = source } = {}) => {
+    const { answer, reportsDirectory, slug, directory, file } = await importIntoFolderOf(path.join(root, name, studio), text, upload);
+    if (!check) return { answer, reportsDirectory, file, directory };
+    assert.deepEqual({ ...answer, reports: answer.reports.length, inert: answer.inert > 0 }, { ok: true, pages: 1, reports: 1, skipped: [], missing: [], inert: !trusted }, `${name} ${studio}: one page, a new document, no picture missing, ${trusted ? "nothing" : "what would run"} taken out`);
+    assert.match(slug, /^[^/\\]+\.html$/, `${name} ${studio}: a file of the folder, named by its title`);
+    const imported = await fs.readFile(file, "utf8");
     for (const left of ["data-doc-kit", "data-doc-vendor", "Content-Security-Policy", "generator", "doc-export-source", "data-doc-copy", "data-doc-source", "/__gallery/edit/", "<script src=", 'rel="stylesheet"', "<svg", "rel=\"icon\""]) {
       assert.ok(!imported.includes(left), `${name} ${studio}: nothing an export or the preview adds is left: ${left}`);
     }
     assert.ok(/\.tally \{ display: flex;/.test(imported) && imported.includes('<script type="application/json">[1, 2, 3]</script>'), `${name} ${studio}: its whole block's style and its data`);
     assert.equal(/DocCharts\.define\("dots"/.test(imported), trusted, `${name} ${studio}: its own chart type's script ${trusted ? "kept" : "taken out"}`);
-    assert.equal(imported.match(/data-block-id="/g).length, source.match(/data-block-id="/g).length, `${name} ${studio}: every block id kept, the page icon's too`);
-    return { slug, directory, imported, reportsDirectory, answer };
+    assert.equal((imported.match(/data-block-id="/g) ?? []).length, (base.match(/data-block-id="/g) ?? []).length, `${name} ${studio}: every block id kept, the page icon's too`);
+    return { slug, directory, imported, reportsDirectory, answer, file };
   };
   const same = (imported, expected, what) => {
     if (imported === expected) return;
@@ -163,7 +184,6 @@ async function roundTrip(name, { crlf }) {
   };
   const own = { ...Object.fromEntries(Object.entries(assets).map(([file, { bytes }]) => [file, bytes])), ...EXTRA_FILES };
   delete own[`image-${hash(original)}.png`];
-  const sourceMetadata = JSON.parse(await fs.readFile(path.join(sourceDirectory, "doc.json"), "utf8"));
   const lines = (text) => text.split(/\r?\n/);
   const CARRIED_LINE = /^[ \t]*<script type="[^"]*" data-doc-(?:copy|source)(?:="[0-9a-f]*")?>[^\n]*\r?\n/gm;
   const carriedLines = (text) => lines(text).filter((line) => /^[ \t]*<script type="[^"]*" data-doc-(?:copy|source)(?:="[0-9a-f]*")?>/.test(line));
@@ -178,41 +198,52 @@ async function roundTrip(name, { crlf }) {
 
   // 1. As exported, on this computer: the source as written, its scripts with it.
   const exact = await importInto("exact", exported, { trusted: true });
-  same(exact.imported, uncropped(source.replace('data-doc-id="source"', `data-doc-id="${exact.slug}"`)), "the imported doc.html is the source as written");
+  same(standIn(exact.imported), standIn(uncropped(source)), "the imported document is the source as written");
   await filesAre(exact, own, "as exported");
-  const metadata = JSON.parse(await fs.readFile(path.join(exact.directory, "doc.json"), "utf8"));
-  assert.deepEqual([metadata.title, metadata.icon, metadata.description, metadata.type], [sourceMetadata.title, sourceMetadata.icon, sourceMetadata.description, sourceMetadata.type], `${name}: its doc.json's title, icon, description and type`);
-  // Exported again (nothing edited): the first export, but for its slug, the crop, the sha256 of the
-  // report.html it was made from and what it carries.
-  const again = await exportIn(path.join(root, name, "exact"), exact.slug);
-  assert.equal(sourceSha(again), await fullHash(path.join(exact.directory, "doc.html")), `${name}: the second export says its own report.html's sha256`);
-  same(withoutCarried(again), withoutCarried(uncropped(exported.replace('data-doc-id="source"', `data-doc-id="${exact.slug}"`)).replace(sourceSha(exported), sourceSha(again))), "the second export is the first");
-  assert.equal(await fs.readFile(path.join(exact.directory, "doc.html"), "utf8"), exact.imported, `${name}: and its hand-in wrote nothing: the import wrote what an export reads`);
+  // The head an import writes (the format's: its Native ID, new, on the head and on the main; the description the source's; the look the author's, none).
+  const nativeId = /<meta name="gallery:id" content="([^"]+)">/.exec(exact.imported)?.[1];
+  assert.ok(nativeId && nativeId !== NATIVE_ID, `${name}: a Native ID of its own, not the source's`);
+  assert.ok(exact.imported.includes(`<main class="doc-page" data-doc-id="${nativeId}">`) && exact.imported.includes('<meta name="gallery:format" content="1">'), `${name}: the same on its main, and the format`);
+  const description = (text) => /<meta name="description" content="([^"]*)">/.exec(text)?.[1];
+  const title = (text) => /<title>([^<]*)<\/title>/.exec(text)?.[1];
+  assert.deepEqual([title(exact.imported), description(exact.imported)], [title(raw), description(raw)], `${name}: its title and description the source's`);
+  // Exported again (nothing edited): the first export, but for its name, the crop, the sha256 of the
+  // file it was made from and what it carries.
+  const again = await exportFile(exact.file, path.join(root, name, "exact", "again.html"));
+  assert.equal(sourceSha(again), await fullHash(exact.file), `${name}: the second export says its own file's sha256`);
+  // (Its block ids aside: since 2a an export gives them in memory, of each block's own markup, and the import wrote the source as
+  // written, its natural HTML the kit's.)
+  // (Nor the look an import writes on a document's head: gallery:look, empty, which the source had not.)
+  const noIds = (text) => text.replace(/ data-block-id="[^"]*"/g, "").replace(/^[ \t]*<meta name="gallery:look" content="">\r?\n/gm, "");
+  const firstName = /<meta name="gallery:id" content="([^"]+)">/;
+  const renamed = exported.replaceAll(firstName.exec(exported)[1], firstName.exec(exact.imported)[1]);
+  same(noIds(withoutCarried(again)), noIds(withoutCarried(uncropped(renamed).replace(sourceSha(exported), sourceSha(again)))), "the second export is the first");
+  assert.equal(await fs.readFile(exact.file, "utf8"), exact.imported, `${name}: and its hand-in wrote nothing: the import wrote what an export reads`);
 
   // 2. The same file on another computer (another export key): the source as written, made inert.
   const elsewhere = await importInto("elsewhere", crafted(exported, () => null, randomBytes(32)));
-  same(elsewhere.imported, inert(uncropped(source.replace('data-doc-id="source"', `data-doc-id="${elsewhere.slug}"`))), "another's export: its source, but what would run");
+  same(standIn(elsewhere.imported), inert(standIn(uncropped(source))), "another's export: its source, but what would run");
   await filesAre(elsewhere, own, "another's");
 
   // What the source wrote that a page worked back from cannot tell from what the export made: a data: URL
   // of its own (a file now), a link's bare download (its file's name now), the crop.
-  const workedBack = (slug, renamed) => {
-    let expected = uncropped(source.replace('data-doc-id="source"', `data-doc-id="${slug}"`))
+  const workedBack = (renamedFiles) => {
+    let expected = standIn(uncropped(made))
       .replace('href="assets/data.csv" download>', 'href="assets/data.csv" download="data.csv">')
       .replace(TAB_URL, `assets/image-${hash(tabPicture)}.svg`);
-    if (renamed) for (const [file, { kept: upload }] of Object.entries(assets)) if (file !== upload) expected = expected.replaceAll(`assets/${file}`, `assets/${upload}`);
+    if (renamedFiles) for (const [file, { kept: upload }] of Object.entries(assets)) if (file !== upload) expected = expected.replaceAll(`assets/${file}`, `assets/${upload}`);
     return inert(expected);
   };
 
   // 3. Changed after it was exported (here, by its own computer): the page as it is now, made inert, its files
   // under the names the export carried.
-  const changed = await importInto("changed", exported.replace("第二页的话。", "第二页改过的话。"));
-  same(changed.imported, workedBack(changed.slug, false).replace("第二页的话。", "第二页改过的话。"), "a file changed after it was exported comes in as its page is now");
+  const changed = await importInto("changed", exported.replace("第二页的话。", "第二页改过的话。"), { base: made });
+  same(standIn(changed.imported), workedBack(false).replace("第二页的话。", "第二页改过的话。"), "a file changed after it was exported comes in as its page is now");
   await filesAre(changed, { ...own, [`image-${hash(tabPicture)}.svg`]: tabPicture }, "changed");
 
   // 4. An export made before exports carried their source: worked back from the page, made inert, its files named as uploads.
-  const old = await importInto("old", withoutCarried(exported));
-  same(old.imported, workedBack(old.slug, true), "an older export comes in as its page is");
+  const old = await importInto("old", withoutCarried(exported), { base: made });
+  same(standIn(old.imported), workedBack(true), "an older export comes in as its page is");
   await filesAre(old, Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.values(assets).map(({ bytes, kept: file }) => [file, bytes])), ...EXTRA_FILES, [`image-${hash(tabPicture)}.svg`]: tabPicture }).filter(([file]) => file !== `image-${hash(original)}.png`)), "old");
 
   // 5. Files of another's, made to do harm (a review of 2026-11-20): each import ends in a whole document or none.
@@ -238,10 +269,11 @@ async function hostile(exported, importInto) {
     carried.packages = [{ id: "local/evil", stamp: "x", files: { "component.json": b64(JSON.stringify({ id: "local/evil", apiVersion: 1 })), "kit.js": b64("fetch('/__gallery/workspace/info')") } }];
     return carried;
   });
-  const home = process.env.GALLERY_DEFAULT_WORKSPACE ?? root;
-  const before = await fs.readdir(path.join(home, "components")).catch(() => []);
+  // (Where a custom block would go: the asset folder's components/, ~/.gallery's place.)
+  const homes = [process.env.GALLERY_ASSETS_DIR ?? root].map((home) => path.join(home, "components"));
+  const before = await Promise.all(homes.map((home) => fs.readdir(home).catch(() => [])));
   await importInto("blocks", blocks);
-  assert.deepEqual(await fs.readdir(path.join(home, "components")).catch(() => []), before, "a custom block an export carries is never put in");
+  assert.deepEqual(await Promise.all(homes.map((home) => fs.readdir(home).catch(() => []))), before, "a custom block an export carries is never put in");
 
   // 2. What would run, in what an export carries (no signature: another's) and in an old export's page: taken out.
   const harm = (text) => text.replace(/<p\b([^>]*)>第一段/, `<p$1 onclick="steal()" data-keep="1">第一段`).replace("</main>", `  <p><a href=" javascript:steal()">链接</a></p>
@@ -265,9 +297,9 @@ async function hostile(exported, importInto) {
   });
   const old = harm(exported.replace(/^[ \t]*<script type="application\/x-gallery-source"[^\n]*\r?\n/m, ""));
   for (const [what, file] of [["another's export", shown], ["an old export", old]]) {
-    const { answer, reportsDirectory } = await importInto(`harm-${what.length}`, file, { check: false });
+    const { answer, file: imported } = await importInto(`harm-${what.length}`, file, { check: false });
     assert.ok(answer.ok && answer.pages === 1 && answer.inert >= 10, `${what}: imported, ${answer.inert} places taken out`);
-    const text = await fs.readFile(path.join(reportsDirectory, answer.reports[0], "doc.html"), "utf8");
+    const text = await fs.readFile(imported, "utf8");
     for (const left of ["steal()", "srcdoc", "allow-same-origin", "<object", "http-equiv=\"refresh\"", "javascript:", "onclick", "onerror", "<animate", "<base", "attacker.example", "ontoggle", "onload", "<noscript", "doc-edit-map", "data-ge-", "data-doc-dev", "ge-appear"]) assert.ok(!text.includes(left), `${what}: no ${left} left`);
     assert.ok(text.includes('<script type="application/json">{"blocks":[]}</script>') && text.includes('<p data-mine="1">编辑器的标记</p>'), `${what}: the ids and marks only the server and the editor write taken off, the rest kept`);
     assert.ok(/<iframe src="assets\/\.\.\/\.\.\/generated\/other\.html;\.pdf" sandbox="allow-scripts allow-popups allow-forms allow-modals"><\/iframe>/.test(text) && /<details[^>]* open>/.test(text) && /<svg><\/svg>/.test(text), `${what}: a PDF's name out of the folder sandboxed, an attribute written twice gone with its first`);
@@ -297,13 +329,21 @@ async function hostile(exported, importInto) {
   const blown = await importInto("bomb", bomb, { check: false });
   assert.ok(blown.answer.ok && blown.answer.pages === 1, "imported as its page");
 
-  // 3b. A Markdown file's HTML blocks, kept as written: made inert as another's page is, and said.
+  // 3b. A Markdown file's HTML blocks (L4b: the file is made a document on its page's view, as 转换为 › makes one): none of them written
+  // alive. What the page cannot run is a block read only (its source as written in data-md-src, the safe preview it shows), so there is
+  // nothing to take out (inert 0) and nothing of it for a browser to run.
   const markdown = `# 周报二\n\n正文一段。\n\n<iframe srcdoc="&lt;script&gt;parent.steal()&lt;/script&gt;"></iframe>\n\n<iframe src="javascript:parent.steal()"></iframe>\n\n<details><summary>x</summary><p onclick="steal()">y</p></details>\n\n<svg><a href="javascript:steal()"><text>z</text></a></svg>\n\n<div ontoggle="0" ontoggle="steal()">块</div>\n`;
   const md = await importInto("markdown", markdown, { check: false, name: "周报.md" });
-  assert.ok(md.answer.ok && md.answer.pages === 1 && md.answer.inert >= 5, `a Markdown file: imported, ${md.answer.inert} places taken out`);
-  const mdText = await fs.readFile(path.join(md.reportsDirectory, md.answer.reports[0], "doc.html"), "utf8");
-  for (const left of ["steal()", "srcdoc", "javascript:", "onclick", "ontoggle"]) assert.ok(!mdText.includes(left), `a Markdown file: no ${left} left`);
-  assert.ok(mdText.includes("<p>y</p>") && mdText.includes("块") && /<iframe sandbox="allow-scripts allow-popups allow-forms allow-modals"><\/iframe>/.test(mdText), "a Markdown file: its blocks as written but what would run");
+  assert.ok(md.answer.ok && md.answer.pages === 1 && !md.answer.inert, `a Markdown file: imported, ${md.answer.inert} places taken out`);
+  const mdText = await fs.readFile(md.file, "utf8");
+  const { JSDOM } = await import("jsdom");
+  const mdPage = new JSDOM(mdText).window.document;
+  assert.ok(!mdPage.querySelector("script, iframe, object, embed, svg, [onclick], [ontoggle], [srcdoc], a[href^=javascript]"), "a Markdown file: nothing alive in it");
+  // (Four blocks and one piece amid a paragraph's words: the <svg> the page reads as inline.)
+  const mdBlocks = [...mdPage.querySelectorAll('div.doc-md-raw, span.doc-md-atom[data-md-kind="html"]')];
+  assert.ok(mdBlocks.length >= 5 && mdBlocks.every((block) => block.hasAttribute("data-md-src")), "a Markdown file: each of its HTML blocks one read only, its source kept");
+  assert.ok(mdBlocks.some((block) => block.getAttribute("data-md-src").includes("steal()")), "a Markdown file: the source as it was written");
+  assert.ok(mdText.includes("<p>y</p>") && mdText.includes("块"), "a Markdown file: what the safe preview shows of its blocks");
 
   // 4. Names no file of a document may have: named as uploads are, the document whole.
   const png = pngOf(3, 3, 7);
@@ -314,33 +354,27 @@ async function hostile(exported, importInto) {
     carried.source = carried.source.replace(/<p\b[^>]*>第一段/, (paragraph) => `${names.map((file) => `<figure class="doc-image"><img src="assets/${file}" alt=""></figure>`).join(" ")} ${paragraph}`);
     return carried;
   });
-  const { answer, reportsDirectory } = await importInto("names", strange, { check: false });
+  const { answer, reportsDirectory, directory: folder, file: strangeFile } = await importInto("names", strange, { check: false });
   assert.ok(answer.ok && answer.pages === 1, `names: imported whole: ${JSON.stringify(answer)}`);
-  const folder = path.join(reportsDirectory, answer.reports[0]);
-  const files = await fs.readdir(path.join(folder, "assets"));
-  assert.ok(files.length > 0 && files.every((file) => /^image-[0-9a-f]{12}\.png$/.test(file)), `names: each named as an upload is: ${files.join(", ")}`);
-  const text = await fs.readFile(path.join(folder, "doc.html"), "utf8");
+  const kept = await fs.readdir(path.join(folder, "assets"));
+  // Each file named as an upload is, the one picture the carried files list under several names once (src/transfer/folder-import.mjs
+  // picturesFor, 5a-Z: a document of a folder had it once for each, " 2", " 3", " 4" after the first, the same bytes), every
+  // reference of the page to it.
+  assert.ok(kept.length > 0 && kept.every((file) => /^image-[0-9a-f]{12}\.png$/.test(file)), `names: each named as an upload is: ${kept.join(", ")}`);
+  assert.equal(kept.length, 1, `names: the one picture once: ${kept.join(", ")}`);
+  const text = await fs.readFile(strangeFile, "utf8");
+  // (The page's other pictures, which these carried files do not hold, keep their own names.)
+  const referred = [...text.matchAll(/src="assets\/(image-[^"]+)"/g)].map(([, name]) => name);
+  assert.equal(referred.filter((name) => name === kept[0]).length, names.filter((each) => !each.startsWith("..")).length, `names: every reference to it the one file: ${referred.join(", ")}`);
   for (const file of names.filter((each) => !each.startsWith(".."))) assert.ok(!text.includes(`assets/${file}"`), `names: ${file} not written`);
   // An address out of the folder names no file of it: it stays as written, and nothing is written there.
-  for (const out of [path.join(folder, "up.png"), path.join(reportsDirectory, "up.png")]) await assert.rejects(fs.access(out), `names: nothing written at ${out}`);
-
-  // 5. A document that cannot be written whole (a file gone before it is copied) leaves nothing.
-  const studio = path.join(root, "rollback");
-  await fs.mkdir(studio, { recursive: true });
-  await assert.rejects(writeImportedPages([{ title: "半成品", icon: null, nodes: [], own: null, raws: [], lang: null, files: [{ name: "gone.png", from: path.join(studio, "no-such-file") }], from: "x.html", children: [] }], {
-    create: (slug, title, description) => createReportFromStarter(slug, title, description, { directory: studio, blank: true }),
-    slugOf: () => "half",
-    folderOf: (slug) => path.join(studio, slug),
-    fill: async ({ source }) => source,
-    place: async () => assert.fail("a document not written whole is never placed"),
-  }), /ENOENT/);
-  await assert.rejects(fs.access(path.join(studio, "half")), "nothing of it left");
-  await assert.rejects(writeImportedPages([{ title: "x", nodes: [], files: [{ name: "a/b.png", from: path.join(studio, "x") }], children: [] }], { create: () => assert.fail("never made"), slugOf: () => "y", folderOf: () => "", fill: async () => "", place: async () => {} }), /no file of a document/);
+  for (const out of [path.join(folder, "up.png"), path.join(folder, "..", "up.png"), path.join(reportsDirectory, "up.png")]) await assert.rejects(fs.access(out), `names: nothing written at ${out}`);
 }
 
 try {
-  await roundTrip("lf", { crlf: false });
-  await roundTrip("crlf", { crlf: true });
+  // A Gallery document that is one .html of a folder, exported by its path and imported into a folder.
+  await roundTrip("files-lf", { crlf: false });
+  await roundTrip("files-crlf", { crlf: true });
   // An offline file's Markdown (复制为完整文本, 导出为 Markdown): a picture the file holds (of the document's folder, or a
   // data: URL) said where it stands by its alt, a link to a file of the folder by its words alone, links and pictures
   // elsewhere kept; in an English page's words; a highlight or a callout a quote, as deep as it stands, the blank lines

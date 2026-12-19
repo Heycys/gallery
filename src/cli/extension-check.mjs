@@ -7,9 +7,10 @@ import { startBrowser, findBrowser, lookingArguments } from '../transfer/browser
 
 // What a failure says of the sandbox's copy, said of the extension's own files: the copy's folder (a
 // backend's log, a stack) and the address a workbench file is served at (a stack's line of workbench.js),
-// each given as `folder`, so that the place to fix is the file the Agent edits.
+// each given as `folder`, so that the place to fix is the file the Agent edits. The copy is in the sandbox's asset folder
+// (5a: GALLERY_ASSETS_DIR is <box>/data/assets, ./sandbox.mjs, so gallery-sandboxes/<box>/data/assets/extensions/<id>).
 export const ownPlaces = (text, folder, id) => text
-  .replace(new RegExp(String.raw`(?:file:///)?(?:[A-Za-z]:)?[^\s'"()]*?gallery-sandboxes[\\/][^\\/\s]+[\\/]home[\\/]extensions[\\/]` + id + String.raw`(?![\w-])`, 'g'), () => folder)
+  .replace(new RegExp(String.raw`(?:file:///)?(?:[A-Za-z]:)?[^\s'"()]*?gallery-sandboxes[\\/][^\\/\s]+[\\/]data[\\/]assets[\\/]extensions[\\/]` + id + String.raw`(?![\w-])`, 'g'), () => folder)
   .replace(new RegExp(String.raw`https?://127\.0\.0\.1:\d+/__gallery/extensions/` + id + String.raw`/files/(?:@revision/[0-9a-f]+/)?`, 'g'), () => folder + path.sep);
 
 // --press: the slot button labelled `label` (its aria-label, else its words; else the one whose words hold

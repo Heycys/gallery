@@ -1,4 +1,4 @@
-import "../unit/workspace-env.mjs"; // the workspace GALLERY_WORKSPACE names, else the tests' temporary empty one
+import "../unit/workspace-env.mjs"; // the tests' temporary data and asset folders (the tool exports documents there and reads nothing of the user's)
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -6,8 +6,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { kitFileNames, loadKitFile } from "../../src/render/kit-build.mjs";
-import { projectRoot, reportsDirectory } from "../../src/shared/paths.mjs";
-import { listReportSlugs } from "../../src/shared/reports.mjs";
+import { baseOf, checkConversion, convertDocument, driveOf } from "../../src/migrations/convert.mjs";
+import { projectRoot } from "../../src/shared/paths.mjs";
 import { findBrowser } from "./harness.mjs";
 
 // What a change of the shared kit does to the pages (docs/testing.md): the same pages with given
@@ -17,38 +17,37 @@ import { findBrowser } from "./harness.mjs";
 // and in print, on every Sheet. For reorganizing the kit (nothing may change) or for seeing
 // everything a change of one component reaches.
 //
-//   node tests/browser/kit-diff.mjs <name>=<earlier file>… [--reports <slug>,…] [--ignore <regex>] [--limit <n>]
+//   node tests/browser/kit-diff.mjs <name>=<earlier file>… [--docs <file>,…] [--ignore <regex>] [--limit <n>]
 //
 // e.g. report.css=old/report.css tables.js=old/tables.js (a kit file's name in /kit/; a path to a
-// .css alone is report.css). The pages: the editing tests' sample report
-// (tests/browser/fixtures/sample/), the Component Catalog (tests/fixtures/component-catalog/) and,
-// when GALLERY_WORKSPACE names a workspace, every document of it (or those of --reports; without
-// it the tests' workspace is a temporary empty folder, tests/unit/workspace-env.mjs, and adds
-// none), each exported by the tool itself (gallery export in a temporary studio: the workspace is
-// only read and nothing in its exports/ is written, so no export can be older than the tokens or
-// the sources), the kit files inlined there swapped; and a page of the kit's components nested in
-// each other (COMBINATIONS: styles only), where the order of rules of the same weight decides.
+// .css alone is report.css). The pages: the editing tests' sample document
+// (tests/browser/fixtures/studio/sample/), the Component Catalog (tests/fixtures/component-catalog/, made a Gallery document of
+// one .html by the migration's converter, as tests/browser/fixtures/make-studio.mjs makes the sample) and the Gallery documents
+// (one .html each) --docs names, each exported by the tool itself (gallery export <file> --out a temporary folder: a
+// document is only read, nothing of it nor beside it is written, so no export can be older than the tokens or the sources), the
+// kit files inlined there swapped; and a page of the kit's components nested in each other (COMBINATIONS: styles only), where the
+// order of rules of the same weight decides.
 // --ignore: properties whose names match are left out, for what a change takes away on purpose
 // (a custom property it deletes shows on every element as one that is gone).
 // --limit: differences printed per page and setting (default 40); the count above them is complete.
 // Exit code 1 when anything differs, 2 for a wrong command line or a report that fails its checks.
 
 const WIDTHS = [1280, 700, 600, 400]; // the kit's breakpoints are 760, 640 and 420
-const SAMPLE = "kit-diff-sample"; // the editing tests' sample report, as a slug of the temporary studio
+const SAMPLE_FILE = path.join(projectRoot, "tests", "browser", "fixtures", "studio", "sample", "sample.html"); // the editing tests' sample document
 const SAMPLE_TITLE = "sample (tests/browser/fixtures/sample)";
-const CATALOG = "component-catalog"; // the Component Catalog, every component once, under its own slug
+const CATALOG = path.join(projectRoot, "tests", "fixtures", "component-catalog"); // the Component Catalog, every component once (an old fixture: doc.html, doc.json, assets/)
 const CATALOG_TITLE = "Component Catalog (tests/fixtures/component-catalog)";
 
 const args = process.argv.slice(2);
-const reportsAt = args.indexOf("--reports");
-const slugs = reportsAt >= 0 ? (args.splice(reportsAt, 2)[1] ?? "").split(",").filter(Boolean) : [];
+const docsAt = args.indexOf("--docs");
+const docs = docsAt >= 0 ? (args.splice(docsAt, 2)[1] ?? "").split(",").filter(Boolean).map((file) => path.resolve(file)) : [];
 const ignoreAt = args.indexOf("--ignore");
 const ignored = ignoreAt >= 0 ? new RegExp(args.splice(ignoreAt, 2)[1] ?? "(?!)") : null;
 const limitAt = args.indexOf("--limit");
 const limit = limitAt >= 0 ? Number(args.splice(limitAt, 2)[1]) : 40; // differences printed per page and setting
 const earlier = new Map(args.map((arg) => (arg.includes("=") ? arg.split(/=(.*)/s).slice(0, 2) : ["report.css", arg])));
 if (earlier.size === 0 || [...earlier.keys()].some((name) => !kitFileNames.includes(name)) || !(limit >= 0)) {
-  console.error(`usage: node tests/browser/kit-diff.mjs <name>=<earlier file>… [--reports <slug>,…] [--ignore <regex>] [--limit <n>]   (names: ${kitFileNames.join(", ")})`);
+  console.error(`usage: node tests/browser/kit-diff.mjs <name>=<earlier file>… [--docs <file>,…] [--ignore <regex>] [--limit <n>]   (names: ${kitFileNames.join(", ")})`);
   process.exit(2);
 }
 const before = new Map();
@@ -135,35 +134,46 @@ function withKit(html, files) {
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "report-kit-diff-"));
 
-// The pages: each report exported as the studio exports one (the tool of the same name that
-// `gallery export` runs), in a workspace of its own under the temporary directory (GALLERY_WORKSPACE)
-// that holds copies of the workspace's documents, of the sample and of the Catalog. Whatever a report
-// fails is the kit's business no less than its own, so a report that fails its checks stops the run.
+// The pages: each document exported as `gallery export <file>` exports one (the same tool), into a folder of its own under the
+// temporary directory. Whatever a document fails is the kit's business no less than its own, so one that fails its checks stops
+// the run. Gallery documents only: a file of the old layout (<slug>/doc.html) is refused by the export; migrate it first.
 const pages = [["components nested in each other", COMBINATIONS]];
 {
-  const root = path.join(directory, "studio");
-  const existing = await listReportSlugs();
-  const missing = slugs.filter((slug) => !existing.includes(slug));
+  // The Component Catalog made a Gallery document of one .html (the converter the fixtures of the browser tests are made by).
+  const source = await fs.readFile(path.join(CATALOG, "doc.html"), "utf8");
+  const meta = JSON.parse(await fs.readFile(path.join(CATALOG, "doc.json"), "utf8").catch(() => "{}"));
+  const here = path.dirname(CATALOG);
+  const facts = { nativeId: "7c0e4b4a-5a35-4c3b-9f1e-2d6f0a9d3c11", description: meta.description, look: meta.look, from: "component-catalog/doc.html", to: "component-catalog/component-catalog.html", base: baseOf(here), drive: driveOf(here), moved: () => null, targetOf: () => null, addressOf: () => null };
+  const made = convertDocument(source, facts);
+  if (made.problem || checkConversion(source, made.text, facts).length > 0) {
+    console.error(`The Component Catalog is not converted: ${made.problem ?? checkConversion(source, made.text, facts).join("; ")}`);
+    await fs.rm(directory, { recursive: true, force: true });
+    process.exit(2);
+  }
+  const catalog = path.join(directory, "catalog", "component-catalog.html");
+  await fs.mkdir(path.dirname(catalog), { recursive: true });
+  await fs.writeFile(catalog, made.text);
+  if (await fs.stat(path.join(CATALOG, "assets")).catch(() => null)) await fs.cp(path.join(CATALOG, "assets"), path.join(path.dirname(catalog), "assets"), { recursive: true });
+  const missing = [];
+  for (const file of docs) if (!(await fs.stat(file).catch(() => null))) missing.push(file);
   if (missing.length > 0) {
-    console.error(`No such document in the workspace ${reportsDirectory} (GALLERY_WORKSPACE names the workspace): ${missing.join(", ")}`);
+    console.error(`No such file: ${missing.join(", ")}`);
     await fs.rm(directory, { recursive: true, force: true });
     process.exit(2);
   }
-  const names = slugs.length > 0 ? slugs : existing;
-  for (const name of names) await fs.cp(path.join(reportsDirectory, name), path.join(root, "reports", name), { recursive: true });
-  await fs.cp(path.join(projectRoot, "tests", "browser", "fixtures", "sample"), path.join(root, "reports", SAMPLE), { recursive: true });
-  await fs.cp(path.join(projectRoot, "tests", "fixtures", CATALOG), path.join(root, "reports", CATALOG), { recursive: true });
-  // Its main's id is its slug here, as the checks ask (main[data-doc-id]).
-  const sample = path.join(root, "reports", SAMPLE, "doc.html");
-  await fs.writeFile(sample, (await fs.readFile(sample, "utf8")).replace(/(<main\b[^>]*\bdata-doc-id=")[^"]*"/, (_, start) => `${start}${SAMPLE}"`));
-  const exported = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "export", "--all"], { cwd: projectRoot, env: { ...process.env, GALLERY_WORKSPACE: path.join(root, "reports") }, encoding: "utf8" });
-  if (exported.status !== 0) {
-    console.error(`${exported.stdout}${exported.stderr}
-A report that fails its checks has no export to compare: fix it, or name the others with --reports.`);
-    await fs.rm(directory, { recursive: true, force: true });
-    process.exit(2);
+  const named = [[SAMPLE_TITLE, SAMPLE_FILE], [CATALOG_TITLE, catalog], ...docs.map((file) => [path.basename(file), file])];
+  for (const [index, [title, file]] of named.entries()) {
+    const out = path.join(directory, "exports", String(index));
+    const exported = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "export", file, "--out", out], { cwd: projectRoot, encoding: "utf8" });
+    if (exported.status !== 0) {
+      console.error(`${exported.stdout}${exported.stderr}
+A document that fails its checks has no export to compare: fix it, or leave it out of --docs.`);
+      await fs.rm(directory, { recursive: true, force: true });
+      process.exit(2);
+    }
+    const offline = (await fs.readdir(out)).find((name) => /\.html$/i.test(name));
+    pages.push([title, await fs.readFile(path.join(out, offline), "utf8")]);
   }
-  for (const name of [...names, SAMPLE, CATALOG]) pages.push([name === SAMPLE ? SAMPLE_TITLE : name === CATALOG ? CATALOG_TITLE : name, await fs.readFile(path.join(root, "reports", "exports", `${name}.html`), "utf8")]);
 }
 
 const executablePath = findBrowser();
@@ -283,11 +293,22 @@ async function compare(a, b, where) {
   // on a frame would still be waiting.
   // A transition still running is finished first: one in a closed disclosure is never given frames
   // (the fading edge of a table's frame there stood at 0.93 or 0 from one load to the next, the same kit
-  // on both sides), so what is compared is where each one ends.
+  // on both sides), so what is compared is where each one ends. In a closed disclosure the browser works out
+  // no style until asked, so a transition a script's write there starts is made only when a style is read: the
+  // styles there (each element's, its ::before and ::after) read first, its transitions made, and then finished
+  // (the 0.5.0 gate: the fading edge of a wide table in a closed disclosure read 1 before and 0 after, 406e0cc3e
+  // writing data-more after its last read of the page; finished, it is 1 on both sides).
   const snapshots = [];
   for (const { page } of [a, b]) {
     await page.bringToFront();
-    await page.evaluate(() => { for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* an endless one */ } });
+    await page.evaluate(() => {
+      for (const node of document.querySelectorAll("details:not([open]) *")) {
+        void getComputedStyle(node).opacity;
+        void getComputedStyle(node, "::before").opacity;
+        void getComputedStyle(node, "::after").opacity;
+      }
+      for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* an endless one */ }
+    });
     await settled(page);
     snapshots.push(await page.evaluate(SNAPSHOT));
   }

@@ -1,0 +1,20 @@
+import "../unit/workspace-env.mjs";
+import fs from "node:fs";
+import { JSDOM } from "jsdom";
+import { captureLayout, prepareBlock } from "../../src/editor/page/core.mjs";
+import { createCommits } from "../../src/editor/page/commit.mjs";
+import { instrument } from "../../src/editor/source.mjs";
+import { shownSource } from "../../src/editor/source/natural.mjs";
+// why a document's page commits nothing (a word typed in each text block in turn, the page's build() asked).
+const v = shownSource(fs.readFileSync(process.argv[2], "utf8")).text;
+const { html, map } = instrument(v);
+const { document } = new JSDOM(html).window;
+const baselines = new Map();
+for (const block of map.blocks) baselines.set(block.id, prepareBlock(document.querySelector(`[data-ge-block="${block.id}"]`), block));
+let layout = captureLayout(document, map);
+const commits = createCommits({ root: document, map, baselines, units: new Map(), boxes: new Map(), getLayout: () => layout, setLayout: (next) => (layout = next) });
+const collected = commits.collect();
+console.log("strays before any edit:", JSON.stringify(collected.strays ?? null)?.slice(0, 300), "edits", collected.edits?.length);
+const hosts = [...document.querySelectorAll("main [data-ge-block]")].filter((h) => h.getAttribute("contenteditable") === "true");
+console.log("editable hosts", hosts.length);
+for (const host of hosts) if (host.children.length) console.log("host with elements:", host.outerHTML.slice(0, 200));

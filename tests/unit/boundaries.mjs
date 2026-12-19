@@ -4,10 +4,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { projectRoot } from "../../src/shared/paths.mjs";
 
-// The systems under src/ stay apart (docs/internals.md, "Where things live"): render, editor and
-// workbench each import only themselves and src/shared/ (the contracts between systems); only
-// src/server/ (which wires them into dev:local) and src/cli/ (the gallery command) import several.
-// Code that runs in the browser (the kit, the editor's page modules, the workbench app) imports
+// The systems under src/ stay apart (docs/internals.md, "Where things live"): render, editor, formats and
+// workbench each import only themselves, src/shared/ (what the systems agree on) and src/core/ (the unified core's
+// contracts, docs/internals.md "Core contracts"); src/core/ imports only itself and src/shared/, and src/shared/ only
+// itself (nothing below it imports what is above); only src/server/ (which wires them into dev:local), src/cli/ (the
+// gallery command) and src/transfer/ import several.
+// One more door (ALSO_MAY_IMPORT): formats may import the edit engine's server half, src/editor/source/
+// (never the page's modules), for the Markdown lens reads a view by the units the engine sees (scan) to
+// write an edit back.
+// And one more: the editor may import one file of formats, src/formats/markdown/lines.mjs (a Markdown file's lines and a
+// quote of them, pure, no Node), for the embed page's script (src/editor/page/embed-page.mjs and its parts, embed-page/) quotes what a reader selects
+// by the same lines the server counts.
+// Code that runs in the browser (the kit, the editor's page modules, the text surface, the workbench app) imports
 // nothing that needs Node.
 
 const source = path.join(projectRoot, "src");
@@ -24,15 +32,19 @@ walk(source);
 const importsOf = (file) => [...fs.readFileSync(file, "utf8").matchAll(/(?:^|\n)\s*(?:import|export)\s[^;]*?from\s*["']([^"']+)["']|(?:^|\n)\s*import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g)]
   .map((match) => match[1] ?? match[2] ?? match[3]);
 const systemOf = (file) => path.relative(source, file).split(path.sep)[0];
-const BROWSER = ["render/kit", "editor/page", "editor/components", "workbench/app"].map((part) => path.join(source, ...part.split("/")));
+const BROWSER = ["render/kit", "editor/page", "editor/components", "editor/surface", "workbench/app"].map((part) => path.join(source, ...part.split("/")));
 // A component's file.mjs and components/files.mjs are the server's (how it writes the components).
 const serverOnly = (file) => file.startsWith(path.join(source, "editor", "components") + path.sep) && /^files?\.mjs$/.test(path.basename(file));
 const inBrowser = (file) => BROWSER.some((directory) => file.startsWith(directory + path.sep)) && !serverOnly(file);
-// The editor's browser modules are served as they are (src/server/routes.mjs), not bundled: they
+// The editor's browser modules are served as they are (src/server/app-routes.mjs browserDirectories), not bundled: they
 // import only by relative path.
 const RAW = ["editor/page", "editor/components"].map((part) => path.join(source, ...part.split("/")));
 const served = (file) => RAW.some((directory) => file.startsWith(directory + path.sep)) && !serverOnly(file);
-const MAY_IMPORT = { shared: ["shared"], render: ["shared", "render"], editor: ["shared", "editor"], workbench: ["shared", "workbench"] };
+const MAY_IMPORT = { shared: ["shared"], core: ["shared", "core"], render: ["shared", "core", "render"], editor: ["shared", "core", "editor"], workbench: ["shared", "core", "workbench"], formats: ["shared", "core", "formats"] };
+// The embed's SDK (src/embed/, what a host's page and process run: embed/ in the package) imports only itself and src/shared/.
+MAY_IMPORT.embed = ["shared", "embed"];
+const ALSO_MAY_IMPORT = { formats: [path.join(source, "editor", "source")], editor: [path.join(source, "formats", "markdown", "lines.mjs")] };
+const allowedBeyond = (system, target) => (ALSO_MAY_IMPORT[system] ?? []).some((door) => target === door || target.startsWith(door + path.sep));
 
 // A module whose text holds imports of the code it writes, which are no imports of its own.
 const WRITES_IMPORTS = ["src/cli/release-build.mjs"];
@@ -64,7 +76,7 @@ for (const file of files) {
     }
     if (/\.m?js$/.test(spec) && !fs.existsSync(target) && !WRITES_IMPORTS.includes(shown)) problems.push(`${shown}: imports ${spec}, which does not exist`);
     const other = systemOf(target);
-    if (MAY_IMPORT[system] && !MAY_IMPORT[system].includes(other)) problems.push(`${shown}: ${system} imports ${other} (${spec}); systems meet only in src/shared/ and src/server/`);
+    if (MAY_IMPORT[system] && !MAY_IMPORT[system].includes(other) && !allowedBeyond(system, target)) problems.push(`${shown}: ${system} imports ${other} (${spec}); systems meet only in src/shared/ and src/server/`);
     if (inBrowser(file) && fs.existsSync(target) && nodeOnly(target)) problems.push(`${shown}: runs in the browser but imports ${spec}, which needs Node`);
     if (inBrowser(file) && serverOnly(target)) problems.push(`${shown}: runs in the browser but imports ${spec}, which is the server's (never served)`);
   }
@@ -76,8 +88,53 @@ for (const file of files) {
   const imports = importsOf(path.join(source, "cli", "bin.mjs"));
   if (imports.join() !== "./gallery.mjs") problems.push(`src/cli/bin.mjs: imports ${imports.join(", ") || "nothing"}; the launcher imports ./gallery.mjs only`);
 }
+// The embed's SDK: what a host's page runs (all of src/embed/ but host.mjs, the Node side) needs no Node, however deep; its
+// TypeScript imports by the file's own name (.ts), each there.
+const EMBED_NODE = [path.join(source, "embed", "host.mjs")];
+const embedFiles = files.filter((file) => systemOf(file) === "embed");
+for (const file of embedFiles) {
+  const shown = path.relative(projectRoot, file).split(path.sep).join("/");
+  for (const spec of importsOf(file)) {
+    const target = spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
+    if (target && /\.ts$/.test(spec) && !fs.existsSync(target)) problems.push(`${shown}: imports ${spec}, which does not exist`);
+    if (target && /\.ts$/.test(file) && !/\.(?:m?js|ts)$/.test(spec)) problems.push(`${shown}: imports ${spec} with no extension (a host's bundler and tsc read it by its file's own name)`);
+    if (EMBED_NODE.includes(file)) continue;
+    if (spec.startsWith("node:")) problems.push(`${shown}: runs in a host's page but imports ${spec}`);
+    else if (target && fs.existsSync(target) && nodeOnly(target)) problems.push(`${shown}: runs in a host's page but imports ${spec}, which needs Node`);
+  }
+}
 assert.deepEqual(problems, [], problems.join("\n"));
 assert.ok(files.length > 40, "the source tree was found");
+assert.ok(embedFiles.length >= 4, "the embed's SDK was found");
+
+// The core's contracts (src/core/: docs/internals.md "Core contracts") are types, constants and pure functions: no file of
+// them reads or writes the disk, starts a process or a server, or knows where places are on the disk (src/shared/places.mjs,
+// paths.mjs), by any import of theirs, however deep (through src/shared/ too).
+const IMPURE = /^node:(?:fs|fs\/promises|child_process|http|https|net|worker_threads|os)$/;
+const LAYOUT = ["src/shared/places.mjs", "src/shared/paths.mjs"].map((file) => path.join(projectRoot, ...file.split("/")));
+const shownOf = (file) => path.relative(projectRoot, file).split(path.sep).join("/");
+const reaches = new Map(); // a file -> what it reaches that the contracts may not ([why])
+const reachedFrom = (file, trail = new Set()) => {
+  if (reaches.has(file)) return reaches.get(file);
+  if (trail.has(file)) return [];
+  trail.add(file);
+  const found = [];
+  for (const spec of importsOf(file)) {
+    if (IMPURE.test(spec)) found.push(`${spec} (${shownOf(file)})`);
+    if (!spec.startsWith(".")) continue;
+    const target = path.resolve(path.dirname(file), spec);
+    if (LAYOUT.includes(target)) found.push(`${shownOf(target)} (${shownOf(file)})`);
+    else if (fs.existsSync(target)) found.push(...reachedFrom(target, trail));
+  }
+  reaches.set(file, found);
+  return found;
+};
+const coreFiles = files.filter((file) => systemOf(file) === "core");
+assert.ok(coreFiles.length >= 8, "the core's contracts were found");
+// A snapshot's contract is one of them (docs/embed.md): whatever its document names, it reads no disk.
+assert.ok(coreFiles.some((file) => shownOf(file) === "src/core/snapshots.mjs"), "src/core/snapshots.mjs is held to the core's contracts");
+const impure = coreFiles.flatMap((file) => [...new Set(reachedFrom(file))].map((what) => `${shownOf(file)} reaches ${what}`));
+assert.deepEqual(impure, [], "a file of the core's contracts reaches the disk, a process or the layout of places: keep it to types, constants and pure functions (or move what does into the runtime that uses it)");
 
 // The editing tools (a folder of editor/page/: typing/, handle/, format-bar/ ...) import the shared
 // files of page/ and the components' modules, and no other tool's folder but these (docs/editor.md,
@@ -100,6 +157,8 @@ const TOOL_IMPORTS = [
   "table -> block-menu",        // the color rows
   "table -> format-bar",        // the cells' bar is the bar's look
   "table -> formula",           // a formula in a cell
+  "text-view -> data-view",     // the text page (MF-3) is the data page's kin: its element maker (tree.mjs el), its words of counts and sizes (model.mjs)
+  "sheet-view -> data-view",    // an Excel workbook's page (X2) scrolls its rows by the data page's scroller (scroller.mjs createScroller)
 ];
 const pageDirectory = path.join(source, "editor", "page") + path.sep;
 const toolOf = (file) => (file.startsWith(pageDirectory) && path.relative(pageDirectory, file).includes(path.sep) ? path.relative(pageDirectory, file).split(path.sep)[0] : null);
@@ -180,4 +239,4 @@ const building = files.filter((file) => file.startsWith(componentDirectory) && /
 assert.deepEqual(building.filter((file) => !builds.includes(file)).map((file) => path.relative(projectRoot, file)), [], "a component's page module has a `build` that components/builders.mjs does not list");
 assert.deepEqual(builds.filter((file) => !building.includes(file)).map((file) => path.relative(projectRoot, file)), [], "components/builders.mjs lists a module with no `build`");
 
-console.log(`Checked boundaries: ${files.length} source files, each system importing only itself and src/shared/, browser code without Node or the server's component modules, the editor's served modules by relative path only, every import resolving to a file, the editing tools importing only the other tools listed, the engines importing only a component's index.mjs but those listed, nothing but the manifests importing the folder of a block that comes out whole, editor.mjs making the components' pages through pages.mjs alone, which lists all ${factories.length}, and builders.mjs listing the ${builds.length} that make a block again.`);
+console.log(`Checked boundaries: ${files.length} source files, each system importing only itself and src/shared/ (and src/core/, which imports only src/shared/), the core's ${coreFiles.length} files pure, browser code without Node or the server's component modules, the editor's served modules by relative path only, every import resolving to a file, the editing tools importing only the other tools listed, the engines importing only a component's index.mjs but those listed, nothing but the manifests importing the folder of a block that comes out whole, editor.mjs making the components' pages through pages.mjs alone, which lists all ${factories.length}, and builders.mjs listing the ${builds.length} that make a block again.`);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { shownSource } from "../editor/source.mjs";
 import { APART, BLOCK_TYPES, BOX_CLASSES, ENTRIES, READS, UNIT_COMPONENT, UNIT_KINDS, boxOwner } from "../editor/components/registry.mjs";
 import { isInkClass } from "../editor/page/marks.mjs";
-import { MATH, PAGE } from "../editor/components/kit.mjs";
+import { MATH, MD_CALLOUT, PAGE } from "../editor/components/kit.mjs";
 import { boxed, dedented, fenced, flowRows, labeled, plainRow, prefixed, rowOf } from "../editor/components/read-rows.mjs";
 import { wordsIn } from "../editor/page/clipboard/own/writers.mjs";
 import { HEADING, LEFT_OUT, texReading } from "../editor/page/outline/read.mjs";
@@ -12,10 +12,13 @@ import { currentCatalog } from "../shared/component-catalog.mjs";
 import { COMPONENTS as DESCRIPTIONS, parseCompound } from "../shared/components/index.mjs";
 import { SLOT } from "../shared/components/installed.mjs";
 import { MENTION } from "../shared/components/mention.mjs";
-import { formatSize, referencedFile } from "../shared/media.mjs";
-import { documentDirectory } from "../shared/workspace.mjs";
+import { formatSize } from "../shared/media.mjs";
+import { FOOTNOTE_REFERENCE } from "../shared/footnote-numbers.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { fileReference, locateResource, resourcesIn } from "../core/resources.mjs";
 import { editorCore, openReportPlaced } from "./dom.mjs";
-import { markdownWriter, reportMarkdown } from "./markdown.mjs";
+import { OWN_TEXT_BLOCK, markdownWriter, ownAttributes, reportMarkdown } from "./markdown.mjs";
 
 // gallery read (src/cli/read.mjs): a document as one reads it, written nowhere (docs/internals.md,
 // "Reading a document"). The page is opened as the page editor opens it (dom.mjs openReportPlaced: the
@@ -64,13 +67,17 @@ const OWN_CLASSES = new Set([...UNIT_KINDS.map((rule) => rule.class), ...Object.
 /**
  * Document `source` (doc.html's text) opened for reading: { source, text (as the page reads it),
  * natural (the file holds HTML the export or the reader's first edit will rewrite as the kit's),
- * document, placeOf, lineOf(offset), lines (the file's) }. `drawn`: what the text is read as after
+ * document, placeOf, lineOf(offset), lines (the file's), close() }. `drawn`: what the text is read as after
  * (the Markdown's page blocks titled as they show: render/page-chips.mjs, which writes no line).
+ * The page's window's globals (document, Node, DOMParser…: the editor's modules read them) are the global ones while it is
+ * read, until `close()` (./dom.mjs openReportPlaced): a process that goes on (a folder's runtime reading a document for an
+ * export, wholeReadings) closes it once read, so that no jsdom window is left on its global object (5a-G; before, the first
+ * reading left it there for good).
  */
 export async function openForReading(source, { drawn = (text) => text } = {}) {
   const shown = shownSource(source);
   const text = drawn(shown.text);
-  const { document, placeOf } = await openReportPlaced(text);
+  const { document, placeOf, release } = await openReportPlaced(text);
   const starts = [0];
   for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
   const lineOf = (offset) => {
@@ -84,7 +91,7 @@ export async function openForReading(source, { drawn = (text) => text } = {}) {
     return low + 1;
   };
   const core = await editorCore();
-  return { source, text, natural: shown.changes.length > 0 || shown.text !== source, document, placeOf, lineOf, lines: source.split("\n").length, core };
+  return { source, text, natural: shown.changes.length > 0 || shown.text !== source, document, placeOf, lineOf, lines: source.split("\n").length, core, close: release };
 }
 
 /**
@@ -121,6 +128,7 @@ export function nodesOf(opened) {
           if (holdsUnits(child) || child.hasAttribute("data-ge-box")) out.push(...collect(child, parent, child.hasAttribute("data-ge-box")));
         } else if (child.matches(UNSEEN)) unseen.push({ tag: child.localName, line: placeOf(child) ? lineOf(placeOf(child).start) : null });
         else if (child.matches(PAGE.title)) continue; // the header writes it
+        else if (child.matches(MD_CALLOUT.headAt)) continue; // an Obsidian callout's title row: the callout's row says its words (components/quote/)
         else if (holdsUnits(child) || child.matches(PAGE.header)) out.push(wrapper(child, parent));
         else out.push(make({ type: "loose", kind: "element", el: child, parent }));
       } else if (child.nodeType === 3 && flow && !text && child.data.trim()) {
@@ -161,9 +169,12 @@ export function nodesOf(opened) {
   all.forEach((node, index) => (node.n = index + 1));
   const title = main?.querySelector(PAGE.title) ?? null;
   const titleLine = title && placeOf(title) ? lineOf(placeOf(title).start) : null;
-  // The page's own style and script: those of its head and body, but the kit's (data-doc-kit, data-doc-vendor), a file's and data.
+  // The page's own style and script: those of its head and body, but the kit's (data-doc-kit, data-doc-vendor), a file's, data,
+  // and its properties (data-gallery-properties in its head: YAML or TOML, which no browser runs; gallery read writes them first,
+  // and a conversion counts them as properties: src/transfer/convert/documents.mjs pageCounts). One in its body is code: Gallery
+  // reads none there.
   const code = [...document.querySelectorAll("style, script")].filter((element) => !element.closest("main") && !element.hasAttribute("data-doc-kit") && !element.hasAttribute("data-doc-vendor")
-    && !/json/i.test(element.getAttribute("type") ?? "") && !element.hasAttribute("src") && element.textContent.trim())
+    && !/json/i.test(element.getAttribute("type") ?? "") && !element.hasAttribute("src") && !(element.hasAttribute("data-gallery-properties") && element.closest("head")) && element.textContent.trim())
     .map((element) => {
       const at = placeOf(element);
       const charts = element.localName === "script" ? [...element.textContent.matchAll(/DocCharts\.define\(\s*["'`]([^"'`]+)["'`]/g)].map((match) => match[1]) : [];
@@ -184,7 +195,9 @@ export function fileAttributes(opened, element) {
 }
 
 // What the views write with (read-rows.mjs says what each is for).
-function toolsOf(opened, { folder, workspace }) {
+function toolsOf(opened, { folder, place = null, workspace }) {
+  // The document's files by its rule (src/core/resources.mjs): its place's, or a folder alone's (the old layout's).
+  const resources = place ?? (folder ? resourcesIn(folder) : null);
   const { document, core } = opened;
   const { serializeInner } = core;
   const braces = (parts) => (parts.length ? `{${parts.join(" ")}}` : "");
@@ -227,6 +240,9 @@ function toolsOf(opened, { folder, workspace }) {
       }
       if (tag === "br") return "\n";
       if (tag === "img") return picture(child);
+      // A footnote's reference (a Markdown page's, a Gallery document's: components/footnote/): its label as Markdown writes it,
+      // the footnote's box naming the same (脚注 [^label]).
+      if (child.matches(FOOTNOTE_REFERENCE)) return `[^${child.getAttribute("data-md-fn")}]`;
       if (tag === "a" && child.classList.contains(MENTION)) return `[${child.textContent.replace(/\s+/g, " ").trim()}](${child.getAttribute("href") ?? ""}){.${MENTION}}`;
       const inner = walk(child);
       const mark = MARKS[tag];
@@ -301,11 +317,11 @@ function toolsOf(opened, { folder, workspace }) {
     /** What a file of the document's folder is: its path, whether it is there, its size (a picture's pixels too). */
     fileFacts(src, isPicture = false) {
       if (!src) return "（没有）";
-      const file = referencedFile(src);
-      if (!file || !folder) return src;
+      const file = resources && fileReference(resources, src);
+      if (!file) return src;
       let bytes;
       try {
-        bytes = fs.readFileSync(path.join(folder, file));
+        bytes = fs.readFileSync(locateResource(resources, file, diskFiles));
       } catch {
         return `${src}（文件夹里没有这个文件）`;
       }
@@ -359,10 +375,10 @@ function headerRows(node, view) {
 /**
  * The view that writes `opened`'s nodes (`model`, nodesOf's): { node(node) → rows, readAs(kind, node), words(node),
  * flowWords(nodes), tools, model, opened, missing (what it could only write as its HTML, and why) }.
- * `folder`: the document's (its files' sizes); `workspace`: whose custom blocks name an instance.
+ * `folder`: the document's (its files' sizes; `place`, its place, whose rule names them: src/core/resources.mjs); `workspace`: whose custom blocks name an instance.
  */
-export function viewOf(opened, model, { folder = null, workspace = null } = {}) {
-  const tools = toolsOf(opened, { folder, workspace });
+export function viewOf(opened, model, { folder = null, place = null, workspace = null } = {}) {
+  const tools = toolsOf(opened, { folder, place, workspace });
   const missing = [];
   const html = (node) => fenced("html", tools.source(node.el) ?? [node.el.outerHTML ?? ""]);
   const view = {
@@ -437,17 +453,40 @@ export function markdownLosses(all) {
   const counts = new Map();
   const count = (phrase) => phrase && counts.set(phrase, (counts.get(phrase) ?? 0) + 1);
   for (const node of all) if (node.type !== "loose") count(READS[node.kind]?.lost?.(node));
-  for (const node of all) if (node.type === "unit" && /(?:^|\s)doc-(?:text|highlight|align|indent)-/.test(node.el.getAttribute("class") ?? "")) count("颜色、对齐或缩进 {n} 处");
+  // A look of the kit's; a paragraph or a heading of the document's own HTML (<p style>, <h1 align>…), whose words alone the
+  // export writes.
+  for (const node of all) if (node.type === "unit" && (/(?:^|\s)doc-(?:text|highlight|align|indent)-/.test(node.el.getAttribute("class") ?? "") || (OWN_TEXT_BLOCK.test(node.el.localName) && !node.el.closest("header") && ownAttributes(node.el).length > 0))) count("颜色、对齐或缩进 {n} 处");
   // A text block whose words have a color or a fill of the kit's (marks.mjs isInkClass), or a red underline.
   const inked = (element) => [...element.getElementsByTagName("*")].some((each) => each.localName === "u" || [...each.classList].some(isInkClass));
   for (const node of all) if (node.type === "unit" && node.el.hasAttribute("data-ge-block") && inked(node.el)) count("{n} 个块里文字的颜色、底色或下划线");
   return [...counts].map(([phrase, number]) => phrase.replace("{n}", number));
 }
 
-/** The page's Markdown as the export writes it (markdown.mjs reportMarkdown), or that of the nodes of a part. */
-export async function markdownText(opened, { title, nodes = null }) {
-  if (!nodes) return reportMarkdown(opened.document, { title });
-  const writer = await markdownWriter(opened.document);
+/**
+ * The page's Markdown as the export writes it (markdown.mjs reportMarkdown), or that of the nodes of a part; its links
+ * to files of its folder by the rule of the document at `place` (src/core/resources.mjs fileReference; none given, a
+ * folder alone's: the old layout's). `full` (转换为 › Markdown's: src/transfer/convert/documents.mjs galleryMarkdown), with
+ * the folder's `dialect`: as written as Markdown can be (markdown.mjs: its own HTML, the tables' looks, the pictures' widths,
+ * the comments, the description), a whole block of the document's own HTML its source in the text `opened` read. `stem`:
+ * the document's file's name without its extension (the place's by default), which a title taken from it is not written as a
+ * heading by (markdown.mjs titleWritten); `plainTitle`: the title's words where `title` is written otherwise (escaped; by default
+ * its h1's words, markdown.mjs reportMarkdown);
+ * `escape` as markdown.mjs markdownWriter's.
+ */
+export async function markdownText(opened, { title, plainTitle = null, nodes = null, place = null, full = false, dialect = null, stem = null, escape = null }) {
+  const fileOf = (href) => fileReference(place, href);
+  const sourceOf = (element) => {
+    const at = opened.placeOf?.(element);
+    return at && typeof at.start === "number" && typeof at.end === "number" ? opened.text.slice(at.start, at.end) : null;
+  };
+  // What stands in the file between elements `a` and `b` (null: one of them the page made).
+  const gapOf = (a, b) => {
+    const [x, y] = [opened.placeOf?.(a), opened.placeOf?.(b)];
+    return typeof x?.end === "number" && typeof y?.start === "number" && x.end <= y.start ? opened.text.slice(x.end, y.start) : null;
+  };
+  const named = stem ?? (place?.sourcePath ? path.basename(place.sourcePath).replace(/\.[^.]*$/, "") : null);
+  if (!nodes) return reportMarkdown(opened.document, { title, plainTitle, fileOf, full, dialect, sourceOf, gapOf, escape, stem: named });
+  const writer = await markdownWriter(opened.document, { fileOf, full, dialect, sourceOf, escape });
   const out = [];
   for (const node of nodes) {
     const written = markdownOf(node, writer);
@@ -465,24 +504,47 @@ export async function markdownText(opened, { title, nodes = null }) {
  * `title`, the one its first line gives it.
  * The Markdown is what an offline file carries for its display menu's 复制为完整文本 and 导出为 Markdown
  * (src/transfer/carry.mjs, which asks for it alone: `text` false, no `text` worked out), so that what it gives
- * is what the command reads. `slug` and `root`: the document and its workspace (its folder, what its page
- * blocks name); `title`: its doc.json's, else its header's, else the slug.
+ * is what the command reads. `place`: the document's (src/core/documents/place.mjs: where its files are); `targets`:
+ * what its page blocks name, resolved before on the runtime's thread (readingTargets: data, the one form, whichever
+ * thread this runs on: the conversion worker is never handed a resolver to make again); `root`: its workspace, whose
+ * custom blocks name an instance; `title`: its doc.json's, else its header's, else `name` (the name its workspace calls
+ * it by: never the place's file id, which is shown to no one).
  */
-export async function wholeReadings(source, { slug, root, title = null, text: withText = true }) {
-  const folder = documentDirectory(slug, root);
+export async function wholeReadings(source, { place, targets, root, title = null, name = null, text: withText = true }) {
+  needPlace(place, "wholeReadings");
+  if (!targets || typeof targets !== "object") throw new Error("wholeReadings needs what the document's page blocks name (read-view.mjs readingTargets): none was given");
+  const folder = place.baseDir;
   let text;
   if (withText) {
     const opened = await openForReading(source);
-    const model = nodesOf(opened);
-    text = textLines(model.roots, viewOf(opened, model, { folder, workspace: root })).join("\n");
+    try {
+      const model = nodesOf(opened);
+      text = textLines(model.roots, viewOf(opened, model, { folder, place, workspace: root })).join("\n");
+    } finally {
+      opened.close();
+    }
   }
-  const { drawPageChips } = await import("../render/page-chips.mjs");
-  const drawn = await openForReading(source, { drawn: (shown) => drawPageChips(shown, { slug, mode: "words", reportsDirectory: root }) });
-  const drawnModel = nodesOf(drawn);
-  const reading = viewOf(drawn, drawnModel, { folder, workspace: root });
-  const named = (typeof title === "string" && title.trim()) || (drawnModel.title ? reading.tools.words(drawnModel.title) : "") || slug;
-  const markdown = await markdownText(drawn, { title: named, nodes: null });
-  return { ...(withText ? { text } : {}), markdown, title: named };
+  const { drawPageChips, targetsOf } = await import("../render/page-chips.mjs");
+  const drawn = await openForReading(source, { drawn: (shown) => drawPageChips(shown, { targetOf: targetsOf(targets), mode: "words" }) });
+  try {
+    const drawnModel = nodesOf(drawn);
+    const reading = viewOf(drawn, drawnModel, { folder, place, workspace: root });
+    const named = (typeof title === "string" && title.trim()) || (drawnModel.title ? reading.tools.words(drawnModel.title) : "") || (typeof name === "string" ? name : "");
+    const markdown = await markdownText(drawn, { title: named, nodes: null, place });
+    return { ...(withText ? { text } : {}), markdown, title: named };
+  } finally {
+    drawn.close();
+  }
+}
+
+/**
+ * What the page blocks of `source` (the doc.html text of the document at `place`, of the folder `places` resolves) name,
+ * as wholeReadings draws them (the page blocks of its text as pages see it, shownSource's): data, by each block's link
+ * (render/page-chips.mjs pageChipTargets), resolved here on the runtime's thread for wholeReadings on any.
+ */
+export async function readingTargets(source, { place, places }) {
+  const { pageChipTargets } = await import("../render/page-chips.mjs");
+  return pageChipTargets(shownSource(source).text, { place, places });
 }
 
 // A node's Markdown as the export writes it (a wrapper's: its blocks').

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>销售看板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>2026 年销售看板（12 月更新）</h1>
+  <p class="sub">数据在旁边的 <code>data.json</code>，图表由 <code>chart.js</code> 画出，样式在 <code>style.css</code>。</p>
+</header>
+<section class="cards" id="cards"></section>
+<section class="panel">
+  <h2>每月收入（万元）</h2>
+  <svg id="chart" viewBox="0 0 720 300" role="img" aria-label="每月收入"></svg>
+</section>
+<section class="panel two">
+  <div>
+    <h2>实时汇率</h2>
+    <p id="rate" class="muted">正在读取…</p>
+  </div>
+  <div>
+    <h2>本机记录</h2>
+    <p id="visits" class="muted"></p>
+  </div>
+</section>
+<section class="panel">
+  <h2>明细</h2>
+  <table id="detail"><thead><tr><th>月份</th><th>收入</th><th>订单</th><th>环比</th></tr></thead><tbody></tbody></table>
+</section>
+<footer>一个普通的 .html 文件：Gallery 在沙盒里照原样显示它，不改它的任何东西。<a href="https://developer.mozilla.org/zh-CN/docs/Web/HTML">什么是 HTML</a></footer>
+<script type="module" src="chart.js"></script>
+</body>
+</html>

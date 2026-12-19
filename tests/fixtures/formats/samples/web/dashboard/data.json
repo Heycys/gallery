@@ -1,0 +1,18 @@
+{
+  "year": 2026,
+  "unit": "万元",
+  "months": [
+    { "month": "1月", "revenue": 88, "orders": 410 },
+    { "month": "2月", "revenue": 74, "orders": 366 },
+    { "month": "3月", "revenue": 96, "orders": 472 },
+    { "month": "4月", "revenue": 103, "orders": 515 },
+    { "month": "5月", "revenue": 118, "orders": 560 },
+    { "month": "6月", "revenue": 125, "orders": 598 },
+    { "month": "7月", "revenue": 131, "orders": 622 },
+    { "month": "8月", "revenue": 127, "orders": 611 },
+    { "month": "9月", "revenue": 142, "orders": 668 },
+    { "month": "10月", "revenue": 156, "orders": 702 },
+    { "month": "11月", "revenue": 168, "orders": 745 },
+    { "month": "12月", "revenue": 181, "orders": 790 }
+  ]
+}

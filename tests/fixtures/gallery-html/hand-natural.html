@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="gallery:format" content="1">
+<title>季度复盘</title>
+</head>
+<body>
+<main class="doc-page" data-doc-id="sample">
+  <header class="doc-header"><h1 class="doc-title">季度复盘</h1></header>
+
+  这一页是 Agent 按普通网页写的，没有用 kit 的类名。
+
+  <section>
+    <h2>概况</h2>
+    <p>本季度收入同比增长 <mark>18%</mark>，其中线上渠道贡献了大部分增量。公式 \(r = \frac{\Delta R}{R_0}\) 给出增长率。</p>
+    <p style="text-align: center">居中的一段说明文字。</p>
+    <ul>
+      <li>线上渠道：增长 32%</li>
+      <li>线下渠道：持平<ul><li>华东略降</li><li>华南略升</li></ul></li>
+      <li>海外：新开两个市场</li>
+    </ul>
+    <ol>
+      <li>第一步：清理数据</li>
+      <li>第二步：建模</li>
+      <li>第三步：复核</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>数据</h2>
+    <table>
+      <caption>各渠道收入（万元）</caption>
+      <thead><tr><th>渠道</th><th>上季度</th><th>本季度</th></tr></thead>
+      <tbody>
+        <tr><td>线上</td><td>120</td><td>158</td></tr>
+        <tr><td>线下</td><td>200</td><td>201</td></tr>
+        <tr><td>海外</td><td>30</td><td>41</td></tr>
+      </tbody>
+    </table>
+    <p>\[ R = \sum_i r_i \]</p>
+    <pre data-title="计算脚本"><code class="language-python">rows = load("q3.csv")
+print(sum(r.amount for r in rows))
+</code></pre>
+    <figure>
+      <img src="assets/chart.png" alt="趋势" width="480">
+      <figcaption>收入趋势</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>风险和待办</h2>
+    <aside>注意：海外市场的汇率波动会影响下季度的数字。</aside>
+    <ul>
+      <li><input type="checkbox" checked> 发出季度报告</li>
+      <li><input type="checkbox"> 约见海外团队</li>
+      <li><input type="checkbox"> 复核线下数据</li>
+    </ul>
+    <details>
+      <summary>口径说明</summary>
+      <p>收入按确认时点计，不含税。</p>
+      <p>线上渠道包括自营和平台。</p>
+    </details>
+    <blockquote><p>“稳住线下，放开线上。”</p></blockquote>
+    <p>详见<a href="#method">方法说明</a>。</p>
+    <p><a class="doc-bookmark" href="https://example.com/report">完整报告</a></p>
+    <hr>
+    <p>结尾一段。</p>
+  </section>
+
+  <dialog id="method"><h3>方法说明</h3><p>按渠道分别建模，再加总。</p></dialog>
+
+</main>
+</body>
+</html>

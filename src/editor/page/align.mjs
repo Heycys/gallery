@@ -1,7 +1,8 @@
 import { ALIGNS, ALIGN_TOGGLES, INDENT_MOST, alignLook, alignOf, aligns, indentLook, indentOf, indents } from "../components/align.mjs";
-import { TOGGLES } from "../components/registry.mjs";
+import { TOGGLES, UNIT_FEATURES } from "../components/registry.mjs";
 import { svg } from "../components/icons.mjs";
 import { TABLE_ICONS } from "./table/icons.mjs";
+import { allows } from "./profile.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
 // 对齐与缩进 (docs/editor.md, "Alignment and indent"; a row of the block menu), shared by
@@ -31,11 +32,11 @@ export const ALIGN_ICONS = {
 
 const LABELS = { left: t("左对齐"), center: t("居中对齐"), right: t("右对齐") };
 
-/** Whether a block takes an alignment: its kind's class switches hold it (`kind`: its unit kind). */
-export const alignable = (kind) => aligns(TOGGLES[kind]);
+/** Whether a block takes an alignment: its kind's class switches hold it (`kind`: its unit kind), on a page that has them (its profile: by its kind's own feature where it names one, UNIT_FEATURES). */
+export const alignable = (kind) => allows(UNIT_FEATURES[kind]?.align ?? "align") && aligns(TOGGLES[kind]);
 
-/** Whether a block takes an indent too, as a text block does (`kind`: its unit kind). */
-export const indentable = (kind) => indents(TOGGLES[kind]);
+/** Whether a block takes an indent too, as a text block does (`kind`: its unit kind), on a page that has them (its profile). */
+export const indentable = (kind) => allows("indent") && indents(TOGGLES[kind]);
 
 /**
  * The block menu's 对齐与缩进 › for `units` (one block, or several selected), when they all take one

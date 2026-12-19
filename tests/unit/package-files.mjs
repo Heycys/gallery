@@ -18,12 +18,20 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 import { openReport } from "../../src/transfer/dom.mjs";
 import { reportMarkdown } from "../../src/transfer/markdown.mjs";
 import { undoExport } from "../../src/transfer/own-report.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
+import { makePlace } from "../../src/core/documents/place.mjs";
+import { galleryStarter } from "../../src/server/gallery-starter.mjs";
+import { exportGalleryFile } from "../../src/server/gallery-export.mjs";
+import { dataDirectory } from "../../src/shared/gallery-paths.mjs";
 
 // A component package's files in a page and in an export (src/render/package-files.mjs; docs/render.md,
 // "A custom block on a page"): only what a document uses, after the kit's tags; in an export inline, all
 // a package's text may hold held in, and what its kit asks for with it; the one check of a component
-// whatever it goes through, and what an export adds; the page's Markdown as a manifest says. What runs
+// whatever it goes through (gallery check and gallery export of a Gallery document that is one .html, and the 导出 route's
+// export of it, src/server/gallery-export.mjs), and what an export adds; the page's Markdown as a manifest says. What runs
 // in a browser with no server is the scenarios' (packageOffline, packageViewCopy).
+// The asset folder the test's folder (its components/), the data folder its .gallery/, put back at the end; the commands name a
+// document by its path.
 
 const page = (slug, body, { head = "", tail = "" } = {}) => `<!doctype html>
 <html lang="zh-CN">
@@ -49,11 +57,40 @@ const TALLY = '<div class="tally" data-doc-component="local/tally" data-block-id
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-package-files-"));
 const workspace = process.env.GALLERY_DEFAULT_WORKSPACE;
 process.env.GALLERY_DEFAULT_WORKSPACE = root;
+// The places one folder's (above): its components/ where the render finds them.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+process.env.GALLERY_ASSETS_DIR = root;
+process.env.GALLERY_DATA_DIR = path.join(root, ".gallery");
+// The catalog is kept by root: the folder's, and the default root's (the data folder's, never made), which the render reads
+// (currentCatalog()): both forgotten.
+const forget = () => {
+  forgetCatalog(root);
+  forgetCatalog();
+};
 const folderOf = (id) => path.join(root, "components", ...id.split("/"));
 const put = (id, file, text) => {
   fs.mkdirSync(folderOf(id), { recursive: true });
   fs.writeFileSync(path.join(folderOf(id), file), text);
-  forgetCatalog(root);
+  forget();
+};
+// A Gallery document that is one .html (its head's gallery:format and gallery:id, its main a doc-page: Gallery's starter,
+// src/server/gallery-starter.mjs), `body` after its header, in a folder of the test's own beside the components (no folder
+// registered holds it: a file opened by itself).
+const files = path.join(root, "files");
+fs.mkdirSync(files, { recursive: true });
+const writeFile = async (name, body) => {
+  const file = path.join(files, `${name}.html`);
+  fs.writeFileSync(file, (await galleryStarter({ title: name, language: "zh" })).replace("    <p></p>\n", `    ${body}\n`));
+  return file;
+};
+// The line of `file` where `words` first stand (a check names an instance by its line).
+const lineOf = (file, words) => fs.readFileSync(file, "utf8").split("\n").findIndex((line) => line.includes(words)) + 1;
+// The workbench's 导出 of such a file (the folder runtime's route: exportGalleryFile, its offline HTML file), as a check's
+// failure: its error, or a throw when it was made.
+const exportedFile = async (file) => {
+  const place = makePlace({ fileId: `file-${path.basename(file, ".html")}`, folderId: null, sourcePath: file, baseDir: path.dirname(file), resourceRoot: path.join(path.dirname(file), "assets"), locationRevision: "0" });
+  return exportGalleryFile({ place, options: { format: "html", content: "everything", paper: "A4", scale: 1 }, info: { title: path.basename(file, ".html") }, directory: dataDirectory() })
+    .then(() => { throw new Error(`${file} exported`); }, (error) => (error.reason === "check" ? error : Promise.reject(error)));
 };
 const manifest = (id, fields = {}) => JSON.stringify({ id, apiVersion: 1, version: "1.0.0", name: { zh: "件", en: "Piece" }, description: { zh: "一件", en: "A piece" }, parts: { title: { at: ":scope > h3", edit: "text" } }, ...fields });
 const writeDocument = (slug, text) => {
@@ -68,11 +105,11 @@ const elements = (html, test) => {
   return found;
 };
 const marked = (html) => elements(html, (node) => attr(node, "data-doc-package") !== undefined);
-const preview = (html) => renderReportHtml(html, { slug: "t", mode: "preview", reportsDirectory: root }).html;
+const preview = (html) => renderReportHtml(html, { ...placed("t", root), mode: "preview" }).html;
 
 try {
   fs.cpSync(path.join(projectRoot, "tests", "fixtures", "components"), path.join(root, "components"), { recursive: true });
-  forgetCatalog(root);
+  forget();
   const catalog = currentCatalog(root);
   const strip = catalog.packages.get("local/strip");
   const tally = catalog.packages.get("local/tally");
@@ -104,10 +141,10 @@ try {
     assert.ok(shown.includes('data-doc-kit="dialogs"'), "a file of the kit's its manifest names is on the page");
 
     const older = page("t", TALLY, { tail: '\n  <script src="/kit/runtime.js" data-doc-kit="runtime"></script>\n  <script src="/kit/dialogs.js" data-doc-kit="dialogs"></script>' });
-    assert.ok(renderReportHtml(older, { slug: "t", reportsDirectory: root }).html.includes('data-doc-kit="dialogs"'), "and one a source writes is not pruned while it asks for it");
-    assert.ok(!renderReportHtml(older.replace(TALLY, ""), { slug: "t", reportsDirectory: root }).html.includes('data-doc-kit="dialogs"'), "as it is once nothing does");
+    assert.ok(renderReportHtml(older, { ...placed("t", root) }).html.includes('data-doc-kit="dialogs"'), "and one a source writes is not pruned while it asks for it");
+    assert.ok(!renderReportHtml(older.replace(TALLY, ""), { ...placed("t", root) }).html.includes('data-doc-kit="dialogs"'), "as it is once nothing does");
 
-    const stamped = renderReportHtml(page("t", STRIP), { slug: "t", mode: "preview", reportsDirectory: root, kit: (asset) => `/kit/${asset.file ?? asset.id}?v=abc` }).html;
+    const stamped = renderReportHtml(page("t", STRIP), { ...placed("t", root), mode: "preview", kit: (asset) => `/kit/${asset.file ?? asset.id}?v=abc` }).html;
     assert.ok(/\?v=abc" data-doc-(?:kit|vendor)="[a-z-]+"><\/script>\n\s*<script data-doc-package="local\/strip">/.test(stamped), "after the last of the kit's tags when those name their stamps too");
 
     put("local/later", "component.json", manifest("local/later", { apiVersion: 2 }));
@@ -119,16 +156,16 @@ try {
     assert.deepEqual(marked(refused), [], "a package that does not load, or of a version this Gallery does not run, gets nothing");
     assert.ok(!refused.includes("/__gallery/components/"), "no address of any of it");
     assert.ok(/<script data-doc-dev>.*"id":"local\/later","problem"/.test(refused), "but its note's words");
-    assert.deepEqual(marked(renderReportHtml(page("t", instances), { slug: "t", reportsDirectory: root }).html), [], "in an export too");
+    assert.deepEqual(marked(renderReportHtml(page("t", instances), { ...placed("t", root) }).html), [], "in an export too");
     fs.rmSync(folderOf("local/later"), { recursive: true });
     fs.rmSync(folderOf("local/broken"), { recursive: true });
-    forgetCatalog(root);
+    forget();
   }
 
   // ---------- an export: inline, whatever a package's text holds, and nothing linked ----------
   {
     writeDocument("alpha", page("alpha", `${TALLY}\n${STRIP}\n<p id="after">后面</p>`, { head: "\n  <style>.mine { color: red; }</style>" }));
-    const render = await offlineReports({ directory: root });
+    const render = await offlineReports(documentsOf(root));
     const html = await render("alpha");
     assert.deepEqual(elements(html, (node) => (node.tagName === "script" && attr(node, "src") !== undefined) || (node.tagName === "link" && attr(node, "rel") === "stylesheet")).map((node) => attr(node, "src") ?? attr(node, "href")), [], "nothing linked");
     assert.ok(!html.includes("/__gallery/"), "no address of the server's");
@@ -166,11 +203,11 @@ try {
     put("local/odd", "kit.js", "﻿window.text = `</SCRIPT ><script>`; // </script>");
     put("local/odd", "style.css", "﻿a::after { content: '</STYLE><script>alert(1)</script>'; } /* url(missing.png) */ @font-face { font-family: f; src: url(./fonts/face.woff2?v=1#x) format('woff2'); } b { background: URL(fonts/face.woff2); } i { background: image-set('fonts/face.woff2' 1x); } u { content: 'url(fonts/face.woff2)'; }");
     put("local/odd/fonts", "face.woff2", "woff");
-    forgetCatalog(root);
+    forget();
     const oddly = currentCatalog(root).packages.get("local/odd");
     assert.deepEqual(packageExportFailures([oddly]), [], "what a comment names is no file, and an address may carry a query");
     writeDocument("odd", page("odd", '<div data-doc-component="local/odd"><h3>题</h3></div>\n<p id="after">后面</p>'));
-    const odd = await (await offlineReports({ directory: root }))("odd");
+    const odd = await (await offlineReports(documentsOf(root)))("odd");
     assert.equal(elements(odd, (node) => attr(node, "id") === "after").length, 1, "nothing of it ends its element early");
     const [oddStyle] = marked(odd);
     assert.ok(oddStyle.childNodes[0].value.startsWith("a::after"), "no byte-order mark in the style");
@@ -178,7 +215,7 @@ try {
     assert.ok(oddStyle.childNodes[0].value.includes('URL("data:font/woff2;base64,') && oddStyle.childNodes[0].value.includes("image-set('data:font/woff2;base64,") && oddStyle.childNodes[0].value.includes("content: 'url(fonts/face.woff2)'"), "as CSS reads it: a function's name in any case, image-set(…), and a string left");
     assert.equal(JSON.parse(/script\.textContent = ("(?:[^"\\]|\\.)*");/.exec(marked(odd).at(-1).childNodes[0].value)[1]), packageScript("window.text = `</SCRIPT ><script>`; // </script>"), "nor in the script");
     fs.rmSync(folderOf("local/odd"), { recursive: true });
-    forgetCatalog(root);
+    forget();
 
     // Two packages on a page never meet, whatever they declare; `this`, a line comment at the end and a
     // directive stay what they were.
@@ -220,50 +257,52 @@ try {
   }
 
   // ---------- one check of a component: gallery check and both exports, in the same words ----------
+  // The workbench's export (offlineReports, in this process) of a document; of a Gallery document that is one .html, gallery
+  // check and gallery export by its path and the 导出 route's export (exportGalleryFile).
   {
-    const run = (code) => {
-      const done = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: projectRoot, encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: root } });
-      assert.equal(done.status, 0, done.stderr);
-      return JSON.parse(done.stdout.trim().split("\n").at(-1));
-    };
-    const failuresOf = (slug) => run(`
-      import { checkSelectedReports, exportReports } from "./src/render/pipeline.mjs";
-      const checked = await checkSelectedReports(["${slug}"]);
-      const exported = await exportReports(["${slug}"]);
-      console.log(JSON.stringify({ checked: checked.failures.get("${slug}") ?? [], exported: exported.failures.get("${slug}") ?? [], files: exported.exported.length }));
-    `);
-    const offline = async (slug) => (await offlineReports({ directory: root }))(slug).then(() => { throw new Error(`${slug} exported`); }, (error) => (error.reason === "check" ? error.failures : Promise.reject(error)));
-    const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: root, GALLERY_NO_BROWSER: "1" } });
-    forgetCatalog(root);
+    const offline = async (slug) => (await offlineReports(documentsOf(root)))(slug).then(() => { throw new Error(`${slug} exported`); }, (error) => (error.reason === "check" ? error.failures : Promise.reject(error)));
+    const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { cwd: files, encoding: "utf8", env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" } });
+    // What a command's FAIL lines list (gallery check's and gallery export's: "  - <failure>" under "FAIL <document>: …").
+    const failedWith = (result) => result.stderr.split(/\r?\n/).filter((line) => line.startsWith("  - ")).map((line) => line.slice(4));
+    forget();
 
     // An instance that lacks what its manifest says it has.
     writeDocument("short", page("short", '<div class="strip" data-doc-component="local/strip" data-block-id="s1"><dl></dl></div>'));
     const short = await offline("short");
     assert.deepEqual(short, ["local/strip (line 13) has no title (h3)"], "the workbench's export fails on it");
-    const said = failuresOf("short");
-    assert.deepEqual([said.checked, said.exported, said.files], [short, short, 0], "as gallery check and gallery export do, in the same words");
-    const checkShort = gallery("check", "short");
-    assert.ok(checkShort.status !== 0 && `${checkShort.stdout}${checkShort.stderr}`.includes(short[0]), "the command says so");
-    assert.ok(`${gallery("export", "short").stderr}`.includes(short[0]), "and its export");
+    // The same of a Gallery document that is one .html: the words at its own line, from its 导出 and both commands.
+    const shortFile = await writeFile("short", '<div class="strip" data-doc-component="local/strip"><dl></dl></div>');
+    const shortExported = await exportedFile(shortFile);
+    assert.deepEqual(shortExported.failures, [`local/strip (line ${lineOf(shortFile, "local/strip")}) has no title (h3)`], "a Gallery document's 导出 fails on it, at its line");
+    assert.equal(shortExported.component, "local/strip", "the package its first failure says");
+    const checkShortFile = gallery("check", shortFile, "--no-look");
+    assert.ok(checkShortFile.status !== 0, `${checkShortFile.stdout}${checkShortFile.stderr}`);
+    assert.deepEqual(failedWith(checkShortFile), shortExported.failures, "gallery check of its path, in the same words");
+    const exportShortFile = gallery("export", shortFile);
+    assert.equal(exportShortFile.status, 1, `${exportShortFile.stdout}${exportShortFile.stderr}`);
+    assert.deepEqual(failedWith(exportShortFile), shortExported.failures, "and gallery export of it");
 
     // Which of them a reader is told of, as the workbench's dialog says it.
-    const failure = await (await offlineReports({ directory: root }))("short").catch((error) => error);
+    const failure = await (await offlineReports(documentsOf(root)))("short").catch((error) => error);
     assert.equal(failure.component, "local/strip", "the package its first failure says");
 
     // A package whose script a browser cannot read.
     put("local/wrong", "component.json", manifest("local/wrong"));
     put("local/wrong", "kit.js", "const a = 1;\nconst = 2;\n");
-    forgetCatalog(root);
+    forget();
     writeDocument("wrong", page("wrong", '<div data-doc-component="local/wrong" data-block-id="w1"><h3>题</h3></div>'));
     const wrong = await offline("wrong");
     assert.equal(wrong.length, 1);
     assert.match(wrong[0], /^local\/wrong: its kit\.js does not run: .* \(line 2\)$/, "found with no line of it run");
-    const scriptSaid = failuresOf("wrong");
-    assert.deepEqual([scriptSaid.checked, scriptSaid.exported, scriptSaid.files], [wrong, wrong, 0], "the same words again");
-    assert.ok(`${gallery("check", "wrong").stderr}${gallery("check", "wrong").stdout}`.includes("its kit.js does not run"), "gallery check finds it, no export needed");
+    const wrongFile = await writeFile("wrong", '<div data-doc-component="local/wrong"><h3>题</h3></div>');
+    assert.deepEqual((await exportedFile(wrongFile)).failures, wrong, "a Gallery document's 导出: the same words (the line its script's)");
+    const checkWrongFile = gallery("check", wrongFile, "--no-look");
+    assert.ok(checkWrongFile.status !== 0, `${checkWrongFile.stdout}${checkWrongFile.stderr}`);
+    assert.deepEqual(failedWith(checkWrongFile), wrong, "gallery check of its path finds it, no export needed");
+    assert.deepEqual(failedWith(gallery("export", wrongFile)), wrong, "and gallery export says it");
 
     // Markdown runs no script of a package and holds no style of one: nothing of theirs keeps a page from it.
-    const reading = await offlineReports({ directory: root });
+    const reading = await offlineReports(documentsOf(root));
     await reading.check("wrong");
     await reading.check("short");
     assert.equal((await offline("wrong")).length, 1, "as an offline file it fails all the same");
@@ -273,20 +312,28 @@ try {
 
     assert.deepEqual(quickFailures({ slug: "strip-alone", html: page("strip-alone", STRIP), metadata: {}, directory: path.join(root, "strip-alone") }), [], "and no other package's document hears of it");
     put("local/wrong", "kit.js", "window.fine = 1;\n");
-    forgetCatalog(root);
+    forget();
     assert.deepEqual(componentFailures(page("wrong", '<div data-doc-component="local/wrong"><h3>题</h3></div>')), [], "mended, it is read again");
     fs.rmSync(folderOf("local/wrong"), { recursive: true });
 
     // What the checks ask of an instance goes for an export of no block of a package too: a kit's component, the same words.
     writeDocument("kit", page("kit", '<div class="doc-nothing">词</div>'));
     const kitFailure = await offline("kit");
-    assert.deepEqual(kitFailure, failuresOf("kit").checked, "a class the kit does not know fails the workbench's export as it fails the check");
+    const kitFile = await writeFile("kit", '<div class="doc-nothing">词</div>');
+    const kitExported = (await exportedFile(kitFile)).failures;
+    assert.ok(kitExported.some((message) => message.includes("doc-nothing")), kitExported.join("\n"));
+    assert.deepEqual(failedWith(gallery("check", kitFile, "--no-look")), kitExported, "a class the kit does not know fails a Gallery document's 导出 as it fails gallery check");
 
     // A package that does not load, or no package: a note, and an export that shows what it holds.
-    forgetCatalog(root);
+    forget();
     writeDocument("missing", page("missing", '<div data-doc-component="local/gone" data-block-id="gone0001"><h3>题</h3></div>')); // an id of Gallery's form: gallery check refuses one it did not make
-    assert.ok((await offlineReports({ directory: root }).then((render) => render("missing"))).includes("local/gone"), "no failure");
-    assert.equal(gallery("check", "missing").status, 0, "of gallery check either");
+    assert.ok((await offlineReports(documentsOf(root)).then((render) => render("missing"))).includes("local/gone"), "no failure");
+    const missingFile = await writeFile("missing", '<div data-doc-component="local/gone" data-block-id="gone0001"><h3>题</h3></div>');
+    const checkMissing = gallery("check", missingFile, "--no-look");
+    assert.equal(checkMissing.status, 0, `of gallery check of a Gallery document either: ${checkMissing.stdout}${checkMissing.stderr}`);
+    const exportMissing = gallery("export", missingFile, "--out", path.join(root, "out-missing.html"));
+    assert.equal(exportMissing.status, 0, `${exportMissing.stdout}${exportMissing.stderr}`);
+    assert.ok(fs.readFileSync(path.join(root, "out-missing.html"), "utf8").includes("local/gone"), "and its export shows what it holds");
   }
 
   // ---------- what an export adds ----------
@@ -295,10 +342,10 @@ try {
       put("local/out", "component.json", manifest("local/out", { assets: ["ok.png"] }));
       put("local/out", "ok.png", "png");
       for (const [file, text] of Object.entries(files)) put("local/out", file, text);
-      forgetCatalog(root);
+      forget();
       const failures = packageExportFailures([currentCatalog(root).packages.get("local/out")]);
       for (const file of Object.keys(files)) fs.rmSync(path.join(folderOf("local/out"), file));
-      forgetCatalog(root);
+      forget();
       return failures;
     };
     assert.deepEqual(failing({ "style.css": "a { background: url(data:image/gif;base64,R0) } b { background: url('./ok.png') } c { fill: url(#mark) }" }), [], "data:, its own file, a place in the page");
@@ -332,7 +379,7 @@ try {
     put("local/out", "kit.js", "fetch('/x');\n");
     put("local/ill", "component.json", manifest("local/ill"));
     put("local/ill", "kit.js", "this is no script");
-    forgetCatalog(root);
+    forget();
     const sample = '<div class="doc-code"><pre><code>&lt;div data-doc-component="local/out"&gt;…&lt;/div&gt;</code></pre></div><p>属性写作 data-doc-component="local/ill" 的块</p><!-- <div data-doc-component="local/out"></div> -->';
     const speaking = page("speaking", sample, { tail: '\n  <script>const written = \'<div data-doc-component="local/out">\';</script>' });
     assert.deepEqual(packagesOf(speaking), [], "no instance there");
@@ -345,40 +392,23 @@ try {
     assert.deepEqual(packagesOf(slotted).map(({ id }) => id), ["local/brief", "local/tally"], "what its slot holds is the document's: an instance there brings its package");
     fs.rmSync(folderOf("local/ill"), { recursive: true });
     fs.rmSync(path.join(folderOf("local/out"), "kit.js"));
-    forgetCatalog(root);
+    forget();
 
     // Said by gallery check as by what makes the file, of a document that uses it.
     put("local/out", "kit.js", "fetch('/x');\n");
-    forgetCatalog(root);
+    forget();
     writeDocument("out", page("out", '<div data-doc-component="local/out" data-block-id="o1"><h3>题</h3></div>'));
     const source = fs.readFileSync(path.join(root, "out", "doc.html"), "utf8");
     assert.ok(exportFailures({ slug: "out", html: source, directory: path.join(root, "out") }).some((failure) => failure.startsWith("local/out: line 1 of its kit.js calls fetch")));
     assert.ok(quickFailures({ slug: "out", html: source, metadata: {}, directory: path.join(root, "out") }).some((failure) => failure.startsWith("local/out: line 1")));
     fs.rmSync(folderOf("local/out"), { recursive: true });
-    forgetCatalog(root);
-
-    // An export is as old as the packages it holds: of the same text, gallery qa does not take it for the file's.
-    put("local/kept", "component.json", manifest("local/kept"));
-    put("local/kept", "kit.js", "// one\n");
-    writeDocument("aged", page("aged", '<div data-doc-component="local/kept" data-block-id="k1"><h3>题</h3></div>'));
-    const command = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: root, GALLERY_NO_BROWSER: "1" } });
-    const lookedAt = () => JSON.parse(spawnSync(process.execPath, ["--input-type=module", "-e", 'import { exportOf } from "./src/cli/qa.mjs"; console.log(JSON.stringify(await exportOf("aged")));'], { cwd: projectRoot, encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: root } }).stdout.trim().split("\n").at(-1));
-    assert.equal(command("export", "aged").status, 0);
-    assert.equal(lookedAt().problem, undefined, "as it was made it is the file's");
-    put("local/kept", "kit.js", "throw new Error('broken since');\n");
-    const aged = lookedAt();
-    assert.deepEqual([aged.stale, aged.packaged, aged.edited], [true, true, false], "a package it holds changed, not the text");
-    const refused = command("qa", "aged", "--no-export");
-    assert.equal(refused.status, 2, `${refused.stdout}${refused.stderr}`);
-    assert.match(refused.stderr, /is not of .* as it is now \(it holds local\/kept@[0-9a-f]+, the workspace has local\/kept@[0-9a-f]+\): run gallery export aged first/);
-    fs.rmSync(folderOf("local/kept"), { recursive: true });
-    forgetCatalog(root);
+    forget();
   }
 
   // ---------- Markdown: as a manifest says ----------
   {
     const markdown = async (body) => {
-      forgetCatalog(root);
+      forget();
       const { document } = await openReport(page("m", `<p>前面</p>\n${body}\n<p>后面</p>`));
       return (await reportMarkdown(document, { title: "题" })).split("\n");
     };
@@ -413,12 +443,16 @@ try {
     assert.deepEqual((await markdown(brief.replaceAll("local/brief", "local/brief-words"))).slice(4, -2), ["要点 · 一项 · 二项 · 一段 粗 · 头 · 格"], "text: its words alone");
     fs.rmSync(folderOf("local/brief-words"), { recursive: true });
     for (const id of ["local/words", "local/said", "local/text", "local/order"]) fs.rmSync(folderOf(id), { recursive: true });
-    forgetCatalog(root);
+    forget();
   }
 } finally {
   process.env.GALLERY_DEFAULT_WORKSPACE = workspace;
-  forgetCatalog(root);
+  forget();
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
-console.log("Checked a package's files: only what a document uses, after the kit's tags and with the kit's files it names, nothing for one that does not load; inline in an export whatever their text holds, its pictures as data:, nothing linked, all of it taken out by an import; what only speaks of a package holding none; two packages' scripts apart; one check of a component in the same words for gallery check and both exports, a script read and never run, what an export adds, none of it keeping a page from Markdown; an export as old as the packages it holds; its Markdown as its manifest says, all the words a block shows.");
+console.log("Checked a package's files: only what a document uses, after the kit's tags and with the kit's files it names, nothing for one that does not load; inline in an export whatever their text holds, its pictures as data:, nothing linked, all of it taken out by an import; what only speaks of a package holding none; two packages' scripts apart; one check of a component in the same words for gallery check and both exports, a script read and never run, what an export adds, none of it keeping a page from Markdown; its Markdown as its manifest says, all the words a block shows.");

@@ -1,7 +1,7 @@
 // Usage: npm run skill:package
 // The Gallery skill, thin and apart from the gallery command (docs/internals.md, "Packaging"): the
 // Agent's documents (from its source in the checkout, skills/gallery/: SKILL.md, references/writing-html.md, references/databases.md, references/charts-and-figures.md,
-// references/building-blocks.md, block-script.md, pages-and-data.md, extensions.md, preference-files.md, previews.md and the example, references/example-report.html), the SDK's types (sdk/*.d.ts) and Codex's display metadata
+// references/building-blocks.md, block-script.md, pages-and-data.md, extensions.md, preference-files.md, previews.md, local-folders.md and the example, references/example-report.html), the SDK's types (sdk/*.d.ts) and Codex's display metadata
 // (agents/openai.yaml); no src/, no package.json: the tools are the npm package @heycys/gallery,
 // which SKILL.md's first section has the Agent check for (the version range it needs, and the version
 // that made it, which gallery --version compares with its own, written in by this script from
@@ -36,6 +36,8 @@ export const SKILL_FILES = [
   "references/extensions.md",
   "references/preference-files.md",
   "references/previews.md",
+  "references/local-folders.md",
+  "references/install.md",
   "references/example-report.html",
   "sdk",
   "agents/openai.yaml",

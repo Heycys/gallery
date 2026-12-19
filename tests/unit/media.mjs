@@ -1,6 +1,7 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { statSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +27,7 @@ import { MEDIA_BARS, showEmpty } from "../../src/editor/components/placeholder.m
 import { MEDIA_BLOCKS, MEDIA_CLASS, mediaBlockOf } from "../../src/shared/components/index.mjs";
 import { iconKind } from "../../src/shared/emoji/icon-value.mjs";
 import { assetFile, assetName, assetProblem, embedFile, iconImageFile, imageExtension, imageFile, MEDIA_ROUTES, MEDIA_TYPES, mediaTypeOf, mediaUrl, UPLOAD_LIMITS, UPLOAD_REQUEST_LIMIT } from "../../src/shared/media.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The preview names a file of the folder by its stamp (render/media-ref.mjs servedUrl: tests/unit/written-files.mjs);
 // left out where what is checked is the address.
@@ -107,7 +109,7 @@ assert.equal(mediaBlockOf({ classList: { contains: () => false } }), null);
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "report-media-"));
 await fs.mkdir(path.join(root, "alpha", "assets"), { recursive: true });
-await fs.writeFile(path.join(root, "alpha", "report.html"), "<main></main>");
+await fs.writeFile(path.join(root, "alpha", "doc.html"), "<main></main>");
 const kept = async (name, bytes) => fs.writeFile(path.join(root, "alpha", "assets", name), bytes);
 await kept("a.PNG", "png-bytes");
 await kept("b.ico", "ico-bytes");
@@ -117,7 +119,7 @@ await kept("e.pdf", "%PDF-1");
 await kept("g.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
 
 // The preview and an export of the one capital-letter picture, in every place a picture shows.
-const options = (mode) => ({ slug: "alpha", mode, reportsDirectory: root });
+const options = (mode) => ({ ...placed("alpha", root), mode });
 const figure = (src) => `<figure class="doc-image"><img src="${src}" alt=""><figcaption></figcaption></figure>`;
 assert.ok(unstamped(embedImages(figure("assets/a.PNG"), options("preview"))).includes('src="/__gallery/edit/asset/alpha/assets/a.PNG" data-ge-src="assets/a.PNG"'));
 assert.ok(embedImages(figure("assets/a.PNG"), options("export")).includes(`src="data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}"`));
@@ -126,8 +128,8 @@ assert.deepEqual(imageFailures({ html: figure("assets/a.PNG"), directory: path.j
 const iconHtml = (src) => `<html><head></head><body><header class="doc-header"><div class="doc-icon"><img src="${src}" alt=""></div></header></body></html>`;
 assert.ok(unstamped(embedIcon(iconHtml("assets/a.PNG"), options("preview"))).includes('data-ge-icon="assets/a.PNG"><img src="/__gallery/edit/asset/alpha/assets/a.PNG" alt="">'), "a page icon with a capital letter in its extension");
 assert.ok(embedIcon(iconHtml("assets/a.PNG"), options("export")).includes(`<img src="data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}" alt="">`));
-assert.equal(iconImage({ value: "assets/a.PNG", slug: "alpha", reportsDirectory: root }).type, "image/png");
-assert.equal(iconImage({ value: "assets/b.ico", slug: "alpha", reportsDirectory: root }), null, "an .ico is no page icon");
+assert.equal(iconImage({ value: "assets/a.PNG", place: placed("alpha", root).place }).type, "image/png");
+assert.equal(iconImage({ value: "assets/b.ico", place: placed("alpha", root).place }), null, "an .ico is no page icon");
 const link = '<figure class="doc-file"><a class="doc-file-link" href="assets/b.ico" download="b.ico">b</a><figcaption></figcaption></figure>';
 assert.ok(embedFiles(link, options("export")).includes("data:image/x-icon;base64,"), "an .ico in a file block is embedded as what it is");
 assert.ok(unstamped(embedFrames('<figure class="doc-embed"><iframe class="doc-embed-frame" src="assets/d.html" sandbox=""></iframe></figure>', options("preview"))).includes('src="/__gallery/edit/embed/alpha/assets/d.html" data-ge-src="assets/d.html"'));
@@ -135,17 +137,19 @@ assert.ok(unstamped(embedFrames('<figure class="doc-embed"><iframe class="doc-em
 // What each route sends: a picture as its type, a file only for saving, an embed's HTML in a sandbox.
 const answer = async (pathname) => {
   const sent = { headers: {}, statusCode: 0, body: null };
-  const handled = await serveMedia(pathname, { setHeader: (name, value) => { sent.headers[name] = value; }, set statusCode(code) { sent.statusCode = code; }, end: (body) => { sent.body = body ?? null; } }, { reportsDirectory: root });
+  const handled = await serveMedia(pathname, { setHeader: (name, value) => { sent.headers[name] = value; }, set statusCode(code) { sent.statusCode = code; }, end: (body) => { sent.body = body ?? null; } }, { places: documentsOf(root).places });
   return { handled, ...sent };
 };
 // Each with its stamp as its tag (render/media-ref.mjs fileStamp: a request holding it is answered 304, tests/unit/written-files.mjs).
 const tag = (name) => `"${fileStamp(path.join(root, "alpha", "assets", name))}"`;
-assert.deepEqual(await answer("/__gallery/edit/asset/alpha/assets/a.PNG"), { handled: true, statusCode: 200, headers: { "Content-Type": "image/png", "Cache-Control": "no-cache", ETag: tag("a.PNG") }, body: Buffer.from("png-bytes") });
+// And what every answer of a file's bytes says beside (src/server/file-answer.mjs): that a range of it may be asked, and its length.
+const sized = (name) => ({ "Accept-Ranges": "bytes", "Content-Length": statSync(path.join(root, "alpha", "assets", name)).size });
+assert.deepEqual(await answer("/__gallery/edit/asset/alpha/assets/a.PNG"), { handled: true, statusCode: 200, headers: { "Content-Type": "image/png", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("a.PNG"), ...sized("a.PNG") }, body: Buffer.from("png-bytes") });
 // An SVG picture sandboxed with no permission: opened on its own (a frame, a link), it runs nothing in the page's origin.
-assert.deepEqual((await answer("/__gallery/edit/asset/alpha/assets/g.svg")).headers, { "Content-Type": "image/svg+xml", "Content-Security-Policy": "sandbox", "Cache-Control": "no-cache", ETag: tag("g.svg") });
-assert.deepEqual((await answer("/__gallery/edit/file/alpha/assets/c.csv")).headers, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("c.csv") });
-assert.deepEqual((await answer("/__gallery/edit/embed/alpha/assets/d.html")).headers, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms allow-modals", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("d.html") });
-assert.deepEqual((await answer("/__gallery/edit/embed/alpha/assets/e.pdf")).headers, { "Content-Type": "application/pdf", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("e.pdf") });
+assert.deepEqual((await answer("/__gallery/edit/asset/alpha/assets/g.svg")).headers, { "Content-Type": "image/svg+xml", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("g.svg"), ...sized("g.svg") });
+assert.deepEqual((await answer("/__gallery/edit/file/alpha/assets/c.csv")).headers, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("c.csv"), ...sized("c.csv") });
+assert.deepEqual((await answer("/__gallery/edit/embed/alpha/assets/d.html")).headers, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms allow-modals", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("d.html"), ...sized("d.html") });
+assert.deepEqual((await answer("/__gallery/edit/embed/alpha/assets/e.pdf")).headers, { "Content-Type": "application/pdf", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: tag("e.pdf"), ...sized("e.pdf") });
 for (const refused of ["/__gallery/edit/asset/alpha/assets/c.csv", "/__gallery/edit/embed/alpha/assets/c.csv", "/__gallery/edit/asset/alpha/assets/missing.png", "/__gallery/edit/file/nobody/assets/c.csv", "/__gallery/edit/asset/alpha/assets/report.json"]) {
   const result = await answer(refused);
   assert.deepEqual([result.handled, result.statusCode, result.body], [true, 404, null], refused);
@@ -156,7 +160,7 @@ for (const slug of ["-alpha", "al--pha", "Alpha"]) assert.deepEqual([(await answ
 
 // One table says what an upload may be: its limit by its kind, its extension by its bytes or its
 // name, its message by what it is; a link is read no further than its limit.
-const store = createMediaStore({ reportsDirectory: root });
+const store = createMediaStore({ places: documentsOf(root).places });
 const base64 = (bytes) => bytes.toString("base64");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const asText = async (kind, data, name) => (await store.upload({ slug: "alpha", kind, name, data: base64(data) }))[1];

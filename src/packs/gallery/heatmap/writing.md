@@ -1,6 +1,6 @@
 # 编辑热力图 (gallery/heatmap)
 
-A card for a custom page (its places are `page`, its needs `workspace`): how much the workspace was edited each day of the past year, as GitHub draws a year of contributions, a column a week, a square a day, darker for a day of more. What it counts is Gallery's own record of edits (the reader's saves and the Agent's writes, by day, since the workspace's first start of a Gallery that keeps it): the edits of a day, or with its setting the words it added. Use it on the home page.
+A card for a custom page (its places are `page`, its needs `workspace`): how much was edited each day of the past year, as GitHub draws a year of contributions, a column a week, a square a day, darker for a day of more. What it counts is Gallery's own record of edits (the reader's saves and the Agent's writes, by day, since Gallery first started keeping it): the edits of a day, or with its setting the words it added. Use it on the home page.
 
 ## Settings
 

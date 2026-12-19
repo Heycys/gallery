@@ -20,7 +20,7 @@ const column = (parts, key, between = () => ", ") => parts.filter((part) => part
 /** The table, a row for each place the definitions name. */
 export function glanceTable() {
   return [
-    "| Block | You write | After export | Rule |",
+    "| Block | You write | Once edited in Gallery | Rule |",
     "| --- | --- | --- | --- |",
     ...GLANCE.map((parts) => {
       const after = column(parts, "after");

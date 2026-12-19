@@ -6,3 +6,20 @@
 .annot-list .menu-scroll .menu-item { height: 44px; }
 .annot-list .menu-scroll .mi-icon { display: none; }
 .annot-list .menu-scroll .menu-item { padding-left: 9px; }
+/* 带处理状态的列表（W6，StagedList.tsx）：两栏是不带线的小标签，选中的一栏是浅灰底（和菜单的焦点行一样），条数是灰的小字；
+   「下一条」在最右边，同样不带线，悬停灰底。一行里的东西从来不超出列表的右边（用户 2026-12-16：“下一条右侧出现灰色数字的时候，
+   圆角矩形会超出右边界”）：栏不缩，「下一条」放不下时它的字缩成省略号，条数和箭头留着 */
+.annot-list:has(.annot-tabs) .menu-scroll { max-height: 440px; }
+.annot-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px 2px 6px; margin-bottom: 4px; border-bottom: 1px solid var(--bacTerTra); }
+.annot-tab, .annot-next { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r-row); background: none; color: var(--texSec); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.annot-tab { flex: none; }
+.annot-next { flex: 0 1 auto; min-width: 0; }
+.annot-next-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.annot-next .annot-tab-n, .annot-next svg { flex: none; }
+.annot-tab:hover, .annot-next:hover:not(:disabled) { background: var(--fill); }
+.annot-tab:active, .annot-next:active:not(:disabled) { background: var(--fillStrong); }
+.annot-tab.on { background: var(--fill); color: var(--texPri); font-weight: 500; }
+.annot-tab-n { font-size: 12px; font-weight: 400; color: var(--texTer); font-variant-numeric: tabular-nums; }
+.annot-next { margin-left: auto; color: var(--texPri); }
+.annot-next:disabled { opacity: var(--off); cursor: default; }
+.annot-next svg { width: 14px; height: 14px; color: var(--icoSec); }

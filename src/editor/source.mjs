@@ -29,6 +29,7 @@
 //                retitledBase (source/changes.mjs)
 //   halfWritten  the signs that a report's file is half written (an Agent between two edits of one
 //                change), which the preview does not take it with (source/whole.mjs)
+//   withScans, scanScope, narrowScope   a request's scans of one text shared by its steps (source/blocks.mjs)
 // They share: finding a block in the file as it is now (locate.mjs), what may be written
 // (checks.mjs), editing the source text (text.mjs) and reading the parsed report (html.mjs); a
 // commit makes sure of the keys of charts drawn from tables in what it made (chart-keys.mjs).
@@ -37,16 +38,16 @@ import { FILES } from "./components/files.mjs";
 
 export { IDENTITY } from "./components/registry.mjs"; // a block's identity (components.mjs)
 export { hashOf } from "./source/html.mjs";
-export { findBlocks, findUnits } from "./source/blocks.mjs";
+export { findBlocks, findUnits, narrowScope, scanScope, withScans } from "./source/blocks.mjs";
 export { instrument } from "./source/instrument.mjs";
 export { frameOf } from "./source/instrument.mjs"; // what a document is besides its units (the page's pull)
 export { addBlockIds, randomBlockId, repeatedBlockIds } from "./source/ids.mjs";
 export { applyEdits } from "./source/apply.mjs";
-export { commitEdits, revertCheck, revertedParts, revertedTexts, revertedUnits, shapeOf, textsBack } from "./source/commit.mjs";
+export { commitEdits, learn, revertCheck, revertedParts, revertedTexts, revertedUnits, shapeOf, textsBack } from "./source/commit.mjs";
 export { mergeText } from "./source/merge.mjs";
-export { changeLines, handedInSource, headerChanged, inStep, naturalize, pendingBlockIds, readOnlyTexts, scriptKept, shownSource, writingNotes } from "./source/natural.mjs";
+export { changeLines, exportedSource, handedInSource, headerChanged, inStep, naturalize, pendingBlockIds, readOnlyTexts, scriptKept, shownSource, writingNotes } from "./source/natural.mjs";
 export { halfWritten } from "./source/whole.mjs";
-export { blockChanges, changedBlocks, diffRows, isNewDocument, markedBefore, markedVersion, rebaseOnto, retitledBase, rowsOf, textRows } from "./source/changes.mjs";
+export { blockChanges, changedBlocks, diffRows, ghostsTag, isNewDocument, markedBefore, markedVersion, rebaseOnto, retitledBase, rowsOf, textRows } from "./source/changes.mjs";
 
 /** The splices `parts` makes of the instance `node` of the file `source`, as a commit would write them, or null when none may be. */
 export const partsWritten = (source, node, parts, packages) => FILES.installed.rewrite(source, node, parts, { packages });

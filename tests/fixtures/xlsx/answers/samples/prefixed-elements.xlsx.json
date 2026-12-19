@@ -1,0 +1,6 @@
+{"file":"samples/prefixed-elements.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:B1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29],"cells":[
+  {"a":"A1","text":"prefixed","t":"string","v":"prefixed","nf":"General"},
+  {"a":"B1","text":"7","t":"number","v":7,"nf":"General"}
+]}
+]}

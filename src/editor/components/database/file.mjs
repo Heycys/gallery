@@ -1,6 +1,6 @@
 import { parseFragment, serializeOuter } from "parse5";
 import { DATA_MOST, SLOT, fitsDataScript, refusedInCopy } from "../../../shared/components/installed.mjs";
-import { DATABASE_CLASS, DATABASE_FORMAT, PAGES_CLASS, RECORD_ATTRIBUTE, databasePages, databaseProblems, harmlessAttribute, isJsonType, slotRecord } from "../../../shared/database.mjs";
+import { DATABASE_CLASS, DATABASE_FORMAT, PAGES_CLASS, RECORD_ATTRIBUTE, TEMPLATE_SLOT, bodySlot, databasePages, databaseProblems, harmlessAttribute, isJsonType, slotRecord } from "../../../shared/database.mjs";
 import { attr, walk } from "../../../shared/html-tree.mjs";
 import { fits } from "../installed/file.mjs";
 
@@ -22,7 +22,9 @@ import { fits } from "../installed/file.mjs";
 // given its first body on the page has no slot in the file yet: the commit that puts a block into it makes
 // the slot first (`makeSlot`, source/commit.mjs), and the pages after the table where there are none. A copy
 // carrying bodies (another document's, or one of a database holding any) is written as its markup with those
-// slots empty and its blocks apart, each in its slot (`source`'s `children`, `boxKeys`), as an instance's.
+// slots empty and its blocks apart, each in its slot (`source`'s `children`, `boxKeys`), as an instance's. Its
+// record template (data-doc-slot="template", src/shared/database.mjs TEMPLATE_SLOT) is a box of the same kind and
+// rules, keyed "template", made first in its pages.
 
 const isScript = (node) => node.tagName === "script" && isJsonType(attr(node, "type"));
 const isPages = (node) => node.tagName === "div" && (attr(node, "class") ?? "").split(/\s+/).includes(PAGES_CLASS);
@@ -47,8 +49,8 @@ const inside = (source, part) => source.slice(part.sourceCodeLocation.startTag.e
 // id the commit gives it), holding a script of JSON and a table (of no attribute but those that change nothing) at most, blanks between
 // them, nothing any copy may not bring (refusedInCopy), and nothing its format does not hold (a table the
 // drawing could not write: databaseProblems); after them, where it carries bodies, its div.doc-database-pages of
-// empty slots alone, each of no attribute but its name and of a record its table names (data-record), none twice
-// (what they hold comes apart: `source`). Its markup as a parser reads it, or null.
+// empty slots alone, each of no attribute but its name and of a record its table names (data-record), or its
+// template, none twice (what they hold comes apart: `source`). Its markup as a parser reads it, or null.
 function databaseMarkup(html) {
   if (typeof html !== "string" || html.length > DATA_MOST) return null;
   const [root, ...more] = parseFragment(html.trim()).childNodes;
@@ -68,7 +70,7 @@ function databaseMarkup(html) {
     const slots = pages[0].childNodes.filter((child) => !blankNode(child));
     const names = new Set();
     const empty = (slot) => slot.tagName === "div" && slot.attrs.length === 1 && slot.attrs[0].name === SLOT && slot.childNodes.every(blankNode);
-    if (pages[0].attrs.length !== 1 || slots.length === 0 || !slots.every((slot) => empty(slot) && ids.has(slotRecord(attr(slot, SLOT))) && !names.has(attr(slot, SLOT)) && names.add(attr(slot, SLOT)))) return null;
+    if (pages[0].attrs.length !== 1 || slots.length === 0 || !slots.every((slot) => empty(slot) && (attr(slot, SLOT) === TEMPLATE_SLOT || ids.has(slotRecord(attr(slot, SLOT)))) && !names.has(attr(slot, SLOT)) && names.add(attr(slot, SLOT)))) return null;
   }
   root.attrs = root.attrs.filter(({ name }) => name === "class");
   return serializeOuter(root);
@@ -237,11 +239,12 @@ export default {
     },
     unwritten: () => "invalid",
     /**
-     * The boxes it holds (the scan's, source/units.mjs): its records' bodies, of kind "record", keyed by their
-     * slot's name, the first of each name of a record (src/shared/database.mjs databasePages).
+     * The boxes it holds (the scan's, source/units.mjs): its records' bodies and its record template, of kind
+     * "record", keyed by their slot's name, the first of each name of a record or the template (src/shared/database.mjs
+     * databasePages).
      */
     boxes(node) {
-      return databasePages(node).slots.filter((slot) => slot.first && slot.record && slot.node.sourceCodeLocation?.startTag).map((slot) => ({ element: slot.node, kind: "record", key: slot.name }));
+      return databasePages(node).slots.filter((slot) => slot.first && (slot.record || slot.template) && slot.node.sourceCodeLocation?.startTag).map((slot) => ({ element: slot.node, kind: "record", key: slot.name }));
     },
     /** Its record bodies are made in the file as a block first goes into one (makeSlot), and taken out once a commit empties one (dropSlot). */
     slotKinds: ["record"],
@@ -263,13 +266,14 @@ export default {
       return /^[ \t]*$/.test(before) && rest !== undefined ? { start: lineStart, end: endOffset + rest.length, text: "" } : { start: startOffset, end: endOffset, text: "" };
     },
     /**
-     * The splice that gives database `node` (parse5's, of `source`) the empty slot `name` (`record:<id>`) a block
-     * goes into, the first of a record's body (source/commit.mjs: a commit putting blocks into a body the file does
-     * not hold yet): at the end of its pages, or with a div.doc-database-pages of its own after the rest, each on a
-     * line of its own a step in from its container's. Null where it holds that slot already, or cannot be given one.
+     * The splice that gives database `node` (parse5's, of `source`) the empty slot `name` (`record:<id>`, or its
+     * template's) a block goes into, the first of a record's body (source/commit.mjs: a commit putting blocks into a
+     * body the file does not hold yet): at the end of its pages (its template at their start), or with a
+     * div.doc-database-pages of its own after the rest, each on a line of its own a step in from its container's. Null
+     * where it holds that slot already, or cannot be given one.
      */
     makeSlot(source, node, name) {
-      if (!slotRecord(name) || !node.sourceCodeLocation?.endTag) return null;
+      if (!bodySlot(name) || !node.sourceCodeLocation?.endTag) return null;
       const { pages, slots } = databasePages(node);
       if (slots.some((slot) => slot.name === name)) return null;
       const eol = source.includes("\r\n") ? "\r\n" : "\n";
@@ -279,8 +283,18 @@ export default {
       const slot = (at) => `<div ${SLOT}="${name}">${eol}${at}</div>`;
       if (pages) {
         if (!pages.sourceCodeLocation?.endTag) return null;
-        const at = pages.sourceCodeLocation.endTag.startOffset;
         const line = lineIndent(source, pages.sourceCodeLocation.startTag.startOffset);
+        // The template before the bodies: on a line of its own after the start tag where the first slot stands on one.
+        const first = slots[0]?.node;
+        if (name === TEMPLATE_SLOT && first?.sourceCodeLocation?.startTag) {
+          const start = first.sourceCodeLocation.startOffset;
+          const own = lineIndent(source, start);
+          const lineStart = start - own.length;
+          return lineStart === 0 || source[lineStart - 1] === "\n"
+            ? { start: lineStart, end: lineStart, text: `${own}${slot(own)}${eol}` }
+            : { start, end: start, text: `${slot(own)}` };
+        }
+        const at = pages.sourceCodeLocation.endTag.startOffset;
         const before = source.slice(pages.sourceCodeLocation.startTag.endOffset, at);
         // On a line of its own before the end tag, where that stands on a line of its own; else after what stands before it.
         const closeOnOwnLine = /\n[ \t]*$/.test(before);

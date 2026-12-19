@@ -1,0 +1,14 @@
+tab	separated	words
+trailing spaces   
+form feed:|
+vertical tab:|
+NEL:|
+line separator: |
+paragraph separator: |
+nbsp: |
+zero-width space:​|
+zero-width joiner:‍|
+left-to-right mark:‎|
+right-to-left override:‮|
+a BOM inside:﻿|
+a real replacement character:�|

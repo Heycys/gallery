@@ -170,6 +170,12 @@ for (const file of ["foreign-html-1.mjs", "foreign-html-2.mjs"]) {
 // What the page makes of them (import/to-blocks.mjs): blocks made to fit the page, which the clipboard's
 // own check takes as it takes any (so what it makes is valid by construction, not by being checked).
 const { toBlocks } = await import("../../src/editor/page/clipboard/import/to-blocks.mjs");
+// Preserve deep levels on Markdown pages without widening Gallery’s own heading menu.
+for (const input of [{ "text/plain": "##### Five\n\n###### Six" }, { "text/plain": "Five\nSix", "text/html": "<h5>Five</h5><h6>Six</h6>" }]) {
+  const { specs } = kindOf(input);
+  assert.deepEqual(toBlocks(specs, null, { deepHeadings: true }).map((b) => b.type), ["heading5", "heading6"]);
+  assert.deepEqual(toBlocks(specs).map((b) => b.type), ["heading4", "heading4"]);
+}
 const { checkBlocks } = await import("../../src/editor/page/clipboard/own/blocks.mjs");
 const blocksOf = (types) => {
   const read = kindOf(types);
@@ -254,7 +260,7 @@ for (const [body, expected, what, options] of [
   ["<div class=WordSection1>前面的字<table><tr><td><p class=MsoNormal>格</p></td></tr></table><span>后</span>面<br>的字</div>", "<p>前面的字</p><table><tbody><tr><td><p>格</p></td></tr></tbody></table><p>后面<br>的字</p>", "words beside a div's blocks paragraphs of their own"],
   ["<div style='mso-element:footnote-list'><![if !supportFootnotes]><br clear=all><hr align=left size=1 width='33%'><![endif]><div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText>脚注</p></div></div>", "<hr><p>脚注</p>", "a div's line break alone no paragraph"],
   ["<p class=MsoNormal><span style='color:white'>白</span><span style='color:#FFFFFF'>白</span><font color='#f5f5f5'>白</font><span style='color:rgb(255, 255, 255)'>白</span><span style='color:#BFBFBF'>灰</span></p>", `<p>白白白白<span data-paste-color="#BFBFBF">灰</span></p>`, "white text no color (its shading is not carried), gray kept", { colors: true }],
-  [`<p class=MsoNormal><a href="file:///C:/Users/x/Documents/report.docx#_ftn1">[1]</a><a href="file:///C:/Users/x/a.docx">别的文件</a></p>`, `<p><a href="#_ftn1">[1]</a><a href="file:///C:/Users/x/a.docx">别的文件</a></p>`, "a file: address with a place the place"],
+  [`<p class=MsoNormal><a href="file:///C:/Users/me/Documents/report.docx#_ftn1">[1]</a><a href="file:///C:/Users/me/a.docx">别的文件</a></p>`, `<p><a href="#_ftn1">[1]</a><a href="file:///C:/Users/me/a.docx">别的文件</a></p>`, "a file: address with a place the place"],
   ["<p class=MsoNormal>甲<![if !supportLists]>乙<![if !supportLineBreakNewLine]><br><![endif]>丙</p>", "<p>甲乙丙</p>", "an [if] with no [endif] before the next goes alone"],
 ]) assert.equal(W.filterWordContent(wordDocument(body), options), expected, `Word filter: ${what}`);
 // PowerPoint copies its text as Office's HTML too: a div for each paragraph, its bullet a span styled
@@ -458,6 +464,23 @@ assert.equal(joinedHtml([{ type: "heading2", html: "题" }, { type: "bullets", b
 }
 const callout = toBlocks([{ type: "callout", title: [], props: { icon: "🚀" }, children: [{ type: "text", title: [["x"]], props: {}, children: [] }] }]);
 assert.deepEqual(callout, [{ type: "highlight", blocks: [{ type: "icon", icon: "🚀" }, { type: "paragraph", html: "x" }] }], "a callout a highlight block with its emoji");
+{
+  const paste = (text) => blocksOf({ "text/plain": text });
+  assert.deepEqual(paste("> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一项"), [{ type: "highlight", blocks: [
+    { type: "icon", icon: "ℹ️" },
+    { type: "paragraph", html: "提示<strong>加粗</strong>的话" },
+    { type: "bullets", blocks: [{ type: "item", html: "一项", lists: [] }] },
+  ] }], "a GitHub note keeps the formatted text and list together");
+  for (const [name, icon] of [["note", "ℹ️"], ["TIP", "💡"], ["Important", "❗"], ["warning", "⚠️"], ["CAUTION", "🚨"]]) {
+    assert.deepEqual(paste(`> [!${name}]\n> 字`), [{ type: "highlight", blocks: [{ type: "icon", icon }, { type: "paragraph", html: "字" }] }]);
+  }
+  for (const mark of ["[!NOTE] words", "[!unknown]", "[!NOTE]-", "\\[!NOTE]"]) {
+    const [quote] = paste(`> ${mark}\n> 字`);
+    assert.equal(quote.type, "quote");
+    assert.equal(quote.blocks[0].html, mark.replace("\\", "") + "<br>字");
+  }
+  assert.deepEqual(paste("> [!NOTE]\n>"), [{ type: "quote", blocks: [{ type: "paragraph", html: "[!NOTE]" }] }], "a marker alone remains literal");
+}
 // The kit's own flowchart copied from a reader's page (kit-flowchart.html: Chrome's HTML of a
 // selection across one in an exported report, each element with its computed style, a step's own
 // weight 600 among them): a flowchart of nodes again, each its title (bold as written), its
@@ -503,9 +526,9 @@ const column = (...blocks) => spec("column", {}, blocks);
 const inner = toBlocks([spec("column_list", {}, [column(spec("column_list", {}, [column(text("左左")), column(text("左右"))])), column(text("右"))])]);
 assert.deepEqual(inner, [{ type: "columns", columns: [{ blocks: [{ type: "paragraph", html: "左左" }, { type: "paragraph", html: "左右" }] }, { blocks: [{ type: "paragraph", html: "右" }] }] }], "a row of columns in a column: its columns' blocks");
 assert.ok(checkBlocks(inner), "which the page takes");
-// A flowchart where a box takes none (a quote's paragraphs): its nodes' blocks.
+// A flowchart in a quote: kept whole, a quote holding any block since stage P2e (the reference editor's quote has children).
 const quoted = toBlocks([spec("report_flow", {}, [spec("report_step", {}, [text("说明")], [["甲"]])])], "quote");
-assert.deepEqual(quoted, [{ type: "paragraph", html: "<strong>甲</strong>" }, { type: "paragraph", html: "说明" }], "a flowchart in a quote: its nodes' blocks");
+assert.deepEqual(quoted, [{ type: "flowchart", blocks: [{ type: "step", blocks: [{ type: "paragraph", html: "<strong>甲</strong>" }, { type: "paragraph", html: "说明" }] }] }], "a flowchart in a quote: kept whole");
 // What the page has none of: an icon, a tab's emoji that is none, more tabs or columns than it writes, a table past its cells, a TeX that closes itself.
 const callouts = toBlocks([spec("callout", { icon: "not an icon" }, [text("x")])]);
 assert.equal(callouts[0].blocks[0].icon, "💡", "a callout's icon the page has none of: 💡");
@@ -522,7 +545,7 @@ assert.deepEqual(["Rust", "Plain Text", "ASCII Art", undefined].map(codeIn), [un
 const split = toBlocks([{ type: "bulleted_list", title: [["a"]], props: {}, children: [{ type: "text", title: [["more"]], props: {}, children: [] }, { type: "code", title: [["x"]], props: {}, children: [] }] }, { type: "bulleted_list", title: [["b"]], props: {}, children: [] }]);
 assert.equal(brief(split), "bullets[item] code bullets[item]", "an item's code after its list, the next items a list of their own");
 assert.equal(split[0].blocks[0].html, "a<br>more", "an item's paragraph a line of its text");
-assert.equal(checkBlocks([{ type: "quote", blocks: [{ type: "heading1", html: "x" }] }]), null, "a quote holds paragraphs only");
+assert.deepEqual(checkBlocks([{ type: "quote", blocks: [{ type: "heading1", html: "x" }] }]), [{ type: "quote", blocks: [{ type: "heading1", html: "x" }] }], "a quote holds any block (stage P2e: the reference editor's quote has children)");
 
 // Of what an outside format says of a block the page has no definition of, what it holds stays, at any
 // depth, and the rest of the paste stands: the divider is taken out as a component taken out of the
@@ -605,12 +628,12 @@ assert.equal(bare({ "text/plain": "http://example.com/x", "text/html": `<a href=
   globalThis.document = dom.window.document;
   globalThis.window = dom.window;
   const { normalizeHref } = await import("../../src/editor/page/links/index.mjs");
-  assert.deepEqual(["www.x.com/a", "http://x.com", "mailto:a@b.c", " javascript:alert(1)"].map(normalizeHref), ["http://www.x.com/a", "http://x.com", "mailto:a@b.c", null], "the link card: http:// for www. (as a pasted address gets), unsafe schemes refused");
+  assert.deepEqual(["www.x.com/a", "http://x.com", "mailto:a@example.com", " javascript:alert(1)"].map(normalizeHref), ["http://www.x.com/a", "http://x.com", "mailto:a@example.com", null], "the link card: http:// for www. (as a pasted address gets), unsafe schemes refused");
   assert.deepEqual(["example.com", "x.com/a?b=1", "sub.x.cn:8080/a", "localhost:3000/a", "127.0.0.1:4173", "  x.com  "].map(normalizeHref), ["http://example.com", "http://x.com/a?b=1", "http://sub.x.cn:8080/a", "http://localhost:3000/a", "http://127.0.0.1:4173", "http://x.com"], "a host written alone gets the scheme www. gets");
   assert.deepEqual(["#card", "tel:+8610", "tel:10086", "ftp://x.com/a", "obsidian://open", "assets/a.pdf", "../b/doc.html", "./a.html", "/a"].map(normalizeHref), ["#card", "tel:+8610", "tel:10086", "ftp://x.com/a", "obsidian://open", "assets/a.pdf", "../b/doc.html", "./a.html", "/a"], "what names a place of its own stays as typed");
   assert.deepEqual(["example.top/a", "example.vip", "example.shop", "example.museum", "a.b.wang:8080"].map(normalizeHref), ["http://example.top/a", "http://example.vip", "http://example.shop", "http://example.museum", "http://a.b.wang:8080"], "names common on Chinese sites and beyond a short list of top-level domains");
   assert.deepEqual(["myserver:8080", "myserver:8080/a", "[::1]:3000", "[::1]"].map(normalizeHref), ["http://myserver:8080", "http://myserver:8080/a", "http://[::1]:3000", "http://[::1]"], "a name with a port, an IPv6 address");
-  assert.deepEqual(["标题", "README.md", "Q3:增长", "两个 词", "www.x.com 说明", "x.com 说明", "main.py", "archive.zip", "http://", "ftp://", "mailto:", "a@b.com"].map(normalizeHref), Array(12).fill(null), "words are no address, nor a scheme with nothing after it");
+  assert.deepEqual(["标题", "README.md", "Q3:增长", "两个 词", "www.x.com 说明", "x.com 说明", "main.py", "archive.zip", "http://", "ftp://", "mailto:", "a@example.com"].map(normalizeHref), Array(12).fill(null), "words are no address, nor a scheme with nothing after it");
   assert.deepEqual(["http://localhost:9/generated/a.html#ab12cd34", "/a/doc.html", "../a/report.html"].map(normalizeHref), ["../a/doc.html#ab12cd34", "../a/doc.html", "../a/doc.html"], "a document's address as a file writes it");
   assert.equal(normalizeHref("http://127.0.0.1:4173/#a/ab12cd34"), "http://127.0.0.1:4173/#a/ab12cd34", "a workbench's address, with no list to read it by, stays: it opens all the same");
   assert.equal(normalizeHref("  "), "", "an empty field takes the link away");
@@ -662,6 +685,24 @@ delete globalThis.document;
   assert.deepEqual(markdown.children.map((row) => markdown.props.table_block_column_order.map((column) => richHtml(row.props.cells[column] ?? [], { pictures: true }))),
     [["名", "图"], ["猫", '<img src="https://e.com/c.png" alt="小猫"> 很乖'], ["狗", '<img src="a/b.png" alt="小狗">']], "a pasted Markdown table's cells hold their pictures (a linked one's link left)");
   assert.equal(richHtml([["￼", [["img", "https://e.com/c.png", "猫", ""]]]]), "猫", "elsewhere a picture a reader left in text is its alt");
+  // Code with a mark on part of it, as another program writes it and as Gallery's own Markdown and HTML read back (the
+  // user's of 2026-12-14: bold over words and half a code broke it in two): one <code>, the mark inside it over its words,
+  // as the page makes it (marks.mjs keepingCode); the marks all its pieces have around it; a Markdown page (no codeMarks) a
+  // code a piece, as before.
+  const external = (types) => readExternal(clipboard(types), { base: BASE });
+  for (const types of [
+    { "text/plain": "这份**文档是 `{ rootId, blo`**`cks, key }`，块" },
+    { "text/html": "<p>这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块</p>", "text/plain": "这份文档是 { rootId, blocks, key }，块" },
+    { "text/html": '<meta charset="utf-8"><p>这份<strong>文档是 </strong><strong><code>{ rootId, blo</code></strong><code>cks, key }</code>，块</p>', "text/plain": "这份文档是 { rootId, blocks, key }，块" },
+  ]) {
+    const { kind, title } = external(types);
+    assert.equal(kind, "rich", JSON.stringify(types));
+    assert.equal(richHtml(title), "这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块", `one code: ${JSON.stringify(types)}`);
+    assert.equal(richHtml(title, { codeMarks: false }), "这份<strong>文档是 </strong><strong><code>{ rootId, blo</code></strong><code>cks, key }</code>，块", "a Markdown page's: a code a piece");
+  }
+  assert.equal(richHtml([["a", [["c"], ["b"]]], ["b", [["c"], ["b"], ["i"]]], ["c", [["c"], ["b"], ["a", "https://x.example/"]]]]),
+    '<strong><code>a<em>b</em><a href="https://x.example/">c</a></code></strong>', "the marks all its pieces have around it, the others inside it, a link too");
+  assert.equal(richHtml([["a", [["c"]]], ["x", [["e", "x"]]], ["b", [["c"]]]]), '<code>a</code><span class="doc-math-inline">\\(x\\)</span><code>b</code>', "a formula between: two codes");
   assert.deepEqual(tabbed("a\tb\nc\td"), [["a", "b"], ["c", "d"]], "tab-separated lines");
   assert.deepEqual(tabbed('"第一行\n第二行"\t"说""好"""\n七\t八'), [["第一行\n第二行", '说"好"'], ["七", "八"]], "a cell in quotes holds a line break and a quote");
   assert.deepEqual(tabbed('5" 屏\t1\n2\t3'), [['5" 屏', "1"], ["2", "3"]], "a quote inside a cell is a quote");

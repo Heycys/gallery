@@ -3,13 +3,14 @@ import { hideTooltip, tooltip } from "../../page/tooltip.mjs";
 import { addStyleTo, element, mountOver, overlayHost } from "../../page/ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { zoomable } from "../../../shared/zoom.mjs";
+import { fit as fitScale, wheelFactor, zoomTo as zoomView } from "../../../shared/pan-zoom.mjs";
 
 // The picture over the page: the image's toolbar 展开, its block menu's 全屏查看, and a double-click on a
 // picture of the page that opens large (while editing; which pictures is
 // src/shared/zoom.mjs's: an image block's, or one in a table, a card, a column; a reader's single
 // click opens the kit's viewer instead, runtime/zoom.js, which leaves the page edited alone). The picture fits the
 // window (32px around it from 1020px wide), never larger than itself. The wheel zooms around the
-// pointer (25% to 400%), as do −, + and the keys − and +; the percentage puts it back to 100%; a
+// pointer (25% to 400%), as do −, + and the keys − and +, the way the workbench's picture view does (src/shared/pan-zoom.mjs); the percentage puts it back to 100%; a
 // zoomed picture is dragged about. A bar at the bottom: ‹ › (when the page has more pictures, ← →
 // too), −, the percentage, +, 下载, 关闭; it and the pointer hide after two seconds still. Esc, the
 // space bar or a click beside the picture closes it. In a workbench it covers the workbench's window
@@ -84,7 +85,7 @@ export function openViewer(picture, download) {
   });
   node.addEventListener("wheel", (event) => {
     event.preventDefault();
-    zoomTo(v.zoom * Math.exp(-event.deltaY * 0.0015), around(event));
+    zoomTo(v.zoom * wheelFactor(event.deltaY, event.deltaMode), around(event));
   }, { passive: false });
   node.addEventListener("pointerdown", (event) => {
     v.moved = false;
@@ -174,7 +175,7 @@ function fit() {
   const { naturalWidth: width, naturalHeight: height } = v.img;
   const { innerWidth: across, innerHeight: down } = v.host.win;
   const gap = across >= 1020 ? 32 : 0;
-  const scale = Math.min(1, (across - 2 * gap) / width, (down - 2 * gap) / height);
+  const scale = fitScale({ width: across, height: down }, { width, height }, { gap, cap: 1 });
   v.img.style.width = `${width * scale}px`;
   v.img.style.height = `${height * scale}px`;
   paint();
@@ -188,14 +189,11 @@ function around(event) {
 
 function zoomTo(value, at = null) {
   const v = viewer;
-  const zoom = Math.max(ZOOM.min, Math.min(ZOOM.max, Math.round(value * 1000) / 1000));
-  if (at) {
-    const k = zoom / v.zoom;
-    v.x = at.x - (at.x - v.x) * k;
-    v.y = at.y - (at.y - v.y) * k;
-  }
-  v.zoom = zoom;
-  if (zoom <= 1) {
+  const next = zoomView({ scale: v.zoom, x: v.x, y: v.y }, value, at, { ...ZOOM, places: 3 });
+  v.zoom = next.scale;
+  v.x = next.x;
+  v.y = next.y;
+  if (v.zoom <= 1) {
     v.x = 0;
     v.y = 0;
   }

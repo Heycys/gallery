@@ -3,15 +3,17 @@
 // many and 清除. A chip pressed opens its card (the condition, its value); a chip dragged sideways moves the
 // filter among the others. The cards: a column picked (a filter added, a sort added), a filter's, the
 // sorts'. What a card changes is the view's, written into the file (a filter's words a character at a time).
-import { applyView, chipParts, groupKeys, isActive, isRelative, NONE, newFilter, opDef, opsOf, relativeDates } from "./data/query.js";
-import { typeLabel, uid } from "./data/values.js";
-import { datePanel } from "./editors.js";
-import { paint } from "./ui/colors.js";
-import { composing, h, keyed, text, toggle, kids } from "./ui/dom.js";
-import { icon, typeIcon } from "./ui/icons.js";
-import { box, isWide, item, MENU_WIDTH, pop, sep } from "./ui/menu.js";
-import { moveItem, startReorder } from "./ui/reorder.js";
-import { pill } from "./ui/values.js";
+import { meOption, myName, ME, setMyName } from "./data/me.js";
+import { applyView, chipParts, groupKeys } from "./data/query.js";
+import { isActive, isRelative, NONE, newFilter, opDef, opsOf, RANGE_ROWS, rangeLabels, relativeDates } from "../../../shared/grid/query.mjs";
+import { typeLabel, uid } from "../../../shared/grid/types.mjs";
+import { datePanel } from "../../../shared/grid/editors.mjs";
+import { paint } from "../../../shared/grid/colors.mjs";
+import { composing, h, keyed, text, toggle, kids } from "../../../shared/grid/dom.mjs";
+import { icon, typeIcon } from "../../../shared/grid/icons.mjs";
+import { box, isWide, item, MENU_WIDTH, pop, sep } from "../../../shared/grid/menu.mjs";
+import { moveItem, startReorder } from "../../../shared/grid/reorder.mjs";
+import { pill } from "../../../shared/grid/values.mjs";
 import { w } from "./words.js";
 
 const DATE_FILTER_WIDTH = 284;
@@ -138,6 +140,9 @@ export function createFilterBar(store, db) {
     const on = isActive(filter, prop);
     const { name, op, value } = chipParts(filter, prop);
     const numeric = prop.type === "number" && opDef(prop, filter.op)?.needs === "number";
+    // "我" in it: whose it is, said on the chip (or that the reader has not said).
+    if (Array.isArray(filter.value) && filter.value.includes(ME)) node.setAttribute("data-doc-tip", myName() ? w("“我”是{0}", myName()) : w("还没选“我”是谁：打开筛选选一下"));
+    else node.removeAttribute("data-doc-tip");
     toggle(node, "on", on);
     toggle(node, "open", card?.kind === "filter" && card.id === filter.id);
     node.replaceChildren(...kids(typeIcon(prop.type, 14), on ? h("span", { class: "chip-text" }, h("b", null, name), numeric ? " " : "：", op ? `${op} ` : "", value) : h("span", null, name), icon("chevronDown", 12, { cls: "chip-chev" })));
@@ -266,10 +271,11 @@ export function createFilterBar(store, db) {
   function filterCard(anchor, id) {
     let query = "";
     const live = () => db.view().filters.find((filter) => filter.id === id);
-    // As wide as every card; a date's a little wider, its five relative days on one line above the month.
+    // As wide as every card; a date's a little wider, its five relative days on one line above the month (the buttons of its ranges too).
     const width = () => {
       const filter = live();
-      return filter && store.byId[filter.prop] && opDef(store.byId[filter.prop], filter.op)?.needs === "date" ? DATE_FILTER_WIDTH : MENU_WIDTH;
+      const needs = filter && store.byId[filter.prop] && opDef(store.byId[filter.prop], filter.op)?.needs;
+      return needs === "date" || needs === "range" ? DATE_FILTER_WIDTH : MENU_WIDTH;
     };
     const handle = pop(store.layer, anchor, {
       width: width(),
@@ -332,6 +338,8 @@ export function createFilterBar(store, db) {
               body.append(...kids(h("div", { class: "fe-opts" })));
             } else if (kind === "date") {
               body.append(...kids(h("div", { class: "date-quick" }), h("div", { class: "fe-note-slot" }), h("div", { class: "fe-date" })));
+            } else if (kind === "range") {
+              body.append(...kids(h("div", { class: "range-quick" }), h("div", { class: "muted sm fe-note" }, w("时间段会随今天变化"))));
             } else {
               body.append(...kids(h("div", { class: "muted sm fe-note" })));
             }
@@ -339,7 +347,8 @@ export function createFilterBar(store, db) {
           if (kind === "option") {
             const list = body.querySelector(".fe-opts");
             const chosen = now.value || [];
-            list.replaceChildren(...kids(...(prop.options || []).filter((option) => !query || option.name.toLowerCase().includes(query.toLowerCase())).map((option) => h("button", { type: "button", class: "fe-opt", on: { click: () => {
+            // "我" first of the options (not while the search narrows them): the option of the reader's name.
+            list.replaceChildren(...kids(query ? null : meRow(id, chosen.includes(ME)), ...(prop.options || []).filter((option) => !query || option.name.toLowerCase().includes(query.toLowerCase())).map((option) => h("button", { type: "button", class: "fe-opt", on: { click: () => {
               const value = live()?.value || [];
               setFilter(id, { value: value.includes(option.id) ? value.filter((each) => each !== option.id) : [...value, option.id] });
             } } }, box(chosen.includes(option.id), 14), pill(option)))));
@@ -356,6 +365,9 @@ export function createFilterBar(store, db) {
               holder.replaceChildren(...kids(panel.element));
               panel.focus();
             }
+          } else if (kind === "range") {
+            const labels = rangeLabels();
+            body.querySelector(".range-quick").replaceChildren(...kids(...RANGE_ROWS.map((ranges) => h("div", { class: "range-row" }, ...ranges.map((range) => h("button", { type: "button", class: `chip-btn${now.value === range ? " on" : ""}`, "data-opt": range, on: { click: () => setFilter(id, { value: range }) } }, labels[range]))))));
           } else if (kind === "none") {
             text(body.querySelector(".fe-note"), w("“{0}”{1}的记录", prop.name, def?.label ?? ""));
           } else if (field && document.activeElement !== field && field.value !== String(now.value ?? "")) {
@@ -366,6 +378,48 @@ export function createFilterBar(store, db) {
       },
     });
     return handle;
+  }
+
+  // The "我" row of a select's or a multi's card: a box, 我, and at its right whose it is now (the name, "未设置", or the name with
+  // "(这一列没有)" where the column has no option of it), a small button that asks again. Pressed with no name set it asks first.
+  function meRow(id, on) {
+    const filter = db.view().filters.find((each) => each.id === id);
+    const prop = store.byId[filter.prop];
+    const name = myName();
+    const who = h("button", { type: "button", class: "fe-me-who", "data-doc-tip": w("更改"), "aria-label": w("更改") }, name ? (meOption(prop) ? name : w("{0}（这一列没有）", name)) : w("未设置"));
+    const row = h("div", { class: `fe-me-row${name ? "" : " unset"}` });
+    who.addEventListener("click", () => askMe(id, row, !name));
+    const mark = h("button", { type: "button", class: "fe-opt", on: { click: () => {
+      if (!myName()) return askMe(id, row, true);
+      const value = db.view().filters.find((each) => each.id === id)?.value || [];
+      setFilter(id, { value: value.includes(ME) ? value.filter((each) => each !== ME) : [...value, ME] });
+    } } }, box(on, 14), h("span", { class: "fe-me-label" }, w("我")));
+    row.append(...kids(mark, who));
+    return row;
+  }
+
+  // “我”是哪一个？: the options of the column (as pills, twelve shown, the rest scrolled to), one picked is the name kept in this
+  // browser; where the reader had none (`andCheck`) it also checks "我" in the filter.
+  function askMe(id, anchor, andCheck) {
+    const filter = db.view().filters.find((each) => each.id === id);
+    const prop = filter && store.byId[filter.prop];
+    if (!prop) return;
+    pop(store.layer, anchor, {
+      width: 240,
+      placement: "right",
+      build: (node, api) => {
+        const options = prop.options || [];
+        const mine = meOption(prop);
+        node.append(...kids(h("div", { class: "menu-label-row" }, w("“我”是哪一个？")), h("div", { class: "fe-body" }, options.length
+          ? h("div", { class: "fe-opts", "data-scroll": "me" }, ...options.map((option) => h("button", { type: "button", class: "fe-opt", "data-opt": option.id, on: { click: () => {
+            api.close();
+            setMyName(option.name);
+            const value = db.view().filters.find((each) => each.id === id)?.value || [];
+            if (andCheck && !value.includes(ME)) setFilter(id, { value: [...value, ME] });
+          } } }, pill(option), mine?.id === option.id ? icon("check", 14, { cls: "fe-opt-check" }) : null)))
+          : h("div", { class: "muted sm fe-note" }, w("这一列还没有选项")))));
+      },
+    });
   }
 
   function opMenu(anchor, filter) {

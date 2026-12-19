@@ -76,7 +76,7 @@
 
     <section class="doc-section">
       <h2>文字</h2>
-      <p>段落：正文的一段，行内可以有<strong>粗体</strong>、<code>行内代码</code>、<a href="https://example.com/">链接</a>、<mark>高亮</mark>和<a href="#detail-card">详情卡片</a>的链接。</p>
+      <p>段落：正文的一段，行内可以有<strong>粗体</strong>、<code>行内代码</code>、<a href="https://example.com/">链接</a>、<mark>高亮</mark>和<a href="#detail-card">详情卡片</a>的链接，还有脚注<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="1"><sup>1</sup></span>。</p>
       <dialog id="detail-card">
         <h3>详情卡片</h3>
         <p>点开链接才看到的内容。</p>
@@ -285,6 +285,10 @@ print(sum(values.values()))</code></pre>
         <iframe class="doc-embed-frame" src="assets/embed.html" sandbox="allow-scripts" loading="lazy"></iframe>
         <figcaption>嵌入：随文档附带的 HTML 或 PDF 页面</figcaption>
       </figure>
+    </section>
+
+    <section class="doc-md-footnotes">
+      <div class="doc-md-footnote" data-md-footnote="1"><p>脚注：正文里的角标指向这里，脚注区是页面最后一块。</p></div>
     </section>
   </main>
   <script>

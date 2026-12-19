@@ -1,6 +1,7 @@
-import { UPLOAD_LIMITS, mediaUrl, sizeLimit } from "../../../shared/media.mjs";
-import { currentProjectBase, workspaceAddress } from "../../../shared/workspace-address.mjs";
+import { UPLOAD_LIMITS, assetFile, mediaAddress, mediaPath, mediaUrl, sizeLimit } from "../../../shared/media.mjs";
+import { currentProjectBase, pageDocument, workspaceAddress } from "../../../shared/workspace-address.mjs";
 import { cellPicture, pictureFile } from "../../components/table/index.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { ownHTML } from "../core.mjs";
 import { gestureLock } from "../gesture.mjs";
 import { drawAt, drawBox, layerOf } from "../overlay-layer.mjs";
@@ -34,9 +35,24 @@ const WIDTH = /^[1-9]\d{0,3}$/;
 const WEB = /^https?:\/\/[^\s"<>]+$/i;
 const DATA = /^data:image\/[a-z0-9.+-]+;base64,/i;
 // A file of a document's folder as the preview serves it (a copy of the page's HTML: named by its stamp, ?v=,
-// render/media-ref.mjs servedUrl), or as a cell's text writes it.
-const SERVED = /^(?:https?:\/\/[^/]+)?\/__gallery\/edit\/asset\/([^/?#]+)\/(assets\/[^/?#]+)(?:\?v=[0-9a-f]*)?$/;
-const FOLDER_FILE = /^assets\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+// render/media-ref.mjs servedUrl; read back by shared/media.mjs mediaAddress, where the address is made), or as a cell's
+// text writes it: { id, value } of the picture route's address, or null. One under this page's own base (a folder's /~fp-…,
+// on this page's origin: where its own files are served) read as that address is at the root (5a-J: a
+// folder's document's cell copied and pasted back by another program's way downloaded a copy of its own picture).
+const served = (src) => mediaAddress(atRoot(src), { routes: ["asset"], whole: true });
+function atRoot(src) {
+  const base = currentProjectBase();
+  if (!base || typeof src !== "string" || !src.includes(`${base}/__gallery/edit/`)) return src;
+  try {
+    const url = new URL(src, globalThis.location.href);
+    return url.origin === globalThis.location.origin && url.pathname.startsWith(`${base}/__gallery/edit/`) ? `${url.pathname.slice(base.length)}${url.search}` : src;
+  } catch {
+    return src;
+  }
+}
+// A file of the document's folder as a cell writes it, by the rule its place's (shared/document-refs.mjs, 2a: the server tells the page):
+// the old layout's assets/<file> (shared/media.mjs assetFile), as before; a folder's document's picture's path from it.
+const FOLDER_FILE = { test: (src) => (refs().name === "assets" ? src.startsWith("assets/") && assetFile(src) : refs().file(src, "picture")) };
 const CELL = '[data-ge-kind="cell"]';
 // The name of a picture's file in its address (its last part, its escapes read).
 const nameOf = (src) => {
@@ -56,11 +72,12 @@ const STYLE = `
   .ge-cellpic-handle { display: flex; align-items: center; justify-content: center; width: 12px; cursor: col-resize; }
   .ge-cellpic-handle::after { content: ""; width: 4px; height: 32px; max-height: 70%; border-radius: 4px; background: light-dark(rgb(55 53 47 / 35%), rgb(255 255 255 / 38%)); transition: background 120ms ease; }
   .ge-cellpic-handle:hover::after, html[data-ge-cellpic-resize] .ge-cellpic-handle::after { background: light-dark(rgb(55 53 47 / 60%), rgb(255 255 255 / 62%)); }
-  ${gestureLock("data-ge-cellpic-resize", { cursor: "col-resize" })}
+  ${gestureLock("data-ge-cellpic-resize", { cursor: "col-resize", holder: ".ge-cellpic-handle" })}
 `;
 
-// The report this page shows (its main's data-doc-id: its folder's name).
-const thisReport = () => document.querySelector(".doc-page")?.dataset.docId ?? null;
+// The document this page shows, as its media addresses name it (shared/workspace-address.mjs pageDocument: a workspace's slug,
+// a folder's document's file id).
+const thisReport = () => pageDocument(document);
 
 /**
  * active(): whether the tools may act. recordStep(host, before): a text step of a text block
@@ -229,11 +246,11 @@ export function createCellPictures({ active, recordStep, say, upload }) {
   }
 
   // A pasted picture's address as a file of this document's folder ({ path }), or null. `project`: the
-  // workspace the clipboard's own data said it was copied in (its /~ws-… base) where that is another one
+  // folder the clipboard's own data said it was copied in (its /~fp-… base) where that is another one
   // (`elsewhere`), whose document may have this one's name: its files are that one's.
   async function fileOf(src, from, here, project = null) {
-    const served = SERVED.exec(src);
-    const [report, file] = served ? [decodeURIComponent(served[1]), served[2]] : FOLDER_FILE.test(src) ? [from ?? here, src] : [null, null];
+    const servedAt = served(src);
+    const [report, file] = servedAt ? [decodeURIComponent(servedAt.id), servedAt.value] : FOLDER_FILE.test(src) ? [from ?? here, src] : [null, null];
     const elsewhere = project !== null;
     if (file && report === here && !elsewhere) return { path: file };
     const copied = async (address, name) => {
@@ -241,7 +258,7 @@ export function createCellPictures({ active, recordStep, say, upload }) {
       const blob = response.ok ? await response.blob() : null;
       return blob && /^image\//.test(blob.type) && blob.size <= UPLOAD_LIMITS.image ? { path: await sent(blob, name) } : null;
     };
-    if (file && report) return copied(elsewhere ? workspaceAddress(`/__gallery/edit/asset/${encodeURIComponent(report)}/${file}`, project) : mediaUrl("asset", encodeURIComponent(report), file), file.slice("assets/".length));
+    if (file && report) return copied(elsewhere ? workspaceAddress(mediaPath("asset", encodeURIComponent(report), file), project) : mediaUrl("asset", encodeURIComponent(report), file), file.split("/").pop());
     if (DATA.test(src)) return copied(src, "image");
     if (WEB.test(src)) return { path: (await upload("image", { url: src })).path };
     return null;
@@ -267,7 +284,7 @@ export function createCellPictures({ active, recordStep, say, upload }) {
     const list = [...addresses];
     // Copied in another workspace (the clipboard's own data says so: a table's cells say it too, cellsPayload).
     const project = origin.same === false && typeof origin.project === "string" && origin.project !== currentProjectBase() ? origin.project : null;
-    if (project !== null || list.some((src) => !(SERVED.exec(src)?.[1] === here || (FOLDER_FILE.test(src) && (from ?? here) === here)))) say(t("正在下载…"));
+    if (project !== null || list.some((src) => !(served(src)?.id === here || (FOLDER_FILE.test(src) && (from ?? here) === here)))) say(t("正在下载…"));
     await Promise.all(list.slice(0, MAX_PICTURES).map(async (src) => found.set(src, await fileOf(src, from, here, project).catch(() => null))));
     return found;
   }

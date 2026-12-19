@@ -8,6 +8,7 @@ import { create as embed } from "./embed/page.mjs";
 import { create as figure } from "./figure/page.mjs";
 import { create as file } from "./file/page.mjs";
 import { create as flowchart } from "./flowchart/page.mjs";
+import { create as footnote } from "./footnote/page.mjs";
 import { create as nodeAdder } from "./flowchart/add.mjs";
 import { create as icon } from "./icon/page.mjs";
 import { create as image } from "./image/page.mjs";
@@ -17,6 +18,7 @@ import { create as math } from "./math/page.mjs";
 import { create as media } from "./media/page.mjs";
 import { create as heading } from "./heading/page.mjs";
 import { create as paragraph } from "./paragraph/page.mjs";
+import { create as quote } from "./quote/page.mjs";
 import { create as section } from "./section/page.mjs";
 import { create as sheets } from "./sheets/page.mjs";
 import { create as sheetPills } from "./sheets/pills.mjs";
@@ -30,7 +32,7 @@ import { create as table } from "./table/page.mjs";
 // listeners onto the document as it is made, and media comes before the four blocks made of its
 // parts (block(id)). It is also the order they are asked in where every one is: the columns tidy
 // before the lists (`tidy`), an image takes a pasted file before a file block does (`acceptsFile`).
-const PAGES = { columns, code, list, flowchart, nodeAdder, details, dialog, paragraph, heading, section, icon, sheets, sheetPills, figure, media, image, file, bookmark, embed, math, table, database, installed };
+const PAGES = { columns, code, list, flowchart, nodeAdder, details, dialog, paragraph, heading, quote, section, icon, sheets, sheetPills, figure, media, image, file, bookmark, embed, math, table, database, installed, footnote };
 
 /**
  * Every component's page object, by its component's name (and the flowchart's "+", nodeAdder, and a

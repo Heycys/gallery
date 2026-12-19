@@ -1,4 +1,5 @@
 import { Z } from "../../../shared/layers.mjs";
+import { UI_ICONS } from "../../../shared/ui-icons.mjs";
 import { CODE_ICON, FORMULA_ICON, NOTE_ICON } from "../../components/icons.mjs";
 import { FROM_SELECTION, TYPE_INFO } from "../../components/registry.mjs";
 import { HIGHLIGHTS, TEXT_COLORS, UNDERLINE_COLORS } from "../marks.mjs";
@@ -7,31 +8,48 @@ import { hideTooltip, shortcut, tooltip } from "../tooltip.mjs";
 import { describeEffects } from "./brush.mjs";
 import { RINGS, colorName, recentColors } from "./colors.mjs";
 import { typeGrid } from "../type-grid.mjs";
-import { addStyle, appear, button, element, fadeIn, fadeOut, mount } from "../ui.mjs";
+import { allows } from "../profile.mjs";
+import { addStyle, appear, button, element, fadeIn, fadeOut, mount, still } from "../ui.mjs";
+import { ORDERS, barRows, defaultOrder, keepOrder, merged, readOrder, sameOrder, shownOrder } from "./order.mjs";
+import { EASE, SLIDE, createReorder } from "./reorder.mjs";
+import { onPreferences } from "../../../shared/preferences.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
-// The bar over selected text: a small
-// card below and right of the selection with two rows of four buttons on top (the format brush,
-// 应用格式, the clear-format T with a check; the color "A", bold, underline; clearing the format, inline code, a formula, and "更多" with a
-// link, strikethrough, italic, a detail card the selected text opens and, where the selection can be
-// annotated, 批注: annotate/) and, below a line, the block's type with what it can be turned into (the
-// blocks' type across blocks, "多个类型" for a mix). Each button names itself in a tooltip, with its
-// shortcut, nothing more; the brush's says what it remembers (brush.mjs), and a click puts that on
-// the selected text. The "A" shows the selection's text color and background; a click opens the
-// colors below it (最近使用, 文本颜色, 背景颜色, five swatches to a line, the
-// selection's own colors ringed). The underline button's line shows the selection's underline, its
-// color and weight (the icon's own line when there is none); a click opens the line below it: no
-// line or its colors on one line, its weights on the next. A second click closes either; so do
-// Esc and a press elsewhere. "更多" opens its list below it, resting on it or with a click. Resting
-// on the type row opens what the block can be turned into beside the bar. The bar shows the
-// selection's state and reports commands; the editor applies them (index.mjs). Swatches use the
-// kit's own classes, so they match the text in either theme (a background's, a span, shows the
-// words' fill; the cell bar draws its own as a block's: table/cell-bar.mjs). The icons are drawn here
-// (20px, thin lines). The bar fades in (no fade out); its panels fade in and out quickly and keep
-// inside the window.
+// The bar over selected text: a small card below and right of the selection, rows of four places on top (two; one while the
+// reader keeps three buttons or fewer on it, the card as tall as that) and, below a line, the block's type with what it can be
+// turned into (the blocks' type across blocks, "多个类型" for a mix). The last place of the last row is always "更多" (three
+// dots), its list beside the bar level with it; the places before it hold the buttons the reader keeps on the bar (seven at
+// most, one at least), the list the others (order.mjs: the reader drags them from one to the other and among themselves,
+// reorder.mjs; the user's 2026-12-16).
+// A Gallery document's bar by default (the user's 2026-12-16, 代码 and 公式 back on the bar by his 2026-12-18): the format brush
+// (应用格式, the clear-format T with a check where that one has its cross), the color "A", bold, underline; clearing the format,
+// inline code, a formula, 更多; its list 复制为富文本 (what is selected on the clipboard as other programs paste it:
+// clipboard/rich.mjs; Ctrl+Shift+C), a link, 批注, strikethrough, italic, a footnote and a detail card the selected text makes
+// (FROM_SELECTION, by their rank). On a page whose profile has neither colors nor underline (a Markdown document's:
+// profile.mjs) the brush, bold, italic, strikethrough; clearing the format, inline code, a formula, 更多; its list a link and 批注.
+// Each button names itself in a tooltip, with its shortcut, nothing more; the brush's says what it remembers (brush.mjs), and a
+// click puts that on the selected text. A button that cannot act on this selection is drawn off where it stands (its place
+// stays); in 更多 a block's row, 复制为富文本's and 批注's are left out instead, a link's and a formula's drawn off. A page that never
+// has one (no 批注 and no 复制为富文本 on a page of its own in a frame) has no place for it: the first rows of 更多 stand in the places
+// of those the bar would have (order.mjs shownOrder). The "A" shows the selection's text color and background; a click opens
+// the colors below it (最近使用, 文本颜色, 背景颜色, five swatches to a line, the selection's own colors ringed). The underline button's
+// line shows the selection's underline, its color and weight (the icon's own line when there is none); a click opens the line
+// below it: no line or its colors on one line, its weights on the next. Either in 更多: its row opens its panel where 更多's list
+// stands. A second click closes either; so do Esc and a press elsewhere. "更多" opens its list beside the bar (right of it, left
+// where there is no room: never over the bar's rows or its type row), resting on it or with a click, a second click closing it
+// (one right after resting opened it keeps it: RESTED_CLICK), blue while the selection has what its list holds; below its rows
+// a footer with a drag hint and, for a custom order, a reset icon. Resting on the type row opens
+// what the block can be turned into beside the bar, a click as on 更多. The bar shows the selection's state and reports commands;
+// the editor applies them (index.mjs). Swatches use the kit's own classes, so they match the text in either theme (a
+// background's, a span, shows the words' fill; the cell bar draws its own as a block's: table/cell-bar.mjs). The icons are
+// drawn here (20px, thin lines). The bar fades in (no fade out); its panels fade in and out quickly and keep inside the window.
 
 const TURN_DELAY = 100; // resting on the type row this long opens what the block can be turned into
 const MORE_DELAY = 150; // resting on "更多" this long opens its list
+// A click this soon after resting opened "更多" or the type row's panel is the press that meant to open it: it keeps it open (the
+// next closes it); one later, or on a panel a click opened, closes it (the user's of 2026-12-16: a second press closes what the
+// first opened).
+const RESTED_CLICK = 600;
 const LINE_COLORS = { none: t("无"), default: t("红色（默认）"), orange: t("橙色"), blue: t("蓝色"), purple: t("紫色"), plain: t("文字色") };
 const LINE_WEIGHTS = { thin: [t("细"), 1], default: [t("中（默认）"), 2], thick: [t("粗"), 3] }; // name, px, in the panel's order
 // The underline button's line, by the selection's underline weight (in the icon's units).
@@ -53,9 +71,13 @@ const ICONS = {
   code: CODE_ICON,
   formula: FORMULA_ICON,
   strike: svg('<path d="M13.4 6.6c-.5-1.2-1.7-1.9-3.3-1.9-1.9 0-3.3 1-3.3 2.5 0 1.3.9 2 2.4 2.5M6.5 13.2c.5 1.3 1.8 2.1 3.6 2.1 2 0 3.4-1 3.4-2.6 0-.7-.3-1.3-.8-1.7M3.75 10h12.5"/>'), // the owner's pick of 2026-11-17 (an S with a line across its middle)
+  // 高亮 (a vault's ==…==): the workbench's highlighter (components/icons.ts marker), its nib on the line it draws.
+  highlight: svg('<path d="m11.25 3.5 4.75 4.75-6.5 6.5H7.25l-1.5-1.5V11z"/><path d="m9.25 5.5 4.75 4.75"/><path d="M3.75 16.5h12.5"/>'),
   more: svg('<circle cx="4.75" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.25" cy="10" r="1.3" fill="currentColor" stroke="none"/>'),
   chevron: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6.25 4 4 4-4 4"/></svg>',
   none: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 12.5 12.5 3.5"/></svg>',
+  copy: svg(UI_ICONS.copy.body), // the block menu's 复制 (menu.mjs ICONS.copy)
+  reset: svg('<path d="M4.75 6.75A6 6 0 1 1 4 10.5"/><path d="M4.5 3.5v3.5H8"/>'), // the block menu's 恢复默认大小 (menu.mjs ICONS.reset)
 };
 
 const STYLE = `
@@ -64,19 +86,29 @@ const STYLE = `
   }
   /* With one of its menus open (the colors, the line, 更多, the types beside it) the bar stands on the menus' layer: over a notice, as every other menu does. */
   .ge-format:has(> :is(.ge-colors, .ge-more, .ge-format-sub):not([hidden])) { z-index: ${Z.menu}; }
-  .ge-format[hidden], .ge-format-sub[hidden], .ge-format-turn[hidden], .ge-format-sep[hidden], .ge-tool[hidden], .ge-more-item[hidden] { display: none; }
+  /* A database over the whole page (整页打开: the kit's database/full.js) stands over the page's text: no bar of it over the database (one in a record's details is in them, ui.mjs layer). */
+  :root.doc-database-full body > .ge-format { display: none; }
+  .ge-format[hidden], .ge-format-sub[hidden], .ge-format-turn[hidden], .ge-format-sep[hidden], .ge-format-row[hidden], .ge-tool[hidden], .ge-more-item[hidden] { display: none; }
   /* The bar sits on the text (look.mjs: a bar, its lighter shadow, 6px round its tools); its panels are cards (a menu's look). */
   .ge-format-box, .ge-format-sub { border-radius: var(--ge-r-card); background: var(--ge-bg); }
   .ge-format-box { display: flex; flex-direction: column; padding: 6px; overflow: hidden; box-shadow: var(--ge-shadow-bar); }
   .ge-format-sub { box-shadow: var(--ge-shadow-card); }
+  /* Its panels (更多's list, the colors, the line, the types beside it) keep a compositing layer of their own all the while they
+     show, not just for the 140ms of their growth (ui.mjs appear): with the layer dropped as the growth ended, the panel was drawn
+     again on the page's and its icons and words landed on other device pixels, a pixel or two down at 125%, one up at 150% (the
+     user's 2026-12-18: 更多's icons 突然往下偏移一两个像素点), as the workbench's menus did once (components.css .menu). */
+  .ge-format-sub, .ge-colors, .ge-more { will-change: transform; }
   .ge-format-row { display: flex; gap: 4px; height: 28px; } /* its buttons 4px apart, as its rows are */
   .ge-format-row + .ge-format-row { margin-top: 4px; }
+  /* The text's bar: its rows four places wide whatever they hold, 更多 always the last place of the last (order.mjs). */
+  .ge-format:not(.ge-cell-bar) .ge-format-row { width: calc(4 * 32px + 3 * 4px); }
+  .ge-format:not(.ge-cell-bar) .ge-format-row > .ge-tool[data-tool="more"] { margin-left: auto; }
   .ge-tool { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 28px; padding: 6px; border: 0; border-radius: var(--ge-r-ctl); background: transparent; color: var(--ge-ico); cursor: pointer; }
-  .ge-tool:hover:not(:disabled), .ge-tool[aria-expanded="true"] { background: var(--ge-hover); }
-  .ge-tool:active:not(:disabled) { background: var(--ge-press); }
+  .ge-tool:hover:not(:disabled, [aria-disabled="true"]), .ge-tool[aria-expanded="true"] { background: var(--ge-hover); }
+  .ge-tool:active:not(:disabled, [aria-disabled="true"]) { background: var(--ge-press); }
   /* A format the selection has: its glyph in the accent, no tint behind it. */
   .ge-tool[aria-pressed="true"] { color: var(--ge-accent); }
-  .ge-tool:disabled { opacity: .4; cursor: default; }
+  .ge-tool:is(:disabled, [aria-disabled="true"]) { opacity: .4; cursor: default; }
   /* Every glyph of the bar and of its panels one weight (the owner's 2026-11-17: one card, one size and weight): its icons 20px, its › 16px, every line 1.25px; bold's B alone drawn heavier, as what it stands for. */
   .ge-tool svg, .ge-format-turn svg { display: block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
   .ge-tool svg .ge-heavy { stroke-width: 1.7; }
@@ -109,26 +141,37 @@ const STYLE = `
   .ge-line .ge-colors-section:last-child .ge-colors-grid { grid-template-columns: repeat(3, 30px); }
   /* The list of "更多", below it. */
   .ge-more { position: absolute; z-index: 1; box-sizing: border-box; min-width: 180px; padding: var(--ge-card-pad); border-radius: var(--ge-r-card); background: var(--ge-bg); box-shadow: var(--ge-shadow-card); }
+  .ge-more { max-height: calc(100vh - 16px); overflow: hidden auto; overscroll-behavior: contain; }
   .ge-more[hidden] { display: none; }
   /* Its rows a menu's (menu.mjs .ge-pop-row): flush, 9px round, the row gray under the pointer. */
   .ge-more-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 9px 0 7px; border: 0; border-radius: var(--ge-r-row); background: transparent; color: var(--ge-tx); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
-  .ge-more-item:hover:not(:disabled) { background: var(--ge-hover-row); }
-  .ge-more-item:active:not(:disabled) { background: var(--ge-press); }
+  .ge-more-item:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ge-hover-row); }
+  .ge-more-item:active:not(:disabled, [aria-disabled="true"]) { background: var(--ge-press); }
   /* A row that takes something away (a table's 删除所在行): a menu's danger row, pale red behind red words under the pointer. */
   .ge-more-item[data-danger]:hover:not(:disabled) { background: var(--ge-danger-tint); }
   .ge-more-item[data-danger]:hover:not(:disabled), .ge-more-item[data-danger]:hover:not(:disabled) :is(svg, small) { color: var(--ge-btn-danger-text); }
   .ge-more-item[data-danger]:active:not(:disabled) { background: var(--ge-btn-danger); }
-  .ge-more-item:disabled { opacity: .4; cursor: default; }
+  .ge-more-item:is(:disabled, [aria-disabled="true"]) { opacity: .4; cursor: default; }
+  /* The color's row shows the "A" as its icon; the underline's row its line, never blue (as its button). */
+  .ge-more-item > .ge-ink-sample { flex: none; }
+  .ge-more-item[data-tool="underline"][aria-pressed="true"] svg { color: var(--ge-ico); }
+  /* A button dragged (reorder.mjs): its copy blue as the button is. */
+  .ge-format-ghost[data-pressed]:not([data-ghost-of="underline"]) svg { color: var(--ge-accent); }
   .ge-more-item svg { display: block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; color: var(--ge-ico); }
   .ge-more-item[aria-pressed="true"] svg { color: var(--ge-accent); }
   .ge-more-item > span { flex: 1; }
   .ge-more-item > small { margin-left: 16px; color: var(--ge-tx3); font-size: 12px; } /* a shortcut, the menu card's hint gray */
+  /* The footer keeps its height while the reset button comes and goes, including during a drag. */
+  .ge-more-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; padding: 2px 3px 0 9px; color: var(--ge-tx3); font-size: 12px; line-height: 1.6; white-space: nowrap; cursor: default; }
+  .ge-more-reset { width: 24px; height: 24px; padding: 3px; color: inherit; }
+  .ge-more-reset svg { width: 18px; height: 18px; }
+  .ge-more-reset:hover, .ge-more-reset:focus-visible { color: var(--ge-tx); }
   /* No weight of their own: the kit's color classes on the same sample win. */
-  :where(.ge-swatch > .ge-line-color) { color: inherit; text-decoration: underline 1.5px var(--doc-code-inline, #cf5148); text-underline-offset: 3px; }
+  :where(.ge-swatch > .ge-line-color) { color: inherit; text-decoration: underline 1.5px var(--doc-underline, #cf5148); text-underline-offset: 3px; }
   .ge-swatch > .ge-line-weight > i { display: block; width: 16px; border-radius: 1px; background: var(--ge-ico); }
   /* The underline button's line: the selection's underline color (--ge-line-ink, set from the kit's
      own), the icon's own color when it has none. */
-  .ge-tool .ge-line-mark { stroke: var(--ge-line-ink, currentColor); }
+  :is(.ge-tool, .ge-more-item) .ge-line-mark { stroke: var(--ge-line-ink, currentColor); }
   .ge-swatch > .ge-line-none { text-decoration: none; }
   /* Its line shows the selection's underline; it never turns blue for it. */
   .ge-tool[data-tool="underline"][aria-pressed="true"] { color: var(--ge-ico); }
@@ -177,12 +220,6 @@ export function listItem(name, label, icon, action, keys = null) {
 }
 
 /**
- * `run(command, value)`: "bold", "italic", "strike", "code", "clear", "link", "formula" or a type
- * that says `fromSelection`; "brush" (the format brush); "text" / "highlight" with a color name (null removes it);
- * "underline" with false (no underline); "underlineColor" / "underlineWeight" with a value of that
- * facet; "turn" with the type the block is turned into; "annotate" (批注).
- */
-/**
  * A panel of a bar standing below one of the bar's controls (`left`: its left edge in the bar, the
  * control's by default), kept inside the window: moved left when it would leave it on the right, put
  * above the control when there is no room below. The format bar's panels and the cell bar's.
@@ -195,34 +232,79 @@ export function belowControl(panel, control, left = control.offsetLeft) {
   if (rect.bottom > innerHeight - 8) panel.style.top = `${control.offsetTop - 4 - panel.offsetHeight}px`;
 }
 
-export function createFormatBar(run) {
+/**
+ * `run(command, value)`: "bold", "italic", "strike", "code", "clear", "link", "formula" or a type
+ * that says `fromSelection`; "brush" (the format brush); "text" / "highlight" with a color name (null removes it);
+ * "underline" with false (no underline); "underlineColor" / "underlineWeight" with a value of that
+ * facet; "turn" with the type the block is turned into; "annotate" (批注); "rich" (复制为富文本).
+ * `has(id)`: whether the page has the button `id` at all (a page of its own in a frame has no 批注 and no 复制为富文本);
+ * `say`: the status line.
+ */
+export function createFormatBar(run, { has = () => true, say = () => {} } = {}) {
   formatLook();
 
-  const sample = element("span", { class: "ge-ink-sample", text: "A" });
-
-  const tools = {
-    brush: tool("brush", t("应用格式"), ICONS.brush, () => run("brush"), () => `${describeEffects() || t("先给文字设置格式，这里会记住")}\n${shortcut("mod+shift+h")}`),
-    color: tool("color", t("文字颜色"), sample, () => (current === "color" ? closeSub() : openColors())),
-    bold: tool("bold", t("加粗"), ICONS.bold, () => run("bold"), shortcut("mod+b")),
-    underline: tool("underline", t("下划线"), ICONS.underline, () => (current === "line" ? closeSub() : openLine()), shortcut("mod+u")),
-    clear: tool("clear", t("清除格式"), ICONS.clear, () => run("clear"), shortcut("mod+alt+\\")),
-    code: tool("code", t("代码"), ICONS.code, () => run("code"), shortcut("mod+e")),
-    formula: tool("formula", t("公式"), ICONS.formula, () => run("formula"), shortcut("mod+shift+e")),
-    more: tool("more", t("更多"), ICONS.more, () => {
-      clearTimeout(timer);
-      if (current !== "more") openMore(); // resting on it may have opened it already: a click never closes it
-    }),
+  // The page's kind of bar (order.mjs): a Markdown page's, where the profile has neither colors nor underline.
+  const kind = !allows("color") && !allows("underline") ? "markdown" : "gallery";
+  const samples = []; // the "A"s: the color's button and its row
+  const sample = () => {
+    const node = element("span", { class: "ge-ink-sample", text: "A" });
+    samples.push(node);
+    return node;
   };
-  for (const name of ["more", "color", "underline"]) tools[name].setAttribute("aria-expanded", "false");
+  // Every button there may be, by its id (its data-tool): its name, icon and shortcut; `mark`, the format it shows pressed;
+  // `panel`, the panel it opens; `off(state)`, drawn off for the selection; `gone(state)`, drawn off on the bar and left out of 更多.
+  const SPECS = {
+    brush: { label: t("应用格式"), icon: ICONS.brush, keys: "mod+shift+h", hint: () => `${describeEffects() || t("先给文字设置格式，这里会记住")}\n${shortcut("mod+shift+h")}` },
+    color: { label: t("文字颜色"), panel: "color" },
+    bold: { label: t("加粗"), icon: ICONS.bold, keys: "mod+b", mark: "bold" },
+    underline: { label: t("下划线"), icon: ICONS.underline, keys: "mod+u", mark: "underline", panel: "line" },
+    clear: { label: t("清除格式"), icon: ICONS.clear, keys: "mod+alt+\\" },
+    link: { label: t("链接"), icon: ICONS.link, keys: "mod+k", mark: "link", off: (state) => !state.links },
+    annotate: { label: t("批注"), icon: NOTE_ICON, keys: "mod+alt+m", gone: (state) => !state.annotates },
+    rich: { label: t("复制为富文本"), icon: ICONS.copy, keys: "mod+shift+c", gone: (state) => !state.richCopy },
+    code: { label: t("代码"), icon: ICONS.code, keys: "mod+e", mark: "code" },
+    formula: { label: t("公式"), icon: ICONS.formula, keys: "mod+shift+e", off: (state) => !state.formula },
+    strike: { label: t("删除线"), icon: ICONS.strike, keys: "mod+shift+x", mark: "strike" },
+    highlight: { label: t("高亮"), icon: ICONS.highlight, mark: "highlight" }, // (a vault's: on and off, yellow; a colour's kept as it is)
+    italic: { label: t("斜体"), icon: ICONS.italic, keys: "mod+i", mark: "italic" },
+  };
+  for (const { type, label, icon, keys } of FROM_SELECTION) SPECS[type] = { label, icon, keys, gone: (state) => !(state.fromSelection ?? []).includes(type) }; // the blocks selected text makes
+
+  // Each button the page has twice: on the bar and as a row of 更多; one of the two is in place.
+  const nodes = {};
+  for (const id of [...ORDERS[kind].bar, ...ORDERS[kind].more]) {
+    if (!has(id) || !SPECS[id]) continue;
+    const spec = SPECS[id];
+    const keys = spec.keys ? shortcut(spec.keys) : null;
+    const tile = tool(id, spec.label, spec.icon ?? sample(), act(id, "tile"), spec.hint ?? keys);
+    const row = listItem(id, spec.label, spec.icon ?? "", act(id, "row"), keys);
+    if (!spec.icon) row.prepend(sample());
+    if (spec.panel) tile.setAttribute("aria-expanded", "false");
+    nodes[id] = { tile, row };
+  }
+  const hasNode = (id) => Object.hasOwn(nodes, id);
+
+  // A button's click, or its row's: off, nothing; a panel's, it opens below the button (below 更多 from its row) or closes.
+  function act(id, from) {
+    return () => {
+      const { tile, row } = nodes[id];
+      if ((from === "tile" ? tile : row).getAttribute("aria-disabled") === "true") return;
+      const panel = SPECS[id].panel;
+      if (!panel) return run(id);
+      const trigger = from === "tile" ? tile : moreTool;
+      if (current === panel && PANELS[panel].trigger === trigger) return closeSub();
+      (panel === "color" ? openColors : openLine)(trigger);
+    };
+  }
+
+  const moreTool = tool("more", t("更多"), ICONS.more, () => pressed("more"));
+  moreTool.setAttribute("aria-expanded", "false");
   const turnIcon = element("span", { class: "ge-format-icon" });
   const turnLabel = element("span");
   const turn = element("button", { type: "button", class: "ge-format-turn", "aria-label": t("转换为"), "aria-expanded": "false" }, turnIcon, turnLabel);
   turn.insertAdjacentHTML("beforeend", ICONS.chevron);
   turn.addEventListener("mousedown", (event) => event.preventDefault()); // keep the selection
-  turn.addEventListener("click", () => {
-    clearTimeout(timer);
-    if (current !== "turn") openTurn(); // resting on it may have opened it already: a click never closes it
-  });
+  turn.addEventListener("click", () => pressed("turn"));
   const separator = element("div", { class: "ge-format-sep", role: "separator" });
 
   // ---------- the colors ----------
@@ -240,50 +322,113 @@ export function createFormatBar(run) {
     }
   }
 
-  // ---------- "更多" ----------
+  // ---------- the rows, "更多", the order ----------
 
-  const items = {
-    link: listItem("link", t("链接"), ICONS.link, () => run("link"), shortcut("mod+k")),
-    strike: listItem("strike", t("删除线"), ICONS.strike, () => run("strike"), shortcut("mod+shift+x")),
-    italic: listItem("italic", t("斜体"), ICONS.italic, () => run("italic"), shortcut("mod+i")),
-    annotate: listItem("annotate", t("批注"), NOTE_ICON, () => run("annotate"), shortcut("mod+alt+m")),
-  };
-  const blocksFrom = FROM_SELECTION.map(({ type, label, icon }) => listItem(type, label, icon, () => run(type))); // the blocks selected text makes
-  const more = element("div", { class: "ge-more", role: "menu", "aria-label": t("更多"), hidden: "" }, items.link, items.strike, items.italic, ...blocksFrom, items.annotate);
+  const rows = [element("div", { class: "ge-format-row" }), element("div", { class: "ge-format-row" })];
+  const list = element("div", { class: "ge-more", role: "menu", "aria-label": t("更多"), hidden: "" });
+  const resetLine = element("div", { class: "ge-format-sep", role: "separator" });
+  const label = t("恢复默认顺序");
+  const reset = button(null, () => {
+    hideTooltip();
+    order = defaultOrder(kind);
+    keepOrder(kind, order);
+    relay(true);
+  }, { class: "ge-tool ge-more-reset", role: "menuitem", "aria-label": label });
+  reset.innerHTML = ICONS.reset;
+  tooltip(reset, label);
+  const hint = element("div", { class: "ge-more-hint" }, element("span", { text: t("拖拽可自定义位置") }), reset);
+  hint.addEventListener("mousedown", (event) => event.preventDefault());
+  let order = readOrder(kind); // every button of the kind, as the reader keeps them
+  let shown = shownOrder(order, hasNode); // those the page has (shown.lent: rows of 更多 in the places of those it has not)
+  let lastState = null; // the selection's, as show() was last given it
+  let lastAt = null; // where show() was last told the selection ends
+  let heldRows = 0; // while a button is dragged: the most rows the bar has had meanwhile (it loses none until the drag is over)
+
+  // The bar's rows and 更多's list as `arranged` says (`place` { id, part }: the one dragged, drawn as the empty place it
+  // would land in); one row of four for three buttons or fewer, else two, 更多 the last place of the last (barRows; while a
+  // button is dragged the bar gains a row it needs but loses none, so the places stand still under the pointer); below its rows a
+  // line and a hint. The reset icon is available only for a custom order outside a drag.
+  function lay(arranged, place = null) {
+    const tiles = arranged.bar.map((id) => nodes[id].tile);
+    const need = barRows(tiles.length);
+    heldRows = place ? Math.max(heldRows, need) : 0;
+    const two = (place ? heldRows : need) === 2;
+    rows[0].replaceChildren(...(two ? tiles.slice(0, 4) : [...tiles, moreTool]));
+    rows[1].replaceChildren(...(two ? [...tiles.slice(4), moreTool] : []));
+    rows[1].hidden = !two;
+    reset.hidden = Boolean(place) || sameOrder(order, defaultOrder(kind));
+    list.replaceChildren(...arranged.more.map((id) => nodes[id].row), resetLine, hint);
+    for (const [id, { tile, row }] of Object.entries(nodes)) {
+      tile.toggleAttribute("data-ge-place", place?.id === id && place.part === "bar");
+      row.toggleAttribute("data-ge-place", place?.id === id && place.part === "more");
+    }
+    if (lastState) refresh(lastState);
+  }
+  // The kept order laid out again (a drag over, another page changed it, 恢复默认顺序), the list where 更多 is; `animate`: each
+  // button slides to its place and the card grows or shrinks to its rows (reshape).
+  function relay(animate = false) {
+    shown = shownOrder(order, hasNode);
+    if (animate && !node.hidden) reshape(() => lay(shown));
+    else {
+      lay(shown);
+      if (lastAt && !node.hidden) standBy(lastAt);
+    }
+    if (current === "more") placeMore();
+  }
+  lay(shown);
+  // The buttons and rows in place now (not 更多, not 恢复默认顺序).
+  const placed = () => [...rows[0].children, ...rows[1].children, ...list.children].filter((each) => each !== moreTool && each.dataset.tool && hasNode(each.dataset.tool));
+
+  // Which of them the selection has on, which are off, which rows of 更多 it leaves out; 更多 blue while one of its rows is on.
+  function refresh(state) {
+    for (const [id, { tile, row }] of Object.entries(nodes)) {
+      const spec = SPECS[id];
+      if (spec.mark) for (const each of [tile, row]) each.setAttribute("aria-pressed", String(Boolean(state[spec.mark])));
+      const off = spec.off?.(state) ?? false;
+      const gone = spec.gone?.(state) ?? false;
+      switchOff(tile, off || gone);
+      switchOff(row, off);
+      row.hidden = gone && !row.hasAttribute("data-ge-place"); // no row to press for what it cannot do
+    }
+    moreTool.setAttribute("aria-pressed", String(shown.more.some((id) => id !== "underline" && !nodes[id].row.hidden && nodes[id].row.getAttribute("aria-pressed") === "true")));
+  }
+  const switchOff = (node, off) => (off ? node.setAttribute("aria-disabled", "true") : node.removeAttribute("aria-disabled"));
 
   const sub = element("div", { class: "ge-format-sub", hidden: "" });
-  const box = element("div", { class: "ge-format-box" },
-    element("div", { class: "ge-format-row" }, tools.brush, tools.color, tools.bold, tools.underline),
-    element("div", { class: "ge-format-row" }, tools.clear, tools.code, tools.formula, tools.more),
-    separator, turn);
-  const node = element("div", { class: "ge-format", role: "toolbar", "aria-label": t("文字格式"), hidden: "" }, box, sub, colors, line, more);
+  const box = element("div", { class: "ge-format-box" }, rows[0], rows[1], separator, turn);
+  const node = element("div", { class: "ge-format", role: "toolbar", "aria-label": t("文字格式"), hidden: "" }, box, sub, colors, line, list);
   mount(node);
 
   let block = null; // { current, types } of the block the selection is in, or null
-  // The panel open, one at a time: the colors below the "A", the underline's line below its button, the
+  // The panel open, one at a time: the colors below the "A" (or 更多), the underline's line below its button (or 更多), the
   // list of "更多" below it, what the block can be turned into beside the bar (PANELS).
   let current = null;
   let lineState = { color: null, weight: null }; // the selection's underline facets
   const inks = new Map(); // a line color's own (the kit's), read once
   let timer = 0; // a panel about to open or close
+  let restedAt = 0; // when resting on its control opened the panel open (0: a click opened it)
 
-  // The "A" and the underline button show the selection's colors and underline; the panels ring them.
+  // The "A"s and the underline's button and row show the selection's colors and underline; the panels ring them.
   function paint(state) {
     const { text, highlight } = state;
-    sample.className = ["ge-ink-sample", text && `doc-text-${text}`, highlight && `doc-highlight-${highlight}`].filter(Boolean).join(" ");
-    sample.setAttribute("data-ring", highlight ?? "default");
+    for (const each of samples) {
+      each.className = ["ge-ink-sample", text && `doc-text-${text}`, highlight && `doc-highlight-${highlight}`].filter(Boolean).join(" ");
+      each.setAttribute("data-ring", highlight ?? "default");
+    }
     selected = { text, highlight };
     markColors();
     lineState = state.underline ? { color: state.underlineColor ?? null, weight: state.underlineWeight ?? null } : { color: "none", weight: null };
     markLine();
-    // The underline button's line: the selection's underline (a mix of them as the default), else the icon's own.
-    const mark = tools.underline.querySelector(".ge-line-mark");
-    if (state.underline) {
-      mark.style.strokeWidth = String(LINE_STROKE[state.underlineWeight ?? "default"]);
-      tools.underline.style.setProperty("--ge-line-ink", ink(state.underlineColor ?? "default"));
-    } else {
-      mark.style.strokeWidth = "";
-      tools.underline.style.removeProperty("--ge-line-ink");
+    // The underline's line: the selection's underline (a mix of them as the default), else the icon's own.
+    for (const each of nodes.underline ? [nodes.underline.tile, nodes.underline.row] : []) {
+      const mark = each.querySelector(".ge-line-mark");
+      if (state.underline) {
+        mark.style.strokeWidth = String(LINE_STROKE[state.underlineWeight ?? "default"]);
+        each.style.setProperty("--ge-line-ink", ink(state.underlineColor ?? "default"));
+      } else {
+        mark.style.strokeWidth = "";
+        each.style.removeProperty("--ge-line-ink");
+      }
     }
   }
 
@@ -299,12 +444,23 @@ export function createFormatBar(run) {
 
   // ---------- the panels: the colors, the line, the list of "更多", the types beside the type row ----------
 
-  // Opens panel `name` (PANELS): the one open goes, `fill` makes what it holds, `place` puts it by its trigger.
-  function openPanel(name, fill, place) {
+  // "更多" or the type row pressed: its panel opened; open already, kept open where resting opened it a moment ago (the press
+  // meant to open it: RESTED_CLICK), else closed.
+  function pressed(name) {
+    clearTimeout(timer);
+    if (current !== name) PANELS[name].open();
+    else if (restedAt && performance.now() - restedAt < RESTED_CLICK) restedAt = 0;
+    else closeSub();
+  }
+
+  // Opens panel `name` (PANELS) from `trigger` (its own by default): the one open goes, `fill` makes what it holds, `place` puts it by its trigger.
+  function openPanel(name, fill, place, trigger = PANELS[name].trigger) {
     closeSub();
     hideTooltip();
     current = name;
-    const { node: panel, trigger } = PANELS[name];
+    restedAt = 0; // opened by a click (hover() says when resting opened it)
+    PANELS[name].trigger = trigger;
+    const { node: panel } = PANELS[name];
     fill?.();
     for (const animation of panel.getAnimations?.() ?? []) animation.cancel(); // a fade out under way
     panel.hidden = false;
@@ -313,14 +469,20 @@ export function createFormatBar(run) {
     appear(panel, trigger.getBoundingClientRect());
   }
 
-  // Resting on what opens a panel opens it; leaving both closes it a little later ("更多", the type row).
+  // Resting on what opens a panel opens it; leaving both closes it a little later ("更多", the type row). Not while a button is
+  // dragged: the bar holds the pointer then (reorder.mjs), and 更多 stays open under it.
   function hover(name, delay) {
     const { node: panel, trigger: control, open } = PANELS[name];
     control.addEventListener("pointerenter", () => {
+      if (reorder.active) return;
       clearTimeout(timer);
-      if (current !== name) timer = setTimeout(open, delay);
+      if (current !== name) timer = setTimeout(() => {
+        open();
+        if (current === name) restedAt = performance.now();
+      }, delay);
     });
     const leave = () => {
+      if (reorder.active) return;
       clearTimeout(timer);
       if (current === name) timer = setTimeout(closeSub, LEAVE);
     };
@@ -329,8 +491,8 @@ export function createFormatBar(run) {
     panel.addEventListener("pointerleave", leave);
   }
 
-  // Below the "A", its left edge with the "A"'s (above it when there is no room below).
-  function openColors() {
+  // Below the "A" (or 更多), its left edge with the trigger's (above it when there is no room below).
+  function openColors(trigger) {
     openPanel("color", () => {
       const marked = (list) => list.map((node) => (node.setAttribute("data-mark", ""), node));
       colors.replaceChildren(
@@ -339,13 +501,13 @@ export function createFormatBar(run) {
         section(t("背景颜色"), marked([null, ...HIGHLIGHTS].map((value) => swatch("highlight", value)))),
       );
       markColors();
-    }, () => belowControl(colors, tools.color));
+    }, () => (trigger === moreTool ? besideBar(colors) : belowControl(colors, trigger)), trigger);
   }
 
-  // Below the underline button: no line or the line's colors, then its weights (the selection's
+  // Below the underline button (or 更多): no line or the line's colors, then its weights (the selection's
   // ringed; the weights drawn plain, in no color). A color or weight picked underlines the text so,
   // keeping the other facet as the text has it (red and 2px where it had no underline).
-  function openLine() {
+  function openLine(trigger) {
     const cell = (family, value, name, sample) => {
       const node = button(null, () => (value === "none" ? run("underline", false) : run(family, value)), { class: "ge-swatch", "aria-label": value === "none" ? name : t("下划线{0}", name), "data-family": family, "data-value": value, "data-ring": family !== "underlineColor" || value === "plain" || value === "none" ? "default" : value === "default" ? "red" : value });
       node.append(sample);
@@ -361,7 +523,7 @@ export function createFormatBar(run) {
     openPanel("line", () => {
       line.replaceChildren(section(t("线的颜色"), colorRow), section(t("线的粗细"), weights));
       markLine();
-    }, () => belowControl(line, tools.underline, Math.max(0, tools.underline.offsetLeft - 8)));
+    }, () => (trigger === moreTool ? besideBar(line) : belowControl(line, trigger, Math.max(0, trigger.offsetLeft - 8))), trigger);
   }
   function markLine() {
     const facet = { underlineColor: "color", underlineWeight: "weight" };
@@ -386,20 +548,54 @@ export function createFormatBar(run) {
     });
   }
 
-  // Below "更多": a link, strikethrough, italic, a detail card and 批注.
+  // `panel` beside the bar, level with "更多" (its first row with it), as the types stand beside the type row: right of the bar,
+  // left of it where there is no room, below the card where there is none either (above it where that has none), lifted where
+  // it would leave the window; never over the bar's rows or its type row (the user's 2026-12-16 visual check: below 更多 it hid
+  // the type row). 更多's list stands so, and what a row of it opens (the colors, the line).
+  function besideBar(panel) {
+    const width = document.documentElement.clientWidth || innerWidth;
+    const height = document.documentElement.clientHeight || innerHeight;
+    if (panel === list) {
+      panel.style.maxHeight = "";
+      panel.scrollTop = 0;
+    }
+    const top = moreTool.offsetTop - (parseFloat(getComputedStyle(panel).paddingTop) || 0);
+    panel.style.top = `${top}px`;
+    panel.style.left = `${box.offsetWidth + 4}px`;
+    let rect = panel.getBoundingClientRect();
+    if (rect.right > width - 8) {
+      panel.style.left = `${-panel.offsetWidth - 4}px`;
+      rect = panel.getBoundingClientRect();
+      if (rect.left < 8) {
+        // Room on neither side: below the card, its right edge with the card's, inside the window.
+        const left = node.getBoundingClientRect().left;
+        const wanted = left + box.offsetWidth - panel.offsetWidth;
+        panel.style.left = `${Math.max(8, Math.min(wanted, width - 8 - panel.offsetWidth)) - left}px`;
+        panel.style.top = `${box.offsetHeight + 4}px`;
+        if (panel.getBoundingClientRect().bottom > height - 8) {
+          const bar = node.getBoundingClientRect();
+          const above = bar.top - 12, below = height - bar.bottom - 12;
+          if (panel === list) panel.style.maxHeight = `${Math.max(0, above, below)}px`;
+          if (panel !== list || above >= below) panel.style.top = `${-panel.offsetHeight - 4}px`;
+        }
+        return;
+      }
+    }
+    const y = Math.max(8, Math.min(rect.top, height - 8 - rect.height));
+    if (y !== rect.top) panel.style.top = `${top + y - rect.top}px`;
+  }
+  const placeMore = () => besideBar(list);
   function openMore() {
-    openPanel("more", null, () => belowControl(more, tools.more));
+    openPanel("more", null, placeMore);
   }
 
   // Each panel with what opens it and what it opens; the lists made again as they open are emptied as they go.
   const PANELS = {
-    color: { node: colors, trigger: tools.color, open: openColors, emptied: true },
-    line: { node: line, trigger: tools.underline, open: openLine, emptied: true },
-    more: { node: more, trigger: tools.more, open: openMore },
+    color: { node: colors, trigger: nodes.color?.tile ?? moreTool, open: () => openColors(nodes.color.tile), emptied: true },
+    line: { node: line, trigger: nodes.underline?.tile ?? moreTool, open: () => openLine(nodes.underline.tile), emptied: true },
+    more: { node: list, trigger: moreTool, open: openMore },
     turn: { node: sub, trigger: turn, open: openTurn, emptied: true },
   };
-  hover("turn", TURN_DELAY);
-  hover("more", MORE_DELAY);
 
   // The panel open fades out; returns whether one was open (`at once`: the bar goes too).
   function closeSub(atOnce = false) {
@@ -413,6 +609,83 @@ export function createFormatBar(run) {
     return true;
   }
 
+  // The bar by the selection (`at`: show()'s), its corner below and right of its last character (above where there is no room).
+  function standBy(at) {
+    const { offsetWidth: width, offsetHeight: height } = box;
+    const { left, top } = besideText(at, { width, height });
+    // Layout snaps the resting position to device pixels. A permanent translated parent
+    // resamples the composited panels on fractional display scales and blurs the text.
+    node.style.left = `${Math.round(left)}px`;
+    node.style.top = `${Math.round(top)}px`;
+  }
+
+  // `change` lays the bar out again, each button sliding to its place (reorder.mjs slide); a card of other rows then grows or
+  // shrinks to them with its type row (SLIDE), where its new size puts it by the selection (none of it under reduced motion).
+  function reshape(change) {
+    const height = box.offsetHeight;
+    const from = node.getBoundingClientRect();
+    const below = [separator, turn].filter((each) => !each.hidden).map((each) => [each, each.offsetTop]);
+    reorder.slide(change);
+    if (box.offsetHeight === height) return;
+    if (lastAt) standBy(lastAt);
+    if (still()) return;
+    const options = { duration: SLIDE, easing: EASE };
+    box.animate?.([{ height: `${height}px` }, { height: `${box.offsetHeight}px` }], options);
+    const to = node.getBoundingClientRect();
+    if (to.left !== from.left || to.top !== from.top) node.animate?.([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: "none" }], options);
+    for (const [each, top] of below) each.animate?.([{ transform: `translateY(${top - each.offsetTop}px)` }, { transform: "none" }], options);
+  }
+
+  // ---------- the reader's order: a button dragged (reorder.mjs) ----------
+
+  let ended = null; // where the pointer let a drag go
+  const reorder = createReorder({
+    root: node,
+    rows: () => rows,
+    moreTile: () => moreTool,
+    list: () => list,
+    listOpen: () => current === "more",
+    openList: openMore,
+    shown: () => shown,
+    lay,
+    nodes: placed,
+    tail: () => [resetLine, hint], // below 更多's rows: they slide with them (reorder.mjs slide)
+    visible: (id) => !nodes[id].row.hidden,
+    lifting() {
+      clearTimeout(timer);
+      if (current && current !== "more") closeSub(); // its colors, its line, the types: they stand where the buttons move
+    },
+    done(next, at, { dragged, refused }) {
+      ended = at;
+      if (next) {
+        const before = order;
+        order = merged(order, next, { lent: shown.lent, dragged });
+        if (!sameOrder(before, order)) keepOrder(kind, order);
+      }
+      if (refused) say(t("格式条上至少留一个按钮"));
+      relay(true);
+      // 更多 open and the pointer let go off it and its list: it closes a little later, as when the pointer leaves it.
+      const under = ended ? document.elementFromPoint(ended.x, ended.y) : null;
+      if (current === "more" && !(under && (list.contains(under) || moreTool.contains(under)))) timer = setTimeout(closeSub, LEAVE);
+    },
+  });
+  node.addEventListener("pointerdown", (event) => {
+    const item = event.target.closest?.(".ge-tool[data-tool], .ge-more-item[data-tool]");
+    const id = item?.dataset.tool;
+    if (!id || !hasNode(id) || (item !== nodes[id].tile && item !== nodes[id].row)) return;
+    reorder.press(event, { id, part: item === nodes[id].tile ? "bar" : "more", node: item });
+  });
+  // The reader's order changed in another page (another document, the same in another tab): this one follows.
+  onPreferences(() => {
+    if (reorder.active) return;
+    const next = readOrder(kind);
+    if (sameOrder(next, order)) return;
+    order = next;
+    relay();
+  });
+  hover("turn", TURN_DELAY);
+  hover("more", MORE_DELAY);
+
   return {
     node,
     get visible() { return !node.hidden; },
@@ -424,23 +697,20 @@ export function createFormatBar(run) {
      * Show by `at`: { right, bottom } of the selection's last character (below and right of it)
      * and the selection's `top` (above it when there is no room below). state: { bold,
      * italic, strike, underline, code, link, text, highlight, underline facets } of the selection, what it allows
-     * ({ links, fromSelection, formula, annotates }), and `block`: { current, types, first? } (what the block, or the
+     * ({ links, fromSelection: the types of FROM_SELECTION offered, formula, annotates, richCopy }), and `block`: { current, types, first? } (what the block, or the
      * blocks of text across blocks, can be turned into; current null and `first` the first block's
      * type for several of different types) or null.
      */
     show(at, state) {
-      for (const name of ["bold", "underline", "code"]) tools[name].setAttribute("aria-pressed", String(state[name]));
-      for (const name of ["link", "strike", "italic"]) items[name].setAttribute("aria-pressed", String(state[name]));
-      tools.more.setAttribute("aria-pressed", String(state.link || state.strike || state.italic)); // what "更多" holds is on
-      items.link.disabled = !state.links;
-      for (const item of blocksFrom) item.hidden = !state.fromSelection || state.link; // no row to press for what it cannot do
-      items.annotate.hidden = !state.annotates;
-      tools.formula.disabled = !state.formula;
+      lastState = state;
+      lastAt = at;
+      refresh(state);
       paint(state);
       const same = block && state.block && block.current === state.block.current && block.types.join() === state.block.types.join();
       block = state.block && state.block.types.length > 1 ? state.block : null;
       if (!same && current === "turn") closeSub();
-      turn.hidden = separator.hidden = !block;
+      turn.hidden = !block;
+      separator.hidden = !block;
       if (block) {
         // Several blocks of different types: "多个类型" by the first one's icon.
         const { label, icon: markup } = TYPE_INFO[block.current ?? block.first] ?? { label: t("文本"), icon: "" };
@@ -448,14 +718,15 @@ export function createFormatBar(run) {
         turnLabel.textContent = block.current === null && block.first ? t("多个类型") : label;
       }
       if (node.hidden) fadeIn(node, APPEAR);
-      const { offsetWidth: width, offsetHeight: height } = box;
-      const { left, top } = besideText(at, { width, height });
-      node.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+      standBy(at);
     },
 
     hide() {
+      reorder.cancel();
       closeSub(true);
-      node.hidden = true;
+      // Reassigning hidden on each key emits an attribute mutation even when the
+      // toolbar is already hidden. That invalidates the editor's structural marks.
+      if (!node.hidden) node.hidden = true;
     },
   };
 }

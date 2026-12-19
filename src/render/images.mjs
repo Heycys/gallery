@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import path from "node:path";
-import { reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
-import { assetProblem, imageFile } from "../shared/media.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { PURPOSE, resolveResource, resourceProblem, resourcesIn } from "../core/resources.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
 import { firstElement, showReferences } from "./media-ref.mjs";
 import { parseReport } from "./report-tree.mjs";
@@ -49,25 +49,29 @@ export function pictureTags(html, tree = parseReport(html)) {
  * the report's folder (/__gallery/edit/asset/<slug>/assets/<file>) with data-ge-src; "export", each
  * a data: URL. A picture whose file is not there stays as it is.
  */
-export function embedImages(html, { slug, mode = "export", reportsDirectory = defaultReportsDirectory }) {
+export function embedImages(html, { place, mode = "export" }) {
+  needPlace(place, "embedImages");
   if (!NAMED.test(html)) return html;
-  return showReferences(html, pictureTags(html).map(({ node }) => node), { attribute: "src", route: "asset", slug, mode, reportsDirectory });
+  return showReferences(html, pictureTags(html).map(({ node }) => node), { attribute: "src", route: "asset", place, mode });
 }
 
 /**
  * What is wrong with the report's media blocks' pictures (one with no src, not of its folder, or not
  * there) and bookmarks' links (one that is no web address), each with its line; a picture's file
- * the preview serves none by says why (shared/media.mjs assetProblem: not in assets/, in a folder of
- * it, a name of characters it does not take, no picture format), never only what the markup is.
+ * the preview serves none by says why (src/core/resources.mjs resourceProblem, by the document's rule: the old
+ * layout's not in assets/, in a folder of it, a name of characters it does not take, no picture format), never only
+ * what the markup is. `place`: the document's (its rule; a folder alone, `directory`, is the old layout's, resourcesIn).
  */
-export function imageFailures({ html, directory, tree = parseReport(html) }) {
+export function imageFailures({ html, directory, place = resourcesIn(directory), tree = parseReport(html) }) {
   const failures = [];
   for (const { line, node, what, mention } of pictureTags(html, tree)) {
     const value = attr(node, "src");
-    if (mention && !imageFile(value)) failures.push(`line ${line}: a link's icon (${(value ?? "").slice(0, 80)}): ${assetProblem(value, { picture: true })}; or write an empty <span class="doc-link-mention-icon"></span>`);
+    const picture = resolveResource(place, value, PURPOSE.picture);
+    if (mention && !picture.allowed) failures.push(`line ${line}: a link's icon (${(value ?? "").slice(0, 80)}): ${resourceProblem(place, value, PURPOSE.picture)}; or write an empty <span class="doc-link-mention-icon"></span>`);
     else if (value === undefined) failures.push(`line ${line}: ${what} has no src: <img src="assets/<file>" alt="…">`);
-    else if (!imageFile(value)) failures.push(`line ${line}: ${what} (${value.slice(0, 80)}): ${assetProblem(value, { picture: true })}`);
-    else if (!fs.existsSync(path.join(directory, value))) failures.push(`line ${line}: ${what} ${value} is not in the document's folder`);
+    else if (!picture.allowed) failures.push(`line ${line}: ${what} (${value.slice(0, 80)}): ${resourceProblem(place, value, PURPOSE.picture)}`);
+    else if (!resolveResource(place, value, PURPOSE.picture, diskFiles).allowed) failures.push(`line ${line}: ${what} (${value.slice(0, 80)}): ${resourceProblem(place, value, PURPOSE.picture, diskFiles)}`);
+    else if (!fs.existsSync(resolveResource(place, value, PURPOSE.picture, diskFiles).path)) failures.push(`line ${line}: ${what} ${value} is not in the document's folder`);
   }
   for (const { node, kind } of figuresOf(tree)) {
     const card = kind === "bookmark" ? firstElement(node, "a", "doc-bookmark-card") : null;

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="gallery:format" content="1">
+<title>Setext title of a section</title>
+</head>
+<body>
+<main class="doc-page" data-doc-id="sample">
+  <header class="doc-header"><h1 class="doc-title">Setext title of a section</h1></header>
+<ol>
+<li>
+<p>First step
+continued on a second line</p>
+<p>with a paragraph of its own</p>
+</li>
+<li>
+<p>A number out of order</p>
+<ul>
+<li>nested bullet</li>
+<li>another</li>
+</ul>
+</li>
+<li>
+<p>And a third</p>
+</li>
+</ol>
+<ul>
+<li>
+<p>loose item one</p>
+</li>
+<li>
+<p>loose item two</p>
+</li>
+</ul>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" disabled> open task</li>
+<li class="task-list-item"><input type="checkbox" checked disabled> done with a capital X</li>
+</ul>
+<blockquote>
+<p>A quote of two paragraphs,
+the first on two lines.</p>
+<p>The second.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th align="left">Name</th>
+<th align="right">Count</th>
+<th align="center">Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">apples</td>
+<td align="right">3</td>
+<td align="center">fresh</td>
+</tr>
+<tr>
+<td align="left">梨子</td>
+<td align="right">12</td>
+<td align="center">中文的格子</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-python">print("tilde fence")
+</code></pre>
+<pre><code>indented code
+second line
+</code></pre>
+<hr>
+<p><strong>注意：</strong>请看这里，<em>“重点”</em>在后面。</p>
+<p>A line<br>broken by HTML, and <a href="https://example.com/shared">a link</a> used <a href="https://example.com/shared">twice</a>.</p>
+<!-- a comment between blocks -->
+<p>Last words with a footnote<sup><a href="#user-content-fn-n" id="user-content-fnref-n" data-footnote-ref aria-describedby="footnote-label">1</a></sup>.</p>
+<section data-footnotes class="footnotes"><h2 class="sr-only" id="footnote-label">Footnotes</h2>
+<ol>
+<li id="user-content-fn-n">
+<p>The footnote. <a href="#user-content-fnref-n" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
+</main>
+</body>
+</html>

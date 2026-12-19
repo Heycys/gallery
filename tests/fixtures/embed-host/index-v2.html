@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SDK host</title>
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg: #ffffff; --tx: #37352f; --tx2: #787774; --tx3: #9b9a97; --line: rgba(55, 53, 47, 0.09); --side: #f7f7f5; --hover: rgba(55, 53, 47, 0.06); --press: rgba(55, 53, 47, 0.1); --pri: rgba(35, 131, 226, 0.12); --pri-tx: #1f6fbf; --field: #ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #191919; --tx: #d4d4d4; --tx2: #9b9b9b; --tx3: #7f7f7f; --line: rgba(255, 255, 255, 0.094); --side: #202020; --hover: rgba(255, 255, 255, 0.055); --press: rgba(255, 255, 255, 0.09); --pri: rgba(82, 156, 240, 0.18); --pri-tx: #7fb5f0; --field: #252525; }
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+  #slots { display: flex; min-width: 0; height: 100vh; }
+  .slot { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+  .slot > header { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; color: var(--tx3); font-size: 12px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  .slot > header b { color: var(--tx); font-weight: 600; }
+  .slot > header .grow { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .slot > iframe { flex: 1 1 auto; width: 100%; border: 0; background: transparent; }
+  button { font: inherit; color: var(--tx); background: transparent; border: 0; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button:active { background: var(--press); }
+  button.primary { background: var(--pri); color: var(--pri-tx); }
+  aside { height: 100vh; overflow: auto; background: var(--side); display: flex; flex-direction: column; }
+  aside h2 { margin: 0; padding: 10px 14px 4px; font-size: 12px; font-weight: 600; color: var(--tx3); }
+  #quotes { list-style: none; margin: 0; padding: 0 8px; }
+  #quotes li { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border-radius: 6px; }
+  #quotes li:hover { background: var(--hover); }
+  #quotes li pre { flex: 1 1 auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; max-height: 96px; overflow: hidden; }
+  #quotes li button { flex: none; color: var(--tx2); }
+  textarea { box-sizing: border-box; width: calc(100% - 16px); margin: 0 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--field); color: var(--tx); font-family: inherit; font-size: 12px; line-height: 1.5; resize: vertical; box-shadow: 0 0 0 1px var(--line); }
+  textarea:focus { outline: none; box-shadow: 0 0 0 2px var(--pri); }
+  #note { min-height: 44px; }
+  #preview { min-height: 140px; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .row { display: flex; gap: 6px; justify-content: flex-end; padding: 6px 8px; }
+  .row .said { flex: 1 1 auto; align-self: center; color: var(--tx3); font-size: 11px; }
+  #sent { list-style: none; margin: 0; padding: 0 8px 16px; }
+  #sent li { padding: 4px 6px; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main id="slots"></main>
+<aside>
+  <h2>引用草稿</h2>
+  <ol id="quotes"></ol>
+  <h2>意见</h2>
+  <textarea id="note" placeholder="写一句意见"></textarea>
+  <h2>预览（发送的就是这里的字）</h2>
+  <textarea id="preview"></textarea>
+  <div class="row"><span class="said" id="preview-said"></span><button id="regen" type="button">重新生成</button><button id="send" class="primary" type="button">发送</button></div>
+  <h2>已发送</h2>
+  <ol id="sent"></ol>
+</aside>
+<script type="module">
+// The SDK host's page (./host-v2.mjs, docs/folders.md "The mock host", "The SDK"): what a host's own window does with Gallery's
+// panels when it has the SDK (its built client, /client.mjs, embed/client.mjs as it ships) and writes no word of the protocol itself:
+//   - each panel framed in a slot of its own and spoken with through connectPanel (its frame, the embed source's origin, its
+//     address), its events kept (`events`: { slot, type, event }); a buffer's panel saves through the host's process (onSave and
+//     onRead: POST /host/save, /host/read of this origin, which apply the page's edits to the words the process holds and answer
+//     the receipt), every other slot of that buffer told `changed` once a save is applied; a file's panel asks the process what
+//     became of a batch (onReceipt: POST /host/receipt); an action or a link the page asks is kept (`actions`, `links`), nothing
+//     opened;
+//   - the reader's quote draft (引用草稿), three things apart as the host contract has them: a selection in a panel (said by its
+//     lines alone: the SDK's selection event), a quote added to the draft (加入草稿 in the slot's bar: the SDK's quote() of the
+//     panel, written as text by quoteAsText: its path, version, lines and words), and sending; a quote taken away (移除), a note
+//     written (意见), the text to send shown in the preview (预览: made of the draft until the reader writes in it, theirs from
+//     then on, made again by 重新生成), 发送 sending the preview's words exactly, kept in `sent` and the list below it.
+// A test drives it through window.sdkHost (sdkHost.ready once the client has loaded).
+const sdk = await import("/client.mjs");
+const params = new URLSearchParams(location.search);
+const LANG = params.get("lang") === "en" ? "en" : "zh";
+const slots = new Map();
+const events = [];
+const actions = [];
+const links = [];
+const draft = [];
+const sent = [];
+let made = 0;
+const $ = (id) => document.getElementById(id);
+const note = $("note");
+const preview = $("preview");
+let edited = false;
+
+async function own(route, body) {
+  const response = await fetch(`/host/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!response.ok) throw new Error(`/host/${route}: ${response.status}`);
+  return response.json();
+}
+
+// ---------- the panels ----------
+
+const KEPT = ["page", "ready", "place", "selection", "dirty", "saved", "conflict", "changed", "action", "link", "problem", "late", "orphan", "dropped"];
+
+/**
+ * Panel `made` (a v2 panel's answer: { panel, address, origin, addresses, grant? }) shown in slot `name`, through the SDK: framed
+ * at its view (`view`, one of its addresses) and opened (`mode`, `place`, `want`). `doc` the buffer's path in the process's memory
+ * (told `changed` as a panel of it saves; opened in mode edit, its saves the process's), `file` a file grant's id (its batches asked
+ * of the process by request id), `label` above it.
+ * Answers what open() came to: { state, ready? (its view, mode, lines, doc), problem? }.
+ */
+async function show(name, made, { view = null, mode = "read", place = null, want = null, doc = null, file = null, label = "" } = {}) {
+  close(name);
+  const section = document.createElement("section");
+  section.className = "slot";
+  const head = document.createElement("header");
+  const title = document.createElement("span");
+  title.className = "grow";
+  const strong = document.createElement("b");
+  strong.textContent = name;
+  title.append(strong, document.createTextNode(label ? ` ${label}` : ""));
+  const add = document.createElement("button");
+  add.type = "button";
+  add.textContent = "加入草稿";
+  add.dataset.add = name;
+  add.addEventListener("click", () => void addQuote(name));
+  head.append(title, add);
+  const frame = document.createElement("iframe");
+  frame.title = name;
+  section.append(head, frame);
+  $("slots").append(section);
+  const panel = sdk.connectPanel({
+    panel: made.panel,
+    origin: made.origin,
+    frame,
+    address: view ? made.addresses[view] : made.address,
+    // (A file's panel writes through Gallery itself, but the feature save is the host's to agree to, and the SDK asks its handlers for it: a file's are stubs, never called.)
+    ...((doc || file) && mode === "edit" ? {
+      onSave: async (ask) => {
+        if (!doc) return { state: "refused", reason: "file" };
+        const answer = await own("save", { doc, ask });
+        if (answer.state === "applied") {
+          queueMicrotask(() => {
+            for (const [, each] of slots) if (each.doc === doc) each.panel.changed({ version: answer.version, sha256: answer.sha256 });
+          });
+        }
+        return answer;
+      },
+      onRead: () => (doc ? own("read", { doc }) : Promise.reject(new Error("a file's words are Gallery's"))),
+    } : {}),
+    ...(file ? { onReceipt: ({ id }) => own("receipt", { grant: file, id }) } : {}),
+    onAction: (action) => actions.push({ slot: name, ...action }),
+    onLink: (href) => links.push({ slot: name, href }),
+  });
+  const slot = { name, section, frame, panel, doc, file, made, off: [] };
+  for (const type of KEPT) slot.off.push(panel.on(type, (event) => events.push({ slot: name, type, event: JSON.parse(JSON.stringify(event ?? null)), at: performance.now() })));
+  slots.set(name, slot);
+  const opened = await panel.open({ mode, ...(place ? { place } : {}), ...(want ? { want } : {}) });
+  return summary(opened);
+}
+const summary = (opened) => (opened.state === "ready"
+  ? { state: "ready", ready: { view: opened.ready.view, views: opened.ready.views, mode: opened.ready.mode, lines: opened.ready.lines, doc: opened.ready.doc, actions: opened.ready.actions, keys: opened.ready.keys } }
+  : opened.state === "problem" ? { state: "problem", problem: opened.problem } : { state: opened.state });
+
+function close(name) {
+  const slot = slots.get(name);
+  if (!slot) return false;
+  for (const off of slot.off) off();
+  slot.panel.dispose();
+  slot.section.remove();
+  slots.delete(name);
+  return true;
+}
+const slotOf = (name) => {
+  const slot = slots.get(name);
+  if (!slot) throw new Error(`no slot ${name}`);
+  return slot;
+};
+
+// ---------- the quote draft ----------
+
+/** The text the draft makes: each quote's words as quoteAsText wrote them, then the note. */
+const composed = () => [...draft.map((item) => item.text), note.value.trim()].filter(Boolean).join("\n\n");
+function render() {
+  const list = $("quotes");
+  list.replaceChildren(...draft.map((item) => {
+    const row = document.createElement("li");
+    row.dataset.quote = item.id;
+    const text = document.createElement("pre");
+    text.textContent = item.text;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "移除";
+    remove.dataset.remove = item.id;
+    remove.addEventListener("click", () => removeQuote(item.id));
+    row.append(text, remove);
+    return row;
+  }));
+  if (!edited) preview.value = composed();
+  $("preview-said").textContent = edited ? "预览是你改过的字" : `${draft.length} 段引用`;
+}
+preview.addEventListener("input", () => {
+  edited = true;
+  $("preview-said").textContent = "预览是你改过的字";
+});
+note.addEventListener("input", render);
+$("regen").addEventListener("click", () => {
+  edited = false;
+  render();
+});
+$("send").addEventListener("click", () => void send());
+
+/** The selection of slot `name`'s panel quoted (the SDK's quote(), `ask` its own) and added to the draft: the item, or null (nothing selected). */
+async function addQuote(name, ask = {}) {
+  const slot = slotOf(name);
+  const answer = await slot.panel.quote(ask);
+  if (answer.state !== "quote" || !answer.quote) return { state: answer.state, problem: answer.problem ?? null };
+  const item = { id: `q${++made}`, slot: name, quote: answer.quote, text: sdk.quoteAsText(answer.quote, { lang: LANG }) };
+  draft.push(item);
+  render();
+  return { state: "quote", id: item.id, text: item.text, quote: answer.quote };
+}
+function removeQuote(id) {
+  const at = draft.findIndex((item) => item.id === id);
+  if (at < 0) return false;
+  draft.splice(at, 1);
+  render();
+  return true;
+}
+/** 发送: the preview's words, exactly, kept as sent (the draft emptied, the note and preview with it). */
+function send() {
+  const text = preview.value;
+  if (!text.trim()) return null;
+  const item = { text, quotes: draft.map((each) => each.id), at: Date.now() };
+  sent.push(item);
+  const row = document.createElement("li");
+  row.textContent = text;
+  $("sent").append(row);
+  draft.splice(0);
+  note.value = "";
+  edited = false;
+  render();
+  return item;
+}
+
+window.sdkHost = {
+  ready: true,
+  lang: LANG,
+  events,
+  actions,
+  links,
+  sent,
+  show,
+  close,
+  /** What slot `name`'s panel holds now (its state as the SDK keeps it). */
+  state(name) {
+    const slot = slots.get(name);
+    if (!slot) return null;
+    const { phase, gen, features, mode, place, selection, dirty, editGen, saveState, request, problem } = slot.panel.state;
+    return { phase, gen, features, mode, place, selection, dirty, editGen, saveState, request, problem, ready: slot.panel.state.ready ? summary({ state: "ready", ready: slot.panel.state.ready }).ready : null };
+  },
+  quote: async (name, ask = {}) => JSON.parse(JSON.stringify(await slotOf(name).panel.quote(ask))),
+  reveal: async (name, where) => JSON.parse(JSON.stringify(await slotOf(name).panel.reveal(where))),
+  open: async (name, ask = {}) => summary(await slotOf(name).panel.open(ask)),
+  look: (name, look) => slotOf(name).panel.look(look),
+  /** Slot `name`'s panel told it is hidden (true) or shown again (false): a host that keeps panels it is not showing (tests/probes/embed-measure.mjs). */
+  visibility: (name, hidden) => slotOf(name).panel.visibility(hidden),
+  prepareClose: async (name, reason = "close", options = {}) => JSON.parse(JSON.stringify(await slotOf(name).panel.prepareClose(reason, options))),
+  confirm: async (name) => JSON.parse(JSON.stringify(await slotOf(name).panel.confirm())),
+  revoke: (name) => slotOf(name).panel.revoke(),
+  /** The host's buffer of slot `name` changed outside its page (the host's own write): said to its page. */
+  changed: (name, change) => slotOf(name).panel.changed(change),
+  /** Slot `name`'s frame loaded again (a host's reload of a panel a withdrawal named). */
+  reload(name) {
+    const { frame } = slotOf(name);
+    frame.src = frame.src;
+    return true;
+  },
+  addQuote,
+  removeQuote,
+  send,
+  /** The draft as the reader sees it: its quotes, the note, the preview's words and whether the reader wrote them. */
+  draft: () => ({ items: draft.map((item) => ({ id: item.id, slot: item.slot, text: item.text })), note: note.value, preview: preview.value, edited }),
+  /** What the quote of the draft's `id` was (the SDK's), as kept. */
+  quoteOf: (id) => JSON.parse(JSON.stringify(draft.find((item) => item.id === id)?.quote ?? null)),
+  slots: () => [...slots.keys()],
+  quoteAsText: (quote, options = {}) => sdk.quoteAsText(quote, { lang: LANG, ...options }),
+};
+
+if (params.has("panels")) {
+  const shown = await fetch("/panels.json").then((response) => response.json());
+  for (const each of shown) void show(each.slot, each.made, { label: each.version ? each.version.id : "" });
+}
+render();
+</script>
+</body>
+</html>

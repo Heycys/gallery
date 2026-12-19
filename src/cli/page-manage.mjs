@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import path from "node:path";
+import { layoutOf } from "../shared/places.mjs";
+import { withOutlineLock, writeHead } from "../shared/outline.mjs";
 import { glyphSvg } from "../render/emoji.mjs";
 import { readCatalog, SETTINGS_PART } from "../shared/component-catalog.mjs";
 import { iconKind } from "../shared/emoji/icon-value.mjs";
@@ -6,12 +9,11 @@ import { narrowPlaces } from "../shared/board-places.mjs";
 import { cardsOf } from "../shared/page-cards.mjs";
 import { headOf, pageExists, pageFiles, readPageMeta, setPageMeta } from "../shared/pages.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
-import { headPage, pageHeadKey } from "../shared/sidebar-head.mjs";
-import { createWorkspaceService } from "../workbench/service.mjs";
+import { headPage, pageHeadKey, storedHead } from "../shared/sidebar-head.mjs";
 import { UsageError } from "./arguments.mjs";
 import { missingPageSaid, pageServiceOp, settingsGiven } from "./page.mjs";
 import { shown } from "./report-start.mjs";
-import { throughServer as workspaceServer } from "./tree.mjs";
+import { appCommand } from "./app-command.mjs";
 
 // What the sidebar's menus and a page's own gestures do to a custom page, for an Agent the user asks
 // (since 2026-11-11): gallery page set <slug> [--title] [--icon] (the sidebar's
@@ -19,8 +21,7 @@ import { throughServer as workspaceServer } from "./tree.mjs";
 // gallery page card <slug> <card id> (--set | --move | --size | --remove) (a card's settings, its drag and
 // resize, its removal) and gallery page reset-cards <slug> (the page menu's 恢复默认卡片). The commands call
 // the functions the interface calls: the title is src/shared/pages.mjs renamePage's (setPageMeta), the head
-// the workbench service's `head` (through the workspace's running server when there is one, else the same
-// code here), the cards the page service's place, settings, remove and restore-defaults
+// the workbench service's `head` (through the running server when there is one, else what it does, here), the cards the page service's place, settings, remove and restore-defaults
 // (src/editor/page-service.mjs), through the running server's queue or the same code here (./page.mjs
 // pageServiceOp): the open page shows each change at once. Each prints what changed. Exits 0 done; 1 when a page, a card or a block is not there or the service refuses; 2 for
 // a mistake in the command line.
@@ -76,13 +77,17 @@ export async function setPage(root, [slug, ...more], _options, values) {
 
 // ---------- move ----------
 
-// A workspace command (the workbench service's `head`) through the workspace's running server, else here.
-async function workspaceCommand(root, name, body) {
+// The sidebar head's rows in `order` (the workbench service's `head`, src/workbench/service.mjs) through the running server, else
+// written here as it writes them: the order held to its rule (shared/sidebar-head.mjs storedHead), then into the outline file under
+// its lock. { ok } or { ok: false, reason, message }.
+async function headCommand(root, order) {
   const server = await findPreviewServer();
-  const answer = server ? await workspaceServer(server, body, name) : null;
+  const answer = server ? await appCommand(server, { order }, "head") : null;
   if (answer) return answer;
-  const [, result] = await createWorkspaceService({ edits: {}, reports: {}, reportsDirectory: root }).run(name, body);
-  return result;
+  const head = storedHead(order);
+  if (!head) return { ok: false, reason: "head", message: "the order of the sidebar's head is not one it takes" };
+  await withOutlineLock(() => writeHead(head));
+  return { ok: true };
 }
 
 export async function movePage(root, [slug, ...more], options, values) {
@@ -115,7 +120,7 @@ export async function movePage(root, [slug, ...more], options, values) {
     console.log(`Pages, in the sidebar's order: ${(await listed()).join(", ")}`);
     return;
   }
-  const answer = await workspaceCommand(root, "head", { order });
+  const answer = await headCommand(root, order);
   if (!answer?.ok) {
     console.error(`Not moved: ${answer?.message ?? answer?.reason ?? "no answer"}.`);
     process.exit(1);
@@ -230,8 +235,10 @@ export async function cardCommand(root, [slug, id, ...more], options, values, se
   if (remove) {
     const done = await cardOp(root, slug, id, { op: "remove" });
     if (!done.answer?.ok) failed(done);
-    console.log(`Removed the card ${id} (${before.block ?? "no block"}, board ${before.board}: ${cellsSaid(before)}) from ${shown(pageFiles(slug, root).html)}${done.viaServer ? " (through the workspace's running server: an open page shows it at once)" : ""}.`);
-    console.log(`Its data went with it (page.html as it was is kept in .gallery/state/pages/${slug}/, the last 20 versions); gallery page add ${slug} ${before.block ?? "<block>"} puts a new card of its block in.`);
+    console.log(`Removed the card ${id} (${before.block ?? "no block"}, board ${before.board}: ${cellsSaid(before)}) from ${shown(pageFiles(slug, root).html)}${done.viaServer ? " (through the running server: an open page shows it at once)" : ""}.`);
+    // (Where the page service keeps them: pages/<slug>/ of the data folder, layoutOf's pageState.)
+    const kept = `${shown(path.join(layoutOf(root).pageState, "pages", slug))}${path.sep}`;
+    console.log(`Its data went with it (page.html as it was is kept in ${kept}, the last 20 versions); gallery page add ${slug} ${before.block ?? "<block>"} puts a new card of its block in.`);
     return;
   }
   if (move || size) {
@@ -254,7 +261,7 @@ export async function cardCommand(root, [slug, id, ...more], options, values, se
   const was = inView(before, cards);
   const differs = (a, b) => a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h;
   const moved = latest.cards.map((one) => inView(one, latest.cards)).filter((one) => one.id !== id && cards.some((old) => old.id === one.id && differs(inView(old, cards), one)));
-  console.log(`The card ${id} of ${slug} (${now.block ?? "no block"}) on board ${now.board}${narrow ? " (its narrow view)" : ""}: ${cellsSaid(now)}${!differs(now, was) ? " (the place as it was)" : ` (was ${cellsSaid(was)})`}${viaServer ? " (through the workspace's running server: an open page shows it at once)" : ""}.`);
+  console.log(`The card ${id} of ${slug} (${now.block ?? "no block"}) on board ${now.board}${narrow ? " (its narrow view)" : ""}: ${cellsSaid(now)}${!differs(now, was) ? " (the place as it was)" : ` (was ${cellsSaid(was)})`}${viaServer ? " (through the running server: an open page shows it at once)" : ""}.`);
   if (size && (now.w !== Number(size[1]) || now.h !== Number(size[2]))) console.log(`  The block's sizes gave ${now.w} × ${now.h} for the ${size[1]} × ${size[2]} asked.`);
   if (moved.length) console.log(`  Pushed down under it, as it met them: ${moved.map((one) => `${one.id} (y ${one.y})`).join(", ")}; no card moved up.`);
   if (settings) {
@@ -266,7 +273,7 @@ export async function cardCommand(root, [slug, id, ...more], options, values, se
 // ---------- reset-cards ----------
 
 // Why a default block was not put back, as the service's `reason` says it.
-const SKIPPED = { disabled: "turned off in 设置 › 组件列表", missing: "not in the workspace", places: "not a block a page takes", board: "the page has no board" };
+const SKIPPED = { disabled: "turned off in 设置 › 组件列表", unlisted: "turned off by the user in 设置 › 组件列表, its switch or its pack's", missing: "not among your blocks", places: "not a block a page takes", board: "the page has no board" };
 
 export async function resetCards(root, [slug, ...more]) {
   if (!slug || more.length) throw new UsageError("gallery page reset-cards takes one page's slug.");
@@ -284,7 +291,7 @@ export async function resetCards(root, [slug, ...more]) {
   const skipped = answer.skipped ?? [];
   if (added.length === 0 && skipped.length === 0) return void console.log(`The page ${slug} holds a card of every default block already: nothing to put back.`);
   if (added.length) {
-    console.log(`Put back ${added.length} default card${added.length === 1 ? "" : "s"} on ${file}${viaServer ? " (through the workspace's running server: an open page shows them at once)" : ""}:`);
+    console.log(`Put back ${added.length} default card${added.length === 1 ? "" : "s"} on ${file}${viaServer ? " (through the running server: an open page shows them at once)" : ""}:`);
     for (const { card, block } of added) {
       const cell = answer.cards.find((one) => one.id === card);
       console.log(`  data-card-id="${card}" of ${block}${cell ? `, board ${cell.board}: ${cellsSaid(cell)}` : ""}`);

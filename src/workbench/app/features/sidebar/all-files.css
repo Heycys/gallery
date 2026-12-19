@@ -1,0 +1,10 @@
+/* 本地文件夹那一栏的「全部文件」（A4，SidebarAllFiles.tsx）：行和「文档」那边的一样（sidebar.css .row），只多两样 */
+/* 版本库、依赖、构建的文件夹和它们里面的（.entry-dim）：图标和名字淡下去，指针移上、打开着时照常 */
+.row.entry-dim .row-title, .row.entry-dim .row-icon { opacity: .5; }
+.row.entry-dim:hover .row-title, .row.entry-dim:hover .row-icon, .row.entry-dim.selected .row-title, .row.entry-dim.selected .row-icon { opacity: .8; }
+/* 一层超过 5000 项时最后那一行：和「正在读取」一样的淡灰小字，按层缩进 */
+.sb-note.entry-cut { padding-left: calc(16px + var(--depth, 0) * 8px + 28px); }
+/* 栏头名字后面的「全部文件」（SidebarTree.tsx AllFilesTag）：淡灰的小字，没有边框和底，指针移上灰底，点它换回「文档」 */
+.sec-scope { flex: none; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; color: var(--texTer); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
+.sec-scope:hover { background: var(--fillQuiet); color: var(--texSec); }
+body:not(.dragging) .sec-scope:active { background: var(--fillStrong); }

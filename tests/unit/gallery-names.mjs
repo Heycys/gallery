@@ -7,7 +7,8 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 
 // Gallery's own names (decision E of the CLI, 2026-10-28): the editor's classes and marks rs-* /
 // data-rs-* / --rs-* are ge-* / data-ge-* / --ge-*, the server's routes are under /__gallery/
-// (/__gallery/edit/, /__gallery/events, /__gallery/workspace/, /__gallery/transfer/; no old alias),
+// (/__gallery/edit/, /__gallery/events, /__gallery/workspace/, /__gallery/transfer/; no old alias: the app host's
+// src/server/app-routes.mjs and a folder's runtime src/server/folder-runtime.mjs),
 // the token header X-Gallery-Token, the editor's storage keys gallery-edit:* (carried from their old
 // prefix: tests/unit/renamed.mjs), the window globals __gallery*, the environment GALLERY_* (no
 // fallback), the server's log prefix [gallery]. None of the old names is left but where stored data
@@ -31,15 +32,15 @@ const OLD = [
 // Where an old name may stand: a whole file (the migration's own), or the lines of a file that match.
 const ALLOWED = new Map([
   ["src/shared/renamed-storage.mjs", true], // the storage carry (PREFIXES)
-  ["src/shared/workspace.mjs", true], // the old edit state's folder (oldStateOf), read by the migrations
+  ["src/cli/skill.mjs", /\.cache\/report-edit|\.cache", "report-edit"/], // an older skill's edit state (oldStateOf), found to stop its server
   ["src/editor/page/core.mjs", /MARKER|data-rs-\*, their name/], // a file's old mark is no text of it
   ["src/editor/page/clipboard/own/describe.mjs", /EDITOR_MARK|data-rs-\*, their name/], // nor goes with a copy
+  ["src/transfer/markdown.mjs", /PAGE_MARK/], // nor is written into the Markdown a document turns into
   ["src/render/kit/ui.js", /data-\(\?:ge\|rs\)|data-rs-\* before/], // nor with an export of the view
   ["src/render/asset-references.mjs", /data-rs-/], // nor stands twice in the preview
   ["src/shared/components/installed.mjs", /data-rs-…\s*$|data-rs-… before/], // nor comes in with a page someone else wrote (servedMarks)
   ["tests/unit/gallery-names.mjs", true],
   ["tests/unit/renamed.mjs", true], // the storage carry
-  ["tests/unit/workspace-layout.mjs", /\.cache", "report-edit"/],
   ["tests/unit/skill-install.mjs", /\.cache", "report-edit"/],
   ["tests/unit/cli.mjs", /\.cache", "report-edit"/],
   ["tests/unit/references.mjs", /data-rs-/],
@@ -72,10 +73,11 @@ assert.deepEqual(found, [], `old names left:\n${found.join("\n")}`);
 for (const [file] of ALLOWED) assert.ok(fs.existsSync(path.join(projectRoot, file)), `${file} is still there (the allowed list names only files that are)`);
 
 // ---------- the routes: one prefix, no old alias ----------
-const { createRoutes } = await import("../../src/server/routes.mjs");
-assert.equal(typeof createRoutes, "function");
-const routes = fs.readFileSync(path.join(projectRoot, "src", "server", "routes.mjs"), "utf8");
-for (const route of ["/__gallery/edit/commit", "/__gallery/edit/hand-in", "/__gallery/events", "\\/__gallery\\/workspace\\/", "\\/__gallery\\/transfer\\/"]) assert.ok(routes.includes(route), `routes.mjs answers ${route}`);
+// The app host's (the workbench's events, its global commands, 导入's upload) and a folder's runtime's (a document's commits, its page's events).
+const appRoutes = fs.readFileSync(path.join(projectRoot, "src", "server", "app-routes.mjs"), "utf8");
+for (const route of ["/__gallery/events", "\\/__gallery\\/workspace\\/", "\\/__gallery\\/transfer\\/"]) assert.ok(appRoutes.includes(route), `app-routes.mjs answers ${route}`);
+const folderRoutes = fs.readFileSync(path.join(projectRoot, "src", "server", "folder-runtime.mjs"), "utf8");
+for (const route of ["/__gallery/edit/commit", "/__gallery/events", "/__gallery/workspace/icon", "/__gallery/transfer/export"]) assert.ok(folderRoutes.includes(route), `folder-runtime.mjs answers ${route}`);
 const { mediaUrl } = await import("../../src/shared/media.mjs");
 assert.equal(mediaUrl("asset", "alpha", "assets/a.png"), "/__gallery/edit/asset/alpha/assets/a.png");
 const { iconUrl } = await import("../../src/shared/emoji/icon-value.mjs");

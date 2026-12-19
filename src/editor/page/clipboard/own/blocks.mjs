@@ -1,5 +1,6 @@
 import { escapeText } from "../../../../shared/escape.mjs";
 import { heldIn, newContainer, newHost, pastedLines } from "../../core.mjs";
+import { offers, taskStatuses } from "../../profile.mjs";
 import { pageBuild } from "../../../components/builders.mjs";
 import { BLOCK_TYPES, COPIED_AS_ITSELF, HOLDS_ONE, TEXT_TYPES, TOGGLES, UNSAID, accepts, clipboardHooks, clipboardOf, isLead, sizeValue } from "../../../components/registry.mjs";
 import { MAX_CELL_HTML } from "../../../components/table/index.mjs";
@@ -132,10 +133,10 @@ export function parseText(data) {
 /**
  * Inline HTML as nodes of the format bar's marks only, its lines with <br> between them; formulas
  * of other pages made the page's own by `formula(tex)` where given, links shown with their icon by
- * `mention(parts)`, pictures by `picture(img)` (a table cell's: pastedLines).
+ * `mention(parts)`, pictures by `picture(img)` (a table cell's), footnotes' references by `reference(label)` (pastedLines).
  */
-function inline(doc, html, { formula = null, mention = null, picture = null } = {}) {
-  return pastedLines(doc, html, { formula, mention, picture }).flatMap((line, index) => (index > 0 ? [doc.createElement("br"), ...line] : line));
+function inline(doc, html, { formula = null, mention = null, picture = null, reference = null } = {}) {
+  return pastedLines(doc, html, { formula, mention, picture, reference }).flatMap((line, index) => (index > 0 ? [doc.createElement("br"), ...line] : line));
 }
 
 
@@ -148,7 +149,8 @@ function colored(element, block) {
 /**
  * A new block of the page from a described one (checked). `formula(tex)`: an inline formula chip of
  * the page (none: their TeX as text); `mention(parts)`: a link shown with its icon (none: a link of
- * its title); `picture(img)`: a table cell's picture (none: nothing; `what.inline(html, { pictures:
+ * its title); `reference(label)`: a footnote's reference of the page's making (none: its label's words, components/footnote/
+ * page.mjs pasteNotes); `picture(img)`: a table cell's picture (none: nothing; `what.inline(html, { pictures:
  * true })` asks for it, a cell's text alone holding pictures). What each type adds is its definition's: `clipboard.build`, or the `build` of its
  * page.mjs (builders.mjs); a container is filled with its blocks, a text type with its inline HTML.
  */
@@ -169,6 +171,8 @@ export function build(doc, block, options = {}) {
     // too (chart-keys.mjs relinkCopies: a table pasted there alone loses it, one with its reader is a pair).
     return build(doc, block.data, options);
   }
+  // A Markdown block copied through Gallery’s own clipboard bypasses the HTML and Markdown importers.
+  if ((block.type === "heading5" || block.type === "heading6") && !offers(block.type)) block = { ...block, type: "heading4" };
   const what = {
     doc,
     block,
@@ -176,7 +180,7 @@ export function build(doc, block, options = {}) {
     box: (type = block.type) => newContainer(doc, type),
     inline: (html, { pictures = false } = {}) => inline(doc, html, pictures ? options : { ...options, picture: null }),
     // Its lines apart, each line break one and an empty line kept (a table cell's text: components/table/index.mjs cellNodes).
-    lines: (html, { pictures = false } = {}) => pastedLines(doc, html, { formula: options.formula ?? null, mention: options.mention ?? null, picture: pictures ? options.picture ?? null : null, lineBreaks: true }),
+    lines: (html, { pictures = false } = {}) => pastedLines(doc, html, { formula: options.formula ?? null, mention: options.mention ?? null, reference: options.reference ?? null, picture: pictures ? options.picture ?? null : null, lineBreaks: true }),
     inner: (blocks) => blocks.map((each) => build(doc, each, options)),
     one: (each) => build(doc, each, options),
     colored: (element) => colored(element, block),
@@ -189,6 +193,8 @@ export function build(doc, block, options = {}) {
     fileHere: (path) => (options.files ? options.files.get(path) ?? null : path),
     // Where the page serves a file of this document's folder (`route`: shared/media.mjs MEDIA_ROUTES).
     served: (route, path) => options.served?.(route, path) ?? path,
+    // Whether a task keeps its status of Obsidian's here (a vault's page: profile.mjs; components/list/index.mjs).
+    taskStatuses: taskStatuses(),
   };
   const made = clipboardOf(block.type).build ?? pageBuild(block.type);
   if (made) return made(what);

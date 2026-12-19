@@ -3,10 +3,11 @@ import type { MenuEntry } from '../../components/Menu';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { sessionStore } from '../../session/sessionStore';
+import { paneFrame } from '../../session/frames';
 import { setGlobalLook, chooseLook, currentLook } from '../../workspace/commands';
 import { workspaceStore } from '../../workspace/store';
 import type { DocLook } from '../../workspace/types';
-import { LOOK, SERIF_FONT } from '../../../../shared/document-look.mjs';
+import { LOOK, SERIF_FONT, sizePxOf } from '../../../../shared/document-look.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 import { holdsBodyDatabases, holdsBodyTables } from '../../../../shared/table-across.mjs';
 
@@ -15,14 +16,14 @@ import { holdsBodyDatabases, holdsBodyTables } from '../../../../shared/table-ac
  * - 字体：三个大按钮横排（等线体、衬线体、混合体），上面是用各自的字体写的“Ag”（混合体：A 是衬线的、g 是等线的，
  *   标题衬线、正文等线；和旁边两个一样的字、一样大。试过上下两行（衬线的 Ag 压在小的等线 Ag 上）：意思更直白，
  *   但比旁边两个小、也更乱；“Aa” 换了字母），下面一行小字；悬停有提示
- * - 字体大小（小号、默认、大号）、正文宽度（偏窄、默认、偏宽）、正文间距（紧凑、默认、宽松），按这个顺序（用户 2026-11-07
- *   要正文宽度放在字体大小下面）：三个文字按钮横排，没有边框和底色，只有指针在上面时是灰的
+ * - 字体大小（偏小、默认、偏大）、正文宽度（偏窄、默认、偏宽）、正文间距（紧凑、默认、宽松）：
+ *   三个文字按钮横排，没有边框和底色，只有指针在上面时是灰的
  * 当前选中的那个是蓝的（大按钮是它的“Ag”，文字按钮是字）。点了不关菜单，打开着的报告页马上换上（commands.ts chooseLook）。
- * 选择仅作用于这份文档。底部「设置为全局默认」把当前样式设为所有工作区共用的默认；
+ * 选择仅作用于这份文档（文件夹里的 Gallery 文档：读者自己的设置，存在 Gallery 的数据目录，不改文件）。底部「设置为全局默认」把当前样式设为所有工作区共用的默认。
  * 文档单独设置的项优先保留。新文档和未设置的项跟随全局默认。
  * 全宽（fullWidthEntry，更多里目录下面的开关）也是这份文档的样子（look.full）：开着时页面不管正文宽度设的是多少都按全宽显示，
  * 所以正文宽度那一栏淡着（还能点，点的宽度记着，关掉全宽后用），提示里说明。
- * 键盘：从「字体与布局」那一行按 → 或回车打开时，焦点落在当前字体上；← → 在一栏里移动，↑ ↓ 换栏，回车或空格选中，
+ * 键盘：从「字体与布局」那一行按 → 或回车打开时，焦点落在当前字体上；← → 在一栏里移动，↑ ↓ 换栏，Tab 依次走过每个按钮，回车或空格选中，
  * Esc 关上卡片回到那一行（MenuList：data-own-keys 里的按键归卡片自己）。
  */
 
@@ -36,9 +37,9 @@ const FONTS: (Choice & { glyph: ReactNode })[] = [
   { value: 'mixed', label: t('混合体'), tip: t('标题用衬线字体，正文用等线体'), glyph: <span><span style={{ fontFamily: SERIF_FONT }}>A</span><span style={{ fontFamily: SANS_GLYPH }}>g</span></span> },
 ];
 // 字体大小只改字（字号和行高），正文宽度是固定的宽度（648、712、776px：默认字号下一行 40、44、48 个字），
-// 不随字体大小变，所以提示里说的是默认字号下的字数
-const ROWS: { key: Exclude<Key, 'font'>; title: string; choices: Choice[] }[] = [
-  { key: 'size', title: t('字体大小'), choices: [{ value: 'small', label: t('小号') }, { value: 'default', label: t('默认') }, { value: 'large', label: t('大号') }] },
+// 不随字体大小变，所以提示里说的是默认字号下的字数。
+const ROWS: { key: 'size' | 'width' | 'spacing'; title: string; choices: Choice[] }[] = [
+  { key: 'size', title: t('字体大小'), choices: [{ value: 'small', label: t('偏小') }, { value: 'default', label: t('默认') }, { value: 'large', label: t('偏大') }] },
   {
     key: 'width', title: t('正文宽度'), choices: [
       { value: 'narrow', label: t('偏窄'), tip: t('默认字号下一行约 {0} 个字', 40) },
@@ -78,7 +79,7 @@ export function fullWidthEntry(slug: string): MenuEntry {
  */
 export function holdsWideTables(): boolean {
   try {
-    const doc = document.querySelector<HTMLIFrameElement>('iframe.report-frame:not([data-pending])')?.contentDocument;
+    const doc = paneFrame()?.contentDocument;
     return doc?.querySelector('main') ? holdsBodyTables(doc) : true;
   } catch {
     return true;
@@ -101,7 +102,7 @@ export function wideTablesEntry(slug: string): MenuEntry {
  */
 export function holdsWideDatabases(): boolean {
   try {
-    const doc = document.querySelector<HTMLIFrameElement>('iframe.report-frame:not([data-pending])')?.contentDocument;
+    const doc = paneFrame()?.contentDocument;
     return doc?.querySelector('main') ? holdsBodyDatabases(doc) : true;
   } catch {
     return true;
@@ -121,7 +122,13 @@ export function LookCard({ slug }: { slug: string }) {
   useStore(sessionStore, s => s.look);
   useStore(workspaceStore, s => s.reports[slug]?.look);
   const look = currentLook(slug);
-  const chosen = (key: Key) => look[key] ?? LOOK[key][0];
+  const chosen = (key: Key) => {
+    if (key !== 'size') return look[key] ?? LOOK[key][0];
+    // 旧版数字字号仍原样显示。只在菜单里按与默认字号的关系标示，不改原设置。
+    const px = sizePxOf(look.size ?? LOOK.size[0]);
+    const normal = sizePxOf(LOOK.size[0]);
+    return px === normal ? 'default' : px < normal ? 'small' : 'large';
+  };
   const full = chosen('full') === 'full'; // 全宽开着：它说了算，正文宽度这一栏暂时不起作用
   const card = useRef<HTMLDivElement>(null);
 
@@ -133,7 +140,7 @@ export function LookCard({ slug }: { slug: string }) {
     if (row < 0) return;
     const buttons = (index: number) => [...rows[index].querySelectorAll<HTMLButtonElement>('button')];
     const at = buttons(row).indexOf(target as HTMLButtonElement);
-    // 上一栏、下一栏的同一个位置；那一栏没有那么多（最下面只有「应用到全部文档」一个）就是它的最后一个
+    // 上一栏、下一栏的同一个位置；那一栏没有那么多（最下面只有「设置为全局默认」一个）就是它的最后一个
     const near = (index: number) => { const list = buttons(index); return list[Math.min(at, list.length - 1)]; };
     let next: HTMLButtonElement | undefined;
     if (e.key === 'ArrowLeft') next = buttons(row)[at - 1];
@@ -181,8 +188,8 @@ export function LookCard({ slug }: { slug: string }) {
         );
       })}
       <div className="menu-sep" />
-      <div className="look-row" data-look-row="">
-        <button type="button" className="look-option look-apply" data-look-apply="" data-tip={t('所有工作区共用此默认字体与布局，保留文档的单独设置')} onClick={() => setGlobalLook(slug)}>{t('设置为全局默认')}</button>
+      <div className="look-row look-actions" data-look-row="">
+        <button type="button" className="look-option look-apply" data-look-apply="" data-tip={t('所有文件夹共用此默认字体与布局，保留文档的单独设置')} onClick={() => setGlobalLook(slug)}><span className="look-apply-words">{t('设置为全局默认')}</span></button>
       </div>
     </div>
   );

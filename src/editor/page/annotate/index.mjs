@@ -1,13 +1,15 @@
 import { documentKey, workspaceAddress } from "../../../shared/workspace-address.mjs";
 import { CARD, RAIL, cardTops, markerLeft, markerTop, newAnnotationId, sameWords, squash, stackItems, tidy } from "../../../shared/annotations.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
-import { RECORD_BODY, SURFACE, SURFACE_BODY, SURFACE_MARKS } from "../../components/kit.mjs";
+import { statusFields, statusOf } from "../../../shared/note-status.mjs";
+import { MD_CALLOUT, RECORD_BODY, SURFACE, SURFACE_BODY, SURFACE_MARKS } from "../../components/kit.mjs";
 import { SHARES_HEIGHT, standsAsPicture } from "../../components/registry.mjs";
 import { caretAt, editable, select } from "../caret.mjs";
 import { ordered } from "../block-info.mjs";
-import { firstHost, isHost, unitElement } from "../core.mjs";
-import { createFills } from "../fills.mjs";
+import { UNIT, firstHost, isHost, unitElement } from "../core.mjs";
+import { SIDE_BAR, createFills, onSideBars, sideBarsNow, sideEdgeOf } from "../fills.mjs";
 import { reveal } from "../folded.mjs";
+import { fillExtentOf } from "../geometry.mjs";
 import { FOLLOW, task } from "../frames.mjs";
 import { BAR } from "../handle-sizes.mjs";
 import { MARGIN, margin, onMargin, rightRoom, setMargin } from "../margin.mjs";
@@ -15,11 +17,13 @@ import { note, own, provide } from "../overlays.mjs";
 import { sectionOps } from "../page-objects.mjs";
 import { placeBox } from "../placement.mjs";
 import { placedPast } from "../../../shared/table-across.mjs";
+import { settle } from "../notices.mjs";
 import { failure, postAnswer, postJson } from "../post.mjs";
-import { keep, stored } from "../storage.mjs";
+import { keep, local, stored } from "../storage.mjs";
 import { addStyle, fadeIn, still } from "../ui.mjs";
-import { annotatable, blockSelection, locate, textSelection, tighten } from "./anchors.mjs";
-import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } from "./card.mjs";
+import { annotatable, blockSelection, locate, pageText, textSelection, tighten, unitAfter } from "./anchors.mjs";
+import { FADE, GOING, HOT, MARK, STYLE, barNode, cardNode, coverOf, fadeGoing, fitField, layerNode, markerNode, sayStand } from "./card.mjs";
+import { prepareAll } from "../later.mjs";
 
 // 批注 on the page (docs/editor.md "Annotations"; the workbench's button, docs/workbench.md): the
 // reader's suggestions for a local Agent, each about words of the report or blocks of it, kept by the
@@ -32,7 +36,7 @@ import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } 
 // room every annotation the page shows stands as a card in the margin, beside what it is about
 // (shared/annotations.mjs cardTops), and its words are edited right there. One stands in front while
 // its field has the focus, or from a press on its marked words or the workbench's list until a press
-// elsewhere (a caret in the words stays in them), pulled back beside its anchor; a new one opens so,
+// elsewhere (a caret in the words stays in them), pulled back beside its anchor (only the cards it would meet making way); a new one opens so,
 // and one opened for writing with its anchor's first line out of the window stands in the window. No
 // button stands beside a block meanwhile. In a detail card, where the margin
 // is not the page's, there are none. With no room what follows holds: a marker for each, and one card
@@ -43,7 +47,7 @@ import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } 
 // button beside a block (handle/, right of its middle line: that block, or all those selected when it
 // is one of them) or Ctrl+Alt+M (the words selected, else the blocks selected, else the caret's block,
 // else the card of the marked words the caret is in). A block that has an annotation takes none of its
-// own (annotated(): no button), its card or marker being the way to what is there, though words in it can be selected and annotated. No selection
+// own (annotated(): no button; a resolved one aside), its card or marker being the way to what is there, though words in it can be selected and annotated. No selection
 // offers anything by itself. Its card opens with the caret in its field and its words keeping a warm
 // mark (blocks, the fill selected blocks have, in a warm colour: fills.mjs): words have it where the
 // format bar stood (below their last line, by their last character), blocks at the last one's bottom
@@ -58,13 +62,17 @@ import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } 
 // by a key the caret goes back to its words, or to its blocks where the keys opened it; a card of
 // blocks the pointer opened places none. Resting on a marker (or clicking it) shows its card again
 // where it was written, by its words, which light up, and it stays while the pointer goes over to it.
-// The button at a card's right deletes it, and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an annotation already there shows its
+// The button at a card's right deletes it (the check beside it, 标为已完成, resolves an open one: sayStand; the card and what marks it fade
+// out at once and it is put away: resolveHere), and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an annotation already there shows its
 // card rather than a second one. The workbench's list asks for the page's annotations (rows()) and
-// goes to one (goTo()): what hides it opened, the page scrolled to it, its card shown as resting on its
-// marker shows it, until a press elsewhere or the words leave the window. Markers stack without
+// goes to one (goTo()): what hides it opened, the page scrolled to put it at the middle of what shows of it (centre), its card
+// shown as resting on its marker shows it, until a press elsewhere or the words leave the window (the list stays open meanwhile). Markers stack without
 // overlapping (shared/annotations.mjs stackItems), never past the page's end. While the page has one,
 // the page's right side (margin.mjs) is told so: it gives their cards room where it can. Nothing in a
-// detail card's dialog (v1).
+// detail card's dialog (v1). A resolved one (已完成) is put away (tucked: no card in the margin, no marker with no room, no mark on
+// its words, no bar, the others laid out as if it were not there; the pointer over its words or blocks brings nothing) but while it
+// is in front, brought there by the workbench's list (the user's 2026-12-17: “都已经完成了还显示这个干嘛？只有用户在右上角的批注列表
+// 选项卡里面点击已完成的项后才有这个效果显示”).
 //
 // Those of a body a surface of the document shows (a database's record's body in its details, SURFACE: in the top
 // layer, over the page) are drawn in it, in a layer of their own at its content's origin (absolute: they scroll with
@@ -81,18 +89,25 @@ import { HOT, MARK, STYLE, barNode, cardNode, fitField, layerNode, markerNode } 
 // finds them (edited in part where they stood). What the page follows is told to the server right
 // before the commit that writes the edit (autosave's `before`: `sync`), so the server's check after it
 // finds the words as they are; the server's own rule, for writes the page did not make (an Agent's),
-// stays strict (shared/annotations.mjs findQuote). When its words or blocks are deleted it is deleted
-// with them: on the page at once (it no longer shows), in the file by the server's check; an undo that
-// brings the words back while the page is open brings it back. Its blocks get their ids through the
+// stays strict (shared/annotations.mjs findQuote). When its words or blocks are deleted it no longer shows
+// on the page (no mark, marker or card), and is never deleted for it (W7, the user's D7 of 2026-12-14): the server keeps
+// it as it was, and the workbench's list puts it apart, under 找不到原来的位置; an undo that brings the words back brings it
+// back to the page. One whose words are on the page as they are in several places alike, the words around telling none
+// apart, is not drawn either (never at the first of them: the assessment's P1-5), listed under 有几处分不清. Either is placed
+// again by the reader (重新指定位置, `place`): the page lights the places alike, a press on one of them, or the next words or
+// blocks selected (or the format bar's 批注, the button beside a block, Ctrl+Alt+M meanwhile), take it, its words and its
+// done mark as they were, its new blocks named as a new one's are. Its blocks get their ids through the
 // page's commits (commits.idFor: named with the next one), and until the file holds them the server
-// keeps a new annotation as it was sent (editor/annotations.mjs).
+// keeps a new annotation, or one placed again, as it was sent (editor/annotations.mjs).
 //
 // Given: slug, token (the map's); isEditing(); picked() (the blocks selected); unpick() (the blocks
 // selected and text selected across blocks let go); wholePage() (the blocks Ctrl+A's top step selects,
 // select-all/: the whole page takes none); crossTexts() (text selected across blocks, text-select/:
 // [{ host, range }] or null); idFor(element) (the id a block has or is to have in the file); changed()
 // (how many there are changed: the workbench hears it); removed(items) (one deleted from its card: the
-// workbench offers it back); say(text, kind).
+// workbench offers it back); say(text, kind); keepsNone (a document of a format that keeps none: the server is asked for
+// none); searchAll (a Markdown page's, whose blocks' ids are worked out by their words:
+// words its blocks no longer hold are looked for in the whole page, as the server's check does: anchors.mjs locate).
 
 const ROUTE = "/__gallery/edit/annotations";
 const SAVE_AFTER = 500; // typing saves this long after the last key
@@ -104,6 +119,7 @@ const END_ROOM = 16; // nor nearer the page's end than this
 const SAME_LINE = 4; // annotations whose lines are this near stand in one row: the column further right first
 const SYNC_WAIT = 1500; // the most a commit waits for the anchors it changes to be told
 const HISTORY = 12; // the anchors each annotation had in this visit, the latest kept (an undo finds them as they were)
+const PLACING_HOLD = 10 * 60 * 1000; // what 重新指定位置 says stands while it is under way, and the most it is (Esc, a place taken, an edit end both)
 // Where a card stands by words: the format bar's place (format-bar/bar.mjs GAP_X, GAP_Y: its corner
 // 4px right of the last character, 8px below its line or above the words), and 12px inside the window.
 const GAP_X = 4;
@@ -112,11 +128,13 @@ const EDGE = 12;
 // Blocks' card at the window's bottom stands above the notices there (notices.mjs, the workbench's
 // toast: 24px up, about 37px tall, the selection's line while blocks are selected), 8px clear.
 const NOTICE_ROOM = 70;
+// The workbench's list staying open over the page after its row brought one: that one's card this far left of it.
+const LIST_GAP = 12;
 // The blocks of what takes its height from the tallest beside it: one growing there moves what is below
 // it with no change of the page's height, and says so by its own size.
 const IN_ROW = [...SHARES_HEIGHT].map((kind) => `[data-ge-unit-kind="${kind}"] > *`).join();
 
-export function createAnnotate({ slug, token, isEditing, picked, unpick = () => {}, wholePage = () => [], crossTexts, idFor, changed = () => {}, removed = () => {}, say }) {
+export function createAnnotate({ slug, token, isEditing, picked, unpick = () => {}, wholePage = () => [], crossTexts, idFor, idWritten = () => null, commitNow = null, changed = () => {}, removed = () => {}, say, keepsNone = false, searchAll = false }) {
   const stashKey = `gallery-edit:${documentKey(slug)}:notes`; // what could not be saved (offline), sent by the next page that reads them
   let reading = null; // the first read from the server, under way or done (taken back when it failed)
   let counted = false; // that read is in and what it brought found: the page can say how many it has
@@ -124,14 +142,17 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   let filed = new Map(); // id -> its text as the file last held it (the server's last answer): what 撤销 brings back of one emptied in its card
   let version = null; // the file's, as last read or written
   let toldAt = null; // when the removal by a gallery command the workbench was last told of happened (gallery notes remove)
-  const lost = new Map(); // id -> an annotation a check deleted this visit (its words gone): back when an undo brings them back
   const timers = new Map(); // id -> the timer of its save (typed, not saved yet)
-  const sending = new Set(); // ids whose save is on its way
+  const sending = new Map(); // id -> its latest queued save
+  const refused = new Set(); // edited notes the server did not accept yet, including ones already on file
   const made = new Map(); // id -> { kind, units, range, excerpt }: made on the page this visit, until its first save names its blocks
   const named = new Map(); // id -> its blocks' elements: saved with the ids the next commit gives them, until they carry them
+  const namings = new Map(); // id -> a new annotation's watch of the commit naming its blocks (watchNaming), while it watches
   const history = new Map(); // id -> the anchors it had this visit ({ kind, blocks, quote, prefix, suffix }), oldest first
-  let mutations = 0; // changes of the page's text seen
-  const goneAt = new Map(); // id -> the change at which its words were no longer on the page (this visit)
+  const ambiguity = new Map(); // id -> { count, places: [{ range, units }] }: its words on the page in several places alike (W7)
+  const watches = new Map(); // id -> what could bring one the page does not show (lost, ambiguous) back: watchOf, mayReturn
+  let placing = null; // { id, places: [{ range, units }], off }: 重新指定位置 under way (W7), `off` taking its listeners away
+  const placedAgain = new Set(); // ids placed again this visit whose new blocks' naming is watched: never deleted if refused
   // id -> { range (its words, live: it follows the reader's edits), units (their blocks' elements),
   // excerpt ({ quote, prefix, suffix } as the page has them now), marker, bar, hidden, folded }
   const views = new Map();
@@ -144,6 +165,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   let laid = null; // what the margin was last laid out by: { front, left }
   let moves = false; // the margin's cards were laid out once: from now on they move
   let remeasure = true; // all of them to measure again (what may move them: the page's size, its structure), else those in `stale`
+  let changeBars = null; // where the bars of an Agent's changes stand now (fills.mjs sideBarsNow), read once a draw (barOff); null: not yet
   const stale = new Set(); // ids found again since they were measured
   // The annotation whose card shows, or stands in front: { id, focus, hover, keys, located, side, begun,
   // opening, within }: `keys`, opened by the keys, which give the caret back; `located`, shown by
@@ -151,11 +173,16 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // `begun`, new; `opening`, opened for writing and not laid out yet in
   // the margin; `within`, what it is laid out by there instead of its anchor, which is out of the window.
   let shown = null;
-  let hot = null; // the id whose words are under the pointer
+  let hot = null; // the id whose words are under the pointer (or its card, or its marker): setHot
+  // id -> { faded, answer, back }: its check pressed (resolveHere), fading (FADE) and then put away until the server said (`answer`:
+  // true, false; `back` brings what faded back).
+  const going = new Map();
+  let tuckedWas = ""; // the ones put away when last drawn: a change places the bars again
   let started = false; // the page has drawn once: a marker that comes from then on fades in, those it starts with just stand
   let resolved = false; // the views are found again for what the page shows now
   let everything = true; // all of them to find again (else only those whose blocks `touched` holds)
   const touched = new Set(); // nodes whose text changed since they were last found
+  const grown = new Set(); // elements put on the page since then (a block added: touched holds only what it went into)
   let placed = null; // { side }: where the card was last drawn by words
   let pointer = null; // { x, y, moved }: where the pointer last was over the page, and whether it moved to get there
   let hovering = null; // the id a marker's hover is waiting to show
@@ -170,9 +197,20 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   let resizer = null;
   let watched = null; // the blocks in a row `resizer` looks at
   let unmargin = null;
+  // The workbench's list over the page, open after a row of it brought one (locate's `cover`, window coordinates; the user's
+  // 2026-12-17 has it stay open, and its 2026-12-17 visual check found the card it brought, in the margin, all but whole under it):
+  // that card stands clear of it (asideOf), no marker half out at its edge meanwhile (foldCards). Gone with the next press (in the
+  // workbench, `away`; in the page) and as the list closes.
+  let listOver = null;
   const fills = createFills({ kind: "note fill", className: "ge-note-halo", stands: () => Boolean(shown) || (standing && Boolean(hot)) });
   const frames = task("annotate", { run: draw, fail: () => takeDown() });
   const wake = () => frames.wake();
+  // A bar of an Agent's changes came or went beside a block: the block anchors' bars placed again, beside it or back on its line (barOff).
+  onSideBars(() => {
+    if (views.size === 0) return;
+    remeasure = true;
+    wake();
+  });
 
   // The page's text changed: the anchors in what changed are found again (a block's id given or
   // taken, a structure changed: all of them), and measured; words typed in a line move nothing else
@@ -188,11 +226,13 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         if (record.attributeName === "data-block-id") everything = true;
         continue; // a disclosure opened, a tab shown, a surface showing a body: only where things are
       }
-      if (record.type === "childList") structure = true;
+      if (record.type === "childList") {
+        structure = true;
+        for (const added of record.addedNodes) if (added.nodeType === 1) grown.add(added);
+      }
       touched.add(record.target);
     }
     if (structure) watchRows();
-    mutations++;
     resolved = false;
     wake();
   }
@@ -204,30 +244,37 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     chain = run.catch(() => {});
     return run;
   };
-  const fetchAll = () => fetch(workspaceAddress(`${ROUTE}?slug=${encodeURIComponent(slug)}`), { headers: { "X-Gallery-Token": token }, cache: "no-store" })
-    .then((response) => response.json()).catch(() => ({ ok: false, reason: "offline" }));
+  // A GET of the document's annotations (`query` after its slug: none for all of them, `&as=copy`, `&as=review`). A document of a
+  // format that keeps none (`keepsNone`; no format with a page of its own now, a Markdown file's since 2026-12-15 kept as a Gallery
+  // document's) is answered 404's { ok: false, reason: "folder" } here, with no request: each one the page sent failed in the console
+  // and the console's store, kept for the whole workbench window, held memory that grew with every page opened (C3 shape-linear, 2026-12-15).
+  const getNotes = (query = "") => (keepsNone ? Promise.resolve({ ok: false, reason: "folder" })
+    : fetch(workspaceAddress(`${ROUTE}?slug=${encodeURIComponent(slug)}${query}`), { headers: { "X-Gallery-Token": token }, cache: "no-store" })
+      .then((response) => response.json()).catch(() => ({ ok: false, reason: "offline" })));
+  const fetchAll = () => getNotes();
   const wire = (item) => ({ id: item.id, created: item.created, updated: item.updated, text: item.text, anchor: item.anchor });
 
   // What the server says the file holds now: taken in, what the reader is typing kept as typed, what
-  // it made and has not saved yet kept, what a check deleted kept aside for an undo.
+  // it made and has not saved yet kept. (A check deletes none: one the answer does not hold was deleted, by the reader or a
+  // command.)
   function take(answer) {
     if (!answer?.ok) return false;
     heard = true;
     version = answer.version;
-    const dropped = new Set(answer.dropped ?? []);
     filed = new Map((answer.items ?? []).map((item) => [item.id, item.text]));
     const next = new Map();
     for (const item of answer.items ?? []) {
       const mine = items.get(item.id);
       if (mine?.anchor && !sameWords(mine.anchor, item.anchor)) remember(item.id, mine.anchor);
-      next.set(item.id, mine && (timers.has(item.id) || shown?.id === item.id) ? { ...item, text: mine.text } : item);
-      lost.delete(item.id);
+      const keepText = mine && (timers.has(item.id) || sending.has(item.id) || refused.has(item.id) || shown?.id === item.id || made.has(item.id));
+      next.set(item.id, keepText ? { ...item, text: mine.text, ...(made.has(item.id) ? { anchor: mine.anchor } : {}) } : item);
     }
     for (const [id, item] of items) {
       if (next.has(id)) continue;
       if (made.has(id) || sending.has(id) || timers.has(id) || (shown?.id === id && writing())) next.set(id, item);
-      else if (dropped.has(id)) lost.set(id, { item, at: mutations });
     }
+    if (placing && !next.has(placing.id)) endPlacing();
+    for (const id of refused) if (!next.has(id)) refused.delete(id);
     items = next;
     resolved = false;
     everything = true;
@@ -252,6 +299,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       return;
     }
     await sendStash();
+    if (items.size > 0) prepareAll(); // a long page's text blocks that wait (later.mjs): its words found and marked as prepared
     if (items.size > 0 && !resolved) resolveAll();
     counted = true;
     changed();
@@ -272,6 +320,18 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (answer.reason === "offline") {
       stash(item);
       if (!saidError) say(t("批注没能保存：{0}", t("连不上本地服务")), "error");
+    } else if (answer.reason === "raw") {
+      // A Markdown file that became one shown as its text meanwhile (past 2 MB, no longer UTF-8…): none is made there. What the
+      // reader wrote waits as one written offline does, sent by the next page that shows the file as a document.
+      if (!stash(item)) {
+        saidError = false; // a later save may be the first one actually kept in the browser
+        say(t("浏览器存储写不进去（空间满了，或被禁用）：没保存的修改只在这个页面上，先不要关掉它。"), "error");
+        return;
+      }
+      // A new note must let the raw page open once its card closes. Only a later editable page can
+      // send its stash. A refused change of an existing note (including a new anchor) still holds.
+      if (made.has(item.id) && !placedAgain.has(item.id)) refused.delete(item.id);
+      if (!saidError) say(t("批注没能加上：这个文件现在只能看原文。写的字留在这个浏览器里，文件能编辑以后会加上"), "error");
     } else if (!saidError) say(t("批注没能保存：{0}", failure(answer, answer.reason ?? "")), "error");
     saidError = true;
   }
@@ -281,7 +341,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // server takes it out, so an old text never comes back over a newer one.
   const stash = (item) => {
     const waiting = stored(stashKey, [], Array.isArray).filter((other) => other?.id !== item.id);
-    keep(stashKey, [...waiting, wire(item)]);
+    const text = JSON.stringify([...waiting, wire(item)]);
+    return local.set(stashKey, text) && local.get(stashKey) === text;
   };
   const unstash = (id) => {
     const waiting = stored(stashKey, [], Array.isArray);
@@ -334,16 +395,49 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       if (!made.has(id)) return;
       item.anchor = anchorOf(id);
     }
-    sending.add(id);
-    const answer = await send({ put: wire(item) });
-    sending.delete(id);
-    if (!answer.ok) return failed(answer, item);
+    const request = send({ put: wire(item) });
+    sending.set(id, request);
+    const answer = await request;
+    if (sending.get(id) === request) sending.delete(id);
+    if (!answer.ok) {
+      if (!items.has(id)) return;
+      refused.add(id);
+      return failed(answer, item);
+    }
+    refused.delete(id);
     saidError = false;
     unstash(id);
     const record = made.get(id);
     if (record) named.set(id, views.get(id)?.units ?? record.units);
     made.delete(id);
     take(answer);
+    if (record && !namings.has(id)) namings.set(id, watchNaming(id, views.get(id)?.units ?? record.units).finally(() => namings.delete(id)));
+  }
+
+  // A new annotation's blocks the file holds no id of yet are named by the next commit (idFor); saved before that commit lands
+  // (the server keeps it as it was sent: "Ids" in docs/editor.md), it is watched until it does (`commitNow`, autosave's flush).
+  // The commit answered and an id not written (someone's write changed or took that block out meanwhile, its change held on a
+  // card): the annotation was never made, so it goes, from the file and the page, and the reader is told why (2a); never one
+  // kept of no block. The server unreachable or busy, or the page stopped: it waits as before (the server, or the browser, keeps it).
+  async function watchNaming(id, units) {
+    const written = () => units.length > 0 && units.every((unit) => unit.isConnected && idWritten(unit) !== false);
+    if (!commitNow || written()) return;
+    const outcome = await Promise.resolve(commitNow()).catch(() => "error");
+    // Only an answer that came (saved, nothing to save) says the id was refused; offline, busy, an error (a page reloading or
+    // stopped) leave it waiting, for the next page to name (the recheck's low 9).
+    if (written() || !items.has(id) || (outcome !== "saved" && outcome !== "nothing")) return;
+    // One placed again (W7) was made before: never deleted for it, it waits as before (the server keeps it, then finds it by
+    // its words, or lists it apart again), and the reader is told.
+    if (placedAgain.has(id)) {
+      placedAgain.delete(id);
+      say(t("批注没能挂到新的位置：那一块没能写进文件（文件刚被改过，或那里有冲突），请再指定一次"), "error");
+      return;
+    }
+    if (shown?.id === id) shown = null;
+    forget(id);
+    changed();
+    wake();
+    say(t("批注没有加上：它所在的那一块没能写进文件（文件刚被改过，或那里有冲突），请再加一次"), "error");
   }
 
   // ---------- telling the server where the words went ----------
@@ -354,7 +448,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (!resolved) resolveAll();
     const out = {};
     for (const [id, item] of items) {
-      if (made.has(id) || sending.has(id) || lost.has(id) || item.anchor?.kind !== "text") continue;
+      if (made.has(id) || sending.has(id) || item.anchor?.kind !== "text") continue;
       const view = views.get(id);
       if (!view?.excerpt || view.unknown) continue;
       const blocks = view.units.map((unit) => unit.getAttribute("data-block-id") ?? "");
@@ -394,6 +488,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   function flush({ keepalive = false } = {}) {
     // What was typed, and one begun and not saved yet; one with no words saves nothing (save), and one
     // the file has keeps its last words (the page going, no 撤销 could be offered for its going).
+    // Don't replay a refused edit of an existing note: a put would also recreate it if deleted elsewhere.
     const ids = [...new Set([...timers.keys(), ...[...made.keys()].filter((id) => !sending.has(id))])];
     if (keepalive) {
       sync({ keepalive: true });
@@ -433,11 +528,12 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
 
   // Whether a block has an annotation, of its words or of it whole (or one being written): it takes
   // none of its own. Its marker is how to reach what is there; words in it can
-  // still be selected and annotated.
+  // still be selected and annotated. A resolved one (已完成) is put away (tucked): the block's button is
+  // back, and pressed on the same blocks it brings that one's card (begin, sameAs).
   function annotated(unit) {
     if (items.size === 0) return false;
     if (!resolved) resolveAll();
-    for (const view of views.values()) if (view.units?.includes(unit)) return true;
+    for (const [id, view] of views) if (view.units?.includes(unit) && !resolvedOne(id)) return true;
     return false;
   }
 
@@ -478,7 +574,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const selection = getSelection();
     if (!selection?.rangeCount) return null;
     for (const [id, view] of views) {
-      if (!view.folded && view.range?.isPointInRange(selection.anchorNode, selection.anchorOffset)) return id;
+      if (!view.folded && marked(id) && view.range?.isPointInRange(selection.anchorNode, selection.anchorOffset)) return id;
     }
     return null;
   }
@@ -491,6 +587,17 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // A new one with no words (made on the page, not saved yet, nothing typed but white space): no
   // annotation yet: no marker, no count, no row; left so, it leaves nothing (close).
   const drafted = (id) => made.has(id) && !(items.get(id)?.text ?? "").trim();
+  // Resolved (已完成): an Agent's done or the reader's 标为已完成.
+  const resolvedOne = (id) => statusOf(items.get(id)) === "resolved";
+  // A resolved one is put away (the user's 2026-12-17, 60: none of it drawn, its card, its marker, its bar, its words' mark, and the
+  // pointer over its words or blocks brings none of them): drawn only while it is in front (the workbench's list's row: goTo), the
+  // others laid out as if it were not there. One whose check was just pressed (going): drawn as it was while it fades, then put away.
+  const tucked = (id) => {
+    const fading = going.get(id);
+    return fading ? fading.faded : resolvedOne(id) && shown?.id !== id;
+  };
+  // Whether the reader can see a mark of it: its words' mark, a press or the pointer over them (one put away has none).
+  const marked = (id) => !going.has(id) && !tucked(id);
 
   // The annotation already on `selection` (the same words or blocks), or undefined.
   function sameAs(selection) {
@@ -498,7 +605,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     return [...items.values()].find((item) => {
       const view = views.get(item.id);
       const quote = view?.excerpt?.quote ?? item.anchor?.quote;
-      return !lost.has(item.id) && view && item.anchor?.kind === selection.kind && squash(quote) === squash(selection.excerpt.quote)
+      return view && item.anchor?.kind === selection.kind && squash(quote) === squash(selection.excerpt.quote)
         && selection.units.every((unit) => view.units.includes(unit));
     });
   }
@@ -508,6 +615,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // selected and text selected across blocks give way to it (the status line that names them goes
   // with them). False when the field could not take the focus (show).
   function begin(selection, { keys = false } = {}) {
+    if (placing) return attach(selection); // 重新指定位置 under way: what is selected takes that one
     const same = sameAs(selection);
     unpick();
     if (same) return show(same.id, { focus: true, keys });
@@ -524,10 +632,19 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   // An annotation's card, saying what the annotation says (what is being typed in it stays as it is).
+  // Where it stands (W7, as a plain page's W6: ../../../shared/note-status.mjs; the same card's sayStand): an open one 标为已完成
+  // (the check left of its delete) and what the reader added sending it back, if they did; a resolved one 已完成 with
+  // 恢复为未处理 under its words, the card quiet (an Agent's done puts it there at once since 2026-12-16); one not saved yet
+  // (no anchor in the file, or no words) neither.
   function cardOf(id) {
     const card = cards.get(id) ?? makeCard(id);
-    const text = items.get(id)?.text ?? "";
-    card.node.toggleAttribute("data-done", items.get(id)?.done === true);
+    if (going.has(id)) return card; // its check pressed: as it was while it fades (resolveHere)
+    const item = items.get(id);
+    const text = item?.text ?? "";
+    const status = item ? statusOf(item) : "open";
+    card.node.toggleAttribute("data-done", status === "resolved");
+    card.node.dataset.status = status;
+    if (sayStand(card, { status: item?.anchor && !drafted(id) ? status : null, again: item?.again ?? "", resolvedAt: item?.resolvedAt ?? "", reopen: () => void ACTIONS.reopen(id) })) card.height = 0;
     if (card.field.value !== text && document.activeElement !== card.field) {
       card.field.value = text;
       card.height = 0;
@@ -536,8 +653,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   function makeCard(id) {
-    const card = { ...cardNode(), width: null, left: null, top: null, height: 0, tall: 0 };
-    const { node, field, erase: button } = card;
+    const card = { ...cardNode({ resolve: () => void resolveHere(id) }), width: null, left: null, top: null, height: 0, tall: 0 };
+    const { node, field } = card;
     node.dataset.note = id;
     cards.set(id, card);
     field.addEventListener("input", (event) => {
@@ -566,10 +683,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       }
     });
     // A press in a card edits it, the caret where pressed (at the end of its text for a press beside the
-    // field), what it is about brought into the window. A press on its delete button moves nothing: the
-    // card stays as it is until the click.
+    // field), what it is about brought into the window. A press on a button of it (its delete, its check,
+    // 恢复为未处理) moves nothing: the card stays as it is until the click.
     node.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || button.contains(event.target)) return;
+      if (event.button !== 0 || event.target.closest?.(".ge-note-delete, .ge-note-tick, .ge-note-stand .ge-btn")) return;
       if (stands(id) && shown?.id !== id) bringAnchor(id);
       if (event.target !== field) {
         event.preventDefault();
@@ -577,8 +694,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         field.setSelectionRange(field.value.length, field.value.length);
       }
     });
-    button.addEventListener("pointerdown", (event) => event.preventDefault());
-    button.addEventListener("click", () => erase(id));
+    card.erase.addEventListener("pointerdown", (event) => event.preventDefault());
+    card.erase.addEventListener("click", () => erase(id));
     // Under the pointer a card in the margin lights its words or blocks; one shown by hover stays.
     node.addEventListener("pointerenter", () => {
       clearTimeout(leaveTimer);
@@ -593,9 +710,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
 
   // The annotation under the pointer in the margin.
   function lightUp(id) {
-    hot = id;
+    setHot(id);
     paintMarks();
     wake();
+  }
+
+  // The annotation under the pointer (its words, its card, its marker): `hot` (never one put away: markedAt).
+  function setHot(id) {
+    hot = id;
   }
 
   // What a card pressed is about in the window, where it is out of it (REVEAL in from the window's edge).
@@ -657,12 +779,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   // What 撤销 puts back of one going at the reader's word (its delete button, emptied and closed): as
-  // it is, or, emptied in its card, with the words the file last held; null when the file never had it.
+  // it is, or, emptied in its card, with the words the file last held; null when the file never had it. Where it stands (W7b's
+  // review: its status and what is beside it, the document's version it was made at) with it, as the server last said them:
+  // 撤销 brings back one resolved or waiting for the reader as it was, never as a new open one.
   function backOf(id) {
     const item = items.get(id);
     if (!item?.anchor) return null;
     const text = item.text.trim() ? item.text : filed.get(id);
-    return text ? { ...wire(item), text } : null;
+    return text ? { ...wire(item), text, ...statusFields(item), ...(typeof item.version === "string" ? { version: item.version } : {}) } : null;
   }
 
   // An annotation gone at the reader's word, from the page and the file (one never saved leaves nothing).
@@ -670,6 +794,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const item = items.get(id);
     if (!item) return;
     items.delete(id);
+    refused.delete(id);
     clearTimeout(timers.get(id));
     timers.delete(id);
     if (!made.has(id) || item.anchor) remove(id);
@@ -709,6 +834,59 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     } else if (focused()) backToText({ drop: true });
     else close({ drop: true });
     if (was) removed([was]);
+  }
+
+  // 标为已完成 (its card's check, or the list's row while its card is drawn): the card, its marker, its bar, its blocks' fill and its
+  // words' mark fade out at once, together, over FADE (the user's 2026-12-17: “点击已完成就直接淡出消失就好，不需要有一个什么已完成的
+  // 状态显示然后光标移走才消失”), drawn as they were meanwhile (cardOf: no 已完成 said on it) and the others standing still; then it is
+  // put away (tucked), those below moving up into its room as cards move. What was typed is saved first (move). The server saying no,
+  // it comes back as it was, said (`quiet`: by the one that asked, the workbench's list). Returns what move() returns.
+  function resolveHere(id, { quiet = false } = {}) {
+    if (!items.has(id)) return Promise.resolve({ ok: false, reason: "missing" });
+    if (going.has(id)) return going.get(id).run;
+    const view = views.get(id);
+    const fading = { faded: false, answer: null, back: () => {}, run: null };
+    going.set(id, fading);
+    cards.get(id)?.node.setAttribute("data-going", "");
+    marksChanged = true;
+    paintMarks();
+    const holder = view?.range?.commonAncestorContainer;
+    const words = holder?.nodeType === 1 ? holder : holder?.parentElement ?? null;
+    fading.back = fadeGoing([cards.get(id)?.node, view?.marker, view?.bar, ...(fills.count && (shown?.id === id || hot === id) ? document.querySelectorAll(".ge-note-halo") : [])].filter((node) => node?.isConnected), { words });
+    const settle = () => {
+      if (!fading.faded || fading.answer === null || going.get(id) !== fading) return;
+      going.delete(id);
+      // What comes back (the server said no) stands again at once; what is put away is taken out by the next draw first, its
+      // fade let go of only after that (the marker and the bar are drawn again later as they are: never a frame of it whole).
+      if (fading.answer) requestAnimationFrame(() => requestAnimationFrame(fading.back));
+      else fading.back();
+      cards.get(id)?.node.removeAttribute("data-going");
+      if (!fading.answer && !quiet) say(t("批注的状态没有改成"), "error");
+      marksChanged = true;
+      if (cards.has(id)) cards.get(id).height = 0;
+      wake();
+    };
+    setTimeout(() => {
+      fading.faded = true;
+      if (shown?.id === id) {
+        if (focused()) document.activeElement.blur();
+        shown = null;
+      }
+      if (hot === id) hot = null;
+      marksChanged = true;
+      wake();
+      settle();
+    }, still() ? 0 : FADE);
+    fading.run = move(id, { resolve: [id] }).then((answer) => {
+      fading.answer = answer.ok;
+      settle();
+      return answer;
+    }, () => {
+      fading.answer = false;
+      settle();
+      return { ok: false, reason: "error" };
+    });
+    return fading.run;
   }
 
   // Esc, Enter, Tab, Ctrl+Alt+M: the caret back in the page, at the end of the words, collapsed, or at
@@ -787,7 +965,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const node = own(markerNode(id), "note marker", { owner: null, alive: () => views.has(id) });
     node.addEventListener("pointerenter", () => {
       clearTimeout(leaveTimer);
-      hot = id;
+      setHot(id);
       paintMarks();
     });
     // Its card shows once the pointer rests on it, and only for a pointer that moved there: a marker
@@ -809,12 +987,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       }, HOVER_IN);
     });
     node.addEventListener("pointerleave", () => {
-      if (hot === id) hot = null;
+      if (hot === id) setHot(null);
       paintMarks();
       leaveSoon();
     });
     node.addEventListener("pointerdown", (event) => event.preventDefault()); // the selection stays where it is
-    node.addEventListener("click", () => show(id, { focus: true }));
+    // A click opens its card to write in (one that resting on it showed, the click takes it in); its card written in already, a
+    // second click closes it (the user's of 2026-12-16: a second press closes what the first opened).
+    node.addEventListener("click", () => (shown?.id === id && writing() ? close() : show(id, { focus: true })));
     view.marker = node;
     return node;
   }
@@ -842,25 +1022,37 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     return at;
   }
 
-  // One row per annotation the page shows, in page order: what it says, and its words (a block
-  // annotation's, its blocks' as they read now).
+  // One row per annotation, those the page shows in page order: what it says, and its words (a block
+  // annotation's, its blocks' as they read now); then those it does not (W7), in the order the file keeps them, with the
+  // words they were on: `ambiguous` (how many places alike) where the page has them in several places alike, else `lost`.
   function rows() {
     if (!resolved) resolveAll();
     const listed = [...items.values()].filter((item) => views.has(item.id) && !drafted(item.id))
       .map((item) => ({ item, view: views.get(item.id), at: startOf(views.get(item.id)) }))
       .sort((a, b) => a.at.compareBoundaryPoints(Range.START_TO_START, b.at));
-    return listed.map(({ item, view }) => {
+    // Where each stands (W7): the workbench's list in two tabs (StagedList), `again` what the reader added sending it back.
+    // A Markdown file's: the lines of the .md the server last placed it on (`lines`, exact or its blocks' whole), `stale` where
+    // they are of another version of the file (one it cannot place now: where it was).
+    const standing = (item) => {
+      const status = statusOf(item);
+      return { status, done: status === "resolved", ...(item.again ? { again: item.again } : {}), ...(item.lines ? { lines: item.lines, stale: item.stale === true } : {}) };
+    };
+    const found = listed.map(({ item, view }) => {
       const words = view.range || view.unknown ? view.excerpt?.quote ?? item.anchor?.quote : blockSelection(view.units)?.excerpt.quote;
-      return { id: item.id, text: item.text, quote: tidy(words), done: item.done === true };
+      return { id: item.id, text: item.text, quote: tidy(words), ...standing(item) };
     });
+    const apart = [...items.values()].filter((item) => !views.has(item.id) && !drafted(item.id) && item.anchor).map((item) => {
+      const row = { id: item.id, text: item.text, quote: tidy(item.anchor.quote), ...standing(item), placeable: true };
+      return ambiguity.has(item.id) ? { ...row, ambiguous: ambiguity.get(item.id).count } : { ...row, lost: true };
+    });
+    return [...found, ...apart.filter((row) => row.ambiguous), ...apart.filter((row) => row.lost)];
   }
 
-  // An annotation brought to the reader: what hides it opened, the page scrolled to it (where it is out
-  // of the window: to its upper middle, as search's hit), its card in front in the margin until a press
-  // elsewhere; with no room, by its words, without the focus, and gone with them when they leave the
-  // window (draw): the pointer never came to it to leave it. False where no card stands for it (in a
-  // detail card's dialog, which is opened).
-  function goTo(id) {
+  // An annotation brought to the reader: what hides it opened, the page scrolled to put it at the middle of what shows (centre), its
+  // card in front in the margin until a press elsewhere; with no room, by its words, without the focus, and gone with them when they
+  // leave the window (draw): the pointer never came to it to leave it. False where no card stands for it (in a detail card's dialog,
+  // which is opened).
+  function goTo(id, over = null) {
     if (!resolved) resolveAll();
     const view = views.get(id);
     if (!view || drafted(id)) return false;
@@ -869,10 +1061,34 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     remeasure = true; // what was hidden stands now, before the observer says so
     const line = lineOf(view);
     if (!line) return false;
-    if (line.top < TOP_ROOM || line.bottom > innerHeight - EDGE) scrollTo({ top: Math.max(0, scrollY + line.top - innerHeight * 0.35), behavior: "instant" });
+    centre(view, line);
+    listOver = over;
     if (!show(id, { hover: !stands(id) }) || !shown) return false;
     shown.located = true;
+    shown.aside = false;
+    if (over) draw(); // (its card clear of the list: asideOf, for the one located)
     return true;
+  }
+
+  // What the list's row is about, its words or its blocks (lineOf's `line`), at the middle of what shows of the page: the window (the
+  // frame below the workbench's top bar; the list over it counts for nothing), or the inner box of the record's details it is in, as
+  // far as they show in the window (the user's 2026-12-17: “自动滚动定位到那个项，并且应该是在页面显示区域的上下的中间位置，目前是偏上的”;
+  // it went to 35% down, and only where it was out of the window). Taller than that, its start 35% down (a little above the middle, as
+  // search's hit), in sight; near the page's start or end as far as it goes.
+  function centre(view, line) {
+    const top = line.box?.top ?? line.top;
+    const bottom = line.box?.bottom ?? line.bottom ?? line.top + line.height;
+    const surface = surfaceOf(view)?.surface ?? null;
+    let area = { top: 0, bottom: document.documentElement.clientHeight };
+    if (surface) {
+      const rect = surface.getBoundingClientRect();
+      area = { top: Math.max(0, rect.top + surface.clientTop), bottom: Math.min(area.bottom, rect.top + surface.clientTop + surface.clientHeight) };
+    }
+    const height = area.bottom - area.top;
+    const by = bottom - top <= height ? (top + bottom) / 2 - (area.top + area.bottom) / 2 : top - (area.top + height * 0.35);
+    if (Math.abs(by) < 1) return;
+    if (surface) surface.scrollTop += by;
+    else scrollTo({ top: Math.max(0, scrollY + by), behavior: "instant" });
   }
 
   // ---------- finding and drawing ----------
@@ -882,8 +1098,9 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // what the page last found them as, by what the file says, by what they were earlier this visit (an
   // undo); else where the reader's edit took them (their live range: typed into, partly deleted); else
   // as the server finds them (edited in part where they stood, or once elsewhere). `live`: the live
-  // range may be used (not for what a check deleted: its words came back or they did not).
-  function find(id, item, view, { live = true } = {}) {
+  // range may be used (not for what a check deleted: its words came back or they did not). `page` (anchors.mjs pageText): the
+  // whole page as read for the others looked for in this pass.
+  function find(id, item, view, { live = true, page = null } = {}) {
     const record = made.get(id);
     const kind = item.anchor?.kind ?? record?.kind;
     if (kind === "blocks") {
@@ -896,7 +1113,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (item.anchor) candidates.push([item.anchor, named.get(id) ?? null]);
     for (const anchor of [...(history.get(id) ?? [])].reverse()) candidates.push([anchor, null]);
     for (const [anchor, elements] of candidates) {
-      const found = locate(anchor, elements, { exact: true });
+      const found = locate(anchor, elements, { exact: true, page });
       const words = found?.range && derive(found.range);
       if (words) return words;
     }
@@ -904,8 +1121,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const words = range && derive(range);
     if (words) return words;
     if (!item.anchor) return null;
-    const found = locate(item.anchor, named.get(id) ?? null);
-    if (!found || found.unknown) return found;
+    const found = locate(item.anchor, named.get(id) ?? null, { searchAll, page });
+    if (!found || found.unknown || found.ambiguous) return found; // several places alike: none taken for it (W7)
     return derive(found.range);
   }
 
@@ -917,25 +1134,36 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   // Where each annotation is on the page now (those whose blocks the page's changes touched, or all);
-  // what no longer is goes from it (a check deletes it in the file); what a check deleted that is
-  // here again (an undo) is saved again, as it was.
+  // what no longer is, or is in several places alike, goes from it (kept in the file and listed apart, W7). One the page does
+  // not show is looked for again only where the page's changes could bring it back (mayReturn): looking for it in the whole page
+  // on each key typed read a long page's every block for each such one (2026-12-15: 1 MB of Markdown, three lost, about 2 s a
+  // key); the whole page is read at most once a pass, for all of them (pageText).
   function resolveAll() {
     resolved = true;
     const all = everything;
     const changedNodes = [...touched];
+    const added = [...grown];
     everything = false;
     touched.clear();
+    grown.clear();
+    const page = pageText();
+    let changes = null;
+    const changedUnits = () => (changes ??= unitsChanged(changedNodes, added));
     const affected = (view) => !view.units?.length || view.unknown || view.units.some((unit) => !unit.isConnected
       || changedNodes.some((node) => node === unit || unit.contains(node) || node.contains(unit)))
       || (view.range && changedNodes.some((node) => view.range.intersectsNode(node)));
     for (const [id, item] of items) {
       const known = views.get(id);
       if (!all && known && !made.has(id) && !named.has(id) && !affected(known)) continue; // its blocks untouched: where it was
-      const found = find(id, item, known);
+      if (!all && !known && !made.has(id) && !named.has(id) && !mayReturn(id, item, changedUnits(), page)) continue; // apart, and nothing that could bring it back changed
+      const asked = page.asked;
+      const found = find(id, item, known, { page });
       // Its blocks carry the ids it was saved with: found by them from now on.
       if (named.has(id) && item.anchor?.blocks.every((block, index) => named.get(id)[index]?.getAttribute("data-block-id") === block)) named.delete(id);
       const view = known ?? {};
-      if (!found || (found.units?.length ?? 0) === 0) {
+      if (found?.ambiguous) ambiguity.set(id, { count: found.count, places: found.places });
+      else ambiguity.delete(id);
+      if (!found || found.ambiguous || (found.units?.length ?? 0) === 0) {
         // A new one with no words, not saved yet, is about nothing now: it goes with them, for no save to keep.
         if (drafted(id) && !item.anchor) {
           forget(id);
@@ -946,9 +1174,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         view.bar?.remove();
         views.delete(id);
         marksChanged = true;
-        if (!goneAt.has(id)) goneAt.set(id, mutations);
+        watches.set(id, watchOf(id, item, page, page.asked > asked));
         continue;
       }
+      watches.delete(id);
       if (found.unknown) views.set(id, { ...view, units: found.units, unknown: true });
       else views.set(id, { ...view, range: found.range, units: found.units, excerpt: found.excerpt ?? null, unknown: false });
       stale.add(id);
@@ -961,19 +1190,160 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       views.delete(id);
       marksChanged = true;
     }
-    // Deleted by a check once its words left the page, and they are here again (an undo, before or after
-    // the check's word came): it comes back as it was. One whose words the page never lost (an Agent's
-    // write, shown once the page is shown again) does not.
-    for (const [id, { item }] of lost) {
-      if (!goneAt.has(id) || !find(id, item, null, { live: false })) continue;
-      lost.delete(id);
-      items.set(id, item);
-      send({ put: wire(item) }).then((answer) => answer.ok && take(answer));
-      resolved = false;
-      everything = true;
-      note("annotate", "back with its words");
-    }
+    for (const id of ambiguity.keys()) if (!items.has(id)) ambiguity.delete(id);
+    for (const id of watches.keys()) if (!items.has(id) || views.has(id)) watches.delete(id);
     changed();
+  }
+
+  // The blocks whose text changed since the last pass: those holding a node that changed (each block around it: a list item's
+  // words are its list's too), and those put on the page; { units, set }.
+  function unitsChanged(nodes, added) {
+    const set = new Set();
+    for (const node of nodes) {
+      if (!node.isConnected) continue;
+      for (let unit = (node.nodeType === 1 ? node : node.parentElement)?.closest(UNIT) ?? null; unit && !set.has(unit); unit = unit.parentElement?.closest(UNIT) ?? null) set.add(unit);
+    }
+    for (const node of added) {
+      if (!node.isConnected) continue;
+      if (node.matches(UNIT)) set.add(node);
+      for (const unit of node.querySelectorAll(UNIT)) set.add(unit);
+    }
+    return { units: [...set], set };
+  }
+
+  // What could bring annotation `id` back to the page, which shows it nowhere now (lost, or its words in several places alike):
+  // its words, or those of an anchor it had this visit (an undo), in a block whose text changes; one of its blocks, or the block
+  // right after them (words split by Enter), changed, gone or named otherwise, or a block of its ids put on the page; a block the
+  // whole page was looked through for its words that holds them (`holders`, its places alike among them) changed, gone or no
+  // longer one of the file's; one made on the page holding them (`fresh`: not looked through until the file has it) made the
+  // file's. `consulted`: the whole page was looked through for it in this pass.
+  function watchOf(id, item, page, consulted) {
+    const anchors = [item.anchor, ...(history.get(id) ?? [])].filter(Boolean);
+    const needles = [...new Set(anchors.filter((anchor) => anchor.kind === "text").map((anchor) => squash(anchor.quote)).filter(Boolean))];
+    const ids = new Set(anchors.flatMap((anchor) => anchor.blocks ?? []));
+    const own = page.elementsOf([...ids]);
+    const holds = (unit) => needles.some((needle) => page.flat(unit).includes(needle));
+    const main = document.querySelector("main");
+    return {
+      anchor: item.anchor, history: history.get(id) ?? null, had: history.get(id)?.length ?? 0, needles, ids, own,
+      after: own.map((unit) => unitAfter(unit)),
+      holders: consulted ? page.units().filter(holds) : [],
+      fresh: consulted && main ? [...main.querySelectorAll("[data-ge-new]")].filter(holds) : [],
+    };
+  }
+
+  // Whether what changed since the last pass (`changes`: unitsChanged) could bring annotation `id` back (watchOf); with no watch,
+  // or an anchor other than the one it was watched for, it may.
+  function mayReturn(id, item, changes, page) {
+    const watch = watches.get(id);
+    if (!watch || watch.anchor !== item.anchor || watch.history !== (history.get(id) ?? null) || watch.had !== (history.get(id)?.length ?? 0)) return true;
+    const stirred = (unit) => !unit.isConnected || changes.set.has(unit);
+    if (watch.own.some((unit, index) => stirred(unit) || !watch.ids.has(unit.getAttribute("data-block-id")) || unitAfter(unit) !== watch.after[index] || (watch.after[index] && stirred(watch.after[index])))) return true;
+    if (watch.holders.some((unit) => stirred(unit) || !unit.hasAttribute("data-ge-unit"))) return true;
+    if (watch.fresh.some((unit) => !unit.isConnected || unit.hasAttribute("data-ge-unit"))) return true;
+    return changes.units.some((unit) => watch.ids.has(unit.getAttribute("data-block-id")) || watch.needles.some((needle) => page.flat(unit).includes(needle)));
+  }
+
+  // ---------- placing one again (W7) ----------
+
+  // 重新指定位置 of annotation `id` begun: the places alike of an ambiguous one lit (the window brought to the first), and the
+  // reader told what to do; from now a press on one of them, the next words or blocks selected (a press let go: `pressedAt`), or
+  // what the format bar's 批注, the button beside a block or Ctrl+Alt+M would annotate (begin) takes it; Esc, an edit of the
+  // page (beforeinput), PLACING_HOLD gone by, or the annotation going, ends it. False where there is no such annotation.
+  function startPlacing(id) {
+    if (!resolved) resolveAll();
+    const item = items.get(id);
+    if (!item || drafted(id)) return false;
+    endPlacing();
+    if (shown?.focus || focused()) backToText();
+    else hide();
+    // What was selected before is no place: the next press, or selection, says where.
+    unpick();
+    getSelection()?.removeAllRanges();
+    const places = (ambiguity.get(id)?.places ?? []).filter((place) => place.range?.startContainer.isConnected);
+    const keyed = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      endPlacing();
+      say(t("已取消重新指定位置"));
+    };
+    const pressed = (event) => {
+      if (event.button !== 0 || event.target?.closest?.(".ge-note-layer")) return; // a card's, a marker's: no place
+      const at = { x: event.clientX, y: event.clientY };
+      setTimeout(() => pressedAt(at), 0); // the selection as the press left it (a double click's word too)
+    };
+    // The reader edits instead (types, deletes, pastes: went on with the page), or the prompt's time is out: given up, so that
+    // words selected later for something else (to bold them) never take it (the W7 review).
+    const edited = () => {
+      endPlacing();
+      say(t("已取消重新指定位置"));
+    };
+    const timer = setTimeout(endPlacing, PLACING_HOLD);
+    addEventListener("keydown", keyed, true);
+    addEventListener("pointerup", pressed, true);
+    addEventListener("beforeinput", edited, true);
+    placing = { id, places, off: () => { removeEventListener("keydown", keyed, true); removeEventListener("pointerup", pressed, true); removeEventListener("beforeinput", edited, true); clearTimeout(timer); } };
+    marksChanged = true;
+    if (places.length > 0) {
+      const box = places[0].range.getBoundingClientRect();
+      if (box.top < TOP_ROOM || box.bottom > innerHeight - EDGE) scrollTo({ top: Math.max(0, scrollY + box.top - innerHeight * 0.35), behavior: "instant" });
+    }
+    followText();
+    wake();
+    say(places.length > 0 ? t("点一处标出来的字，或者选中别的字，这条批注就挂到那里 · Esc 取消") : t("选中一段字或几块，这条批注就挂到那里 · Esc 取消"), "prompt", PLACING_HOLD);
+    note("annotate", "placing");
+    return true;
+  }
+
+  // 重新指定位置 ended (taken, or given up).
+  function endPlacing() {
+    if (!placing) return;
+    placing.off();
+    placing = null;
+    marksChanged = true;
+    settle();
+    wake();
+  }
+
+  // A press let go while placing one, at `at` (window coordinates): on one of the places alike lit, that one; else what is
+  // selected now, if it can take an annotation (words, blocks), that.
+  function pressedAt(at) {
+    if (!placing) return;
+    const place = placing.places.find((each) => each.range.startContainer.isConnected && [...each.range.getClientRects()].some((rect) => at.x >= rect.left - 2 && at.x <= rect.right + 2 && at.y >= rect.top - 2 && at.y <= rect.bottom + 2));
+    const selection = getSelection();
+    const collapsed = !selection?.rangeCount || selection.isCollapsed;
+    if (place && collapsed && picked().length === 0) return attach(textSelection(place.range.cloneRange()));
+    const chosen = selected();
+    if (chosen) attach(chosen);
+  }
+
+  // The annotation being placed again (`placing`) put on `selection` (an anchor's: { kind, units, range, excerpt }): its
+  // anchor what that is now, its blocks named as a new one's are (made, then its save: anchorOf, the commit's ids), its
+  // words, its done mark and when it was made as they were; its card shown there, as the workbench's list shows one. False
+  // where it took nothing.
+  function attach(selection) {
+    const id = placing?.id;
+    endPlacing();
+    const item = items.get(id);
+    if (!item || !selection) return false;
+    unpick();
+    getSelection()?.collapseToEnd?.();
+    history.delete(id);
+    ambiguity.delete(id);
+    dropView(id);
+    made.set(id, { kind: selection.kind, units: selection.units, range: selection.range, excerpt: selection.excerpt });
+    items.set(id, { ...item, anchor: null });
+    placedAgain.add(id);
+    resolved = false;
+    everything = true;
+    save(id);
+    followText();
+    note("annotate", "placed");
+    say(t("批注已挂到新的位置"));
+    changed();
+    goTo(id);
+    return true;
   }
 
   function ensureLayer() {
@@ -986,14 +1356,15 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     return layer;
   }
 
-  // The outermost closed disclosure `node` is hidden in (in its content, not its title, nor `node`
-  // itself: it shows, as its title), or the folded heading whose section hides it (fold/: the
-  // outermost, the heading its own title), whichever holds the other; null where neither hides it.
+  // The outermost closed disclosure (or folded Obsidian callout) `node` is hidden in (in its content,
+  // not its title, nor `node` itself: it shows, as its title), or the folded heading whose section
+  // hides it (fold/: the outermost, the heading its own title), whichever holds the other; null where
+  // neither hides it.
   function closedAround(node) {
     const element = node?.nodeType === 1 ? node : node?.parentElement;
     let found = null;
-    for (let details = element?.closest("details:not([open])"); details; details = details.parentElement?.closest("details:not([open])")) {
-      if (details !== node && !details.querySelector(":scope > summary")?.contains(element)) found = details;
+    for (let details = element?.closest(`details:not([open]), ${MD_CALLOUT.folded}`); details; details = details.parentElement?.closest(`details:not([open]), ${MD_CALLOUT.folded}`)) {
+      if (details !== node && !details.querySelector(`:scope > summary, ${MD_CALLOUT.head}`)?.contains(element)) found = details;
     }
     let marked = null;
     for (let at = element?.closest("[data-ge-folded]"); at; at = at.parentElement?.closest("[data-ge-folded]")) marked = at;
@@ -1004,7 +1375,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
 
   // What stands for a closed disclosure or a folded section (closedAround): the disclosure's title, or
   // the heading itself, which has none.
-  const titleOf = (closed) => closed.querySelector(":scope > summary") ?? closed;
+  const titleOf = (closed) => closed.querySelector(`:scope > summary, ${MD_CALLOUT.head}`) ?? closed;
 
   // The first line of `node` (window coordinates): { top, height, left }: of its first words; where a
   // picture standing as a block comes before them, the picture's top (as the handle's first line,
@@ -1091,19 +1462,28 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     painted = hotId;
     const plain = [];
     const strong = [];
+    const fading = [];
     for (const [id, view] of views) {
       if (!view.range || view.hidden || view.folded) continue;
-      if (id !== hotId && items.get(id)?.done) continue; // acted on: the words are left unmarked
-      (id === hotId ? strong : plain).push(view.range);
+      // Its check pressed: its words' mark fading with its card (GOING); a resolved one put away: none (tucked).
+      if (going.has(id)) {
+        if (!going.get(id).faded) fading.push(view.range);
+      } else if (!tucked(id)) (id === hotId ? strong : plain).push(view.range);
     }
     if (shown?.id && !views.has(shown.id) && made.get(shown.id)?.range) strong.push(made.get(shown.id).range);
+    for (const place of placing?.places ?? []) if (place.range.startContainer.isConnected) strong.push(place.range); // 重新指定位置: the places alike
+    CSS.highlights.set(GOING, new Highlight(...fading));
     CSS.highlights.set(MARK, new Highlight(...plain));
     CSS.highlights.set(HOT, new Highlight(...strong));
     for (const [id, view] of views) {
+      if (going.has(id)) continue; // as it was while it fades
+      // Where it stands (W7): a resolved one (已完成) quiet.
+      const status = statusOf(items.get(id));
       view.marker?.toggleAttribute("data-hot", id === hotId);
-      view.marker?.toggleAttribute("data-done", items.get(id)?.done === true);
+      view.marker?.toggleAttribute("data-done", status === "resolved");
       view.bar?.toggleAttribute("data-hot", id === shown?.id || id === hot);
-      view.bar?.toggleAttribute("data-done", items.get(id)?.done === true);
+      view.bar?.toggleAttribute("data-done", status === "resolved");
+      for (const node of [view.marker, view.bar]) if (node && node.dataset.status !== status) node.dataset.status = status;
     }
   }
 
@@ -1120,6 +1500,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     marksChanged = true;
     for (const view of views.values()) { view.marker = null; view.bar = null; }
     if (highlights()) {
+      CSS.highlights.delete(GOING);
       CSS.highlights.delete(MARK);
       CSS.highlights.delete(HOT);
     }
@@ -1296,8 +1677,34 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     setMargin({ notes: wanted });
   }
 
-  // A block anchor's bar beside its blocks (beside a closed disclosure's title when they are in it),
-  // `left` across the layer (`into`: the page's, or a surface's), `origin` the layer's top in the window.
+  // The left edge (window coordinates) a block anchor's bar stands by: its blocks' as the bars of an Agent's changes go by
+  // them (geometry.mjs fillExtentOf: a list item's marker, a 多维表格's drawing placed past the text; fills.mjs sideEdgeOf: a
+  // block in a quote, a callout, a framed disclosure by that box's edge), a closed disclosure's title's or a folded section's
+  // heading's (lineOf) where they are in one.
+  function blocksLeft(view, line) {
+    if (line.folded) return line.box.left;
+    const lefts = (view.units ?? []).filter((unit) => unit.isConnected).map((unit) => {
+      const left = fillExtentOf(unit)?.left;
+      return Number.isFinite(left) ? sideEdgeOf(unit, left) : null;
+    }).filter(Number.isFinite);
+    return lefts.length ? Math.min(...lefts) : line.box.left;
+  }
+
+  // How far left of its blocks a block anchor's bar stands (its right edge): on the line of an Agent's changes' bars (SIDE_BAR.off),
+  // or, where one of those stands on that line beside these blocks (`edge`, window coordinates, from `top` to `bottom`), 2px
+  // inside it (SIDE_BAR.inner), the two side by side.
+  function barOff(edge, top, bottom) {
+    changeBars ??= sideBarsNow();
+    const right = Math.round(edge) - SIDE_BAR.off;
+    const taken = changeBars.some((rect) => rect.left < right + 1 && rect.right > right - SIDE_BAR.width - 1 && rect.top < bottom && rect.bottom > top);
+    return taken ? SIDE_BAR.inner : SIDE_BAR.off;
+  }
+
+  // A block anchor's bar beside its blocks (beside a closed disclosure's title when they are in it), in their left margin
+  // where the bars of an Agent's changes stand (fills.mjs SIDE_BAR: 10 to 8px left of the blocks; the owner's 2026-12-16,
+  // “gallery的不是在选中块的左侧吗”: it stood 7px right of the column until then), or beside such a bar where one stands
+  // there (barOff), `left` the blocks' left edge across the layer (`into`: the page's, or a surface's), `origin` the layer's
+  // top in the window.
   function placeBar(id, view, line, left, origin, into = layer) {
     if (!line || view.range) {
       view.bar?.remove();
@@ -1305,7 +1712,9 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     }
     view.bar ??= own(barNode(), "note bar", { alive: () => views.has(id) });
     if (view.bar.parentNode !== into) into.append(view.bar);
-    Object.assign(view.bar.style, { transform: `translate(${Math.round(left)}px, ${Math.round(line.box.top - origin)}px)`, height: `${Math.max(2, Math.round(line.box.bottom - line.box.top))}px` });
+    const off = line.box ? barOff(blocksLeft(view, line), line.box.top, line.box.bottom) : SIDE_BAR.off;
+    Object.assign(view.bar.style, { transform: `translate(${Math.round(left) - off - SIDE_BAR.width}px, ${Math.round(line.box.top - origin)}px)`, height: `${Math.max(2, Math.round(line.box.bottom - line.box.top))}px` });
+    view.bar.toggleAttribute("data-inside", off !== SIDE_BAR.off);
     view.bar.toggleAttribute("data-hot", shown?.id === id || hot === id);
   }
 
@@ -1354,6 +1763,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // (`inside`: drawSurfaces) are none of them.
   function standCards({ left, column, cards: width }, inside) {
     const origin = layer.getBoundingClientRect().top;
+    const columnLeft = pageColumn()?.getBoundingClientRect().left ?? left;
     let moved = false;
     for (const id of remeasure ? [...views.keys()] : [...stale]) {
       const view = views.get(id);
@@ -1366,7 +1776,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       }
       const line = lineOf(view);
       seen(view, line);
-      placeBar(id, view, line, left + column + RAIL.bar, origin);
+      // The blocks' left where the column is going (`left`), not where a slide has it now: their place in the column now.
+      placeBar(id, view, tucked(id) ? null : line, line?.box ? left + blocksLeft(view, line) - columnLeft : 0, origin);
       const top = line && !view.units?.some(inDialog) ? line.top - origin : null;
       if (top !== view.top) moved = true;
       view.top = top;
@@ -1374,7 +1785,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     remeasure = false;
     stale.clear();
     for (const [id, card] of cards) {
-      if (inside.has(id) || (views.get(id)?.top ?? null) !== null) continue;
+      if (inside.has(id) || ((views.get(id)?.top ?? null) !== null && !tucked(id))) continue;
       card.node.remove();
       cards.delete(id);
       moved = true;
@@ -1382,7 +1793,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (shown && !inside.has(shown.id) && !cards.has(shown.id) && !focused()) shown = null;
     if (shown?.opening && !inside.has(shown.id) && standWithin(origin)) moved = true;
     for (const [id, view] of views) {
-      if ((view.top ?? null) === null) continue;
+      if ((view.top ?? null) === null || tucked(id)) continue;
       const card = cardOf(id);
       if (card.node.parentNode !== layer) {
         card.node.style.top = `${Math.round(laidBy(id, view) - CARD.above)}px`;
@@ -1402,21 +1813,75 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     }
     const front = shown && !inside.has(shown.id) ? shown.id : null;
     const across = Math.round(left + column + MARGIN.lane);
-    if (!moved && laid?.front === front && laid?.left === across) return;
-    laid = { front, left: across };
-    const order = cardTops([...cards].filter(([id]) => !inside.has(id)).map(([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", top: laidBy(id, views.get(id)) })), front);
+    const aside = front ? asideOf(front, across, width) : null;
+    const asideKey = aside ? `${aside.left},${aside.top}` : "";
+    if (!moved && laid?.front === front && laid?.left === across && laid?.aside === asideKey) {
+      underList(front, width, inside);
+      return;
+    }
+    laid = { front, left: across, aside: asideKey };
+    const entry = ([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", top: laidBy(id, views.get(id)) });
+    const order = cardTops([...cards].filter(([id]) => !inside.has(id)).map(entry), front);
     order.forEach(({ id, top }, index) => {
       const card = cards.get(id);
-      const at = Math.round(top);
+      const by = id === front ? aside : null;
+      const at = by ? by.top : Math.round(top);
+      const x = by ? by.left : across;
+      // Going aside and back at once (no slide of its top from one place to the other; its left never slides).
+      const jump = Boolean(by) !== card.node.hasAttribute("data-aside");
+      if (jump) card.node.style.transition = "none";
+      card.node.toggleAttribute("data-aside", Boolean(by));
       if (card.top !== at) card.node.style.top = `${(card.top = at)}px`;
-      if (card.left !== across) card.node.style.left = `${(card.left = across)}px`;
+      if (card.left !== x) card.node.style.left = `${(card.left = x)}px`;
+      if (jump) {
+        void card.node.offsetTop;
+        card.node.style.transition = "";
+      }
       card.node.toggleAttribute("data-front", id === front);
       card.node.toggleAttribute("data-last", index === order.length - 1);
     });
+    underList(front, width, inside);
     if (moves) return;
     moves = true;
     requestAnimationFrame(() => layer?.setAttribute("data-moves", ""));
   }
+
+  // The cards in the margin the workbench's list open over the page covers any of (listOver), but the one in front: put away
+  // meanwhile (data-under), none showing a strip of itself at the list's edge; as the page scrolls too. Back as the list goes.
+  let underAny = false;
+  function underList(front, width, inside) {
+    if (!listOver && !underAny) return;
+    const origin = layer.getBoundingClientRect();
+    underAny = false;
+    for (const [id, card] of cards) {
+      if (inside.has(id) || card.node.parentNode !== layer) continue;
+      const top = (card.top ?? 0) + origin.top;
+      const left = (card.left ?? 0) + origin.left;
+      const under = id !== front && overList({ left, right: left + width, top, bottom: top + (card.height || card.node.offsetHeight) });
+      card.node.toggleAttribute("data-under", under);
+      underAny ||= under;
+    }
+  }
+
+  // Where the card in front stands aside of the workbench's list open over it (listOver: brought by the list's row, located), as one
+  // with no room stands by its words or blocks (placeCard), its right edge LIST_GAP left of the list; null where its place in the
+  // margin (its own top there: cardTops keeps the one in front at it) is clear of the list. Layer coordinates.
+  function asideOf(id, across, width) {
+    const card = cards.get(id);
+    const view = views.get(id);
+    if (!listOver || !shown?.located || shown.id !== id || !card || !view || (view.top ?? null) === null) return null;
+    const origin = layer.getBoundingClientRect();
+    const ideal = laidBy(id, view);
+    const top = (ideal >= CARD.above ? ideal - CARD.above : ideal) + origin.top;
+    // Once aside it stays so while the list is open (the page scrolled under the list: no to and fro).
+    if (!shown.aside && !overList({ left: across + origin.left, right: across + origin.left + width, top, bottom: top + card.height })) return null;
+    shown.aside = true;
+    const box = anchorBox(view);
+    if (!box) return null;
+    const at = placeCard(box, { width, height: card.height }, { left: EDGE, right: listOver.left - LIST_GAP }, null);
+    return { left: Math.round(at.left - origin.left), top: Math.round(at.top - origin.top) };
+  }
+  const overList = (box) => Boolean(listOver) && box.left < listOver.right && box.right > listOver.left && box.top < listOver.bottom && box.bottom > listOver.top;
 
   // With no room: where each annotation is, its marker in the column's right gutter (stacked without
   // overlapping); the card shown by its words or blocks. Of the page (its layer, its column, the window) or of a
@@ -1440,6 +1905,12 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         view.bar?.remove();
         continue;
       }
+      if (tucked(id)) {
+        if (view.marker?.isConnected) marksChanged = true;
+        view.marker?.remove();
+        view.bar?.remove();
+        continue;
+      }
       const marker = markerOf(id);
       if (marker.parentNode !== into) {
         into.append(marker);
@@ -1447,7 +1918,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
         if (!starting && !quiet) fadeIn(marker);
       }
       const units = (view.units ?? []).filter((unit) => unit.isConnected);
-      placeBar(id, view, line, x(pastText(column.right, units) + RAIL.bar), origin.top, into);
+      placeBar(id, view, line, line.box ? x(blocksLeft(view, line)) : 0, origin.top, into);
       stack.push({ id, node: marker, left: markerAcross(column.right, units, bounds), ideal: y(markerTop(line)), marker: true, height: RAIL.marker, active: false, row: { right: columnRight(view), order: stack.length } });
     }
     // One row (two columns of 分栏 side by side): the column beside the gutter first.
@@ -1463,7 +1934,12 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       start = stop;
     }
     const tops = stackItems(stack, { top: highest, bottom: end(origin) });
-    stack.forEach((item, index) => { item.node.style.transform = `translate(${Math.round(x(item.left))}px, ${Math.round(tops[index])}px)`; });
+    stack.forEach((item, index) => {
+      item.node.style.transform = `translate(${Math.round(x(item.left))}px, ${Math.round(tops[index])}px)`;
+      // Under the workbench's list while it stays open: put away, none half out at its edge.
+      const top = origin.top + tops[index];
+      item.node.toggleAttribute("data-under", overList({ left: item.left, right: item.left + RAIL.marker, top, bottom: top + RAIL.marker }));
+    });
 
     // The cards standing here go but the one shown where it is drawn here; and the page's, those standing nowhere
     // but the one shown (made a moment ago, for its surface to draw).
@@ -1493,7 +1969,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       fitField(card.node, card.field);
       // Fading in as it appears, or shows another annotation.
       if (appended && !quiet) fadeIn(card.node);
-      const at = placeCard(box, { width: card.node.offsetWidth, height: card.node.offsetHeight }, column, shown?.focus ? shown.side : null, area);
+      const size = { width: card.node.offsetWidth, height: card.node.offsetHeight };
+      const at = placeCard(box, size, column, shown?.focus ? shown.side : null, area);
+      // Brought by the list's row, the list open over it: its right edge LIST_GAP left of the list.
+      if (shown.located && overList({ left: at.left, right: at.left + size.width, top: at.top, bottom: at.top + size.height })) at.left = Math.max(EDGE, listOver.left - LIST_GAP - size.width);
       placed = { side: at.side };
       if (shown?.focus && at.side) shown.side ??= at.side;
       Object.assign(card.node.style, { left: `${Math.round(x(at.left))}px`, top: `${Math.round(y(at.top))}px` });
@@ -1529,6 +2008,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // One frame: the room asked for, then the annotations in the form it gives, the fill and the marks.
   // With nothing to draw nothing stands: no layer, nothing listening for the pointer.
   function draw() {
+    changeBars = null;
     if (!isEditing()) {
       takeDown();
       return false;
@@ -1537,7 +2017,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const starting = !started;
     started = true;
     askRoom();
-    if (!shown && views.size === 0) {
+    if (!shown && views.size === 0 && !placing?.places.length) {
       takeDown();
       return false;
     }
@@ -1553,6 +2033,11 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (shown && !views.has(shown.id) && made.has(shown.id)) {
       const at = surfaceOf(made.get(shown.id));
       if (at) inside.set(shown.id, at);
+    }
+    const away = [...views.keys()].filter(tucked).join();
+    if (away !== tuckedWas) {
+      tuckedWas = away;
+      remeasure = true;
     }
     const room = margin();
     if (room.cards > 0 !== standing) changeForm(room.cards > 0);
@@ -1586,7 +2071,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (event.relatedTarget) return;
     pointer = null;
     if (hot) {
-      hot = null;
+      setHot(null);
       paintMarks();
       for (const [id, view] of views) view.bar?.toggleAttribute("data-hot", shown?.id === id);
     }
@@ -1600,16 +2085,18 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // The annotation whose marked words are under this point (window coordinates), or null.
   function markedAt(x, y) {
     for (const [id, view] of views) {
-      if (!view.range || view.hidden || view.folded) continue;
+      if (!view.range || view.hidden || view.folded || !marked(id)) continue;
       for (const rect of view.range.getClientRects()) if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return id;
     }
     return null;
   }
   function hotAt() {
-    const over = markedAt(moved?.x ?? -1, moved?.y ?? -1);
+    const x = moved?.x ?? -1;
+    const y = moved?.y ?? -1;
+    const over = markedAt(x, y);
     moved = null;
     if (over !== hot) {
-      hot = over;
+      setHot(over);
       paintMarks();
       for (const [id, view] of views) view.bar?.toggleAttribute("data-hot", id === hot || shown?.id === id);
     }
@@ -1624,13 +2111,21 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // nothing): a selection dragged over them is the page's.
   const pressed = (event) => {
     if (event.target?.closest?.(".ge-note-layer")) return;
+    if (listOver) {
+      listOver = null; // (the list closing as the frame takes the press)
+      wake();
+    }
     layer?.setAttribute("data-pressed", "");
     if (!shown || shown.focus) return;
     if (shown.hover || (stands(shown.id) && markedBy(event) !== shown.id)) hide();
   };
   // A press out of the frame, heard as the frame's blur where the page had the focus, or told by the
-  // workbench (`away`): one only in front goes back too (one being written goes by its field's blur).
-  const leftFrame = () => { if (shown && stands(shown.id)) hide(); };
+  // workbench (`away`: a press there, another of the list's rows included): one only in front goes back too (one being written goes
+  // by its field's blur); a resolved one the list's row brought out goes away, with no room too, and so as the list closes by itself
+  // (`closed`: Esc, the list staying open since 2026-12-17), which leaves an open one where it is, as a row's press closing the list did.
+  const leftFrame = ({ closed = false } = {}) => {
+    if (shown && ((shown.located && resolvedOne(shown.id)) || (!closed && stands(shown.id)))) hide();
+  };
   // A click on marked words, no words selected by it, brings their card in front in the margin; the
   // caret stays in them. With no room the words are for editing: no card.
   const clicked = (event) => {
@@ -1645,7 +2140,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   });
   // The card follows the scroll where the window holds it (by words, as the format bar does; at the
   // window's bottom by a long block). Those in the margin scroll with the page.
-  const scrolled = () => { if (shown && !stands(shown.id)) wake(); };
+  const scrolled = () => { if ((shown && !stands(shown.id)) || listOver) wake(); };
   // What may have moved what they stand beside.
   const pageMoved = () => {
     remeasure = true;
@@ -1712,25 +2207,80 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // 复制批注 hands the workbench; 全部删除, what was typed saved first, so that 撤销 brings all of it back.
   // 撤销 is the workbench's, by the report's slug (the page shown then may be another's), and then the
   // page reads them again (`annotate`).
+  // What 复制批注 hands the workbench (`id`: that one alone), what was typed saved first.
+  async function copyNotes(id) {
+    await flush();
+    const one = typeof id === "string" ? `&id=${encodeURIComponent(id)}` : "";
+    const answer = await getNotes(`&as=copy${one}`);
+    return answer.ok ? { ok: true, data: { ...(answer.kind ? { kind: answer.kind } : {}), title: answer.title, path: answer.path, items: answer.items, ...(answer.edited ? { edited: answer.edited } : {}), ...(answer.editedMore ? { editedMore: answer.editedMore } : {}), ...(answer.editedUnsure ? { editedUnsure: true } : {}) } } : { ok: false, reason: answer.reason ?? "error" };
+  }
+
+  // Where one stands moved by the server (W7): what it answers taken in (its card and marks say it at once).
+  async function move(id, body) {
+    await (reading ??= read());
+    if (typeof id !== "string" || !items.has(id)) return { ok: false, reason: "missing" };
+    // What was typed first (its card's check pressed while it is written): words kept after its status moved would open it again (moveStatus).
+    await flush().catch(() => {});
+    const answer = await send(body);
+    if (!answer.ok) return { ok: false, reason: answer.reason ?? "error" };
+    take(answer);
+    return { ok: true };
+  }
+
   const ACTIONS = {
     async list() {
       await (reading ??= read());
       return { ok: true, items: rows() };
     },
-    async locate(id) {
+    // (`cover`: where the workbench's list stays open over the page, window coordinates: listOver.)
+    async locate(id, message) {
       await (reading ??= read());
-      return goTo(id) ? { ok: true } : { ok: false, reason: "missing" };
+      return goTo(id, coverOf(message?.cover)) ? { ok: true } : { ok: false, reason: "missing" };
     },
-    away() {
-      leftFrame();
+    away(_, message) {
+      const over = listOver;
+      listOver = null;
+      leftFrame({ closed: message?.closed === true });
+      if (over) wake();
       return { ok: true };
     },
-    async copy() {
-      await flush();
-      const answer = await fetch(`${ROUTE}?slug=${encodeURIComponent(slug)}&as=copy`, { headers: { "X-Gallery-Token": token }, cache: "no-store" }).then((response) => response.json()).catch(() => ({ ok: false, reason: "offline" }));
-      return answer.ok ? { ok: true, data: { title: answer.title, path: answer.path, items: answer.items } } : { ok: false, reason: answer.reason ?? "error" };
+    // 重新指定位置 (W7): the page lights the places alike of an ambiguous one, and the reader's next press takes it there.
+    async place(id) {
+      await (reading ??= read());
+      return startPlacing(id) ? { ok: true } : { ok: false, reason: "missing" };
     },
-    // 删除已处理: those marked done (gallery notes done), what was typed saved first; 撤销 brings them back (the workbench's).
+    // 删除 from the list (one the page does not show, W7): as its card's delete button, the workbench offering it back.
+    async remove(id) {
+      await (reading ??= read());
+      if (!items.has(id)) return { ok: false, reason: "missing" };
+      if (placing?.id === id) endPlacing();
+      erase(id);
+      return { ok: true };
+    },
+    // 复制批注: the open ones (W7), with what the reader changed in Gallery since the last copy (edited). (Its message's `id` is
+    // the command's own: never a note's.)
+    copy() {
+      return copyNotes(null);
+    },
+    // 复制这一条给 Agent (W7): that one alone, whatever its status.
+    copyOne(id) {
+      return typeof id === "string" ? copyNotes(id) : { ok: false, reason: "missing" };
+    },
+    // Where one stands (W7, the workbench's list): 标为已完成 (resolve), 恢复为未处理 (reopen).
+    async resolve(id) {
+      // its card or marker drawn: it fades out as from its check (the list says what went wrong)
+      return cards.get(id)?.node.isConnected || views.get(id)?.marker?.isConnected ? resolveHere(id, { quiet: true }) : move(id, { resolve: [id] });
+    },
+    async reopen(id, message = {}) {
+      return move(id, { reopen: [id], again: typeof message.again === "string" ? message.again : "" });
+    },
+    // What was 待你确认's 对比 (the server's review; the workbench asks it no more since 2026-12-16): { ok, review: { unit, rows, near, changed, line? } }.
+    async review(id) {
+      if (typeof id !== "string") return { ok: false, reason: "missing" };
+      const answer = await getNotes(`&as=review&id=${encodeURIComponent(id)}`);
+      return answer.ok ? { ok: true, review: answer } : { ok: false, reason: answer.reason ?? "error" };
+    },
+    // 删除已完成: the resolved ones (W7), what was typed saved first; 撤销 brings them back (the workbench's).
     async clearDone() {
       await flush();
       const answer = await send({ removeDone: true });
@@ -1743,9 +2293,11 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       close();
       await flush();
       shown = null;
+      endPlacing();
       made.clear();
       named.clear();
-      lost.clear();
+      ambiguity.clear();
+      placedAgain.clear();
       history.clear();
       const answer = await send({ clear: true });
       if (!answer.ok) return { ok: false, reason: answer.reason ?? "error" };
@@ -1756,11 +2308,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     },
   };
 
-  /** How many annotations the page has (their words or blocks still there; a new one once it has words). */
-  const count = () => [...items.keys()].filter((id) => views.has(id) && !drafted(id)).length;
+  /** How many annotations the page has (a new one once it has words): those it shows, and those it lists apart (W7). */
+  const count = () => [...items.values()].filter((item) => !drafted(item.id) && (views.has(item.id) || item.anchor)).length;
 
   provide("annotations", () => ({
-    items: items.size, found: [...views.keys()].filter((id) => !drafted(id)), lost: [...lost.keys()], card: shown && { id: shown.id, focus: shown.focus, hover: shown.hover }, standing,
+    items: items.size, found: [...views.keys()].filter((id) => !drafted(id)),
+    lost: [...items.values()].filter((item) => item.anchor && !views.has(item.id) && !ambiguity.has(item.id) && !drafted(item.id)).map((item) => item.id),
+    ambiguous: Object.fromEntries([...ambiguity].map(([id, { count: places }]) => [id, places])), placing: placing?.id ?? null,
+    card: shown && { id: shown.id, focus: shown.focus, hover: shown.hover }, standing,
     quotes: Object.fromEntries([...views].map(([id, view]) => [id, view.excerpt?.quote ?? null])),
   }));
 
@@ -1787,7 +2342,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       if (selection) begin(selection);
     },
     /** Whether a card is being written (it has the focus, or what was typed waits to be saved): the page is not swapped meanwhile. */
-    writing: () => writing() || timers.size > 0 || sending.size > 0,
+    writing: () => writing() || timers.size > 0 || sending.size > 0 || refused.size > 0,
     /** How many annotations the page has, for the workbench's button; undefined until it can say. */
     count: () => (counted ? count() : undefined),
     flush,
@@ -1801,7 +2356,9 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       return { ok: true, count: count() };
     },
     /** The session's `annotations`: what the workbench asks of them by name (`ACTIONS`). */
-    action: ({ action, id }) => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action](id) : { ok: false, reason: "action" }),
+    // The annotation: `note` (place, remove, resolve, reopen, review, copyOne), else `id` (locate: the workbench sends it
+    // unanswered, its own id put over the command's, as web-notes.mjs reads it); the message itself after it (reopen's `again`).
+    action: (message) => (Object.hasOwn(ACTIONS, message.action) ? ACTIONS[message.action](message.note ?? message.id, message) : { ok: false, reason: "action" }),
     /**
      * Ctrl/⌘+Alt+M in the page: an annotation on the words selected, else on the blocks selected, else
      * on the caret's block; a caret in marked words, whose block takes none, their card. True when it
@@ -1818,6 +2375,9 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       return true;
     },
     /** The page goes away: what is typed goes now. */
-    leave: () => flush({ keepalive: true }),
+    leave() {
+      endPlacing();
+      return flush({ keepalive: true });
+    },
   };
 }

@@ -1,0 +1,86 @@
+/* =========================================================
+   桌面版的标题栏（desktopFrame.ts；docs/workbench.md「The title bar of the desktop app」，docs/desktop.md「The title bar」）。
+   只在 <html class="desktop-frame"> 时（Windows、macOS 的桌面版）：窗口没有系统的标题栏，顶栏就是标题栏。
+   - 窗口按钮叠在顶栏上：Windows 的最小化、最大化、关闭在右端（--frame-right，约 137px，按钮底下透明，看到的是顶栏自己的底色），
+     macOS 的红绿灯在左端（--frame-left）；全屏时没有它们，两个都是 0（env() 的后备值）。
+   - 能拖动窗口的地方（app-region: drag，系统做的：按住拖动、双击最大化、Windows 上右键是系统的窗口菜单）：顶栏空着的地方、
+     侧栏展开时头部第一行空着的地方；按钮、链接、输入框、选项卡、面包屑都不是（no-drag），照常点。
+   - Chromium 按元素在文档里的先后算：后面的盖前面的。浮在上面的卡片、菜单、对话框（body 下面除了 #root 的那些）都标 no-drag，
+     不然它们盖在顶栏上的那一块点下去会变成拖窗口。
+   ========================================================= */
+:root.desktop-frame {
+  --frame-left: env(titlebar-area-x, 0px);
+  --frame-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+
+/* 顶栏：空着的地方拖窗口，右边给窗口按钮让出地方。最右边的「···」和窗口按钮之间留 16px：「···」的中线到最小化的中线约 52px，
+   比三个窗口按钮之间（46px）、「☆」到「···」（30px）都宽，看得出是两组（设计评审 2026-12-14：原来 8px 时「···」像第四个窗口按钮）。
+   分屏时每栏一条顶栏（用户 2026-12-18 第 88 条，Topbar.tsx barPlace）：两条空着的地方都拖窗口；窗口按钮只叠在右边那一条（tb-end）上，只有它让，
+   左边那一条右边照浏览器里的 12px（挨着中间的分隔线） */
+.desktop-frame .topbar { -webkit-app-region: drag; app-region: drag; }
+.desktop-frame .topbar.tb-end { padding-right: max(12px, calc(var(--frame-right) + 16px)); }
+.desktop-frame .topbar :is(button, a, input, textarea, select, [role="button"], [contenteditable], [tabindex]:not([tabindex="-1"])),
+.desktop-frame .topbar .tb-right > * { -webkit-app-region: no-drag; app-region: no-drag; }
+/* 标签条（TabBar.tsx）：标签不拖窗口（不在键盘路线上的那几个，tabindex -1，上一条认不出），点、中键、关都照常；
+   标签之间的空、标签条右边空着的地方照旧拖窗口 */
+.desktop-frame .topbar .doc-tab { -webkit-app-region: no-drag; app-region: no-drag; }
+/* 按着标签条上的一个标签、侧栏头部的一个选项卡时（从按下到松开以后各自滑到位，起拖前那几像素也算：lib/rowDrag.ts 的 body.row-held）：整条标题栏
+   都不拖窗口。按着的标签左右拖着移过标签之间的空、标签条右边的空白，移出标签条、移进侧栏头部时，一直是在拖标签，窗口一点不动
+   （用户 2026-12-14：拖动标签时不要误触窗口拖动）；滑到位以后照旧（标签之间的空上按下照旧拖窗口）。等滑完才去掉：Chromium 不跟着滑动重新收集
+   哪里拖窗口，去掉的那一下各个标签已经在位（rowDrag.ts 开头的说明） */
+/* 侧栏里拖着一页时（body.dragging，features/sidebar/useTreeDnd.ts）也一样：拖到顶栏上是开成新标签的落点（用户 2026-12-17 第 71 条，splitDrop.ts），
+   这一条不拖窗口，指针一直是工作台的 */
+.desktop-frame body:is(.row-held, .dragging) :is(.topbar, .tb-drag, .sb-head, .isolated-bar) { -webkit-app-region: no-drag !important; app-region: no-drag !important; }
+/* 侧栏收起时顶栏从窗口最左开始：macOS 的红绿灯在那里，让开（Windows 上是 0）。展开按钮右边照浏览器里空 4px，后面就是面包屑或标签条
+   （Topbar.tsx useFullRoom 按这个算：45 + frame-left）。2026-12-14 到 12-16 这里空 5px，后面是返回、前进两个按钮（58px，再空 6px 才是面包屑），
+   好让它们在侧栏收起、展开时落在同一处；用户 2026-12-16 让拿掉这两个按钮，这一条跟着去掉 */
+.desktop-frame .app.sb-collapsed .topbar.tb-start { padding-left: calc(12px + var(--frame-left)); }
+/* 整页打开的多维表格：顶栏让给它自己的头（页面里的，框里的元素拖不动窗口），这一条不拖；只有窗口按钮左边一小块（.tb-drag）拖得动，
+   页面的头在右边给按钮和这一块让出地方（Topbar.tsx useFullRoom 的 right） */
+.desktop-frame .topbar.tb-full { -webkit-app-region: no-drag; app-region: no-drag; padding-right: 12px; }
+/* 两栏之间的分隔线（split.css）在两条顶栏中间那一段也是拖分隔线，不拖窗口 */
+.desktop-frame .split-divider, .desktop-frame .split-divider::before { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-frame .tb-drag { position: absolute; top: 0; bottom: 0; right: var(--frame-right); width: 40px; pointer-events: auto; -webkit-app-region: drag; app-region: drag; }
+/* 侧栏的抽屉（窄窗口）开着时：它盖着顶栏的左边一段，顶栏整条不拖，抽屉里的按钮才点得到（抽屉在文档里排在顶栏前面） */
+.desktop-frame .sb-container:has(.sidebar.mobile-open) ~ .main .topbar { -webkit-app-region: no-drag; app-region: no-drag; }
+
+/* 侧栏展开（停靠、抽屉）时：头部第一行是标题栏的左边一段，空着的地方拖窗口；选项卡那一行不拖（按住左右拖动排顺序是它自己的）。
+   浮出的侧栏在顶栏下面，不拖。macOS 的红绿灯在第一行的左边，开关从它右边开始：离窗口左边 frame-left + 13px，和侧栏收起时顶栏的展开按钮
+   （12 + frame-left + 1）同一处，收起、展开时开关不挪（Windows 上 frame-left 是 0，两处都是 13px） */
+.desktop-frame .sidebar:not(.floating) .sb-head { -webkit-app-region: drag; app-region: drag; }
+.desktop-frame .sb-head > :not(.sb-top),
+.desktop-frame .sb-head :is(button, a, input, [role="button"], [tabindex]:not([tabindex="-1"])) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-frame .sidebar:not(.floating) .sb-top { padding-left: calc(5px + var(--frame-left)); }
+/* 拖侧栏宽度的那条：最上面一段（顶栏的高）让给拖窗口（标题栏），从顶栏下面开始；不然那一段一半在侧栏头部、一半在顶栏，都是拖窗口的地方，
+   指针移上去不是左右箭头，按下去拖的是窗口（设计评审 2026-12-14；Notion 也是这样） */
+.desktop-frame .sb-resizer { top: var(--topbar-h, 44px); }
+
+/* 字标 Gallery：Windows 上和浏览器里一样紧跟在开关后面 5px（用户 2026-12-16：“win恢复gallery的文字logo”）。2026-12-14 起桌面版不显示它：那时这一行是
+   开关、返回、前进、字标、搜索、新建，字标离「→」只有 13px，读起来像「→ Gallery」这样一个去处；返回、前进的按钮拿掉以后（desktopNav.ts）这一行就是浏览器里的：
+   8 + 5 + 28 + 5 + 字标约 62 + 58 + 6 + 8，约 180px，最窄 216 时字标和搜索之间还空约 36px；没有自定义页时字标只是名字，按住它照旧拖窗口（有时它是按钮，不拖）。
+   macOS 上不放（用户 2026-12-14、12-16：“mac依然不加gallery logo”）：红绿灯占了这一行左边约 86px，这一行只有红绿灯让出的地方、开关、搜索、新建：
+   8 + 5 + frame-left + 28 + 5 + 58 + 6 + 8 = 118 + frame-left，红绿灯让出 86px 时 204px，最窄 216 时还空 12px（场景 desktopMacTitleBar 量的）；
+   有自定义页时字标点进去的首页就是下面一行的第一个选项卡，入口不丢 */
+.desktop-darwin .sb-top .sb-brand { display: none; }
+/* macOS 上浮出的侧栏：第一行只剩搜索、新建（开关不显示，字标不放，红绿灯在顶栏那一行），不再为两个图标留一整行（用户 2026-12-17 照推荐定的：
+   “Mac 上浮出侧栏头部第一行只剩搜索、新建时收矮”）：这一行收成 0 高，两个按钮落到下面自定义页那一行的右端，和选项卡同一条中线（那一行 30 高，
+   中线 15px：按钮 28px 往下挪 15px），选项卡让出右边 70px（两个按钮 58px、离侧栏右边的 6px，再空 6px），放不下的照旧进「更多页面」；面板顶上
+   8px 起就是那一行，头部从 78px 变成 42px。没有自定义页时那一行不占地方，第一行照旧在，只是下面不再空 8px（和选项卡那一行下面一样只有 4px）。
+   停靠时（点开关、顶栏的展开按钮）和面板的变形同一个钟长回去；收起时等面板滑出去了才收（和开关一样），浮出时已经收好。Windows 和浏览器里不变。
+   让出 70px 以后放不下停靠时显示的那几个选项卡（侧栏宽、页多：270px 时「首页 · 周报汇总 · ···」会少掉周报汇总，2026-12-17 视觉检查）就不并，
+   照旧两行（SidebarHead.tsx 量了写 .sb-tabs 的 data-one-row，BESIDE_TOOLS 就是这里的 70） */
+.desktop-darwin .sidebar.floating .sb-head:has(.sb-tabs[data-one-row] > .sb-tab) .sb-top { height: 0; margin-bottom: 0; }
+.desktop-darwin .sidebar.floating .sb-head:has(.sb-tabs[data-one-row] > .sb-tab) .sb-top-tools { translate: 0 15px; }
+.desktop-darwin .sidebar.floating .sb-head:has(.sb-tabs[data-one-row] > .sb-tab) .sb-tabs { margin-right: 70px; }
+.desktop-darwin .sidebar.floating .sb-head:not(:has(.sb-tabs > .sb-tab)) .sb-top { margin-bottom: 0; }
+.desktop-darwin .sidebar:not(.floating) :is(.sb-top, .sb-top-tools, .sb-tabs) {
+  transition: height var(--sbDur) var(--easeSheet), margin var(--sbDur) var(--easeSheet), translate var(--sbDur) var(--easeSheet);
+}
+.desktop-darwin .sidebar.floating:not(.peek) :is(.sb-top, .sb-top-tools, .sb-tabs) { transition: height 0s linear var(--sbDur), margin 0s linear var(--sbDur), translate 0s linear var(--sbDur); }
+@media (prefers-reduced-motion: reduce) { .desktop-darwin .sidebar:not(.floating) :is(.sb-top, .sb-top-tools, .sb-tabs) { transition: none; } }
+
+/* 浮在上面的东西（菜单、卡片、对话框、提示、隔离预览、演示）：不拖窗口；隔离预览的那一条说明是它的标题栏 */
+.desktop-frame body > :not(#root):not(.tip):not(.afterimage),
+.desktop-frame :is(.card-underlay, .record-band, .present) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-frame .isolated-bar { -webkit-app-region: drag; app-region: drag; padding-left: max(16px, calc(var(--frame-left) + 8px)); padding-right: max(8px, calc(var(--frame-right) + 8px)); }
+.desktop-frame .isolated-bar :is(button, a) { -webkit-app-region: no-drag; app-region: no-drag; }

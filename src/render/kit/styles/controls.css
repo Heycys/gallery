@@ -34,20 +34,19 @@
   color: var(--doc-muted);
   background: transparent;
   cursor: pointer;
-  transition: color 100ms ease-out, background-color 100ms ease-out;
 }
 
 /* An icon button, as every one of the product's (a design review, 2026-11-17): none of a fill at rest; under the
    pointer the quiet fill (5%) and the icon darker, at once; pressed a step darker (10%), at once; while its
-   menu is open the quiet fill; what goes fades over 100ms. */
-.doc-display-button:hover { color: var(--doc-text); background: var(--doc-hover); transition: none; }
+   menu is open the quiet fill; what goes goes at once too, with no transition (2026-12-12). */
+.doc-display-button:hover { color: var(--doc-text); background: var(--doc-hover); }
 
 .doc-display-button[aria-expanded="true"] {
   color: var(--doc-text);
   background: var(--doc-hover);
 }
 
-.doc-display-button:active { background: var(--doc-press); transition: none; }
+.doc-display-button:active { background: var(--doc-press); }
 
 .doc-display-button svg {
   width: 20px;
@@ -270,34 +269,27 @@
 .doc-display-item:active .doc-display-switch > span { width: 17px; }
 .doc-display-item[aria-checked="true"]:active .doc-display-switch > span { left: 11px; }
 
-/* The kit's plain button (a document's own controls, a state widget's): 8 round; under the pointer its fill
-   comes at once and goes over 100ms, pressed a step darker at once. */
+/* The kit's plain button (a document's own controls, a state widget's): 8 round, no line (2026-12-12: the product's
+   buttons carry none), the quiet gray fill at rest, as the kit's select; under the pointer a step darker, pressed one
+   more, each at once and gone at once (no transition). The 1px of the line it had is in the padding: 36 high still. */
 .doc-button {
   display: inline-flex;
   min-height: 36px;
   align-items: center;
   justify-content: center;
-  padding: 7px 12px;
-  border: 1px solid var(--doc-border);
+  padding: 8px 13px;
+  border: 0;
   border-radius: var(--doc-radius-control);
   color: var(--doc-text);
-  background: var(--doc-surface);
+  background: var(--doc-hover);
   font-weight: 500;
   line-height: 20px;
   cursor: pointer;
-  transition: background-color 100ms ease-out, border-color 100ms ease-out;
 }
 
-.doc-button:hover {
-  border-color: color-mix(in srgb, var(--doc-text) 22%, transparent);
-  background: color-mix(in srgb, var(--doc-text) 5%, var(--doc-surface));
-  transition: none;
-}
+.doc-button:hover { background: var(--doc-hover-row); }
 
-.doc-button:active {
-  background: color-mix(in srgb, var(--doc-text) 10%, var(--doc-surface));
-  transition: none;
-}
+.doc-button:active { background: var(--doc-press); }
 
 /* The kit's tooltip (runtime/tip.js: data-doc-tip and data-doc-tip-sub on an element of a document or a card),
    the page editor's .ge-tip to the value: dark in both themes, 12px, 300px at most, a

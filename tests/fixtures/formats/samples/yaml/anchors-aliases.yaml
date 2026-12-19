@@ -1,0 +1,21 @@
+# anchors, aliases and a merge key
+defaults: &defaults
+  adapter: postgres
+  host: localhost
+  pool: 5
+
+development:
+  <<: *defaults
+  database: dev
+
+test:
+  <<: *defaults
+  database: test
+  pool: 1
+
+list: &items [1, 2, 3]
+again: *items
+nested:
+  - &first
+    name: 第一个
+  - *first

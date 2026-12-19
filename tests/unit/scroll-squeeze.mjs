@@ -1,8 +1,15 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
-import { SQUEEZE, bumpOf, coastReader, createSqueeze, roomOf, rubber, unrubber } from "../../src/render/kit/scroll-squeeze.js";
+import fs from "node:fs";
+import path from "node:path";
+import { servedModule } from "../../src/server/app-routes.mjs";
+import { loadKitFile } from "../../src/render/kit-build.mjs";
+import { projectRoot } from "../../src/shared/paths.mjs";
+import { PAGE_THUMB, PAGE_THUMB_DARK, PAGE_THUMB_LIGHT, SCROLLBAR_STYLE, SCROLLBAR_THUMBS, pageScrollbar, railOverStyle } from "../../src/shared/scrollbar/style.mjs";
+import { frameScrollbar } from "../../src/server/web-scrollbar-frame.mjs";
+import { SQUEEZE, bumpOf, coastReader, createSqueeze, roomOf, rubber, unrubber } from "../../src/shared/scrollbar/scroll-squeeze.mjs";
 
-// A drawn scrollbar's thumb giving way past an end (src/render/kit/scroll-squeeze.js, docs/render.md): the rubber
+// A drawn scrollbar's thumb giving way past an end (src/shared/scrollbar/scroll-squeeze.mjs, docs/render.md): the rubber
 // band's curve, the reading of a touchpad's momentum from a hand's push (a hand's jitter, a steady hand, whole-pixel
 // deltas, a mouse's notches against momentum's decay at 8 and 16 ms, its time stamps a little off), and the squeeze
 // itself on a clock of the test's: it grows with the push by less and less, holds back steps that may be momentum,
@@ -339,4 +346,65 @@ function clockOf({ reduced = false } = {}) {
   assert.equal(squeeze.given, 0, "reduced motion: whole again at once");
 }
 
-console.log("Checked the scrollbars' squeeze: the rubber band's curve, momentum told from a hand (jitter, a steady hand, whole pixels, notches, 8 and 16 ms), held back and sprung back from at once, never squeezed by it, a pause, a spring back caught, a drag, reduced motion.");
+// One scrollbar for the kit and the editor's pages (src/shared/scrollbar/, docs/render.md "Scrollbars the kit draws"): its
+// rules and its thumbs' grays written once, in style.mjs, the kit's stylesheet and tokens saying where they go and nothing more
+// of them; every module of it, and each it imports, one the editor's route serves by a relative path (a data file's page and a
+// workbook's import it so); the over rail's scroller bounces at no end and keeps the system's bar across out of sight under its
+// clip, the one down the right the page's. The page's scrollbar (the user's 2026-12-18 item 87: every view's main scroller the
+// Gallery document's) one thumb, said once: the kit's tokens and the PDF reader's stylesheet say where it goes, the text and
+// source pages, the text stream and a plain page's frame take it from style.mjs.
+{
+  const styles = path.join(projectRoot, "src", "render", "kit", "styles");
+  const sheet = fs.readFileSync(path.join(styles, "scrollbar.css"), "utf8");
+  const tokens = fs.readFileSync(path.join(styles, "tokens.css"), "utf8");
+  assert.equal(sheet.split(/^@scrollbar-style;$/m).length, 2, "the kit's scrollbar.css says once where the rules go");
+  assert.ok(!/\.doc-scrollbar[\s{:.>[]/.test(sheet.replace(/\/\*[\s\S]*?\*\//g, "")), "the kit's scrollbar.css holds no rule of its own");
+  assert.equal(tokens.split(/^ {2}@scrollbar-thumbs;$/m).length, 2, "tokens.css says once where the thumbs' grays go");
+  assert.ok(!tokens.includes("--doc-scrollbar-thumb:"), "tokens.css spells no thumb gray itself");
+  assert.ok(SCROLLBAR_STYLE.includes(".doc-scrollbar-thumb {") && SCROLLBAR_STYLE.includes("@keyframes doc-scrollbar-along-x"), "style.mjs holds the rules");
+  assert.match(SCROLLBAR_THUMBS, /--doc-scrollbar-thumb: light-dark\(/);
+  assert.match(SCROLLBAR_THUMBS, /--doc-scrollbar-thumb-active: light-dark\(/);
+  const over = railOverStyle(".x", ".y");
+  assert.ok(over.includes(".x { overscroll-behavior: none;"), "the over rail's scroller bounces at no end");
+  assert.ok(over.includes(`scrollbar-color: ${PAGE_THUMB} transparent;`) && over.includes(".y { display: grid;") && /\.y \{[^}]*overflow: clip;/.test(over), "its system scrollbar down the right the page's, the one across under the clip round it");
+  assert.ok(over.includes('.x[data-sideways="under"] { overflow-x: scroll; margin-bottom: calc(-1 * var(--doc-sideways-bar, 0px)); }'), "the one across always there, as tall as it is under the view's bottom");
+  assert.ok(over.includes('.x[data-sideways="overlay"]::-webkit-scrollbar { width: 12px; height: 0;'), "where the system's bars take no room, the drawn one down and none across");
+  assert.equal(PAGE_THUMB, `light-dark(${PAGE_THUMB_LIGHT}, ${PAGE_THUMB_DARK})`);
+  assert.equal(pageScrollbar("html"), `html { scrollbar-color: ${PAGE_THUMB} transparent; scrollbar-width: auto; }`);
+  const tokenLine = tokens.split("\n").filter((line) => line.includes("--doc-code-scrollbar:"));
+  assert.deepEqual(tokenLine.map((line) => line.trim()), ["--doc-code-scrollbar: @page-thumb;"], "tokens.css says where the page's thumb goes and spells no gray of it");
+  const reader = fs.readFileSync(path.join(projectRoot, "src", "render", "kit", "pdf-frame", "reader.css"), "utf8");
+  assert.ok(/#pdf \{[^}]*scrollbar-color: @page-thumb transparent; scrollbar-width: auto;/.test(reader), "the PDF reader's pages scroll under the page's bar");
+  const database = fs.readFileSync(path.join(projectRoot, "src", "render", "kit", "database", "styles", "database.css"), "utf8");
+  assert.ok(database.includes(".doc-database-app.is-full :is(.db-body, .tbl-wrap) { scrollbar-color: @page-thumb transparent; }"), "a database's full page scrolls under the page's bar");
+  // The release and the preview take the same built assets. The PDF reader is read directly, the others joined from an index.
+  for (const file of ["report.css", "database.css", "pdf-frame.css"]) {
+    const css = await loadKitFile(file);
+    assert.ok(!css.includes("@page-thumb") && css.includes(PAGE_THUMB), `${file}: the built CSS contains the document's scrollbar color`);
+  }
+  for (const file of ["src/server/folder-text.mjs", "src/server/folder-web.mjs", "src/server/snapshot-page.mjs"]) {
+    assert.ok(fs.readFileSync(path.join(projectRoot, file), "utf8").includes('${pageScrollbar("html")}'), `${file}: its page's bar the page's`);
+  }
+  const frame = frameScrollbar();
+  assert.doesNotThrow(() => new Function(frame), "the frame's part parses");
+  assert.ok(frame.includes(JSON.stringify(PAGE_THUMB)) && frame.includes(JSON.stringify(PAGE_THUMB_LIGHT)) && frame.includes(JSON.stringify(PAGE_THUMB_DARK)), "a plain page's frame gives it the page's thumbs");
+  assert.ok(frame.includes("adoptedStyleSheets") && !/createElement|appendChild|insertAdjacent|\.append\(/.test(frame), "a stylesheet the document adopts, no element put into the page");
+  assert.ok(/:where\(:root\)/.test(frame) && !/scrollbar-width/.test(frame.replace(/getPropertyValue\("scrollbar-width"\)/g, "")), "on its root, of no weight, a color alone (the bar's room the browser's)");
+  const own = path.join(projectRoot, "src", "shared", "scrollbar");
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    assert.ok(servedModule(file), `${path.relative(projectRoot, file)}: the editor's route serves it`);
+    const text = fs.readFileSync(file, "utf8");
+    for (const found of text.matchAll(/^\s*import\s[^"';]*?from\s*["']([^"']+)["']|^\s*import\s*["']([^"']+)["']/gm)) {
+      const spec = found[1] ?? found[2];
+      assert.ok(spec.startsWith("."), `${path.relative(projectRoot, file)} imports ${spec}: only a relative path resolves on the route`);
+      visit(path.resolve(path.dirname(file), spec));
+    }
+  };
+  for (const name of fs.readdirSync(own).filter((each) => each.endsWith(".mjs"))) visit(path.join(own, name));
+  assert.ok(seen.size >= 5, `the modules walked: ${seen.size}`);
+}
+
+console.log("Checked the scrollbars' squeeze: the rubber band's curve, momentum told from a hand (jitter, a steady hand, whole pixels, notches, 8 and 16 ms), held back and sprung back from at once, never squeezed by it, a pause, a spring back caught, a drag, reduced motion; and the one scrollbar's rules written once for the kit and the editor's pages, every module of it served; the page's scrollbar one thumb said once (the kit's tokens, the PDF reader, a database's full page, the text and source pages, a plain page's frame by a stylesheet it adopts), the system's bar across a table's view under its clip.");

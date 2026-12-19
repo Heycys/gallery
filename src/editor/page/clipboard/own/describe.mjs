@@ -5,7 +5,8 @@ import { BLOCK_COLORS } from "../../../components/colors.mjs";
 import { containerType, typeOf } from "../../convert.mjs";
 import { pageOfType, pageOfUnit } from "../../page-objects.mjs";
 import { referencedIds } from "../../../../shared/copy-ids.mjs";
-import { currentProjectBase } from "../../../../shared/workspace-address.mjs";
+import { currentProjectBase, pageDocument } from "../../../../shared/workspace-address.mjs";
+import { PROJECT_ID } from "../../../../shared/project-id.mjs";
 import { checkBlocks } from "./blocks.mjs"; // (each imports the other: used when called, never at load)
 
 // Selected blocks as the clipboard's own description (docs/editor.md, "Copying blocks"): each
@@ -45,14 +46,16 @@ function markedIn(html) {
   return template.content.querySelector(`[${HTML_MARK}]`)?.getAttribute(HTML_MARK) ?? "";
 }
 const COPIES = COPIED_AS_ITSELF; // the cards, a table, a row of columns
-export const reportOf = (doc) => doc.querySelector(".doc-page")?.dataset.docId ?? null;
+// The document the clipboard names (shared/workspace-address.mjs pageDocument: a folder's Gallery document by its file id, the
+// one its media routes and uploads go by, never its Native ID).
+export const reportOf = (doc) => pageDocument(doc);
 /**
- * The workspace of the page (shared/workspace-address.mjs: its address's /~ws-… base, "" for the first),
- * which the clipboard names with the document: two workspaces may each have a document of the same name.
+ * The project of the page (shared/workspace-address.mjs: its address's /~fp-… base, "" for a page of none), which the
+ * clipboard names with the document: two folders may each have a document of the same file id (a folder copied whole).
  */
 export const projectOf = () => currentProjectBase();
-const PROJECT = /^(\/~ws-[0-9a-f]{6})?$/;
-/** Whether `project` (what a copy says, "" or none for the first workspace) is a workspace's name as projectOf says one. */
+const PROJECT = new RegExp(`^(/~${PROJECT_ID})?$`); // a project's base (shared/project-id.mjs)
+/** Whether `project` (what a copy says, "" or none for a page of no project) is a project's base as projectOf says one. */
 export const projectName = (project) => project === undefined || (typeof project === "string" && PROJECT.test(project));
 /** Whether what the clipboard names (`report`, `project`) is this page's document. */
 export const sameDocument = (doc, report, project) => report === reportOf(doc) && (project ?? "") === projectOf();

@@ -68,7 +68,9 @@ function openCard(card, opener) {
 function followCards() {
   const listeners = new Set();
   const told = () => listeners.forEach((listener) => listener());
-  let order = [...document.querySelectorAll(DIALOG.open)];
+  const dialogs = document.getElementsByTagName("dialog");
+  const opened = () => [...dialogs].filter((node) => node.matches(DIALOG.open));
+  let order = opened();
   new MutationObserver((records) => {
     for (const { target } of records) {
       if (!(target instanceof HTMLDialogElement) || !target.matches(DIALOG.match)) continue;
@@ -82,7 +84,7 @@ function followCards() {
     listen: (listener) => listeners.add(listener),
     /** The cards open, the one on top last (one the page put back open, unheard, after those heard). */
     open() {
-      const now = [...document.querySelectorAll(DIALOG.open)];
+      const now = opened();
       order = order.filter((card) => now.includes(card));
       return [...order, ...now.filter((card) => !order.includes(card))];
     },

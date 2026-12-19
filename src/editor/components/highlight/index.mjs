@@ -29,6 +29,7 @@ export default {
       boxed: true,
       removedEmpty: true, // Backspace on its one empty block deletes it whole (typing/)
       colors: ["background"],
+      colorsBy: { highlightColor: ["background"] }, // a Markdown page's (no colors): its background alone, `[!highlight|yellow]` (md-highlight)
       // gallery read (../read-rows.mjs): boxed with its blocks, the opening summary by its name (its aria-label the kit's).
       read: {
         name: "高亮块",
@@ -63,7 +64,8 @@ export default {
       joins: false, // a block turned into one is one of its own, never another's
       leadIcon: "💡", // a new highlight block's icon
       // Its blocks, one with words straight in it a paragraph of them (set-apart.mjs, the callout's rule too).
-      clipboard: { kind: "aside", claims: HIGHLIGHT.match, ...setApart("highlight", HIGHLIGHT.match) },
+      // Copied as Markdown `> [!highlight] 💡` (clipboard/own/writers.mjs `highlight`, a Markdown page's highlight block).
+      clipboard: { kind: "highlight", claims: HIGHLIGHT.match, ...setApart("highlight", HIGHLIGHT.match) },
       label: t("高亮块"), icon: svg('<rect x="3.25" y="3.25" width="13.5" height="13.5" rx="2.5"/><rect x="6" y="6.5" width="8" height="2.75" rx=".6" fill="currentColor" stroke="none" opacity=".35"/><path d="M6.25 12.75h7.5"/>'),
       words: "高亮块 高亮 概述 摘要 gaoliang gaishu zhaiyao glk gl highlight panel summary",
       glance: { row: 12, name: "高亮块", before: "; ", write: "`<aside>`", after: "`aside.doc-panel` (one made in the preview a `div.doc-panel`, the same block)", rule: "Kit blocks" },

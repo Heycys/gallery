@@ -19,9 +19,9 @@ const KIT_TAG = /^data-(?:report|doc)-(?:kit|vendor)$/;
  * reader reads, a comment and a code sample). An instance of a component package is passed by whole:
  * no name in it is the format's. Lines stay where they are (a name changes in its line);
  * a text holding none is given back as it is, and the new names are none of the old ones, so a
- * second pass changes nothing.
+ * second pass changes nothing. `edits`: an array the edits it made are put in ({ start, end, text }, offsets of `html`).
  */
-export function newNames(html) {
+export function newNames(html, { edits: out = null } = {}) {
   if (typeof html !== "string" || !mayHoldOldNames(html)) return html;
   const document = parse(html, { sourceCodeLocationInfo: true });
   const edits = []; // { start, end, text }
@@ -60,6 +60,8 @@ export function newNames(html) {
   };
   visit(document);
   if (!edits.length) return html;
+  // `out` collects the edits, offsets of `html`: the map of a Gallery HTML document's view to its file (src/editor/source/in-place/map.mjs).
+  if (out) out.push(...edits.map(({ start, end, text }) => ({ start, end, text })));
   edits.sort((a, b) => b.start - a.start);
   let result = html;
   for (const { start, end, text } of edits) result = result.slice(0, start) + text + result.slice(end);

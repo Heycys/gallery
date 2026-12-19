@@ -2,8 +2,8 @@ import { said } from "./i18n/index.mjs";
 
 // An extension's own settings (references/extensions.md "Settings"): what its extension.json declares in
 // `settings`, a list of items { key, type, label, default?, help? } that 设置 › 拓展列表 draws on the
-// extension's detail and saves itself. The values the user chose are kept beside its switch in the default
-// workspace's gallery.json (extensions.<id>.settings: only those that differ from the default, so that a
+// extension's detail and saves itself. The values the user chose are kept beside its switch in settings.json
+// of the data folder (extensions.<id>.settings: only those that differ from the default, so that a
 // default the extension changes later reaches who never chose); what its backend reads is a file of every
 // declared key's value, the defaults filled in (./extension-manifest.mjs syncSettingsFile: the path in
 // GALLERY_EXTENSION_SETTINGS), and its workbench script `api.settings`. Only `boolean` is a type yet: a type is
@@ -62,7 +62,7 @@ export function settingsOf(manifest) {
   }));
 }
 
-/** Every declared key's value: the user's (`stored`, gallery.json's) where it is one of its type, else its default. */
+/** Every declared key's value: the user's (`stored`, settings.json's) where it is one of its type, else its default. */
 export function settingsValues(declared, stored) {
   const kept = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
   return Object.fromEntries(declared.map((item) => {
@@ -83,7 +83,7 @@ export function changesProblem(declared, changes) {
 }
 
 /**
- * What gallery.json keeps of the settings `declared` after `changes` (checked: changesProblem) are made on
+ * What settings.json keeps of the settings `declared` after `changes` (checked: changesProblem) are made on
  * `stored`: the user's values of the keys still declared, one equal to its default left out (it follows
  * the default again); a key no longer declared is dropped.
  */

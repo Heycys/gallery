@@ -1,3 +1,4 @@
+import { scriptJson } from "../shared/escape.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,15 +8,15 @@ import { parseReport } from "../render/report-tree.mjs";
 import { COPY_DATA, CARRIED, CARRIED_TYPE, CARRIED_VERSION } from "../shared/export-wrap.mjs";
 import { walk } from "../shared/html-tree.mjs";
 import { filesIn } from "../shared/shipped-blocks.mjs";
-import { referencedFile } from "../shared/media.mjs";
-import { userDirectory } from "../shared/user-directory.mjs";
-import { documentLook } from "../shared/workspace-look.mjs";
-import { documentDirectory, documentFiles } from "../shared/workspace.mjs";
+import { diskFiles } from "../shared/disk-files.mjs";
+import { UPLOAD_FOLDER, fileReference, locateResource } from "../core/resources.mjs";
+import { dataDirectory } from "../shared/gallery-paths.mjs";
+import { needPlace, needResolver } from "../core/documents/place.mjs";
 import { fileKindOf } from "./own-report.mjs";
 
 // What an offline file carries besides the page (src/shared/export-wrap.mjs COPY_DATA and CARRIED), written
-// by every export a reader keeps (gallery export, the workbench's 导出 as HTML, 导出文档: render/pipeline.mjs
-// offlineReports' and exportReports' `carry`), each a <script> of data on a line of its own before </body>,
+// by every export a reader keeps (gallery export, the workbench's 导出 as HTML: render/pipeline.mjs offlineReports'
+// `carry`, src/server/gallery-export.mjs), each a <script> of data on a line of its own before </body>,
 // after everything else the export wrote (its pictures made lighter, the links between its pages), so that
 // what it says is the file as written:
 //   the document's Markdown, as gallery read --format markdown writes it (read-view.mjs wholeReadings) made
@@ -43,7 +44,7 @@ import { fileKindOf } from "./own-report.mjs";
 // read-only, as a block whose package is gone does).
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const escapeJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
+const escapeJson = scriptJson;
 const readJson = (file) => {
   try {
     return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
@@ -62,14 +63,14 @@ export const carriedCeiling = (length) => Math.min(length * CARRIED_TIMES, CARRI
 // to fill the memory as its source is converted), and the file is read as its page.
 export const CARRIED_SOURCE_MOST = 16 * 1024 * 1024;
 
-// This computer's export key: 32 random bytes in hex, in the user's data folder (userDirectory("data"): the
+// This computer's export key: 32 random bytes in hex, in the user's data folder (the path service's dataDirectory(): the
 // machine's registry's, GALLERY_DATA_DIR first, which the tests point at folders of their own), made the first
 // time an export or an import asks for it, written once (a second process that made one at the same moment
 // keeps the first's), never sent anywhere. Null where the folder cannot be written or read (an Agent's
 // sandbox): an export is then signed by none, and its import, here too, is another's.
 const KEY_FILE = "export-key";
 export function exportKey({ make = true } = {}) {
-  const file = path.join(userDirectory("data"), KEY_FILE);
+  const file = path.join(dataDirectory(), KEY_FILE);
   const read = () => {
     try {
       const text = readFileSync(file, "utf8").trim();
@@ -199,11 +200,12 @@ export function carriedElement(carried, key = null) {
 const DATA_URLS = /data:[\w.+-]+\/[\w.+-]+(?:;[\w.+=-]+)*;base64,([A-Za-z0-9+/]*={0,2})/g;
 const heldIn = (html) => new Set([...html.matchAll(DATA_URLS)].map((match) => sha256(Buffer.from(match[1], "base64"))));
 
-// The files of the page's embed blocks (an iframe's assets/<file>): what an export of embeds written as links
-// (render/embeds.mjs embedsAsLinks) holds no copy of, as the offline file does.
-function framedFiles(source) {
-  const framed = referencesWhere(source, (value) => referencedFile(value) !== null).filter((reference) => fileKindOf(reference) === "embed");
-  return new Set(framed.map((reference) => referencedFile(reference.value).replace(/^assets\//, "")).flatMap((name) => {
+// The files of the page's embed blocks (an iframe's assets/<file>, by the rule of the document at `place`:
+// src/core/resources.mjs fileReference): what an export of embeds written as links (render/embeds.mjs embedsAsLinks)
+// holds no copy of, as the offline file does.
+function framedFiles(source, place) {
+  const framed = referencesWhere(source, (value) => fileReference(place, value) !== null).filter((reference) => fileKindOf(reference) === "embed");
+  return new Set(framed.map((reference) => fileReference(place, reference.value).replace(/^assets\//, "")).flatMap((name) => {
     try {
       return [name, decodeURIComponent(name)];
     } catch {
@@ -218,8 +220,10 @@ function framedFiles(source) {
 // is a file the offline file holds that this export does not (`left`: an embed's, embeds written as links).
 // None carries what no export holds (a cropped picture's original, a srcset's smaller candidates) nor what an
 // export was asked to leave out (文件和图片除外, --no-files: `files` false).
-function filesNamed(source, folder, copies, { output, left = new Set() }) {
-  const directory = path.join(folder, "assets");
+// The folder is the assets/ of the document at `place` (where its uploads go, src/core/resources.mjs UPLOAD_FOLDER: the
+// old layout's own files), each file read where the resolver locates it (its real path in the root: none out of it).
+function filesNamed(source, place, copies, { output, left = new Set() }) {
+  const directory = path.join(place.baseDir, UPLOAD_FOLDER);
   if (!existsSync(directory)) return [];
   const made = new Map(copies.map(({ from, to }) => [from, to]));
   const held = left.size ? heldIn(output) : null;
@@ -229,7 +233,7 @@ function filesNamed(source, folder, copies, { output, left = new Set() }) {
     if (!source.includes(`assets/${name}`) && !source.includes(`assets/${encoded}`)) continue;
     let bytes;
     try {
-      bytes = readFileSync(path.join(directory, name));
+      bytes = readFileSync(locateResource(place, `${UPLOAD_FOLDER}/${name}`, diskFiles));
     } catch {
       continue;
     }
@@ -241,23 +245,35 @@ function filesNamed(source, folder, copies, { output, left = new Set() }) {
 }
 
 /**
- * The offline file `output` of document `slug` (of workspace `directory`, made of the doc.html text
- * `source`) with what it carries written in: the copies' words, then what an import gives back (above),
- * signed by this computer's export key. `copies`: the pictures smallerPictures made lighter. `readings`:
+ * The offline file `output` of document `slug` (its name: the title its words fall back to) at `place`
+ * (src/core/documents/place.mjs; `places` its folder's resolver and `looks` its runtime's look service: an error without
+ * any; what it says of itself `info`, its look by `looks`, its files those of its baseDir's assets/), of folder `directory`
+ * (a folder of Gallery's own the render may read),
+ * made of the doc.html text `source`, with what it carries written in: the copies' words, then what an import gives
+ * back (above), signed by this computer's export key. `copies`: the pictures smallerPictures made lighter. `readings`:
  * what works out the words (read-view.mjs wholeReadings; the server's workbench runs it in its conversion
- * worker). `files` false: an export without its files (文件和图片除外); `embedsAsLinks`: one whose embeds are links.
+ * worker, so what its page blocks name is resolved here first and handed over as data: read-view.mjs readingTargets).
+ * `files` false: an export without its files (文件和图片除外); `embedsAsLinks`: one whose embeds are links. `info`: what it says of
+ * itself ({ title, icon, description, type }), as its runtime read it (a Gallery document's header and head: no doc.json since
+ * 0.5.0); none, nothing.
  */
-export async function carriedExport({ slug, source, output, copies = [], directory, readings = null, files: withFiles = true, embedsAsLinks = false }) {
-  const folder = documentDirectory(slug, directory);
-  const metadata = readJson(documentFiles(folder).json) ?? {};
-  const read = readings ?? (await import("./read-view.mjs")).wholeReadings;
-  const words = await read(source, { slug, root: directory, title: typeof metadata.title === "string" ? metadata.title : null, text: false });
+export async function carriedExport({ slug, place, places, looks, source, output, copies = [], directory, readings = null, files: withFiles = true, embedsAsLinks = false, info = null }) {
+  needPlace(place, "carriedExport");
+  needResolver(places, "carriedExport");
+  if (typeof looks?.shown !== "function") throw new Error("carriedExport needs the look service of the document's runtime: none was given");
+  // What it says of itself: `info` given by the runtime that read it (a Gallery document, 2b: its header and its head,
+  // src/server/gallery-export.mjs).
+  const metadata = info ?? {};
+  const view = await import("./read-view.mjs");
+  const read = readings ?? view.wholeReadings;
+  const targets = await view.readingTargets(source, { place, places });
+  const words = await read(source, { place, targets, root: directory, title: typeof metadata.title === "string" ? metadata.title : null, name: slug, text: false });
   const shown = beforeBodyEnd(output, copyElement({ markdown: offlineMarkdown(words.markdown, { english: englishPage(output) }), title: words.title }));
   const doc = {};
   const { title, icon, description, type } = metadata;
   for (const [key, value] of Object.entries({ title, icon, description, type })) if (typeof value === "string") doc[key] = value;
-  doc.look = documentLook(slug, directory);
-  const carried = { v: CARRIED_VERSION, file: sha256(shown), source, doc, files: filesNamed(source, folder, copies, { output, left: withFiles && embedsAsLinks ? framedFiles(source) : new Set() }) };
+  doc.look = looks.shown(place);
+  const carried = { v: CARRIED_VERSION, file: sha256(shown), source, doc, files: filesNamed(source, place, copies, { output, left: withFiles && embedsAsLinks ? framedFiles(source, place) : new Set() }) };
   return beforeBodyEnd(shown, carriedElement(carried, exportKey()));
 }
 

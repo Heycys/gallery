@@ -1,0 +1,10 @@
+/* 侧栏不列这篇时页面上面一行（A3，UnlistedNote.tsx；单独打开的文件引用旁边的文件被挡时那一行 LooseNote.tsx 也用它）：顶栏下面、页面上面，一行淡灰的字居中，不加边框；有动作时旁边一个扁平按钮 */
+.unlisted-note { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; padding: 5px 16px; background: var(--noteBg); color: var(--texSec); font-size: 13px; line-height: 20px; text-align: center; }
+.unlisted-icon { flex: none; display: inline-flex; color: var(--icoSec); }
+.unlisted-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.unlisted-words { min-width: 0; overflow-wrap: anywhere; }
+.unlisted-action { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-ctl, 6px); background: transparent; color: var(--texPri); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.unlisted-action:hover { background: var(--fillQuiet); }
+body:not(.dragging) .unlisted-action:active { background: var(--fillStrong); }
+.unlisted-action:focus-visible { outline: 2px solid var(--blueLine); outline-offset: 1px; }
+@media print { .unlisted-note { display: none; } }

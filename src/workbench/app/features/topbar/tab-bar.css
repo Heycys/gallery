@@ -1,0 +1,85 @@
+/* =========================================================
+   顶栏上的标签条（TabBar.tsx；docs/workbench.md「Document tabs」）：开着两个以上标签、或者分屏时（桌面版、浏览器版一样），顶栏左边的面包屑和保存状态换成它，
+   顶栏照旧一行 44px，右边的按钮照旧。Notion 的扁平样子：标签没有边框线，平时没有底，指针移上去浅灰，活动的那个灰底常显
+   （和顶栏上表格视图的「记录 / 表格」、面包屑的灰一样）；名字 14px，和面包屑一样。
+   ========================================================= */
+.tb-tabs { flex: 0 1 auto; min-width: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
+/* 一条：放不下时横着滚（滚动条不画，竖着的滚轮也横着滚：TabBar.tsx）。position: relative 让各标签的 offsetLeft 从它算起。
+   scroll-padding-inline：键盘走到的标签（focus）自己滚进来时也让开两头的渐隐（下面） */
+.doc-tabs {
+  position: relative; flex: 0 1 auto; min-width: 0; height: 100%; display: flex; align-items: center; gap: 2px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 18px;
+}
+.doc-tabs::-webkit-scrollbar { display: none; }
+/* 放不下时被挡住的那一边有一道窄的渐隐（TabBar.tsx 给 .tb-tabs 加 .over），和「选项卡」块、多维表格顶部的 sheet 标签一样（render/kit/styles/sheets.css
+   .doc-sheet-tabs，同样的 18px、同样的做法）：用这一条自己的滚动（滚动时间线：不往元素上写什么）驱动，开头一侧在滚出 10px 到 28px 之间由 0 长到 18px，
+   末尾一侧在离末尾 28px 到 10px 之间由 18px 落到 0，滚到头那一边没有；不滚的没有，没有滚动时间线的浏览器也没有。蒙版只管看见多少，标签照样能点。
+   只在 .over 时加：放得下的标签条拖标签时不裁边（下面 data-moving），蒙版会把越过两头的 6px 切掉。 */
+@property --tb-tabs-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --tb-tabs-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes tb-tabs-fade-start { from { --tb-tabs-fade-start: 0px; } to { --tb-tabs-fade-start: 18px; } }
+@keyframes tb-tabs-fade-end { from { --tb-tabs-fade-end: 18px; } to { --tb-tabs-fade-end: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .tb-tabs.over > .doc-tabs {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tb-tabs-fade-start), #000 calc(100% - var(--tb-tabs-fade-end)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--tb-tabs-fade-start), #000 calc(100% - var(--tb-tabs-fade-end)), transparent);
+    animation: tb-tabs-fade-start linear both, tb-tabs-fade-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+    animation-range: 10px 28px, calc(100% - 28px) calc(100% - 10px);
+  }
+}
+/* 一个标签：按内容的宽，最宽 200（再长的名字截短），也不比标签条宽（最窄的窗口里活动的那个仍整个看得见）。
+   放不下时不缩（缩到看不出名字的标签没用），整条横着滚（和 VS Code 默认的一样） */
+.doc-tab {
+  position: relative; flex: none; max-width: min(200px, 100%); height: 28px;
+  display: flex; align-items: center; gap: 6px; padding: 0 4px 0 6px; border-radius: var(--r-ctl);
+  font-size: 14px; line-height: 20px; color: var(--texSec); white-space: nowrap; cursor: default; user-select: none;
+}
+.doc-tab:hover { background: var(--fillQuiet); color: var(--texPri); }
+.doc-tab.active { background: var(--fill); color: var(--texPri); }
+/* 分屏时另一栏显示的标签（TabBar.tsx .aside，docs/workbench.md「Split view, the entries」）：淡淡的底常显，比焦点栏的 .active 浅一档；指针移上去和活动的一样深 */
+.doc-tab.aside { background: var(--fillQuiet); color: var(--texPri); }
+.doc-tab.aside:hover { background: var(--fill); }
+.doc-tab.aside .pg-icon { color: var(--icoPri); }
+body:not(.dragging) .doc-tab:not(.editing):active { background: var(--fillStrong); }
+.doc-tab:not(.active):focus-visible { background: var(--fill); }
+.doc-tab .pg-icon { width: 18px; height: 18px; color: var(--icoSec); }
+.doc-tab.active .pg-icon { color: var(--icoPri); }
+.doc-tab .pg-icon svg { width: 16px; height: 16px; }
+.doc-tab .pg-icon .page-icon, .doc-tab .pg-icon .glyph-icon { width: 16px; height: 16px; }
+/* 找不到的（还没读到、不在了：TB7 的标签留着它）：图标淡下去，名字灰着（和收藏里缺失的那一行一样） */
+.doc-tab.missing .pg-icon, .doc-tab-missing { opacity: var(--off, .45); }
+.doc-tab.missing .doc-tab-name, .doc-tab.missing .doc-tab-ext { color: var(--texTer); }
+.doc-tab-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.doc-tab-ext { color: var(--texTer); }
+/* 重名时的上级目录：小一号的灰字，名字之后；最多六个字宽，名字太长时先截短的是名字（分开重名的就是它） */
+.doc-tab-hint { flex: none; max-width: 6em; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--texTer); }
+/* 状态的点（和顶栏原来保存状态前的圆点、侧栏的蓝点一样大）：在名字后面、× 前面，× 盖不住它 */
+.doc-tab-dot { flex: none; width: 6px; height: 6px; margin: 0 1px; border-radius: 50%; }
+.doc-tab-dot.busy { background: var(--texTer); }
+.doc-tab-dot.warn { background: var(--ora-tx); }
+.doc-tab-dot.danger { background: var(--red); }
+.doc-tab-dot.new { background: var(--newDot); }
+/* ×：位置一直留着（指针移上去时名字不挪），活动的、指针在上面的、键盘走到的才看得见 */
+.doc-tab-close {
+  flex: none; width: 18px; height: 18px; margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--r-small); color: var(--icoSec); visibility: hidden;
+}
+.doc-tab-close svg { width: 14px; height: 14px; }
+.doc-tab:is(.active, :hover, :focus-visible) .doc-tab-close { visibility: visible; }
+.doc-tab-close:hover { background: var(--fillStrong); color: var(--icoPri); }
+/* 正在关的（等页面交出修改、等读者回答「仍然关闭」：state/tabGuard.ts）：名字和图标淡下去，× 不再接 */
+.doc-tab.closing > :not(.doc-tab-dot) { opacity: var(--off, .45); }
+.doc-tab.closing .doc-tab-close { pointer-events: none; }
+/* 按住一个标签左右拖动排顺序（TabBar.tsx，lib/rowDrag.ts）：拿起的那个浮起来，浮层的底（--popBac）、一圈细线、一点影子，盖在别的上面
+   （和「选项卡」块、多维表格切换视图的标签拖着时一样：pills.mjs、shared/grid/style.mjs 的 lift），字是深色的。放得下的标签条拖着的这一会儿不裁边：
+   拿起的那个越过两头的 6px 和它的影子都看得见（滚动位置本来就是 0，什么也不挪）；放不下、横着滚时照旧裁（两头是自动滚的地方） */
+.doc-tab[data-lifted] { z-index: 1; background: var(--popBac); color: var(--texPri); box-shadow: 0 0 0 1px var(--borPriTra), 0 2px 6px rgba(15, 15, 15, .14); }
+.tb-tabs:not(.over) > .doc-tabs[data-moving] { overflow: visible; }
+/* 自定义页的标题就地改名时（··· › 重命名）：活动的那个标签放宽，改名框占名字的位置 */
+.doc-tab.editing { min-width: 160px; }
+/* 改名框和名字（.doc-tab-name）同一个 20px 的行框：在 28px 高的标签里居中都落在整像素上。原来是侧栏的 21px（sidebar.css .row-rename），
+   居中落在半个像素上，125%、150% 缩放下字比平时高一个物理像素（2026-12-16 的视觉检查量的：桌面版两个标签时顶栏 ··· › 重命名） */
+.doc-tab .row-rename { flex: 1 1 auto; min-width: 0; height: 20px; font-size: 14px; line-height: 20px; }
+/* 整页打开的多维表格开着时、有标签：顶栏不让给它（不然标签没地方），照常一行在框的上面，右边空着（多维表格自己的头在框里） */
+.topbar.tb-tabs-full { background: var(--bacPri); }

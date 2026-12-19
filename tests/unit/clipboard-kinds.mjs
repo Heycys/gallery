@@ -13,8 +13,10 @@ import { WRITERS } from "../../src/editor/page/clipboard/own/writers.mjs";
 // list writes around them (their text/html is their `html`).
 const PARAGRAPH_TYPES = ["paragraph", "note", "item", "step"];
 // Types no copy ever describes and no paste makes: a part of its block (a tab of a Sheet area, written
-// with it), and what is no block of the flow (a detail card).
-const NOT_COPIED_TYPES = ["tab", "dialog"];
+// with it), what is no block of the flow (a detail card), and the "/" menu's makers of another type's unit on a
+// Markdown page (a GitHub alert, a quote of its own: copied and pasted as one), and a Markdown page's footnotes (each, and
+// their area, made by "/" 脚注 alone: copied as their words). (An Obsidian callout, a quote of its type, is copied as itself.)
+const NOT_COPIED_TYPES = ["tab", "dialog", "githubAlert", "mdFootnote", "mdFootnotes"];
 // The one unit kind that is written as a paragraph.
 const PARAGRAPH_UNITS = ["paragraph"];
 
@@ -48,6 +50,8 @@ function problemsWith(writers) {
     const clip = unitClipboard(elementOf(kind));
     if (PARAGRAPH_UNITS.includes(kind) !== (clip.kind === "paragraph")) out.push(`unit ${kind}: goes by the kind ${clip.kind}, ${PARAGRAPH_UNITS.includes(kind) ? "listed as a paragraph" : "not listed as a paragraph"}`);
     if (!writers[clip.kind]?.exported) out.push(`unit ${kind}: no writer of an element for the kind ${clip.kind}`);
+    // 复制为富文本 and Word read an element as a page export does (src/transfer/rich/page.mjs): a new kind needs its `rich` face too.
+    if (!writers[clip.kind]?.rich) out.push(`unit ${kind}: no writer of an element for other programs' editors (rich) for the kind ${clip.kind}`);
   }
   return out;
 }
@@ -69,7 +73,8 @@ assert.equal(unitClipboard(element('<ul data-ge-unit-kind="list"></ul>')).kind, 
 assert.equal(unitClipboard(element('<ol data-ge-unit-kind="list"></ol>')).kind, "number");
 assert.equal(unitClipboard(element('<ul class="doc-todo" data-ge-unit-kind="list"></ul>')).kind, "todo");
 assert.deepEqual(unitClipboard(element('<h3 data-ge-unit-kind="heading"></h3>')).level, 3);
-assert.deepEqual(unitClipboard(element('<h6 data-ge-unit-kind="heading"></h6>')).level, 4, "no level past #### (no type stands for h5 and h6)");
+assert.deepEqual(unitClipboard(element('<h6 data-ge-unit-kind="heading"></h6>')).level, 4, "an author’s h6 in Gallery HTML copies as heading 4");
+assert.equal(unitClipboard(element('<main data-md-page><h6 data-ge-unit-kind="heading"></h6></main>').firstElementChild).level, 6, "a Markdown heading keeps its level");
 assert.equal(unitClipboard(element('<div class="doc-diff" data-ge-unit-kind="block"></div>')).kind, "code");
 assert.equal(unitClipboard(element('<div class="doc-filter" data-ge-unit-kind="block"></div>')).kind, "words");
 
@@ -113,7 +118,7 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES)) {
 const BOXES = Object.assign({}, ...COMPONENTS.map((component) => component.boxes ?? {}));
 const takesAnyText = (kind) => !HOSTS[kind].caps({ bound: false, blockLevel: true }).includes("plain");
 const noParagraph = Object.keys(BOXES).filter((box) => !accepts(box, "paragraph"));
-assert.deepEqual(noParagraph.sort(), ["columns", "flowchart", "list", "tabs"], "the boxes that take no paragraph");
+assert.deepEqual(noParagraph.sort(), ["columns", "flowchart", "list", "mdFootnotes", "tabs"], "the boxes that take no paragraph");
 for (const box of noParagraph) {
   for (const [type, spec] of Object.entries(BLOCK_TYPES)) {
     if (!described(type) || !accepts(box, spec.kind)) continue;
@@ -129,4 +134,4 @@ assert.equal(APART, "dialog.doc-dialog", "found by its element");
 // Copied as itself, whatever it is called: every card, and a unit that says so.
 for (const [kind, unit] of Object.entries(UNITS)) assert.equal(COPIED_AS_ITSELF.has(kind), UNIT_CATEGORY[kind] === "card" || unit.copy === "itself", `unit ${kind}`);
 
-console.log(`Checked the clipboard's kinds: ${Object.keys(BLOCK_TYPES).length} block types and ${Object.keys(UNITS).length} unit kinds each by a kind or a paragraph on purpose, ${Object.keys(WRITERS).length} writers, a kind with no writer failing, and each hook asked of the unit that owns it.`);
+console.log(`Checked the clipboard's kinds: ${Object.keys(BLOCK_TYPES).length} block types and ${Object.keys(UNITS).length} unit kinds each by a kind or a paragraph on purpose, ${Object.keys(WRITERS).length} writers (each unit's kind with its rich face too), a kind with no writer failing, and each hook asked of the unit that owns it.`);

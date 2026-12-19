@@ -1,6 +1,7 @@
 import { escapeMarkup, escapeText } from "../../../../shared/escape.mjs";
 import { knownLanguage, languageId } from "../../../../shared/code-languages.mjs";
 import { iconKind, validIcon } from "../../../../shared/emoji/icon-value.mjs";
+import { isTaskStatus } from "../../../../shared/components/markdown.mjs";
 import { BLOCK_TYPES, COLOR_DEFAULTS, TOGGLES, accepts, clipboardOf } from "../../../components/registry.mjs";
 import { validDirection, validStart } from "../../../components/list/index.mjs";
 import { MAX_COLUMNS, MIN_COLUMNS } from "../../../components/columns/index.mjs";
@@ -10,6 +11,7 @@ import { NOTION_COLOR_NAMES } from "./colors.mjs";
 import { plainOf } from "./rich.mjs";
 import { parseInlineMarkdown } from "./inline.mjs";
 import { t } from "../../../../shared/i18n/index.mjs";
+import { allows } from "../../profile.mjs";
 
 // Block specs (rich.mjs) as the page's blocks, described as the clipboard's own (own/blocks.mjs
 // build() makes them): what each spec is here. They are made to fit, not checked as the
@@ -58,30 +60,62 @@ const SAFE_LINK = /^(https?:|mailto:|tel:|#)/i;
  * Rich text as inline HTML of the format bar's marks. `pictures` (a table's cell, which holds them:
  * 单元格里的图片): a picture piece (inline.mjs's, html.mjs's in a cell) an <img> of its address, alt and
  * width as written, which the paste makes a picture of the document's folder (page/table/pictures.mjs);
- * else, a picture a reader left in text, its alt.
+ * else, a picture a reader left in text, its alt. `codeMarks` (the page's profile has marks inside inline code: a
+ * Gallery document's, not a Markdown page's): pieces of code side by side (code with a mark on part of it, as another
+ * program writes it, and Gallery's own Markdown and HTML read back: `**\`…blo\`**\`cks…\``) one <code>, the marks all of them
+ * have around it, each piece's others inside it over its words, as the page makes such a code (marks.mjs keepingCode);
+ * else a <code> each, as before.
  */
-export function richHtml(title, { pictures = false } = {}) {
-  return (title ?? []).map(([text, annotations = []]) => {
-    const has = (name) => annotations.some((a) => a[0] === name);
-    const formula = annotations.find((a) => a[0] === "e");
-    const picture = annotations.find((a) => a[0] === "img");
-    const img = picture && pictures ? `<img src="${escapeMarkup(picture[1])}" alt="${escapeMarkup(picture[2] ?? "")}"${/^\d+$/.test(picture[4] ?? "") ? ` width="${picture[4]}"` : ""}>` : "";
-    let html = formula ? `<span class="doc-math-inline">\\(${escapeText(formula[1])}\\)</span>` : img ? img.repeat([...text].length || 1) : escapeText(picture ? picture[2] ?? "" : text).replace(/\n/g, "<br>");
-    if (!formula && has("c")) html = `<code>${html}</code>`;
-    if (has("sup")) html = `<sup>${html}</sup>`;
-    if (has("sub")) html = `<sub>${html}</sub>`;
-    for (const [, value] of annotations.filter((a) => a[0] === "h")) {
-      const name = colorClass(value);
-      if (name) html = `<span class="${name}">${html}</span>`;
+export function richHtml(title, { pictures = false, codeMarks = allows("codeMarks") } = {}) {
+  const pieces = title ?? [];
+  const out = [];
+  for (let at = 0; at < pieces.length; at++) {
+    let last = at;
+    if (codeMarks) while (isCodePiece(pieces[at]) && isCodePiece(pieces[last + 1])) last++;
+    if (last === at) {
+      out.push(piece(pieces[at], pictures));
+      continue;
     }
-    if (has("s")) html = `<s>${html}</s>`;
-    if (has("_")) html = `<u>${html}</u>`;
-    if (has("i")) html = `<em>${html}</em>`;
-    if (has("b")) html = `<strong>${html}</strong>`;
-    const link = annotations.find((a) => a[0] === "a");
-    if (link && SAFE_LINK.test(link[1])) html = `<a href="${escapeMarkup(link[1])}">${html}</a>`;
-    return html;
-  }).join("");
+    const run = pieces.slice(at, last + 1);
+    const common = (run[0][1] ?? []).filter((a) => a[0] !== "c" && run.every(([, annotations = []]) => annotations.some((b) => sameAnnotation(a, b))));
+    const inner = run.map(([text, annotations = []]) => piece([text, annotations.filter((a) => a[0] !== "c" && !common.some((b) => sameAnnotation(a, b)))], pictures)).join("");
+    out.push(marked(`<code>${inner}</code>`, common));
+    at = last;
+  }
+  return out.join("");
+}
+
+// A piece of code (not a formula's or a picture's).
+const isCodePiece = (piece) => Boolean(piece) && (piece[1] ?? []).some((a) => a[0] === "c") && !(piece[1] ?? []).some((a) => a[0] === "e" || a[0] === "img");
+const sameAnnotation = (one, other) => one.length === other.length && one.every((value, index) => value === other[index]);
+
+// One piece of rich text as inline HTML (richHtml).
+function piece([text, annotations = []], pictures) {
+  const has = (name) => annotations.some((a) => a[0] === name);
+  const formula = annotations.find((a) => a[0] === "e");
+  const picture = annotations.find((a) => a[0] === "img");
+  const img = picture && pictures ? `<img src="${escapeMarkup(picture[1])}" alt="${escapeMarkup(picture[2] ?? "")}"${/^\d+$/.test(picture[4] ?? "") ? ` width="${picture[4]}"` : ""}>` : "";
+  let html = formula ? `<span class="doc-math-inline">\\(${escapeText(formula[1])}\\)</span>` : img ? img.repeat([...text].length || 1) : escapeText(picture ? picture[2] ?? "" : text).replace(/\n/g, "<br>");
+  if (!formula && has("c")) html = `<code>${html}</code>`;
+  return marked(html, annotations);
+}
+
+// `html` inside the marks of `annotations` but code (a piece's own) and a formula or picture (what it is).
+function marked(html, annotations) {
+  const has = (name) => annotations.some((a) => a[0] === name);
+  if (has("sup")) html = `<sup>${html}</sup>`;
+  if (has("sub")) html = `<sub>${html}</sub>`;
+  for (const [, value] of annotations.filter((a) => a[0] === "h")) {
+    const name = colorClass(value);
+    if (name) html = `<span class="${name}">${html}</span>`;
+  }
+  if (has("s")) html = `<s>${html}</s>`;
+  if (has("_")) html = `<u>${html}</u>`;
+  if (has("i")) html = `<em>${html}</em>`;
+  if (has("b")) html = `<strong>${html}</strong>`;
+  const link = annotations.find((a) => a[0] === "a");
+  if (link && SAFE_LINK.test(link[1])) html = `<a href="${escapeMarkup(link[1])}">${html}</a>`;
+  return html;
 }
 
 /**
@@ -208,9 +242,10 @@ function specsToBlocks(specs, options) {
 }
 
 // A list item and the blocks of its that go after its list. Held (options.held), every block of its
-// stays in it, after its text, and none goes after its list (which goes on).
+// stays in it, after its text, and none goes after its list (which goes on). A done to-do of a status of Obsidian's (a vault's
+// paste: markdown.mjs, props.status) carries it (`status`: components/list/index.mjs build, on a vault's page alone).
 function itemOf(s, options) {
-  const checked = s.type === "to_do" && s.props?.checked ? { checked: true } : {};
+  const checked = s.type === "to_do" && s.props?.checked ? { checked: true, ...(isTaskStatus(s.props.status) ? { status: s.props.status } : {}) } : {};
   if (options.held) return { item: { type: "item", html: richHtml(s.title), ...checked, lists: toBlocks(s.children ?? [], "nest", options) }, after: [] };
   const lines = [richHtml(s.title)];
   const lists = [];
@@ -246,7 +281,10 @@ function blockOf(s, options) {
   const children = (box = null) => toBlocks(s.children ?? [], box, options);
   switch (s.type) {
     case "text": return [leaf("paragraph", s), ...children()];
-    case "header": case "sub_header": case "sub_sub_header": case "header_4": return [leaf(HEADINGS[s.type], s), ...children()];
+    case "header": case "sub_header": case "sub_sub_header": case "header_4": {
+      const deep = options.deepHeadings && s.type === "header_4" && (s.props?.level === 5 || s.props?.level === 6);
+      return [leaf(deep ? `heading${s.props.level}` : HEADINGS[s.type], s), ...children()];
+    }
     case "divider": return [{ type: "divider" }];
     case "code": {
       // A whole document's fence keeps the name it gives a language the kit does not know (`fence`, ```mermaid).
@@ -275,11 +313,13 @@ function blockOf(s, options) {
     }
     case "callout": case "box": {
       // None inside another (its type's `nests`): what an inner one holds stands in it, but what leads it.
-      // A box (an AI answer's card, cards.mjs) is one with no icon, as a card has none.
+      // A box (an AI answer's card, cards.mjs) is one with no icon, as a card has none; so is a highlight block Gallery wrote
+      // as Markdown with none (markdown.mjs highlightQuote: `iconless`), its background its `highlight` (one of the nine).
       const made = BLOCK_TYPES.highlight;
       const blocks = children(made?.box).flatMap((block) => (made?.nests === false && BLOCK_TYPES[block.type] === made ? heldBy(block) : [block]));
       const icon = s.props?.icon && !/^(\/|[a-z]+:)/i.test(s.props.icon) && validIcon(s.props.icon) ? s.props.icon : "💡";
-      return [{ type: "highlight", blocks: [...(s.type === "box" ? [] : [{ type: "icon", icon }]), ...(blocks.length ? blocks : [{ type: "paragraph", html: "" }])] }];
+      const color = typeof s.props?.highlight === "string" && TOGGLES.highlight?.includes(`doc-highlight-${s.props.highlight}`) ? `doc-highlight-${s.props.highlight}` : null;
+      return [{ type: "highlight", blocks: [...(s.type === "box" || s.props?.iconless ? [] : [{ type: "icon", icon }]), ...(blocks.length ? blocks : [{ type: "paragraph", html: "" }])], ...(color ? { color } : {}) }];
     }
     case "report_callout": {
       // Yuque's 提示 (yuque.mjs): the page's callout of its blocks, none inside another (as a

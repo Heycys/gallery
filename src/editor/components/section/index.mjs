@@ -1,7 +1,7 @@
 import { SECTION_ICON } from "../icons.mjs";
 import { HIGHLIGHT } from "../kit.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
-import { boxed, flowRows } from "../read-rows.mjs";
+import { boxed, fenced, flowRows, plainRow } from "../read-rows.mjs";
 // 分区: section.doc-section, a container of ordinary blocks (its title is whatever heading it
 // holds, a line above it an <hr> at its top) that stands in the page or a Sheet panel only. It is
 // a chapter: optional, made and dissolved only by explicit commands, never derived from headings.
@@ -15,12 +15,22 @@ import { boxed, flowRows } from "../read-rows.mjs";
 // A section of the page, not a <section> that is a block of another kind (a Sheet area, one with a
 // highlight block's class).
 const isSection = (node) => node.localName === "section" && node.getAttribute("data-ge-box-kind") === "section" && !node.matches(HIGHLIGHT.match);
+// How gallery read writes one: its blocks; one that is no box of blocks (a <section> of a class of its own, source/units.mjs:
+// GitHub's and pandoc's footnotes, <section data-footnotes class="footnotes">) its words and its HTML as the file has it, as a
+// whole block's (widget/index.mjs), never an empty box.
+function readSection(node, view) {
+  const title = `分区${view.tools.looks(node.el)}`;
+  if (node.children.length || !node.el.children.length) return boxed(node, title, flowRows(node.children, view));
+  const said = view.tools.wordsIn(node.el);
+  const lines = view.tools.source(node.el) ?? [node.el.outerHTML];
+  return boxed(node, `${title} · 里面不是块`, [...(said.length ? [plainRow(`文字：${said.join(" · ")}`)] : []), plainRow(`HTML（${lines.length} 行，文件里的原样）：`), ...fenced("html", lines)]);
+}
 
 export default {
   name: "section",
   listed: () => t("分区"), hideable: false,
   units: {
-    section: { name: t("分区"), icon: SECTION_ICON, match: [{ rank: 40, tag: "section" }], chapter: true, fixed: true, handle: "bar", read: { name: "分区", rows: (node, view) => boxed(node, `分区${view.tools.looks(node.el)}`, flowRows(node.children, view)) } },
+    section: { name: t("分区"), icon: SECTION_ICON, match: [{ rank: 40, tag: "section" }], chapter: true, fixed: true, handle: "bar", read: { name: "分区", rows: readSection } },
   },
   boxes: {
     section: { role: "flow", name: t("分区"), groups: true },

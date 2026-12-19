@@ -6,9 +6,13 @@
 // is, and the way back comes to where the reader was (reading-place.mjs), the detail cards as they
 // were. An element's own id and a detail card's come here too, for an address from another page,
 // which no click in this one handled (dialogs.js). While the page editor edits the page these are the
-// editor's (links/, which selects the block too), and `reveal` is what the two share, its outline as well.
+// editor's (links/, which selects the block too), and `reveal` is what the two share, its outline as well. A link to a
+// record of a database (#<block id>/<record id>: shared/record-place.mjs), where no element has that whole for its id,
+// goes to the database and opens the record's details (doc-database-reveal: the kit's database/index.js), read only.
 
 import { cssString, goBackTo, placeIn, unmoved } from "../../../shared/reading-place.mjs";
+import { recordPlace } from "../../../shared/record-place.mjs";
+import { setFolded } from "./callout.js";
 
 const CARD = "dialog.doc-dialog";
 
@@ -21,7 +25,7 @@ const shown = (panel) => {
 
 /**
  * What hides `target` opened, reading state that is never saved: the detail cards open that do not
- * hold it closed, then from the outside in the disclosures closed around it opened, the tabs it is in
+ * hold it closed, then from the outside in the disclosures (and Obsidian's callouts) closed around it opened, the tabs it is in
  * shown and the detail card it is in opened; a tab's panel or a detail card given as `target` itself too.
  */
 export function reveal(target) {
@@ -38,6 +42,7 @@ export function reveal(target) {
       if (globalThis.DocDialogs) globalThis.DocDialogs.open(node);
       else node.showModal();
     } else if (node !== target && node.localName === "details" && !node.open) node.open = true;
+    else if (node !== target && node.localName === "blockquote" && node.hasAttribute("data-md-folded")) setFolded(node, false); // an Obsidian callout folded (callout.js)
   }
 }
 
@@ -51,12 +56,23 @@ export function startBlockLinks(doc) {
   };
   const blockNamed = (hash) => (idOf(hash) ? doc.querySelector(`[data-block-id="${cssString(win, idOf(hash))}"]`) : null);
   const named = (hash) => blockNamed(hash) ?? (idOf(hash) ? doc.getElementById(idOf(hash)) : null);
+  // The database and the record a link to a record names ({ host, record }), where no element is named by the whole.
+  const recordOf = (hash) => {
+    const place = named(hash) ? null : recordPlace(idOf(hash));
+    const host = place ? doc.querySelector(`[data-block-id="${cssString(win, place.block)}"]`) : null;
+    return host ? { host, record: place.record } : null;
+  };
   const go = (hash) => {
     putting += 1;
-    const target = named(hash);
+    const record = recordOf(hash);
+    const target = record?.host ?? named(hash);
     if (!target) return;
+    // A database standing over the whole page (整页打开: database/full.js) puts the page back first, but for a place of its own.
+    const over = doc.querySelector(".doc-database-app.is-full")?.closest(".doc-database");
+    if (over && !over.contains(target)) over.dispatchEvent(new win.CustomEvent("doc-database-full", { cancelable: true, detail: { open: false } }));
     reveal(target);
     target.scrollIntoView({ block: "center" });
+    record?.host.dispatchEvent(new win.CustomEvent("doc-database-reveal", { cancelable: true, detail: { record: record.record } }));
   };
   // The history: the entry left keeps where the reader was (`docPlace`: placeIn's, and the detail
   // cards open), the one made the block (`docBlock`, its hash the address's); a link to the hash the
@@ -130,7 +146,7 @@ export function startBlockLinks(doc) {
   doc.addEventListener("click", (event) => {
     if (event.defaultPrevented || editing() || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const hash = event.target.closest?.("a[href^='#']:not([download]):not([target])")?.getAttribute("href");
-    const block = hash ? blockNamed(hash) : null;
+    const block = hash ? blockNamed(hash) ?? recordOf(hash)?.host : null;
     if (!block || block instanceof win.HTMLDialogElement) return;
     event.preventDefault();
     jump(hash);
@@ -138,7 +154,7 @@ export function startBlockLinks(doc) {
   // 演示视图's link to a block of its own page by the page's address (editor/page/present-links.mjs).
   win.addEventListener("doc-jump-request", (event) => {
     const hash = event.detail?.hash;
-    if (!editing() && typeof hash === "string" && hash.startsWith("#") && blockNamed(hash)) jump(hash);
+    if (!editing() && typeof hash === "string" && hash.startsWith("#") && (blockNamed(hash) || recordOf(hash))) jump(hash);
   });
   win.addEventListener("popstate", (event) => {
     const state = event.state;

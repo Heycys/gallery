@@ -14,10 +14,10 @@ import { catalogStamp, currentCatalog, keepCatalog, readCatalog } from "../share
 // reads as broken, a manifest half written or taken away with its folder standing, is held: the
 // catalog in use keeps it as it was, its instances running, until the disk has not changed for HOLD
 // or it has been so for LIMIT, when it is its author's. A package whose folder is gone is gone once
-// the disk is quiet: no half-written file says it comes back. What gallery.json says of the components
+// the disk is quiet: no half-written file says it comes back. What the settings say of the components (settings.json)
 // is read with the rest, a file edited by hand heard as a package's is, and what the server wrote of
 // it is taken at once (`taken`): a package turned off is no package half written, and is never held.
-// A gallery.json that does not read holds what it said last for as long as it stays so: nothing has
+// A settings file that does not read holds what it said last for as long as it stays so: nothing has
 // said otherwise, and the switches of a package are no one's to throw by a slip of the hand.
 
 /** How long after a change under components/ is heard the disk is first looked at, in ms. */
@@ -32,7 +32,7 @@ function changedIds(before, next) {
 
 /**
  * changed(): something changed under `root`'s components/. `tell(catalog, ids)`: its pages are told of
- * the catalog taken and of the packages that changed with it. taken(): gallery.json was written here,
+ * the catalog taken and of the packages that changed with it. taken(): the settings file was written here,
  * and what it says is in use by the time this returns. `delay` (ms) until the first look; `quiet`,
  * `hold`, `limit` as QUIET, HOLD and LIMIT; `now`: the clock, and `timers` ({ set(run, ms), clear(timer) }, the
  * global setTimeout and clearTimeout): a test's own clock and its timers fired by hand, with which no load of the

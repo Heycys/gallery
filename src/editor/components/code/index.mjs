@@ -89,7 +89,7 @@ export default {
   components: ["doc-code"],
   placeholders: { title: t("请输入代码块名称") }, // what an empty title says while edited
   hosts: {
-    code: { name: t("代码块"), caps: CODE_CAPS, opensBefore: false, textFilters: false, closed: true, inner: (element) => escapeText(codeText(element)) }, // Enter stays inside its code, including at the start
+    code: { name: t("代码块"), caps: CODE_CAPS, opensBefore: false, textFilters: false, closed: true, keepsSpaces: true, inner: (element) => escapeText(codeText(element)) }, // Enter stays inside its code, including at the start
     codeTitle: { name: t("代码块标题"), caps: CODE_CAPS, parts: [["code", "title"]] }, // one line; empty, the kit shows 代码块
   },
   types: {

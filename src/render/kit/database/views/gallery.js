@@ -1,7 +1,7 @@
 // A wall of cards (卡片): a card per record in a grid as wide as the room there is, its columns as the view's card
 // size says (`cardSize`: s, m, l), each card the record's title and the values the view shows (its `hidden`); a
 // card pressed opens the record, and the round + past the last card a new record, opened.
-import { h, kids } from "../ui/dom.js";
+import { h, kids } from "../../../../shared/grid/dom.mjs";
 import { card, cardProps, endPlus } from "./cards.js";
 
 /** The gallery view of the store's database for `db`. */

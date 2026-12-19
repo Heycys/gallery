@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { SYSTEM_TEMP, leftIn, removeTree, runTempEnv } from "../sweep-temp.mjs";
 
 // The browser scenarios split over several runs at once (`node tests/browser/run.mjs --shards N`,
 // docs/testing.md "Sharding"): each run is a run.mjs of its own, on a share of the scenarios, with its
@@ -11,7 +12,9 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // so that none of them meets another's server. The shares are balanced by what each scenario took the
 // last time (TIMES_FILE, which every run.mjs keeps up to date), the runs' summary lines and the failures
 // of each are told in the end, and --retry runs what failed once more, alone, and says which passed
-// only then. Nothing here starts a browser: the pieces that decide (the shares, the ranges, the
+// only then. Each run has a temporary folder of its own (TEMP, TMP, TMPDIR: its studio, its browser's profile, what its
+// servers and commands make), inside the launcher's (tests/own-temp.mjs), taken away as the run ends, what it left there
+// said with its summary. Nothing here starts a browser: the pieces that decide (the shares, the ranges, the
 // arguments) are plain functions, which tests/unit/shards.mjs holds.
 
 /** What each scenario took the last time it ran, in ms, by name (node_modules/.cache, shared by the worktrees). */
@@ -106,9 +109,13 @@ export function portRanges(spec, count) {
   return Array.from({ length: count }, (_, index) => `${low + index * each}-${low + (index + 1) * each - 1}`);
 }
 
-/** What a run's output says, line by line: which scenario it is in, the FAIL lines, its summary. */
+/**
+ * What a run's output says, line by line: which scenario it is in, the FAIL lines (a scenario's own, and run.mjs's
+ * `FAIL stopped before it began` and `FAIL not run` for one the studio could not start), the studio's browser started again
+ * (harness.mjs, said at the start of the scenario after the one that left it broken), its summary.
+ */
 export function createReader(list) {
-  const state = { current: null, started: new Set(), finished: new Set(), fails: [], failed: new Set(), summary: "", tail: [] };
+  const state = { current: null, started: new Set(), finished: new Set(), fails: [], failed: new Set(), restarts: [], summary: "", tail: [] };
   const finish = () => {
     if (state.current) state.finished.add(state.current);
     state.current = null;
@@ -124,6 +131,8 @@ export function createReader(list) {
     } else if (/^\s+FAIL /.test(line)) {
       state.fails.push({ scenario: state.current, line: line.trim() });
       if (state.current) state.failed.add(state.current);
+    } else if (/^\s+\(the studio's browser started again: /.test(line)) {
+      state.restarts.push({ scenario: state.current, line: line.trim() });
     } else if (/^(Checked \d+ browser scenario|\d+ check\(s\) failed in )/.test(line)) {
       finish();
       state.summary = line;
@@ -134,11 +143,13 @@ export function createReader(list) {
   return state;
 }
 
-// Run one share as a run.mjs of its own, its output written to `file`; resolves with what the reader made of it.
+// Run one share as a run.mjs of its own, its output written to `file`, in a temporary folder of its own (in this process's,
+// the launcher's own: tests/own-temp.mjs); resolves with what the reader made of it, and what it left in that folder.
 function runShare({ label, list, ports, file, entry, onProgress }) {
   return new Promise((resolve) => {
     const out = fs.createWriteStream(file);
-    const child = spawn(process.execPath, [entry, ...list], { cwd: projectRoot, env: { ...process.env, GALLERY_TEST_PORTS: ports, GALLERY_TEST_KIT_BUILT: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shard-"));
+    const child = spawn(process.execPath, [entry, ...list], { cwd: projectRoot, env: { ...process.env, GALLERY_TEST_PORTS: ports, GALLERY_TEST_KIT_BUILT: "1", ...runTempEnv(temp) }, stdio: ["ignore", "pipe", "pipe"] });
     const reader = createReader(list);
     let said = 0;
     createInterface({ input: child.stdout }).on("line", (line) => {
@@ -148,7 +159,11 @@ function runShare({ label, list, ports, file, entry, onProgress }) {
     });
     createInterface({ input: child.stderr }).on("line", (line) => { out.write(`${line}\n`); reader.line(line); });
     child.on("error", (error) => out.write(`${error.stack ?? error.message}\n`));
-    child.on("close", (code) => out.end(() => resolve({ label, list, ports, file, code, reader })));
+    child.on("close", (code) => {
+      const left = leftIn(temp);
+      const gone = removeTree(temp);
+      out.end(() => resolve({ label, list, ports, file, code, reader, left, gone }));
+    });
     runShare.children.add(child);
     child.on("close", () => runShare.children.delete(child));
   });
@@ -164,9 +179,15 @@ export async function runSharded({ names, all, shards, retry, entry, log = conso
   const ports = portRanges(process.env.GALLERY_TEST_PORTS, Math.min(shards, names.length));
   const shares = planShards(names, readTimes(), shards, all);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const directory = path.join(os.tmpdir(), "gallery-shards", `${stamp}-${process.pid}`);
+  const directory = path.join(SYSTEM_TEMP, "gallery-shards", `${stamp}-${process.pid}`); // kept: the logs, read after
   fs.mkdirSync(directory, { recursive: true });
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { for (const child of runShare.children) child.kill(); process.exit(130); });
+  // Each run with its studio's server and browser (on Windows child.kill() ends the run alone, and what it started would hold
+  // its temporary folder), then this process, whose own folder goes as it exits.
+  const killTree = (child) => {
+    if (process.platform === "win32" && child.pid) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    else child.kill();
+  };
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { for (const child of runShare.children) killTree(child); process.exit(130); });
   log(`${names.length} scenario(s) in ${shares.length} run(s); each run's whole output in ${directory}`);
   shares.forEach((share, index) => log(`  run ${index + 1}: ${share.names.length} scenario(s), about ${Math.round(share.ms / 1000)}s, ports ${ports[index]}`));
   // The shared kit once, for all of them (GALLERY_TEST_KIT_BUILT: the harness does not build it again, the runs would write the same files at once).
@@ -183,7 +204,9 @@ export async function runSharded({ names, all, shards, retry, entry, log = conso
   for (const result of results) {
     log(`\n${result.label} (exit ${result.code}): ${result.reader.summary || "no summary line: the run stopped early, read its output"}\n  ${result.file}`);
     for (const { scenario, line } of result.reader.fails) log(`  ${scenario ?? "(before the first scenario)"}: ${line}`);
+    for (const { scenario, line } of result.reader.restarts) log(`  at the start of ${scenario}: ${line}`);
     if (!result.reader.summary) for (const line of result.reader.tail) log(`  | ${line}`);
+    if (result.left.length) log(`  left in its temporary folder: ${result.left.join(", ")}${result.gone ? "" : " (some of it in use, kept for the next run's sweep)"}`);
     for (const name of result.reader.failures()) failed.add(name);
     if (result.code !== 0 && result.reader.failures().size === 0) for (const name of result.list) failed.add(name); // exited badly saying nothing: all of its are in doubt
   }
@@ -198,7 +221,9 @@ export async function runSharded({ names, all, shards, retry, entry, log = conso
   const second = await runShare({ label: "retry", list: again, ports: range, file: path.join(directory, "retry.log"), entry });
   log(`retry (exit ${second.code}): ${second.reader.summary || "no summary line: the run stopped early, read its output"}\n  ${second.file}`);
   for (const { scenario, line } of second.reader.fails) log(`  ${scenario ?? "(before the first scenario)"}: ${line}`);
+  for (const { scenario, line } of second.reader.restarts) log(`  at the start of ${scenario}: ${line}`);
   if (!second.reader.summary) for (const line of second.reader.tail) log(`  | ${line}`);
+  if (second.left.length) log(`  left in its temporary folder: ${second.left.join(", ")}${second.gone ? "" : " (some of it in use, kept for the next run's sweep)"}`);
   const still = second.reader.failures();
   if (second.code !== 0 && still.size === 0) for (const name of again) still.add(name);
   const only = again.filter((name) => !still.has(name));

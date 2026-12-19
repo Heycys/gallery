@@ -15,6 +15,8 @@ export default {
     attrs: { "[data-doc-chart]": ["data-doc-layout"] }, // data-doc-layout: why a chart drawn from a table drew nothing (charts/from-table.js)
     classes: { "[data-doc-chart]": ["doc-chart"] },
     // data-missing: no attribute, the name of a table chart's layout note (charts/from-table.js).
-    internal: ["doc-chart-message", "data-missing"],
+    // The trusted page's (kit chart-frames/, docs/render.md "Charts on the trusted page"): its config's id, a live chart's
+    // frame, the page's one render frame.
+    internal: ["doc-chart-message", "data-missing", "doc-chart-frames", "doc-chart-frame", "doc-chart-renderer"],
   },
 };

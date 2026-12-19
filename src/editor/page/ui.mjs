@@ -19,27 +19,65 @@ export function element(tag, props = {}, ...children) {
 const loads = new Map();
 
 /**
+ * The trusted page's nonce (src/server/trusted-page.mjs), as the editor's entry script kept it (src/editor/service.mjs
+ * preview): a script the editor puts in carries it, the page's policy running Gallery's scripts by it alone; "" on a page
+ * served without one.
+ */
+export const pageNonce = () => (typeof globalThis.__galleryNonce === "string" ? globalThis.__galleryNonce : "");
+
+/**
+ * The element of Gallery's that `selector` names on the page (its map, its data): the one carrying the page's own nonce
+ * (src/server/trusted-page.mjs: Gallery's snippets carry it, a document's markup never can), or null; on a page served with
+ * no nonce, none (a document's element of that name is never taken for Gallery's).
+ */
+export const ownElement = (selector, root = document) => {
+  const nonce = pageNonce();
+  return nonce ? [...root.querySelectorAll(selector)].find((node) => node.nonce === nonce) ?? null : null;
+};
+
+/** The nonce an answer's Content-Security-Policy names for its scripts (a page fetched again: pull, a list read), or "". */
+export const answerNonce = (response) => /(?:^|;)\s*script-src\s[^;]*'nonce-([A-Za-z0-9+/=]+)'/.exec(response?.headers?.get?.("content-security-policy") ?? "")?.[1] ?? "";
+
+/**
  * A script the page was served without, loaded when the editor first needs it (a component made on
  * a page that has none yet: the kit's tables or code script, KaTeX): a promise of whether `ready()`
- * says it is there. One load per address; a failed one is forgotten, so the next call tries again.
+ * says it is there. One load per file, by its path (one the editor put on the page already, kit.mjs's
+ * stamped tag of it among them: noteScript, waited for); a failed one is forgotten, so the next call tries again.
  * `before` runs once as the load starts (a stylesheet the script goes with).
  */
 export function loadScript(src, ready, { before } = {}) {
   if (ready()) return Promise.resolve(true);
-  if (!loads.has(src)) {
-    loads.set(src, new Promise((resolve) => {
-      before?.();
-      const script = element("script", { src, "data-doc-dev": "" });
-      script.addEventListener("load", () => resolve(Boolean(ready())));
-      script.addEventListener("error", () => {
-        script.remove();
-        loads.delete(src);
-        resolve(false);
-      });
-      document.head.append(script);
-    }));
+  const key = loadKey(src);
+  if (!loads.has(key)) {
+    before?.();
+    const script = element("script", { src, "data-doc-dev": "" });
+    script.async = false; // run in the order put in, before the kit's tags put after it (kit.mjs tagFrom) that skip its file as held
+    if (pageNonce()) script.nonce = pageNonce();
+    noteScript(script);
+    script.addEventListener("error", () => script.remove());
+    document.head.append(script);
   }
-  return loads.get(src);
+  return loads.get(key).then(() => Boolean(ready()));
+}
+
+// A script's load known by the file it loads: its path, whatever stamp names it (the kit's tags carry theirs, `?v=`).
+const loadKey = (src) => String(src ?? "").split(/[?#]/)[0];
+
+/**
+ * A script the editor puts on the page (loadScript's, and the kit's files a block brings: kit.mjs), known by its address from
+ * then on: loadScript asked for that file waits for it rather than loading it a second time, which would run it twice (a
+ * component of the kit's registered twice). One that fails is forgotten, so the next call tries again.
+ */
+export function noteScript(script) {
+  const key = loadKey(script.getAttribute("src"));
+  if (!key || loads.has(key)) return;
+  loads.set(key, new Promise((resolve) => {
+    script.addEventListener("load", () => resolve(true), { once: true });
+    script.addEventListener("error", () => {
+      loads.delete(key);
+      resolve(false);
+    }, { once: true });
+  }));
 }
 
 /** An address on the clipboard, and said so: called right in the click that asked, as a browser takes no write after a wait. */
@@ -140,6 +178,8 @@ export function fadeOut(node, ms = 100, done = null) {
 // alone, so that nothing they are about to type into moves.
 const APPEAR = 140;
 const LEAVE = 90;
+// Marks put away fading out: 确认's (changes/), and a 批注 marked resolved with its card (annotate/card.mjs FADE).
+export const MARKS_OUT = 160;
 const EASE_OUT = "cubic-bezier(.23, 1, .32, 1)";
 // What the reader did last, in each window the editor draws in: a key, or the pointer (pressed, or moved).
 const lastInput = new WeakMap();

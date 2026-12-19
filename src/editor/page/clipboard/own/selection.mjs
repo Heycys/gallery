@@ -3,6 +3,7 @@ import { UNIT, serializeInner, textEnd } from "../../core.mjs";
 import { askClipboard, clipboardOf, sizeValue } from "../../../components/registry.mjs";
 import { isMark } from "../../marks.mjs";
 import { colorOf, copiedType, describe } from "./describe.mjs";
+import { wordsIn } from "./writers.mjs";
 import { groupItems } from "./rules.mjs";
 
 // Selected text as the clipboard's own description (docs/editor.md, "Copying text"):
@@ -128,11 +129,25 @@ function shownSpaces(host, part, holder) {
   if (unseen(true)) strip([...texts].reverse(), false);
 }
 
-// A block's words, what the page shows of it (what it draws for readers' sake and the editor's left out).
-function wordsOf(unit) {
+// A block as the page shows it, a copy: what it draws for readers' sake and the editor's own left out.
+function shownCopy(unit) {
   const copy = unit.cloneNode(true);
   copy.querySelectorAll('[aria-hidden="true"], [data-doc-dev], .ge-code-gutter').forEach((node) => node.remove());
-  return copy.textContent.replace(/\s+/g, " ").trim();
+  return copy;
+}
+
+// A block's words, what the page shows of it.
+const wordsOf = (unit) => shownCopy(unit).textContent.replace(/\s+/g, " ").trim();
+
+/**
+ * A block the page cannot make (a whole block, a widget of the document's own), for 复制为富文本 (clipboard/index.mjs
+ * selectionData, `rich`): { type: "words", words, pictures }, the words it shows in their runs (writers.mjs wordsIn, what the
+ * server writes of a whole block too) and the addresses of its pictures, as the page shows it.
+ */
+export function wordsBlock(unit) {
+  const shown = shownCopy(unit);
+  const pictures = [...shown.querySelectorAll("img")].map((img) => img.getAttribute("src") ?? "").filter((src) => src.trim());
+  return { type: "words", words: wordsIn(shown), pictures };
 }
 
 /**

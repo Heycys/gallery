@@ -24,8 +24,9 @@
 // - the fills, in the text's warm gray: --ge-hover 5% (a plain button under the pointer), --ge-hover-row
 //   7% (a row of a card under the pointer or the keys), --ge-press 10% (pressed); a row that takes
 //   something away for good the pale red --ge-danger-tint, its words red;
-// - under the pointer a fill shows at once and fades out over 100ms when the pointer leaves (CONTROLS
-//   below); pressed it goes a step deeper at once; nothing scales.
+// - under the pointer a fill shows at once and goes at once when the pointer leaves, in a card, a bar or on
+//   the page alone (2026-12-12; tests/unit/hover-at-once.mjs holds the sheets to it); pressed it goes a step
+//   deeper at once; nothing scales.
 // How a card comes and goes is ui.mjs appear() and fadeAway(). Tooltips and notices keep their own look.
 // --ge-shadow stays for a notice (notices.mjs); every card and bar takes one of the two above. The icon
 // picker reads this palette too (emoji-picker/styles.mjs); emoji-picker/support.mjs keeps an older set of
@@ -52,21 +53,16 @@
  */
 const OFF = ":disabled, .disabled, [aria-disabled=\"true\"]";
 const FOCUSED = ".ge-tool, .ge-format-turn, .ge-more-item, .ge-link-tool, .ge-link-view, .ge-link-open, .ge-fx-group, .ge-fx-cell, .ge-crop-shape, .ge-type";
-/**
- * Every control of the editor's cards and bars whose fill comes under the pointer (or the keys) and goes:
- * the fill shows at once; pressed, the deeper fill at once. One rule here, none in the sheets of their own (where
- * a control's transition also moves something else, its own sheet says both). In a menu, a bar or a card it goes
- * at once too, so that what the pointer sweeps across leaves no trail fading one by one (a menu's rows, 2026-11-29;
- * every other control of them, 2026-11-30: a design review of 2026-11-17 had them fade over 100ms); those standing on
- * the page alone (ON_PAGE: a custom page's 添加自定义块, its hint's close) still fade over 100ms as they go.
- */
-const CONTROLS = ".ge-btn, .ge-icon-btn, .ge-tool, .ge-format-turn, .ge-link-tool, .ge-link-view, .ge-link-open, .ge-type, .ge-fx-group, .ge-fx-cell, .ge-swatch, .ge-color-cell, .ge-media-tool, .ge-board-pick, .ge-board-add, .ge-home-hint-close, .ge-picker-tab, .ge-picker-text-button, .ge-picker-random, .ge-picker-color-button, .ge-picker-skin, .ge-picker-set-toggle, .ge-picker-cell, .nmedia-menu-tab";
 /** The ring of a control a fill cannot show on: 2px of the surface's color, then 2px of the focus blue. */
 export const RING = "0 0 0 2px var(--ge-bg), 0 0 0 4px var(--ge-focus)";
-const ON_PAGE = ".ge-board-add, .ge-home-hint-close";
+/**
+ * No control here has a transition: the fill of a button, a tool, a row shows at once under the pointer or the keys
+ * and goes at once, pressed the deeper fill at once. What the pointer sweeps across leaves no trail fading one by one
+ * (a menu's rows, 2026-11-29; every other control of a card or a bar, 2026-11-30; those standing on the page alone, a
+ * custom page's 添加自定义块 and its hint's close, 2026-12-12). Where a control's transition moves something else (an
+ * opacity, a size), its own sheet says only that.
+ */
 export const BUTTONS = `
-  :where(${ON_PAGE}) { transition: background-color 100ms ease-out, color 100ms ease-out; }
-  :where(${ON_PAGE}):is(:hover, :active, :focus-visible, [data-active], [aria-expanded="true"]) { transition: none; }
   .ge-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none; background: transparent; color: var(--ge-tx); font: inherit; font-weight: 400; line-height: 1; white-space: nowrap; cursor: pointer; user-select: none; }
   .ge-btn:is(:hover, :focus-visible):not(${OFF}) { outline: none; background: var(--ge-hover); }
   .ge-btn:active:not(${OFF}) { background: var(--ge-press); }

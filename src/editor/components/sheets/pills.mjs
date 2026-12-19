@@ -38,7 +38,7 @@ const STYLE = `
      no fill till the pointer is on it, the menu's icon color, a 16px + of a 1.25px stroke; it fades in
      as it comes and out as it goes. */
   .ge-layer > .ge-tab-add:not([data-ge-going]) { pointer-events: auto; }
-  .ge-tab-add { box-sizing: border-box; display: grid; place-items: center; width: ${ADD}px; height: ${ADD}px; border-radius: 50%; color: var(--doc-menu-icon); cursor: pointer; transition: background-color 100ms ease-out; animation: ge-tab-add-in ${FADE}ms; }
+  .ge-tab-add { box-sizing: border-box; display: grid; place-items: center; width: ${ADD}px; height: ${ADD}px; border-radius: 50%; color: var(--doc-menu-icon); cursor: pointer; animation: ge-tab-add-in ${FADE}ms; }
   .ge-tab-add:hover { background: var(--doc-hover); }
   .ge-tab-add:active { background: var(--doc-press); }
   .ge-tab-add svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5625; stroke-linecap: round; }
@@ -52,8 +52,12 @@ const STYLE = `
   /* A tab dragged along its row: lifted on the page's floating fill, a hairline ring and a soft shadow
      (a database's view tab's look as it moves), over the others. Its row scrolls, so it clips: while a
      tab is dragged the row takes 8px of room round its tabs, its margins (styles/sheets.css) 8px less,
-     so nothing moves and nothing of the lift is cut. */
-  ${gestureLock("data-ge-tab-drag", { cursor: "grabbing", select: true })}
+     so nothing moves and nothing of the lift is cut. Under the row its margin meets the shown panel's
+     first block's (a heading's 28px above it, say), the larger of the two standing between them, so 8px
+     less there took nothing off and the panel went 8px down while the tab was held (the user's 2026-12-13:
+     下面的内容会突然被顶下去一点，松开了又上移回去): lift() measures what follows the row and sets the
+     margin under it that keeps it where it stood (a sheet of its own, keepBelow). */
+  ${gestureLock("data-ge-tab-drag", { cursor: "grabbing", select: true, whole: true })}
   [data-ge-editing] .doc-sheet-tabs[data-ge-moving] { padding: 8px; margin: 8px 8px 6px; }
   [data-ge-editing] .doc-sheet-shell--plain > .doc-sheet-tabs[data-ge-moving] { max-width: calc(100% + 16px); margin: -8px -8px 6px; }
   [data-ge-editing] .doc-sheet-tab[data-ge-tab-lifted] { position: relative; z-index: 1; background: var(--doc-float-fill); box-shadow: 0 0 0 1px var(--doc-border), 0 2px 6px rgb(15 15 15 / 14%); }
@@ -87,6 +91,8 @@ export function create({ active, struct, say, pages }) {
 
 function tabPills({ active, menu, openMenu, clearSelection, struct, rename, renamed, say }) {
   addStyle(STYLE);
+  const below = element("style", { "data-doc-dev": "", "data-ge-tab-room": "" }); // the margin under a row a tab is dragged along
+  document.head.append(below);
   let press = null; // a tab pressed: { tab, x, y, shown: its Sheet showed, dragged }
   let moving = null; // a tab dragged along its row: { tab, row, tabs, rects, from, to, x, step }
   let swallow = false; // the click ending a drag switches nothing
@@ -174,7 +180,7 @@ function tabPills({ active, menu, openMenu, clearSelection, struct, rename, rena
     if (from < 0) return false;
     hideAdd();
     clearSelection();
-    at.setAttribute("data-ge-moving", "");
+    keepBelow(at);
     const rects = tabs.map((each) => each.getBoundingClientRect());
     const [own, next, previous] = [rects[from], rects[from + 1], rects[from - 1]];
     const gap = next ? next.left - own.right : previous ? own.left - previous.right : 4;
@@ -185,6 +191,25 @@ function tabPills({ active, menu, openMenu, clearSelection, struct, rename, rena
     document.documentElement.setAttribute("data-ge-tab-drag", "");
     note("tab drag", `start ${tab.getAttribute(SHEETS.tabKey) ?? ""}`);
     return true;
+  }
+
+  // The row takes its room for the lift (data-ge-moving) and what follows it stays where it stood: the first block
+  // shown after it (the tab's panel) measured before and after, the margin under the row set to what puts it back.
+  // Where the panel's first block has a margin above it larger than the row's, the two collapse into that one, and
+  // the row's own counts for nothing: past that, a margin under 0 takes off as much as it is.
+  function keepBelow(at) {
+    below.textContent = "";
+    const next = [...at.parentElement.children].slice([...at.parentElement.children].indexOf(at) + 1).find((node) => node.getClientRects().length > 0);
+    const was = next?.getBoundingClientRect().top;
+    at.setAttribute("data-ge-moving", "");
+    if (was === undefined) return;
+    let margin = parseFloat(getComputedStyle(at).marginBottom) || 0;
+    for (let tries = 0; tries < 2; tries++) {
+      const off = next.getBoundingClientRect().top - was;
+      if (Math.abs(off) < 0.25) return;
+      margin = tries === 0 && off > 0 ? -off : margin - off;
+      below.textContent = `:root[data-ge-editing] .doc-sheet-tabs[data-ge-moving][data-ge-moving] { margin-bottom: ${margin}px; }`; // over STYLE's (a framed row's, a plain one's), wherever the Sheet is
+    }
   }
 
   // The tab follows the pointer along its row, no further than a little past its first and last
@@ -218,6 +243,7 @@ function tabPills({ active, menu, openMenu, clearSelection, struct, rename, rena
     }
     tab.removeAttribute("data-ge-tab-lifted");
     at.removeAttribute("data-ge-moving");
+    below.textContent = "";
     const others = tabs.filter((each) => each !== tab);
     const moves = commit && to !== from && at.isConnected && tabs.every((each) => each.parentElement === at);
     note("tab drag", moves ? "dropped" : commit ? "released in place" : "cancelled");

@@ -13,8 +13,10 @@ import { loadKitFile } from "../../src/render/kit-build.mjs";
 import { layoutNotes } from "../../src/render/layout-notes.mjs";
 import { notesOf } from "../../src/render/pipeline.mjs";
 import { loadReports } from "../../src/render/reports.mjs";
+import { documentsOf } from "./fixtures/placed.mjs";
 import { walk } from "../../src/shared/html-tree.mjs";
 import { cellValue, nextChartKey, rowsReading, tableRows } from "../../src/shared/table-chart.mjs";
+import { FRAME_CHANNEL } from "../../src/core/security.mjs";
 
 // Charts drawn from a table (src/shared/table-chart.mjs; docs/render.md, "Charts from a table"): the
 // rows a table gives a chart of the report's own type (tableRows: d3.csvParse's shape, an object a
@@ -168,9 +170,9 @@ const plain = ({ data }) => ({ rows: data.map((row) => ({ ...row })), columns: d
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), "table-chart-notes-"));
     const file = page('<p>正文。</p>\n<table data-doc-chart="dots"><tr><th>组</th><th>得分</th></tr><tr><td>甲</td><td>12</td></tr></table>', DEFINE);
     await fs.mkdir(path.join(folder, "untitled"));
-    await fs.writeFile(path.join(folder, "untitled", "report.html"), file);
-    await fs.writeFile(path.join(folder, "untitled", "report.json"), JSON.stringify({ title: "t", description: "d", type: "report" }));
-    const { reports: [report] } = await loadReports(["untitled"], { directory: folder, prepare: ({ html }) => naturalize(html).text });
+    await fs.writeFile(path.join(folder, "untitled", "doc.html"), file);
+    await fs.writeFile(path.join(folder, "untitled", "doc.json"), JSON.stringify({ title: "t", description: "d", type: "report" }));
+    const { reports: [report] } = await loadReports(["untitled"], { ...documentsOf(folder), prepare: ({ html }) => naturalize(html).text });
     assert.equal(report.written, file);
     assert.ok(notesOf(report).some((note) => note.endsWith("write a <caption> on its table (the one with data-doc-chart), which becomes the card's h3")), notesOf(report).join("\n"));
     await fs.rm(folder, { recursive: true, force: true });
@@ -358,6 +360,113 @@ ${table('<tr><td rowspan="2">甲</td><td>1</td></tr><tr><td>2</td></tr>')}`).rea
   part.remove();
   await settle();
   assert.deepEqual([w.__part.destroyed, w.__part.aborted], [true, true]);
+  dom.window.close();
+}
+
+// ---------- the trusted page's charts (chart-frames.js), a chart turned live ----------
+// The same charts on the trusted page, drawn by the chart sandbox's frames (src/render/kit/chart-frames/): the page's render
+// frame asked for each drawing, a chart it says is live given a frame of its own. The frames are stood in for here: what the
+// page posts to each is kept, and each answer is a message dispatched on the page from that frame's window, as frameMessage
+// reads it. A chart whose data changed while its drawing was asked for, the answer saying live: its live frame starts with
+// the data it has now, not the data the drawing was asked with. A table's chart keeps its own handle (DocCharts.get: redraw()
+// reads its table again, redraw(data) refused) when it turns live; a chart of JSON keeps one handle too, which tells its live
+// frame.
+{
+  const [runtime, tokens, chartFrames] = await Promise.all([loadKitFile("runtime.js"), loadKitFile("tokens.js"), loadKitFile("chart-frames.js")]);
+  const config = { src: "https://sandbox.test/f/0123456789abcdef/frame.html", code: [], types: ["rows", "bars"] };
+  const dom = new JSDOM(`<!doctype html><html><head><script type="application/json" id="doc-chart-frames" nonce="N">${JSON.stringify(config)}</script></head><body><main class="doc-page">
+    <figure class="doc-figure"><h3>得分</h3><div id="bound" data-doc-chart="rows" data-doc-chart-data="t1"></div></figure>
+    <div class="doc-table-wrap" data-doc-chart-source="t1"><table class="doc-table"><thead><tr><th>组</th><th>得分</th></tr></thead><tbody><tr><td>甲</td><td>1</td></tr></tbody></table></div>
+    <figure class="doc-figure"><div id="json" data-doc-chart="bars"><script type="application/json">[1,2]</script></div></figure>
+    </main></body></html>`, { url: "https://report.test/doc.html", runScripts: "outside-only" });
+  const w = dom.window;
+  w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  const pending = new Map();
+  let next = 0;
+  w.requestAnimationFrame = (fn) => { pending.set(++next, fn); return next; };
+  w.cancelAnimationFrame = (id) => pending.delete(id);
+  if (!("nonce" in w.HTMLElement.prototype)) Object.defineProperty(w.HTMLElement.prototype, "nonce", { get() { return this.getAttribute("nonce") ?? ""; } });
+  w.__galleryNonce = "N"; // the page's nonce, as the server's first script keeps it
+  for (const source of [runtime, tokens, chartFrames]) w.eval(source);
+  const settle = async () => {
+    for (let pass = 0; pass < 10; pass++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const due = [...pending.values()];
+      pending.clear();
+      due.forEach((fn) => fn());
+      if (!pending.size) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
+  // Each frame the page made: what it was posted (its window's postMessage kept), and a way to answer as it.
+  const posted = new Map(); // a frame -> its messages
+  const heard = (frame) => {
+    if (!posted.has(frame)) {
+      posted.set(frame, []);
+      frame.contentWindow.postMessage = (message) => posted.get(frame).push(message);
+    }
+    return posted.get(frame);
+  };
+  const say = (frame, data) => w.dispatchEvent(new w.MessageEvent("message", { data: { g: FRAME_CHANNEL, ...data }, origin: "null", source: frame.contentWindow }));
+  const rowsOfMessage = (data) => [...data].map((row) => ({ ...row }));
+  await settle();
+  const renderer = w.document.querySelector("iframe.doc-chart-renderer");
+  assert.ok(renderer, "the page's render frame");
+  const toRenderer = heard(renderer);
+  say(renderer, { t: "ready" });
+  await settle();
+  const asked = () => toRenderer.filter((message) => message.t === "render").flatMap((message) => message.items);
+  const bound = w.document.querySelector("#bound");
+  const json = w.document.querySelector("#json");
+  const handle = w.DocCharts.get(bound);
+  const jsonHandle = w.DocCharts.get(json);
+  assert.ok(handle && jsonHandle, "each chart's handle");
+  const first = asked().find((item) => item.type === "rows");
+  assert.deepEqual(rowsOfMessage(first.data), [{ 组: "甲", 得分: 1 }], "asked with its table's rows");
+  // Its table changed while the render frame draws it: asked again with the new rows.
+  bound.ownerDocument.querySelector('[data-doc-chart-source="t1"] tbody td:nth-child(2)').textContent = "2";
+  await settle();
+  const second = asked().filter((item) => item.type === "rows").at(-1);
+  assert.ok(second.id !== first.id && rowsOfMessage(second.data)[0].得分 === 2, "asked again with the new rows");
+  // The first drawing's answer comes (too late: not shown), then the second's: live.
+  say(renderer, { t: "drawn", id: first.id, html: "", height: 10, live: "listens to click" });
+  say(renderer, { t: "drawn", id: second.id, html: "", height: 10, live: "listens to click" });
+  await settle();
+  const liveFrame = bound.querySelector("iframe.doc-chart-frame");
+  assert.ok(liveFrame, "a frame of its own once the render frame says it is live");
+  const toLive = heard(liveFrame);
+  say(liveFrame, { t: "ready" });
+  await settle();
+  const init = toLive.find((message) => message.t === "init");
+  assert.deepEqual(rowsOfMessage(init.chart.data), [{ 组: "甲", 得分: 2 }], "its live frame starts with the rows it has now, not those its first drawing was asked with");
+  // Its handle the table's own still: redraw(data) refused, redraw() reading its table again and telling the live frame.
+  assert.equal(w.DocCharts.get(bound), handle, "the same handle as before it turned live");
+  assert.throws(() => w.DocCharts.get(bound).redraw([{ a: 1 }]), /a chart drawn from a table \(data-doc-chart-data\) draws its table's rows; change the table/);
+  const told = toLive.length;
+  w.DocCharts.get(bound).redraw();
+  await settle();
+  assert.deepEqual(toLive.slice(told).filter((message) => message.t === "data").map((message) => rowsOfMessage(message.data)), [[{ 组: "甲", 得分: 2 }]], "redraw(): its table read again, its live frame told");
+  bound.ownerDocument.querySelector('[data-doc-chart-source="t1"] tbody td:nth-child(2)').textContent = "3";
+  await settle();
+  assert.deepEqual(rowsOfMessage(toLive.filter((message) => message.t === "data").at(-1).data), [{ 组: "甲", 得分: 3 }], "a cell typed: its live frame told the new rows");
+  // A chart of JSON turned live: one handle before and after, which tells its live frame the data it is given.
+  const jsonItem = asked().find((item) => item.type === "bars");
+  say(renderer, { t: "drawn", id: jsonItem.id, html: "", height: 10, live: "a timer" });
+  await settle();
+  const jsonFrame = json.querySelector("iframe.doc-chart-frame");
+  const toJson = heard(jsonFrame);
+  say(jsonFrame, { t: "ready" });
+  await settle();
+  assert.deepEqual([...toJson.find((message) => message.t === "init").chart.data], [1, 2]);
+  assert.equal(w.DocCharts.get(json), jsonHandle, "a chart of JSON: the same handle as before it turned live");
+  jsonHandle.redraw([3]);
+  await settle();
+  assert.deepEqual([...toJson.filter((message) => message.t === "data").at(-1).data], [3], "the handle it had before tells its live frame");
+  // Destroyed with its host: no handle left.
+  bound.remove();
+  json.remove();
+  await settle();
+  assert.deepEqual([w.DocCharts.get(bound), w.DocCharts.get(json)], [null, null]);
   dom.window.close();
 }
 

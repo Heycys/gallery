@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { distributionOf } from "../shared/distribution.mjs";
 import { userDirectory } from "../shared/user-directory.mjs";
 import { compareVersions, RELEASED } from "../shared/versions.mjs";
 import { AGENTS, folderKey, recordedVersion, SKILL_LIST, skillListOf, skillNameOf } from "./skill-record.mjs";
@@ -11,7 +12,7 @@ import { AGENTS, folderKey, recordedVersion, SKILL_LIST, skillListOf, skillNameO
 // What gallery --version says after the version (its first line, which scripts may read), one line
 // each, when there is something to say; no other command says it (the skill runs gallery --version at
 // the start of every task). gallery.mjs loads this module for --version alone, and it imports nothing
-// but Node's modules and three small ones, so that --version stays as fast as Node's start (the writer
+// but Node's modules and four small ones (../shared/distribution.mjs the fourth: distributionHere), so that --version stays as fast as Node's start (the writer
 // of a skill, ./skill-write.mjs, is loaded only when there is a skill to write). Every failure here is
 // quiet: --version prints its version whatever happens.
 // - 技能：the Gallery skills looked for (skillFolders): each agent's home (CLAUDE_CONFIG_DIR or ~/.claude,
@@ -30,10 +31,8 @@ import { AGENTS, folderKey, recordedVersion, SKILL_LIST, skillListOf, skillNameO
 //   writes on an unattended machine) is left as it is, and its line words the question for the user,
 //   with the command to run after their yes (skillLine).
 // - 新版本：npm has a newer @heycys/gallery than this one, as a cached check of the registry knows it
-//   (in the user's cache folder: cacheDirectory): one question for the user, the gallery command and
-//   the skills older than that version together (newerLine: they are named; the 技能 questions are in
-//   it), with what to run after their yes (upgradeRun: npm i -g, then gallery --version, which brings
-//   the skills along, and gallery skill install for a project's). The check never makes --version
+//   (in the user's cache folder: cacheDirectory). gallery update resolves which installation to update
+//   and syncs user skills with the resulting package. The check never makes --version
 //   wait: the cache is read, and when it is a day old (an hour after a failed check), missing or of
 //   another registry, --version claims the check by writing the cache as a check that has not answered
 //   yet (claimCheck: counted as failed, so that no other --version starts one within the hour, and one
@@ -45,8 +44,11 @@ import { AGENTS, folderKey, recordedVersion, SKILL_LIST, skillListOf, skillNameO
 //   --version. GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER set: no cache read, no process
 //   started, no line.
 // Run by npx (from npm's _npx folder: viaNpx), where no gallery command is installed, both lines give
-// the npx form of their command. Nothing else is changed without the user: the Agent asks, and acts
-// after a yes (SKILL.md's first section).
+// the npx form of their command. The desktop app's own gallery (distributionHere "desktop": ../shared/distribution.mjs) reads the
+// desktop update cache only, so a newer npm package alone never triggers a desktop update prompt.
+// GALLERY_UPDATE_FEED (the tests' alone) names a server of the tests' that stands in for npm's registry and GitHub's API alike
+// (registryOf, releasesUrl). Nothing else is changed without the user: the Agent asks, and acts after a yes (SKILL.md's first
+// section).
 
 export const PACKAGE = "@heycys/gallery";
 export const SKILL_LINE = "技能：";
@@ -61,6 +63,11 @@ export const FRESH = 24 * 60 * 60 * 1000;
 export const RETRY = 60 * 60 * 1000;
 export const TIMEOUT = 5000;
 const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
+/** Where GitHub's API is, and the public repository whose releases carry the desktop app's installers. */
+export const GITHUB_API = "https://api.github.com/";
+export const REPOSITORY = "Heycys/gallery";
+/** The releases' page, for a person (检查更新…'s 查看发布页). */
+export const RELEASES_PAGE = `https://github.com/${REPOSITORY}/releases`;
 const SCOPE = PACKAGE.split("/")[0];
 const NEW_SESSION = "（之后新开的 Agent 会话才读到新技能）";
 
@@ -71,6 +78,22 @@ export const checkOff = (env = process.env) => set(env.GALLERY_NO_UPDATE_CHECK) 
 
 /** Whether this gallery runs from npm's npx folder (<npm cache>/_npx/<hash>/node_modules/…), where no gallery command is installed. */
 export const viaNpx = (file = fileURLToPath(import.meta.url)) => /[\\/]_npx[\\/]/.test(file);
+
+/** The folder of the package `file` is in (the one up from it whose package.json is @heycys/gallery's), or null. */
+function packageFolder(file) {
+  for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
+    try {
+      if (JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")).name === PACKAGE) return folder;
+    } catch {}
+    if (path.dirname(folder) === folder) return null;
+  }
+}
+
+/** How this gallery came to the machine (../shared/distribution.mjs distributionOf): "desktop" (the desktop app's own), "npm", "npx" or "dev". */
+export function distributionHere(file = fileURLToPath(import.meta.url)) {
+  const folder = packageFolder(file);
+  return folder ? distributionOf(folder) : "dev";
+}
 
 /**
  * The user's cache folder for Gallery (../shared/user-directory.mjs, "cache"): GALLERY_CACHE_DIR when
@@ -147,12 +170,12 @@ export function npmSettings({ env = process.env, home = env.HOME || os.homedir()
 }
 
 /**
- * The registry asked, the one npm would install the package from: GALLERY_REGISTRY, else npm's setting
+ * The registry asked, the one npm would install the package from: GALLERY_UPDATE_FEED (a test's server), else GALLERY_REGISTRY, else npm's setting
  * for the package's scope (@heycys:registry), else npm's registry (a mirror set by npm config set
  * registry is in the user's .npmrc: npmSettings), else npm's own; ending in "/".
  */
 export function registryOf(env = process.env, npm = npmSettings({ env })) {
-  const named = env.GALLERY_REGISTRY || npm(`${SCOPE}:registry`) || npm("registry") || DEFAULT_REGISTRY;
+  const named = env.GALLERY_UPDATE_FEED || env.GALLERY_REGISTRY || npm(`${SCOPE}:registry`) || npm("registry") || DEFAULT_REGISTRY;
   return named.endsWith("/") ? named : `${named}/`;
 }
 
@@ -177,6 +200,23 @@ export function refreshEnv(env = process.env, npm = npmSettings({ env })) {
 
 /** Where a registry says the package's latest version: <registry>@heycys%2fgallery/latest. */
 export const latestUrl = (registry) => `${registry}${PACKAGE.replace("/", "%2f")}/latest`;
+
+/**
+ * Where GitHub says the latest release of Gallery (its tag_name, its assets: the desktop app's installers): GITHUB_API's
+ * repos/Heycys/gallery/releases/latest, or GALLERY_UPDATE_FEED's (a test's server, ending in "/", stands in for both: npm's
+ * <feed>@heycys%2fgallery/latest beside GitHub's <feed>repos/Heycys/gallery/releases/latest). The desktop app's 检查更新… asks it.
+ */
+export function releasesUrl(env = process.env) {
+  const feed = env.GALLERY_UPDATE_FEED;
+  return `${feed ? (feed.endsWith("/") ? feed : `${feed}/`) : GITHUB_API}repos/${REPOSITORY}/releases/latest`;
+}
+
+/** The desktop app's installer for Gallery `version` on `platform` and `arch`, by the name the release carries it (desktop/electron-builder.yml), or null where there is none. */
+export function installerName(version, platform = process.platform, arch = process.arch) {
+  if (platform === "win32" && arch === "x64") return `Gallery-Setup-${version}-x64.exe`;
+  if (platform === "darwin" && (arch === "arm64" || arch === "x64")) return `Gallery-${version}-${arch}.dmg`;
+  return null;
+}
 
 /** The cache as written, or null (none, or not JSON). */
 export function readCache(file) {
@@ -240,6 +280,35 @@ export async function refreshCache(file, registry, { timeout = TIMEOUT, now = Da
     await fs.rm(written, { force: true }).catch(() => {});
   }
   return record;
+}
+
+/**
+ * ./update-fetch.mjs run and waited for, `wait` ms at most (then ended): 设置 › 检查更新… asking npm's registry now (src/server/
+ * update-check.mjs), through npm's proxy as --version's check goes (pass refreshEnv's environment). Resolves when it is done; quiet.
+ * Here beside startRefresh because the file is found beside this module's (dist/update-fetch.mjs beside its chunk in the release).
+ */
+export function refreshWaited(file, registry, { env = process.env, wait = TIMEOUT + 3000 } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(process.execPath, [fileURLToPath(new URL("./update-fetch.mjs", import.meta.url)), file, registry], { cwd: os.homedir(), env, stdio: "ignore", windowsHide: true });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {}
+      resolve(false);
+    }, wait);
+    const done = (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    };
+    child.on("error", done);
+    child.on("exit", done);
+  });
 }
 
 /** ./update-fetch.mjs started, detached and unwaited for, to write the cache; a failure to start it is quiet. */
@@ -323,6 +392,12 @@ export function skillScan(version, { env = process.env, cwd = process.cwd(), rec
       if (entry.listed) gone.push(entry.folder);
       continue;
     }
+    // A configured agent home can itself be a checkout or link to a project skill.
+    try {
+      const actual = realpathSync(entry.folder);
+      if (lstatSync(entry.folder).isSymbolicLink() || existsSync(path.join(actual, ".git")) || insideGit(actual) ||
+          recorded.some(item => item.project && folderKey(item.folder) === folderKey(entry.folder))) entry.project = true;
+    } catch { entry.project = true; }
     const made = recordedVersion(text);
     states.push({ ...entry, made, older: !made || compareVersions(made, version) < 0 });
   }
@@ -336,7 +411,6 @@ export const skillStates = (version, options = {}) => skillScan(version, options
 export const galleryRun = (rest, version, npx) => (npx ? `npx -y ${PACKAGE}@^${version} ${rest}` : `gallery ${rest}`);
 
 const quoted = (folder) => (/^[\w.:\\/~+-]+$/.test(folder) ? folder : `"${folder}"`);
-const joined = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join("、")} 和 ${items.at(-1)}`);
 const madeBy = (made) => (made ? ` Gallery ${made} ` : "旧版 Gallery（没写版本）");
 
 /** The command that writes Gallery `version`'s skill over the skill of a state of skillScan: gallery skill install, --project for the current folder's, --dir <its folder> for one on the list. */
@@ -350,29 +424,24 @@ export const skillLine = (state, version, npx = false) =>
 /** The 技能 line of a skill gallery --version brought to its own `version` by itself (followSkills). */
 export const followedLine = (state, version) => `${SKILL_LINE}已把 ${state.folder} 从${madeBy(state.made)}更新到 ${version}${NEW_SESSION}`;
 
-/**
- * What to run to take Gallery `latest` from npm with the skills that follow it (`followers`: states of
- * skillScan older than `latest`): npm i -g of its range, then gallery --version, which brings those
- * that are no project's along by itself (followSkills), and gallery skill install for a project's;
- * by npx, where no gallery command is installed, gallery skill install of the newer range for each
- * (for the agents' homes when there is none).
- */
-export function upgradeRun(latest, followers = [], npx = false) {
-  const unique = (list) => [...new Set(list)];
-  if (npx) return joined(unique(followers.length ? followers.map((state) => installCommand(state, latest, true)) : [galleryRun("skill install", latest, true)]));
-  const after = unique([...(followers.some(({ project }) => !project) ? ["gallery --version"] : []), ...followers.filter(({ project }) => project).map((state) => installCommand(state, latest))]);
-  return `npm i -g ${PACKAGE}@^${latest}${after.length ? `，再运行 ${joined(after)} 更新技能` : ""}`;
+// Keep the suggested command independent of PATH order. The handler selects the installation again at run time.
+export const upgradeRun = (latest, npx = false) => npx ? galleryRun("update --sync-skills", latest, true) : "gallery update";
+export const desktopUpgrade = () => "问过用户后运行 gallery update，在桌面版确认重启。已安装的用户技能会随新版同步。";
+
+export function newerLine(latest, version, { npx = false, desktop = false } = {}) {
+  if (desktop) return `${NEWER_LINE}Gallery 桌面版有 ${latest}，当前是 ${version}。${desktopUpgrade()}`;
+  return `${NEWER_LINE}npm 上有 Gallery ${latest}，这个 gallery 是 ${version}。问过用户后运行 ${upgradeRun(latest, npx)}${NEW_SESSION}`;
 }
 
-/**
- * The 新版本 line: npm has Gallery `latest`, newer than this `version`. One question for the user, the
- * gallery command and the skills that follow it (`followers`, by their folders) together, and what to
- * run after their yes (upgradeRun); `npx`: run by npx, where the skills are all there is to update.
- */
-export function newerLine(latest, version, { npx = false, followers = [] } = {}) {
-  const folders = followers.length ? `（${followers.map(({ folder }) => folder).join("、")}）` : "";
-  const what = npx ? `技能${folders}` : followers.length ? ` gallery 命令和技能${folders}一起` : " gallery 命令";
-  return `${NEWER_LINE}npm 上有 Gallery ${latest}，这个 gallery 是 ${version}；问用户要不要把${what}更新到 ${latest}，同意后运行 ${upgradeRun(latest, followers, npx)}${npx || followers.length ? NEW_SESSION : ""}`;
+// A desktop release may lack an installer even when npm is already live. Only use the shell's own fresh result.
+export function desktopStatus(version, env) {
+  if (checkOff(env)) return { off: true };
+  const kept = readCache(path.join(userDirectory("data", { env }), "desktop", CACHE_FILE));
+  const age = Date.now() - kept?.checked;
+  const latest = kept?.outcome?.latest;
+  if (kept?.key !== `${version} ${process.platform} ${process.arch} ${env.GALLERY_UPDATE_FEED ?? ""}` ||
+      !(age >= 0 && age < FRESH) || !RELEASED.test(latest) || !["newer", "latest"].includes(kept.outcome.state)) return {};
+  return { latest, newer: compareVersions(latest, version) > 0 };
 }
 
 /**
@@ -382,20 +451,13 @@ export function newerLine(latest, version, { npx = false, followers = [] } = {})
  * progress that gallery skill install alone makes and writes, and when it is missing.
  */
 export function packagedSkill(version, file = fileURLToPath(import.meta.url)) {
-  for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
-    let name = null;
-    try {
-      name = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")).name;
-    } catch {}
-    if (name === PACKAGE) {
-      const skill = path.join(folder, "skill");
-      try {
-        return existsSync(path.join(folder, "release.json")) && recordedVersion(readFileSync(path.join(skill, "SKILL.md"), "utf8")) === version ? skill : null;
-      } catch {
-        return null;
-      }
-    }
-    if (path.dirname(folder) === folder) return null;
+  const folder = packageFolder(file);
+  if (!folder) return null;
+  const skill = path.join(folder, "skill");
+  try {
+    return existsSync(path.join(folder, "release.json")) && recordedVersion(readFileSync(path.join(skill, "SKILL.md"), "utf8")) === version ? skill : null;
+  } catch {
+    return null;
   }
 }
 
@@ -464,12 +526,12 @@ export function attentionNotes(version, { env = process.env, cwd = process.cwd()
  * hold none now struck off the list, quietly): those older than it and no project's brought to its
  * version by itself (followSkills: an installed package's own skill, never by npx nor with the
  * registry's check off), a 技能 line each saying so; then, when the cache knows a newer version of
- * the registry asked (its check claimed and started first when it is stale), the 新版本 line, whose
- * one question covers every skill older than that version (the followers); else a 技能 line for each
+ * the registry asked (its check claimed and started first when it is stale), the 新版本 line.
+ * Otherwise a 技能 line for each
  * skill older than this version left to the user (a project's, or one that could not be written).
  * `source`: the skill to write (packagedSkill when not given). Never throws.
  */
-export async function versionNotes(version, { env = process.env, cwd = process.cwd(), now = Date.now(), npx = viaNpx(), source } = {}) {
+export async function versionNotes(version, { env = process.env, cwd = process.cwd(), now = Date.now(), npx = viaNpx(), desktop = distributionHere() === "desktop", source } = {}) {
   const lines = [];
   let states = [];
   let followed = [];
@@ -485,13 +547,9 @@ export async function versionNotes(version, { env = process.env, cwd = process.c
     }
   } catch {}
   lines.push(...followed.map((state) => followedLine(state, version)));
-  const npm = npmStatus(version, { env, now, refresh: true });
-  if (npm.newer) {
-    let followers = [];
-    try {
-      followers = skillStates(npm.latest, { env, cwd }).filter(({ older }) => older);
-    } catch {}
-    lines.push(newerLine(npm.latest, version, { npx, followers }));
+  const status = desktop ? desktopStatus(version, env) : npmStatus(version, { env, now, refresh: true });
+  if (status.newer) {
+    lines.push(newerLine(status.latest, version, { npx, desktop }));
   } else {
     const done = new Set(followed.map(({ folder }) => folderKey(folder)));
     lines.push(...states.filter(({ older, folder }) => older && !done.has(folderKey(folder))).map((state) => skillLine(state, version, npx)));

@@ -1,0 +1,19 @@
+#!/bin/sh
+# The gallery command the desktop app carries: runs resources/gallery on resources/node, nothing from the machine's PATH.
+# macOS puts a symbolic link to this file in /usr/local/bin, so the link is followed to find the app.
+self=$(printf %s "$0" | sed -e 's,\\,/,g')
+while [ -h "$self" ]; do
+  target=$(readlink "$self")
+  case "$target" in
+    /*) self="$target" ;;
+    *) self="$(dirname "$self")/$target" ;;
+  esac
+done
+here=$(cd "$(dirname "$self")" && pwd)
+if [ -f "$here/../node/node.exe" ]; then node="$here/../node/node.exe"; else node="$here/../node/bin/node"; fi
+cli="$here/../gallery/bin/gallery.mjs"
+case $(uname) in
+  *CYGWIN*|*MINGW*|*MSYS*)
+    if command -v cygpath > /dev/null 2>&1; then node=$(cygpath -w "$node"); cli=$(cygpath -w "$cli"); fi ;;
+esac
+exec "$node" "$cli" "$@"

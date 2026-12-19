@@ -81,13 +81,18 @@ assert.equal(webpSize(Buffer.from("not a picture at all, of thirty bytes or more
 // ---------- whose pictures the check writes ----------
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-pictures-"));
 const workspace = path.join(root, "workspace");
+// The places of one folder's: the asset folder the workspace (its components/), the data folder its .gallery/ (blocks.json).
+// Put back at the end, for the files kit:check runs after this one.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+process.env.GALLERY_ASSETS_DIR = workspace;
+process.env.GALLERY_DATA_DIR = path.join(workspace, ".gallery");
 fs.mkdirSync(path.join(workspace, ".gallery"), { recursive: true });
 fs.writeFileSync(path.join(workspace, ".gallery", "blocks.json"), JSON.stringify({ "my-cards/note": { version: "1.0.0", fingerprint: "x" } }));
 assert.equal(picturesWritten(workspace, "acme/hello"), true, "a block of the workspace's own");
 assert.equal(picturesWritten(workspace, "gallery/note"), false, "not one of Gallery's own: its pack ships its pictures");
 assert.equal(picturesWritten(workspace, "gallery-soft/todos"), false, "of either pack");
 assert.equal(picturesWritten(workspace, "my-cards/note"), false, "nor one a pack installed: its folder stays as installed");
-fs.rmSync(path.join(workspace, ".gallery"), { recursive: true });
+fs.rmSync(path.join(workspace, ".gallery", "blocks.json"));
 // A recipe copies no picture: the new block's are its own first check's.
 assert.ok(Object.keys(recipeFiles(shippedBlock("habit"), "team/water")).every((file) => !file.startsWith("preview")), "a recipe's files, its pictures aside");
 
@@ -96,7 +101,7 @@ const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 const gallery = async (...args) => {
   try {
-    const { stdout } = await run(process.execPath, [bin, "--workspace", workspace, "block", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_LANGUAGE: "zh" }, maxBuffer: 1 << 24 });
+    const { stdout } = await run(process.execPath, [bin, "block", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_LANGUAGE: "zh" }, maxBuffer: 1 << 24 });
     return { code: 0, stdout };
   } catch (error) {
     if (typeof error.code !== "number") throw error;
@@ -167,4 +172,8 @@ if (findBrowser()) {
   console.log("block-pictures: no Chrome or Edge here, gallery block check's pictures not made");
 }
 
+for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 console.log("Checked the add-block lists' pictures: their names (an English pair too), the clip and the size of a picture (a block of documents in its column of READING, at its size), a WebP's size read from its header, which picture a row shows (its theme, the UI's language where it has a pair in it), the card's edges on the screen's step of device pixels, its size and place beside the menu (right, left, under or above the row, never over it, none without room), Gallery's own pictures made of the code there is now (src/cli/pack-pictures.json) and how they are made (a habit's dates moved up, a forecast of their own), whose pictures gallery block check writes (not Gallery's own, nor a pack's), a recipe copying none, and gallery block check giving a card and a block of documents made from nothing their two pictures, saying nothing of them, a block of documents that reads its own document pictured as it reads it, writing none again when nothing changed, none when it fails.");

@@ -1,3 +1,4 @@
+import { pageNonce } from "../../page/ui.mjs";
 import { frameOf } from "../../page/core.mjs";
 import { pointRange, select } from "../../page/caret.mjs";
 import { closeLink } from "../../page/links/index.mjs";
@@ -193,6 +194,7 @@ export function ensureSheetsKit(doc) {
   const script = doc.createElement("script");
   script.src = "/kit/sheets.js";
   script.setAttribute("data-doc-kit", "sheets");
+  if (doc === globalThis.document && pageNonce()) script.nonce = pageNonce(); // the trusted page runs Gallery's scripts by its nonce alone
   const kit = [...doc.querySelectorAll("script[data-doc-kit]")].at(-1);
   if (kit) kit.after(script);
   else doc.body.append(script);

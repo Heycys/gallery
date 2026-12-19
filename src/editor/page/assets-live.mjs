@@ -1,6 +1,7 @@
 // A file of the document's folder written again while its page is open (docs/editor.md "A file of the folder
 // written again"): an Agent copying a new picture over assets/shot.png under the name the page shows it by. The
-// page names each file it shows by its stamp, /__gallery/edit/<route>/<slug>/assets/<file>?v=<stamp>
+// page names each file it shows by its stamp, /__gallery/edit/<route>/<slug>/assets/<file>?v=<stamp> (a folder's document's
+// /__gallery/edit/<route>/<slug>?src=<reference>&v=<stamp>, its stamps keyed by the reference: 2a)
 // (render/media-ref.mjs servedUrl), and a browser never fetches an address its page has used again, so the
 // page has to be given the new address: the server tells it the stamps it has now (src/server/asset-news.mjs:
 // "asset new <file>=<stamp>" once the file is whole and quiet, "asset now …" as the page connects for every
@@ -27,6 +28,9 @@
 // stamp the page heard last (stampedUrl). In an editing page (editor.mjs) and in 演示视图 (present-links.mjs); a
 // page loaded anew is served the new stamps.
 
+import { withStamp } from "../../shared/media.mjs";
+import { PROJECT_ID } from "../../shared/project-id.mjs";
+
 const ROUTES = "asset|file|embed";
 // A name of a file in assets/ the preview serves (shared/media.mjs ASSET).
 const NAME = "assets/[A-Za-z0-9][A-Za-z0-9._-]{0,80}";
@@ -36,7 +40,7 @@ const MARK = "/__gallery/edit/";
 /** `url` (where the page shows `file`, assets/<name>, of its folder) with the stamp the page heard last of it, if any. */
 export function stampedUrl(url, file, win = globalThis.window) {
   const stamp = win?.__galleryAssets?.stamps?.[file];
-  return typeof stamp === "string" && stamp ? `${url}?v=${stamp}` : url;
+  return typeof stamp === "string" && stamp ? withStamp(url, stamp) : url;
 }
 
 // What may hold an address of the folder's files: an element's attributes (xlink:href an SVG <image>'s) and a <style>'s text.
@@ -61,10 +65,25 @@ function eachPlace(scope, visit) {
 }
 
 // The addresses of document `slug`'s files as the page holds them, whatever the file: its origin and the
-// workspace's base, if any, kept (a document of another workspace is served under /~ws-<id>), its stamp
+// project's base, if any, kept (a folder's document is served under /~fp-<id>; PROJECT_ID reads both its forms), its stamp
 // (?v=), if any, read, and a fragment after it kept; one with a query of its own, or a longer name, is none.
 // Groups: the address without its stamp, the route, the file (assets/<name>), the stamp.
-const addressesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~ws-[0-9a-f]{6})?${MARK}(${ROUTES})/${escape(slug)}/(${NAME}))(?:\\?v=([0-9a-f]*))?(?![\\w.\\-/?=&])`, "g");
+const addressesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?${MARK}(${ROUTES})/${escape(slug)}/(${NAME}))(?:\\?v=([0-9a-f]*))?(?![\\w.\\-/?=&])`, "g");
+// The relative rule's addresses (a folder's document, 2a: shared/media.mjs mediaUrl's query shape, ?src=<the reference>, its
+// stamp &v=): the same groups, the file the reference as the query holds it (read by fileOfQuery).
+const queriesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?${MARK}(${ROUTES})/${escape(slug)}\\?src=([^&#\\s"'()]+))(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
+const fileOfQuery = (written) => {
+  try {
+    return decodeURIComponent(written);
+  } catch {
+    return null;
+  }
+};
+// Each address of the folder's files `value` holds: { whole, address, route, file, stamp, query } (both shapes).
+const addressesIn = (value, slug) => [
+  ...[...value.matchAll(addressesOf(slug))].map(([whole, address, route, file, stamp]) => ({ whole, address, route, file, stamp, query: false })),
+  ...[...value.matchAll(queriesOf(slug))].map(([whole, address, route, written, stamp]) => ({ whole, address, route, file: fileOfQuery(written), stamp, query: true })),
+];
 
 // A picture's address loaded and decoded where the page will show it: true once it is, false when it does not load.
 const loadPicture = (win) => (url) => new Promise((resolve) => {
@@ -82,7 +101,7 @@ const loadPicture = (win) => (url) => new Promise((resolve) => {
 export async function swapFiles(doc, files, { slug, load = loadPicture(doc.defaultView) } = {}) {
   const named = (file) => Object.hasOwn(files, file) && typeof files[file] === "string" && files[file] !== "";
   if (!slug || !Object.keys(files).some(named)) return 0;
-  const pattern = addressesOf(slug);
+  const patterns = [[addressesOf(slug), false], [queriesOf(slug), true]];
   const base = doc.baseURI;
   const swaps = [];
   eachPlace(doc, (node, name) => {
@@ -90,15 +109,16 @@ export async function swapFiles(doc, files, { slug, load = loadPicture(doc.defau
     if (!value || !value.includes(MARK)) return;
     let picture = false;
     const urls = [];
-    const next = value.replace(pattern, (whole, address, route, file, stamp) => {
+    const next = patterns.reduce((text, [pattern, query]) => text.replace(pattern, (whole, address, route, written, stamp) => {
+      const file = query ? fileOfQuery(written) : written;
       if (!named(file) || stamp === files[file]) return whole; // another file, or the bytes it names are the file's now
-      const shown = `${address}?v=${files[file]}`;
+      const shown = `${address}${query ? "&" : "?"}v=${files[file]}`;
       if (route === "asset") {
         picture = true;
         urls.push(new URL(shown, base).href);
       }
       return shown;
-    });
+    }), value);
     if (next !== value) swaps.push({ node, name, value, next, picture, urls });
   });
   if (swaps.length === 0) return 0;
@@ -152,7 +172,6 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
   };
 
   // What comes into the page, or what an attribute takes, naming a file heard of as written by another stamp.
-  const pattern = addressesOf(slug);
   let watcher = null;
   const watch = () => {
     if (watcher || typeof win.MutationObserver !== "function") return;
@@ -162,7 +181,7 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
       const look = (node, name) => {
         const value = read(node, name);
         if (!value || !value.includes(MARK)) return;
-        for (const [, , , file, stamp] of value.matchAll(pattern)) if (Object.hasOwn(moved, file) && stamps[file] && stamp !== stamps[file]) stale.add(file);
+        for (const { file, stamp } of addressesIn(value, slug)) if (file && Object.hasOwn(moved, file) && stamps[file] && stamp !== stamps[file]) stale.add(file);
       };
       for (const record of records) {
         const { target } = record;

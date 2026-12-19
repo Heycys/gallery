@@ -7,10 +7,10 @@ import { ICON_COLOR_VALUES, TAB_ICON, glyphOf, iconKind, iconUrl, iconValueOf, t
 import { codepointsOf, withoutSelectors } from "../shared/emoji/codepoints.mjs";
 import { lineIconSvg } from "../shared/emoji/line-icons.mjs";
 import { mediaTypeOf } from "../shared/media.mjs";
-import { emojiDataDirectory, reportsDirectory as defaultReportsDirectory } from "../shared/paths.mjs";
-import { slugPattern } from "../shared/reports.mjs";
-import { documentDirectory } from "../shared/workspace.mjs";
-import { servedUrl } from "./media-ref.mjs";
+import { needPlace } from "../core/documents/place.mjs";
+import { PURPOSE } from "../core/resources.mjs";
+import { emojiDataDirectory } from "../shared/paths.mjs";
+import { readResource, servedUrl } from "./media-ref.mjs";
 import { parseReport, sourceOf } from "./report-tree.mjs";
 
 // The page's icon (.doc-icon, src/shared/emoji/icon-value.mjs) as the preview and an offline
@@ -91,9 +91,10 @@ const fontPicture = (emoji) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox=
  * (one the pack lacks: its character in the system's emoji font, fontPicture),
  * a glyph's SVG in black (the workbench's tree and menus mask it with their color; `tab`: in
  * its own, for a browser tab), one of Gallery's line icons a custom page may have (line-icons.mjs:
- * black for the mask, a tab's in its gray), a report's image (`slug`: whose folder).
+ * black for the mask, a tab's in its gray), a report's image (`place`: the document's, src/core/documents/place.mjs;
+ * none, and an image is none).
  */
-export function iconImage({ value, slug = null, tab = false, reportsDirectory = defaultReportsDirectory }) {
+export function iconImage({ value, place = null, tab = false }) {
   const line = lineIconSvg(value, { color: "#000", tab });
   if (line) return { type: "image/svg+xml", body: Buffer.from(line) };
   const kind = iconKind(value);
@@ -102,18 +103,20 @@ export function iconImage({ value, slug = null, tab = false, reportsDirectory = 
     const svg = tab ? tabGlyphSvg(value) : glyphSvg(value, "#000");
     return svg && { type: "image/svg+xml", body: Buffer.from(svg) };
   }
-  if (kind !== "image" || !slug || !slugPattern.test(slug)) return null;
-  const file = path.join(documentDirectory(slug, reportsDirectory), value);
-  return fs.existsSync(file) ? { type: mediaTypeOf(value), body: fs.readFileSync(file) } : null;
+  if (kind !== "image" || !place) return null;
+  const body = readResource(place, value, PURPOSE.icon);
+  return body ? { type: mediaTypeOf(value), body } : null;
 }
 
 const ICON_ELEMENT = /(<div\b[^>]*\bclass="doc-icon"[^>]*>)([\s\S]*?)(<\/div>)/g; // the page's, a highlight block's and a flowchart step's
 
 /**
  * The report's HTML with its page icon shown as an image. mode "preview": a report's image where the
- * server serves it, the value said (data-ge-icon); "export": every image a data: URL.
+ * server serves it, the value said (data-ge-icon); "export": every image a data: URL. `place`: the document's
+ * (src/core/documents/place.mjs: an error without one).
  */
-export function embedIcon(html, { slug, mode = "export", reportsDirectory = defaultReportsDirectory }) {
+export function embedIcon(html, { place, mode = "export", nonce = null }) {
+  needPlace(place, "embedIcon");
   return withTabIcon(embedTabIcons(html, { mode }).replace(ICON_ELEMENT, (whole, open, inner, close) => {
     const value = iconValueOf(whole);
     const kind = iconKind(value);
@@ -123,15 +126,16 @@ export function embedIcon(html, { slug, mode = "export", reportsDirectory = defa
       const url = emojiDataUrl(value);
       shown = url && `<img alt="${escapeAttribute(value)}" src="${url}">`;
     } else if (kind === "glyph") shown = glyphSvg(value);
-    else if (mode === "preview") shown = `<img src="${servedUrl("asset", slug, value, typeof slug === "string" ? documentDirectory(slug, reportsDirectory) : null)}" alt="">`;
-    else {
-      const file = path.join(documentDirectory(slug, reportsDirectory), value);
-      const bytes = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    else if (mode === "preview") {
+      const url = servedUrl("asset", place, value, PURPOSE.icon);
+      shown = url && `<img src="${escapeAttribute(url)}" alt="">`;
+    } else {
+      const bytes = readResource(place, value, PURPOSE.icon);
       shown = bytes && `<img src="data:${mediaTypeOf(value)};base64,${bytes.toString("base64")}" alt="">`;
     }
     const tag = mode === "preview" ? open.replace(/>$/, ` data-ge-icon="${escapeAttribute(value)}">`) : open;
     return shown ? `${tag}${shown}${close}` : `${tag}${inner}${close}`;
-  }), tabIconHref(pageIconValue(html), { slug, mode, reportsDirectory }));
+  }), tabIconHref(pageIconValue(html), { place, mode }), nonce);
 }
 
 /** Where each icon's image embedIcon shows starts in the HTML: its <img> (render/asset-references.mjs asks which references an export embeds). */
@@ -168,14 +172,16 @@ export function pageIconValue(html) {
 }
 
 // The browser tab's image of the page's icon, or null: the preview's from the server, an export's a data: URL.
-function tabIconHref(value, { slug, mode, reportsDirectory }) {
+function tabIconHref(value, { place, mode }) {
   if (!value) return null;
-  if (mode === "preview") return iconUrl(value, slug, { tab: true });
-  const image = iconImage({ value, slug, tab: true, reportsDirectory });
+  if (mode === "preview") return iconUrl(value, place.fileId, { tab: true });
+  const image = iconImage({ value, place, tab: true });
   return image && `data:${image.type};base64,${Buffer.from(image.body).toString("base64")}`;
 }
 
-// The page's icon as the tab's (data-doc-tab-icon: the page editor keeps it), before the head's end.
-const withTabIcon = (html, href) => (href && /<\/head>/i.test(html) && !html.includes("data-doc-tab-icon")
-  ? html.replace(/<\/head>/i, () => `  <link rel="icon" href="${escapeAttribute(href)}" data-doc-tab-icon>\n</head>`)
+// The page's icon as the tab's (data-doc-tab-icon: the page editor keeps it), before the head's end. With `nonce` (the
+// trusted page's mark: render/report-html.mjs renderReportHtml's) it carries it, as Gallery's own element: the view renames
+// a document's <link rel="icon"> (it asks with no policy governing it), never one of the mark's (server/trusted-page.mjs).
+const withTabIcon = (html, href, nonce = null) => (href && /<\/head>/i.test(html) && !html.includes("data-doc-tab-icon")
+  ? html.replace(/<\/head>/i, () => `  <link rel="icon" href="${escapeAttribute(href)}" data-doc-tab-icon${nonce ? ` nonce="${escapeAttribute(nonce)}"` : ""}>\n</head>`)
   : html);

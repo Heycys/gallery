@@ -36,14 +36,14 @@ Ask an agent to write a document and you often run into the same problem. Have i
 What Gallery does about it:
 
 - It puts a Notion-style editor on top of the HTML file the agent writes.
-- The agent writes `doc.html` directly, and you edit the same document the way you would in Notion. Neither gets in the other's way.
+- The agent writes the document's `.html` file directly, and you edit the same document the way you would in Notion. Neither gets in the other's way.
 - Gallery merges the two sides by itself, marks what the agent changed, and waits for you where the two conflict.
 - When the document is done, export it as a standalone HTML file (or another format) that anyone can open.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/flow-dark.png">
-    <img src=".github/readme/flow-light.png" width="100%" alt="Three windows in one picture. In a terminal, the agent takes a one-line request, creates the document with gallery new and exports it with gallery export. In the middle, the same document open in Gallery. In front, the exported file open in an ordinary browser from a file:// address.">
+    <img src=".github/readme/flow-light.png" width="100%" alt="Three windows in one picture. In a terminal, the agent takes a one-line request, creates the document file with gallery new and exports it with gallery export. In the middle, the same document open in Gallery, listed under My documents in the sidebar. In front, the exported file open in an ordinary browser from a file:// address.">
   </picture>
 </p>
 
@@ -60,7 +60,7 @@ The second command installs the companion skill into Claude Code (`~/.claude/ski
 
 **What happens next:**
 
-1. The agent reads your standing writing preferences (the workspace's `preferences/`), runs `gallery new` to create the document, and sends you its local address.
+1. The agent reads your standing writing preferences (`~/.gallery/preferences/`), runs `gallery new` to create the document, and sends you its local address.
 2. Once the page is open in your browser, whatever the agent saves appears on it right away. You can write, rearrange, or select some text and leave a note at any time.
 3. When the document is done, the agent checks it with `gallery check`, looks at the pictures it takes of any new or changed charts and layouts, and hands the document to you. It writes the single offline file with `gallery export` when you ask for one.
 
@@ -70,26 +70,24 @@ The second command installs the companion skill into Claude Code (`~/.claude/ski
 - **Look around the workbench first.** Run `gallery open`, or bring in a document you already have with `gallery import ./notes.md` (Markdown, Word, PDF, HTML, CSV, EPUB and Notion export ZIPs).
 - **Things to say next:** *"Revise it by my notes, update the chart's data, and keep the conclusions I edited."* · *"Make me a home page with my to-dos, recent documents and a launch countdown."*
 
-**Requirements:** Node.js `22.13` or newer. Edit in desktop **Chrome**, **Microsoft Edge** or **Safari on macOS**. `gallery qa` requires Chrome or Edge.
+**Requirements:** Node.js `22.13` or newer. Edit in desktop **Chrome**, **Microsoft Edge** or **Safari on macOS**. The pictures `gallery check` takes and PDF export need Chrome or Edge.
 
 ## How it works
 
-The workspace is `~/Documents/Gallery` by default (name another with `--workspace` or `GALLERY_WORKSPACE`). Every document is an ordinary folder:
+A document is one `.html` file, and it can live in any folder of yours. The sidebar's columns are folders: **My documents** (`~/Documents/Gallery`) is there from the start, and **Add folder…** (or `gallery folder add`) puts another one beside it, such as a project, a notes folder or an Obsidian vault.
 
 ```text
-~/Documents/Gallery/
-├── preferences/                # your standing writing preferences; the agent reads them before it writes
-├── release-review/
-│   ├── doc.html                # the one source of the document (shared by the agent, the editor and Git)
-│   ├── doc.json                # title, description, icon and page settings
-│   ├── annotations.json        # your notes on text and blocks (never in the document or the export)
-│   └── assets/                 # images and attachments
-├── components/ & pages/        # reusable custom blocks and canvas pages (the home page is one)
-└── exports/
-    └── release-review.html     # the single offline HTML file you hand over
+~/Documents/Gallery/                # My documents, the default folder (any folder of yours works the same way)
+├── release-review.html             # a document: the one source (shared by the agent, the editor and Git)
+├── assets/                         # its images and attachments, beside it
+└── meeting-notes.md                # Markdown, CSV and JSONL files are shown and edited where they are
 ```
 
-`doc.html` is standard, plain-text HTML on your disk, so your agent, Git and any editor can read and write it. Change a sentence on the page and Gallery rewrites only the lines that hold it, leaving every other byte as it was, so `git diff` can be reviewed line by line. (One exception: tables, toggles, code and math that the agent wrote as plain HTML are rewritten in Gallery's form the first time the document is saved or exported.)
+What Gallery records itself stays out of your folders: your notes on a document (never in the document or the export), its version history and, by default, the files you export are in Gallery's data folder, and your custom blocks, canvas pages (the home page is one), extensions and writing preferences are in `~/.gallery/`.
+
+A document is standard, plain-text HTML on your disk (its `<head>` says `gallery:format` and holds the document's own id), so your agent, Git and any editor can read and write it. Change a sentence on the page and Gallery rewrites only the lines that hold it, leaving every other byte as it was, so `git diff` can be reviewed line by line.
+
+Coming from Gallery 0.4, where a document was a folder holding `doc.html` and `doc.json`? An old workspace shows in the sidebar as a card with **Start migration** (or run `gallery migrate <path>`); the [user manual](docs/manual.zh-CN.md) has the details.
 
 ## Features
 
@@ -108,7 +106,7 @@ If you and the agent both changed the same spot, a card lets you choose. **No te
 
 ### Leave notes, hand them back
 
-Select text or a block and write what you want changed. The agent reads the notes itself with `gallery notes`. Notes are kept next to the document in `annotations.json`, so they never end up in the document or the exported file.
+Select text or a block and write what you want changed. The agent reads the notes itself with `gallery notes`. Notes are kept in Gallery's data folder, so they never end up in the document or the exported file.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/notes-dark.png">
@@ -139,21 +137,22 @@ The home page is a canvas of cards you can drag and resize: notes, to-dos, a cou
 
 ## Common commands
 
-Everything you can do in the workbench (create, move, rename, favorite, trash, version history, notes, export and so on) has an equivalent `gallery` command, so an agent never has to click through the interface with browser automation:
+Everything an agent needs from the workbench (create, read, favorite, version history, notes, export and so on) has an equivalent `gallery` command, so it never has to click through the interface with browser automation. A document is a file, so moving, renaming and deleting one is the agent's own file tools' work:
 
 | Command | What it does |
 | --- | --- |
-| `gallery open [<slug>]` | Starts the local server (it listens on `127.0.0.1` only) and opens the workbench, or one document, in your default browser |
-| `gallery new <slug> "<title>"` | Creates a document, starts the local server and prints the document's address |
-| `gallery import <file>` | Turns Markdown, HTML, Word, PDF, CSV, EPUB or a ZIP (Notion exports included) into documents |
-| `gallery list [--tree] [--all]` | Lists or searches the workspace's documents and their tree (`--json` too) |
-| `gallery notes <slug>` | Shows a document's notes, marks them done or removes them |
-| `gallery history <slug>` / `revert` | Shows earlier versions and restores one, or takes back the agent's changes you have not accepted |
-| `gallery check [<slug>...]` | A read-only check of a document's structure, assets, placeholder content and inline scripts |
-| `gallery export <slug>...` | Normalizes the markup, runs the check and writes the single offline file `exports/<slug>.html` (also `--format pdf\|markdown`) |
-| `gallery qa <slug>...` | Opens the export at `1024`, `736` and `360px` wide, reports layout problems and takes pictures of the changed blocks |
+| `gallery open [<file>]` | Starts the local server (it listens on `127.0.0.1` only) and opens the workbench, or one document, in your default browser |
+| `gallery new <file.html> "<title>"` | Creates a document at that path, starts the local server and prints the document's address |
+| `gallery import <file> [--to <folder>]` | Turns Markdown, HTML, Word, PDF, CSV, EPUB or a ZIP (Notion exports included) into documents |
+| `gallery list [<words>...]` | Lists the sidebar's folders and their files, or the ones that match the words (`--json` too) |
+| `gallery folder add <path>` | Puts a folder of yours in the sidebar (`list` and `remove` too) |
+| `gallery notes <file>` | Shows a document's notes, marks them done or removes them |
+| `gallery history <file>` / `revert` | Shows earlier versions and restores one, or takes back the agent's changes you have not accepted |
+| `gallery check <file>...` | A read-only check of a document's structure, assets and inline scripts, with pictures of its new or changed charts and layouts to look at |
+| `gallery export <file.html>...` | Runs the check and writes the single offline file (to `exports/` in Gallery's data folder, or where `--out` says; also `--format pdf\|markdown\|docx`) |
+| `gallery migrate <path>` | Plans, then (with `--run`) turns a 0.4 workspace and its documents into single `.html` files |
 | `gallery block` / `gallery page` | Creates, installs, checks and tests custom blocks, block packs and custom canvas pages |
-| `gallery doctor` | Checks the Node version, the installed skill, the workspace's permissions and the local browser |
+| `gallery doctor` | Checks the Node version, the installed skill, whether Gallery's data folder can be written and the local browser |
 
 For every option, run `gallery help` or see the [user manual](docs/manual.zh-CN.md) (Chinese for now).
 
@@ -161,9 +160,9 @@ For every option, run `gallery help` or see the [user manual](docs/manual.zh-CN.
 <summary><b>And also</b></summary>
 <br>
 
-- **Writing preferences.** Your standing rules for the agent (what to write, in what order, how to title things) live in the workspace. The agent reads them before it writes.
+- **Writing preferences.** Your standing rules for the agent (what to write, in what order, how to title things) live in `~/.gallery/preferences/`. The agent reads them before it writes.
 - **A dot when something changed.** When your agent updates a page you aren't looking at, a blue dot appears next to it in the sidebar.
-- **Workbench.** Document tree with drag-to-nest, favorites, full-text search, trash, several workspaces, presentation view. Light and dark themes; the interface is in English and Chinese.
+- **Workbench.** The folders of your disk as they are (any folder you add, with Markdown, CSV and JSONL files shown and edited too), collections that gather documents from different folders, favorites, full-text search, presentation view. Light and dark themes; the interface is in English and Chinese.
 - **Extensions.** Add panels and settings to the workbench, with a backend of their own.
 
 </details>
@@ -172,7 +171,7 @@ For every option, run `gallery help` or see the [user manual](docs/manual.zh-CN.
 
 - **It runs only on your computer.** The server listens on 127.0.0.1, so only this computer can reach it. There is no account and no cloud; the only thing that calls a language model is your own agent. Bookmarks, embeds and online cards such as the weather go online, and cards ask first. Once a day, in the background, `gallery` also asks the npm registry (the one your npm uses) whether there is a newer version; `GALLERY_NO_UPDATE_CHECK=1` turns that off. Installed with `npm i -g` on Windows or macOS, Gallery starts its server when you log in; turn that off with **Start at login** in **Settings**, or with `gallery startup disable`.
 - **"Together" means you and your agent.** Gallery has no cloud sync and no multi-user editing. Let one agent write a document at a time.
-- **Documents run their own scripts.** Open documents that you or your own agent wrote.
+- **A document's own scripts do not run inside Gallery.** The charts an agent draws are drawn in an isolated sandbox, any other script shows a note, and **Isolated preview** runs a whole document read-only in a sandbox. Still, open only documents that you or your own agent wrote.
 - **Tested so far:** Windows 11 with Chrome and Edge, and macOS with Chrome and Safari (basic editing and saving). Linux, Firefox and touch devices are untested, and Chinese input methods have been tested by simulation only.
 - **The pictures on this page** show the product's real pages: every picture at rest is a state the product was really in, and the motion between them is replayed frame by frame. The arrangement was made afterwards: where the windows sit, the enlarged pieces laid over them, the request box at the start of the first picture, the terminal windows (their commands and output are real), the browser's address bar and the pointer. The documents and the home page in them hold sample data.
 

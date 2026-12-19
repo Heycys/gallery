@@ -1,6 +1,6 @@
 import { BOOKMARK_ICON } from "./icons.mjs";
 import { escapeText } from "../../../shared/escape.mjs";
-import { imageFile } from "../../../shared/media.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
 import { captionHolding, captionNode, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, writtenCaption } from "../media/parts.mjs";
 import { barMarkup } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -85,7 +85,7 @@ export default {
           const lost = (selector, path) => Boolean(node.querySelector(selector)) && !path;
           return lost(":scope > a", carried.href) || lost(".doc-bookmark-icon", carried.icon) || lost(".doc-bookmark-cover > img", carried.cover) ? null : { type: "bookmark", ...carried };
         },
-        files: (block) => [block.icon, block.cover].filter(imageFile).map((path) => ({ path, kind: "image" })),
+        files: (block) => [block.icon, block.cover].filter((path) => refs().file(path, "picture")).map((path) => ({ path, kind: "image" })),
         check: (block, { string }) => string(block.caption, 20000) && (block.href === "" ? !block.title && !block.description && !block.icon && !block.cover
           : WEB.test(block.href) && string(block.href, 2000) && plain(block.title, 300) && plain(block.description ?? "", 600) && picture(block.icon) && picture(block.cover)),
         build({ doc, block, inline, fileHere, served }) {
@@ -136,7 +136,7 @@ function bookmarkNode(figure, serializeInner = null) {
 // What a bookmark's description must be (file.mjs, the server's, takes it so): a web page, words of one line, pictures of the folder.
 const WEB = /^https?:\/\/[^\s"<>]+$/;
 const plain = (value, max) => typeof value === "string" && value.length <= max && !/[\u0000-\u001f]/.test(value);
-const picture = (value) => value === null || value === undefined || imageFile(value);
+const picture = (value) => value === null || value === undefined || refs().file(value, "picture");
 
 // The address a page's card shows when the page gave no title: its host.
 const hostOf = (url) => {

@@ -6,6 +6,7 @@ import { chartDeclarationFailures } from "../../src/render/chart-declarations.mj
 import { checkReports, notesOf } from "../../src/render/pipeline.mjs";
 import { diagnoseReports, typecheckReports } from "../../src/render/typecheck.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { placedFolder } from "./fixtures/placed.mjs";
 
 const cases = [
   ['valid', 'const chart = DocCharts.get("#chart"); if (chart) { chart.redraw([1, 2]); chart.redraw(); chart.destroy(); }', false],
@@ -117,7 +118,7 @@ assert.ok(diagnostics.some((error) => error.includes('diff-wrong-line.html:3:') 
   assert.ok(!messages.some((message) => /TS\d+/.test(message)), messages.join("\n"));
   assert.deepEqual(report.scriptNotes.map((note) => note.match(/^line (\d+): (TS\d+) in the document's script \(column \d+\): /)?.slice(1).join(" ")), ["4 TS18047", "4 TS2345", "7 TS18047", "7 TS18048"], report.scriptNotes.join("\n"));
   assert.ok(report.scriptNotes.every((note) => note.endsWith("(strict TypeScript's word on a type: a note, not a failure; the browser runs the script as written: guard the value where it can really be null or of another type)")));
-  assert.ok(notesOf(report).includes(report.scriptNotes[0]), "printed among the document's notes");
+  assert.ok(notesOf({ ...report, ...placedFolder(report.directory) }).includes(report.scriptNotes[0]), "printed among the document's notes");
   // d3.min and d3.max over a drawing's untyped data (found testing the skill with Agents, 2026-10-26): a note on their line
   // (or naming d3's NumberValue) says the fix is a type (JSDoc), not a guard; given one, those notes go.
   const ranged = (typed) => [
@@ -131,12 +132,37 @@ assert.ok(diagnostics.some((error) => error.includes('diff-wrong-line.html:3:') 
     "});",
     "</script></html>",
   ].join("\n");
-  const untyped = { slug: "ranged", htmlPath: path.join(projectRoot, "reports/__check__/ranged.html"), html: ranged(false), metadata: {} };
+  const untyped = { slug: "ranged", htmlPath: path.join(projectRoot, "reports/__check__/ranged.html"), html: ranged(false), metadata: {}, directory: path.join(projectRoot, "reports/__check__") };
   checkReports([untyped]);
   assert.ok(untyped.scriptNotes.length > 0 && untyped.scriptNotes.every((note) => note.startsWith("line 6: ") && note.endsWith("; here d3 reads values of no type as strings: give the data its shape once with JSDoc, /** @type {Array<{ label: string, value: number }>} */ const rows = data;, and d3.min or d3.max may give undefined (?? 0))")), untyped.scriptNotes.join("\n"));
   const typedRange = { ...untyped, html: ranged(true) };
   checkReports([typedRange]);
   assert.deepEqual(typedRange.scriptNotes, [], "a type, and the notes go");
+  // A line or an area (G10, 2026-12-12: an Agent annotated d3.Line<row> and gave .x and .y accessors of its rows, three notes and a
+  // second pass): the checks type d3.line()'s and d3.area()'s points as [x, y] pairs, so charts-and-figures.md's recipe, taken from
+  // the reference as written, has no note, and the accessors of rows have.
+  const recipe = /`(d3\.line\(\)\(rows\.map[^`]+)`/.exec(fs.readFileSync(path.join(projectRoot, "skills/gallery/references/charts-and-figures.md"), "utf8"))?.[1];
+  assert.ok(recipe, "charts-and-figures.md gives the line's recipe");
+  const lined = (drawn) => {
+    const html = [
+      '<html><main data-doc-id="lined"></main>',
+      "<script>",
+      'DocCharts.define("sales-line", ({ host, data, width }) => {',
+      "  /** @type {Array<{ label: string, value: number }>} */",
+      "  const rows = data;",
+      "  const x = d3.scalePoint(rows.map((row) => row.label), [32, width - 24]);",
+      "  const y = d3.scaleLinear([0, d3.max(rows, (row) => row.value) ?? 0], [180, 12]);",
+      `  host.textContent = String(${drawn});`,
+      "});",
+      "</script></html>",
+    ].join("\n");
+    const report = { slug: "lined", htmlPath: path.join(projectRoot, "reports/__check__/lined.html"), html, metadata: {}, directory: path.join(projectRoot, "reports/__check__") };
+    checkReports([report]);
+    return report.scriptNotes;
+  };
+  assert.deepEqual(lined(recipe), [], "the line's recipe has no note");
+  assert.deepEqual(lined("d3.area().y0(180)(rows.map((row) => [x(row.label) ?? 0, y(row.value)]))"), [], "an area from pairs has none");
+  assert.ok(lined("d3.line().x((row) => x(row.label) ?? 0).y((row) => y(row.value))(rows)").length > 0, "accessors of the rows get type notes");
 }
 
 // The SDK declares no chart of its own: a chart is of a type the report defines (DocCharts.define), its

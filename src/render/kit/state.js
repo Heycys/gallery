@@ -11,7 +11,9 @@
   }
 
   function storageFor(key) {
-    const owner = /^\/(~ws-[0-9a-f]{6})(?=\/|$)/.exec(global.location?.pathname ?? "")?.[1];
+    // The page's project (a folder's ~fp-…, and the other form PROJECT_ID still reads): src/shared/project-id.mjs PROJECT_ID, spelt
+    // out here (the kit ships this file as it is, no import); tests/unit/folders.mjs holds the two alike.
+    const owner = /^\/(~(?:ws-[0-9a-f]{6}|fp-[a-z2-7]{26}))(?=\/|$)/.exec(global.location?.pathname ?? "")?.[1];
     if (owner) key = `gallery-project:${owner}:${key}`;
     return {
       key,
@@ -24,11 +26,14 @@
     };
   }
 
-  // A state belongs to its report: the page's data-doc-id (the report's slug), else the page's
+  // A state belongs to its report: the page's data-doc-file (a local folder's document's file id, which Gallery puts on the
+  // page it serves: 2a, never written into the file), else its data-doc-id (the report's slug, or a Gallery document's Native ID), else the page's
   // path. Its id names it within that report, so "view" and "<slug>:view" are one state, and a copy
-  // of a report under another slug keeps a reading state of its own.
+  // of a report under another slug keeps a reading state of its own. Read on the page's first HTML main, the element the server
+  // writes the file id on (5a-Q: shared/workspace-address.mjs pageDocument), never a .doc-page or an <svg>'s main before it.
   function reportScope() {
-    return document.querySelector(".doc-page")?.dataset.docId || location.pathname || "report";
+    const page = document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "main")[0];
+    return page?.dataset.docFile || page?.dataset.docId || location.pathname || "report";
   }
 
   // A stored or embedded payload is this state's when its schema, id and version are; its state

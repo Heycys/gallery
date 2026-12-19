@@ -4,9 +4,9 @@ import { ALIVE_FOR, cleanReport, saveOf } from "../shared/presence.mjs";
 // tab that reported lately, kept in memory only (a server that stops forgets them; the tabs report again within 20 s). A
 // tab's record goes when the tab says it closed (`gone`) and when it has not reported for ALIVE_FOR (a browser that crashed,
 // a computer that slept). Reported by POST /__gallery/workspace/presence (checked as any change: Host, Origin, the token),
-// read by GET /__gallery/workspace/status (Host and the token); one store for every workspace the server hosts.
+// read by GET /__gallery/workspace/status (Host and the token); one store for the whole server (the workbench and every folder's pages).
 
-/** The entries `describeTab` is given, most recently used first: { tab, entry, kind, title, visible, focused, flags, notes, caret, selection, used, seen }. */
+/** The entries `describeTab` is given, most recently used first: { tab, entry, kind, title, visible, focused, flags, notes, caret, selection[, pane][, aside], used, seen }. */
 export function createPresence({ now = Date.now, aliveFor = ALIVE_FOR } = {}) {
   const tabs = new Map(); // tab -> its last report, with `used` (when the reader last did something there) and `seen` (when it last reported)
 
@@ -30,10 +30,10 @@ export function createPresence({ now = Date.now, aliveFor = ALIVE_FOR } = {}) {
       expire();
       return { ok: true };
     },
-    /** The tabs that reported lately, the one the reader used last first (the oldest report of a tie last). */
+    /** The tabs that reported lately, the one the reader used last first (of a tie, a split's pane the reader is in before the one beside it, then the oldest report last). */
     list() {
       expire();
-      return [...tabs.values()].sort((a, b) => b.used - a.used || b.seen - a.seen);
+      return [...tabs.values()].sort((a, b) => b.used - a.used || (a.aside ? 1 : 0) - (b.aside ? 1 : 0) || b.seen - a.seen);
     },
     /** Forget every tab (the server's tests; a server that is shutting down). */
     clear: () => tabs.clear(),
@@ -62,5 +62,7 @@ export function describeTab(record, facts, at) {
     notes: record.notes,
     caret: record.caret,
     selection: record.selection,
+    ...(record.pane ? { pane: record.pane } : {}),
+    ...(record.aside ? { aside: true } : {}),
   };
 }

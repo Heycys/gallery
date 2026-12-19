@@ -1,0 +1,6 @@
+{"file":"samples/absolute-targets.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"Sheet1","sheets":[
+{"name":"Sheet1","index":1,"state":-1,"used":"A1:B1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[8.29,8.29],"cells":[
+  {"a":"A1","text":"absolute","t":"string","v":"absolute","nf":"General"},
+  {"a":"B1","text":"1900/1/1","t":"number","v":1,"nf":"yyyy/m/d"}
+]}
+]}

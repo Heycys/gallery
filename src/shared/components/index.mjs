@@ -10,6 +10,7 @@ import dialog from "./dialog.mjs";
 import divider from "./divider.mjs";
 import embed from "./embed.mjs";
 import figure from "./figure.mjs";
+import footnote from "./footnote.mjs";
 import file from "./file.mjs";
 import heading from "./heading.mjs";
 import highlight from "./highlight.mjs";
@@ -17,6 +18,7 @@ import icon from "./icon.mjs";
 import image from "./image.mjs";
 import installed from "./installed.mjs";
 import list from "./list.mjs";
+import markdown from "./markdown.mjs";
 import math from "./math.mjs";
 import mention from "./mention.mjs";
 import page from "./page.mjs";
@@ -29,7 +31,7 @@ import table from "./table.mjs";
 import text from "./text.mjs";
 import widget from "./widget.mjs";
 import { attr, elementsOf, walk } from "../html-tree.mjs";
-import { ATTRIBUTE, INSTANCE, SLOT, SLOT_PART } from "./installed.mjs";
+import { ATTRIBUTE, INSTANCE, SLOT, SLOT_PART, heldBy } from "./installed.mjs";
 
 // The kit's components as every system sees them (docs/internals.md, "Components"): what each is
 // in a report's markup, one plain-data description each, shared by the kit (how it runs), the
@@ -101,6 +103,8 @@ export const COMPONENTS = [
   figure, chart, image, file, bookmark, embed, // cards (a figure: a chart or a drawing of the report's own; an image, a file, a bookmark, an embed)
   widget, diff, database, icon, installed, // whole blocks (the page's icon one, in the header; a database; an instance of a component package)
   state, // reading state, bound to blocks of any kind
+  markdown, // what a local folder's Markdown shows read-only (its view's own names, never a file's)
+  footnote, // a local folder's Markdown's footnotes: their area at the page's end and each definition (a container)
 ];
 
 /** The media blocks (a description's `media`), by id: image, file, bookmark, embed. */
@@ -148,7 +152,7 @@ export const EVENTS = {
   "doc-flush": "the page editor asks a database to write what its drawing holds back unwritten, at once, before it returns: before an undo or a redo, a close or a hide (on the database)",
   "doc-holding": "a database's drawing holds back what it has not written (detail true) or no longer (false): the page counts it as unsaved, is not shown again meanwhile, and asks doc-flush for it (on the database, bubbling)",
   "doc-table-intent": "a view's context.table() asks to change the table it reads (set a cell, move, add or take out a row), or whether it would take such a change now (canEdit, op check): the editor cancels it to say it made the change (or would), one undo step, the kit writing nothing (on the instance)",
-  "doc-settings-changed": "what gallery.json says of the components changed (the page's event stream, its settings line: hidden, disabled, shown, the consents to the net, unlisted, the packs off and listed): the editor's menus follow it, and the kit starts again an instance whose block's consent changed (runtime/net.js)",
+  "doc-settings-changed": "what settings.json says of the components changed (the page's event stream, its settings line: hidden, disabled, shown, the consents to the net, unlisted, the packs off and listed): the editor's menus follow it, and the kit starts again an instance whose block's consent changed (runtime/net.js)",
   "doc-net-fetch": "a block's context.fetch asks whoever serves the page to fetch for it (runtime/net.js sends it; the server's live script cancels it and answers from its net route)",
   "doc-net-consent": "a block's 允许访问 asks the reader to let it online (runtime/net.js sends it; the page's session cancels it and the workbench opens its consent dialog)",
   "doc-export-copy-done": "导出当前视图副本 finished (ui.js)",
@@ -158,6 +162,10 @@ export const EVENTS = {
   "doc-side-room": "a database's record details at the page's side took room on its right, gave it back or changed its width (kit/database/peek.js, --doc-side-room on the root): what stands at the page's bottom beside its content is placed again (the editor's bar of an Agent's changes)",
   "doc-record-tool": "a press on a tool of that bar where the workbench draws it (the page's session sends it, from the workbench's record-tool; peek.js runs it as a press on the bar's own)",
   "doc-record-edge": "the pointer on the part of the details' edge the workbench draws over its top bar (the page's session sends it, from the workbench's record-edge: a hover, a press, its moves, a release; peek.js lights and drags the edge as by the page's own pointer)",
+  "doc-database-full": "整页打开 asked of a database (on it: detail.open true, false, or none to switch; the page editor sends it as the page is shown again, and for whoever shows the page: src/editor/page/database-full.mjs); kit/database/index.js cancels it",
+  "doc-database-full-change": "a database went over the whole page or back into it (kit/database/app.js sends it on the database, bubbling, detail.full): the page editor keeps it for the page shown again",
+  "doc-database-reveal": "a link to a record of a database (<block id>/<record id>: src/shared/record-place.mjs) asks it to open the record's details (on it, detail.record: the page editor's revealBlock, runtime/reveal.js for a reader); canceled where it did",
+  "doc-database-link": "a database's 复制链接 of a record asks the page for the record's address (on it, bubbling, detail.record, its row named first: kit/database/app.js); the page editor cancels it as it writes the address to the clipboard",
   "doc-jump-request": "演示视图 asks the kit to go to a block of its own page, a step of the history (runtime/reveal.js listens, editor/page/present-links.mjs sends)",
 };
 
@@ -247,17 +255,36 @@ export function parseCompound(selector) {
   return out;
 }
 
+// Most lookups are the same short selectors from the kit, tested for every node. Only cache
+// their parsed rules, never a node, an attribute value or a public parseCompound result.
+const matchRules = new Map();
+function rulesOf(selector) {
+  const known = matchRules.get(selector);
+  if (known) return known;
+  const rules = selector.split(",").map((part) => ({ part, wildcard: part.trim() === "*", rule: null }));
+  if (selector.length <= 256) {
+    if (matchRules.size >= 128) matchRules.delete(matchRules.keys().next().value);
+    matchRules.set(selector, rules);
+  }
+  return rules;
+}
+
 /** Whether a parsed element (parse5: { tagName, attrs }) matches a selector of the grammar above. */
 export function matchesNode(node, selector) {
   if (!node?.tagName) return false;
-  return selector.split(",").some((part) => {
-    if (part.trim() === "*") return true;
-    const { tag, classes, attrs } = parseCompound(part);
-    if (tag && node.tagName !== tag) return false;
-    const own = (attr(node, "class") ?? "").split(/\s+/);
-    return classes.every((name) => own.includes(name))
-      && attrs.every(({ name, value }) => attr(node, name) !== undefined && (value === null || attr(node, name) === value));
-  });
+  let own;
+  for (const option of rulesOf(selector)) {
+    if (option.wildcard) return true;
+    // As before, an earlier match stops the search before parsing later alternatives.
+    const { tag, classes, attrs } = option.rule ??= parseCompound(option.part);
+    if (tag && node.tagName !== tag) continue;
+    if (classes.length) {
+      own ??= (attr(node, "class") ?? "").split(/\s+/);
+      if (!classes.every((name) => own.includes(name))) continue;
+    }
+    if (attrs.every(({ name, value }) => attr(node, name) !== undefined && (value === null || attr(node, name) === value))) return true;
+  }
+  return false;
 }
 
 /** Whether a parsed node is an instance of a component package (installed.mjs): asked of every element by every walk, so by its attribute first, which few have. */
@@ -337,6 +364,29 @@ export function instancesOf(root, component) {
   const found = [];
   if (component.match) walk(root, (element) => { if (matchesNode(element, component.match) && (!isInstance(element) || attr(element, ATTRIBUTE) === component.id)) found.push(element); }, BODY);
   return found;
+}
+
+/**
+ * instancesOf on a page (a DOM's): whether `root` or an element within it is an instance of `component` by its match, in the
+ * document's region (installed.mjs heldBy: not in a custom block's own, but for what its slots hold), an instance of a
+ * component package its own component's alone.
+ */
+export function holdsOnPage(root, component) {
+  const { match } = component;
+  if (!match) return false;
+  return [root, ...root.querySelectorAll(match)].some((node) => node.matches(match) && (!node.matches(INSTANCE) || node.getAttribute(ATTRIBUTE) === component.id) && heldBy(node) === null);
+}
+
+/**
+ * The components among `components` that ask for shared assets (their `assets`) and that a document's markup uses: one of its
+ * `uses` patterns matches `markup` (the text where its blocks are: its comments and the text of its code samples taken out), or
+ * `holds(component)` says it has an instance of it (its `match`, asked only where no pattern matched). Broad on purpose: a false
+ * match only keeps an asset, a missed one breaks the page. One rule for the two sides (5a-Y): the render asks it of a page it
+ * serves (render/assets.mjs usedAssets, `holds` by instancesOf), the page editor of what comes onto the page it shows
+ * (editor/page/kit.mjs, `holds` by holdsOnPage), so that what a page loads for its blocks is what a load of it would.
+ */
+export function usedComponents(markup, holds, components = COMPONENTS) {
+  return components.filter((component) => (component.assets ?? []).length > 0 && ((component.uses ?? []).some((pattern) => pattern.test(markup)) || (Boolean(component.match) && holds(component))));
 }
 
 // ---------- vocabulary ----------

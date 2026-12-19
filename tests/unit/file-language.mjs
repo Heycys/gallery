@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -7,14 +7,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { makeDefaultHome } from "../../src/editor/home-page.mjs";
 import { isNewDocument } from "../../src/editor/source.mjs";
-import { createReportFromStarter, starterPage } from "../../src/render/reports.mjs";
-import { COPY_SUFFIX, IMPORTED_FROM, LANGUAGE_VARIABLE, NEW_DESCRIPTION, UNTITLED, fileLanguage, fileWords, htmlLang, languageOf, pageLangOf, systemLanguage } from "../../src/shared/file-language.mjs";
+import { starterPage } from "../../src/render/reports.mjs";
+import { COPY_SUFFIX, DRAFT_COMMENT, DRAFT_NOTE_WORDS, IMPORTED_FROM, LANGUAGE_VARIABLE, NEW_DESCRIPTION, UNTITLED, fileLanguage, fileWords, htmlLang, languageOf, pageLangOf, systemLanguage } from "../../src/shared/file-language.mjs";
 import { HOME_TITLES, homeTitle, newPageHtml, pageFiles } from "../../src/shared/pages.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
-import { ensureWorkspace } from "../../src/shared/workspace.mjs";
-import { writeImportedPages } from "../../src/transfer/pages.mjs";
+import { importedFrom } from "../../src/transfer/folder-import.mjs";
 
-// The words Gallery itself writes into a workspace's files follow the system's language when they are
+// The words Gallery itself writes into files follow the system's language when they are
 // written, GALLERY_LANGUAGE over it (src/shared/file-language.mjs): the module's rule (the locale Node
 // gives, else the usual variables; a value that is not zh or en ignored), then what is written by it in
 // English and in Chinese: the default home page's title and lang, a custom page's lang, the starter's
@@ -23,7 +22,7 @@ import { writeImportedPages } from "../../src/transfer/pages.mjs";
 // (workspace-env.mjs); the English side is set here and put back.
 
 const HAN = /[一-鿿]/;
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-file-language-"));
+const temp = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-file-language-")));
 const previous = process.env[LANGUAGE_VARIABLE];
 assert.equal(previous, "zh", "every unit test runs with GALLERY_LANGUAGE=zh (workspace-env.mjs)");
 // The system says `locale` while `run` runs (Intl's, which the module asks first), or throws.
@@ -84,13 +83,27 @@ try {
 
   // ---------- the default home page ----------
   {
+    // Each root its own asset folder and data folder (the home page is a custom page of ~/.gallery, made once a data folder,
+    // settings.json saying so), so that two are made in one process.
+    const own = async (root, run) => {
+      const kept = [process.env.GALLERY_ASSETS_DIR, process.env.GALLERY_DATA_DIR];
+      process.env.GALLERY_ASSETS_DIR = path.join(root, "assets");
+      process.env.GALLERY_DATA_DIR = path.join(root, "data");
+      try {
+        return await run();
+      } finally {
+        [process.env.GALLERY_ASSETS_DIR, process.env.GALLERY_DATA_DIR] = kept;
+      }
+    };
     const made = async (language, name) => speaking(language, async () => {
       const root = path.join(temp, name);
-      await ensureWorkspace(root);
-      const answer = await makeDefaultHome(root, { env: {} });
-      assert.equal(answer.did, "made", JSON.stringify(answer));
-      const files = pageFiles("home", root);
-      return { root, html: await fs.readFile(files.html, "utf8"), json: await fs.readFile(files.json, "utf8") };
+      await fs.mkdir(root, { recursive: true });
+      return own(root, async () => {
+        const answer = await makeDefaultHome(root, { env: {} });
+        assert.equal(answer.did, "made", JSON.stringify(answer));
+        const files = pageFiles("home", root);
+        return { root, html: await fs.readFile(files.html, "utf8"), json: await fs.readFile(files.json, "utf8") };
+      });
     });
     const english = await made("en", "home-en");
     assert.equal(JSON.parse(english.json).title, "Home", "an English system: Home in page.json");
@@ -100,9 +113,9 @@ try {
     assert.ok(chinese.html.includes("<title>首页</title>") && chinese.html.includes('<html lang="zh-CN">'), "a Chinese system: 首页, zh-CN");
     assert.equal(homeTitle(), "首页", "the title a home made now gets: the file language's");
     // A home page made in one language is left as it is when the system's is the other (never renamed behind the user's back).
-    const again = await speaking("en", () => makeDefaultHome(chinese.root, { env: {} }));
+    const again = await speaking("en", () => own(chinese.root, () => makeDefaultHome(chinese.root, { env: {} })));
     assert.equal(again.did, "done");
-    const files = pageFiles("home", chinese.root);
+    const files = await own(chinese.root, () => pageFiles("home", chinese.root));
     assert.equal(await fs.readFile(files.json, "utf8"), chinese.json, "page.json as it was: 首页");
     assert.equal(await fs.readFile(files.html, "utf8"), chinese.html, "page.html as it was");
     // A custom page's lang follows the language too, and one asked for wins.
@@ -132,63 +145,58 @@ try {
     // The marks are filled in one pass: a title that names one is written as it is.
     const named = await starterPage("s", "A __REPORT_HEADING__ & __REPORT_NOTE__", "D");
     assert.ok(named.html.includes("<title>A __REPORT_HEADING__ &amp; __REPORT_NOTE__</title>") && !named.html.includes("__REPORT_HEADING__</h2>"), "a mark in a title stays");
-    // On disk, as gallery new and the workbench write it.
-    const directory = path.join(temp, "documents");
-    await speaking("en", () => createReportFromStarter("made-en", "Made", "New document", { directory }));
-    assert.ok((await fs.readFile(path.join(directory, "made-en", "doc.html"), "utf8")).includes('<html lang="en">'));
   }
 
   // ---------- the gallery command ----------
+  // A Gallery document is a file named by its path (gallery new <file.html>), its copy the file's words beside it (" copy",
+  // " 副本").
   {
-    const workspace = path.join(temp, "command");
+    const folder = path.join(temp, "command");
+    await fs.mkdir(folder, { recursive: true });
     const quiet = { CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
     const gallery = async (language, args) => {
+      const env = { ...process.env, ...quiet, GALLERY_DATA_DIR: path.join(temp, "command-data"), GALLERY_ASSETS_DIR: path.join(temp, "command-assets"), GALLERY_DEFAULT_WORKSPACE: path.join(temp, "command-home"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", [LANGUAGE_VARIABLE]: language };
       try {
-        const { stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "--workspace", workspace, ...args], {
-          cwd: temp, timeout: 120000, env: { ...process.env, ...quiet, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_DEFAULT_TREE: "1", [LANGUAGE_VARIABLE]: language },
-        });
+        const { stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { cwd: temp, timeout: 120000, env });
         return { code: 0, stdout, stderr };
       } catch (error) {
         if (typeof error.code !== "number") throw error;
         return { code: error.code, stdout: error.stdout, stderr: error.stderr };
       }
     };
-    const seen = new Set();
-    const read = async (slug, file) => fs.readFile(path.join(workspace, slug, file), "utf8");
-    for (const [language, slug, heading, description, suffix] of [["en", "from-en", "Document body", "New document", "Title (copy)"], ["zh", "from-zh", "文档正文", "新文档", "Title（副本）"]]) {
-      assert.equal((await gallery(language, ["new", slug, "Title"])).code, 0, `gallery new in ${language}`);
-      const html = await read(slug, "doc.html");
-      assert.ok(html.includes(`<html lang="${htmlLang(language)}">`) && html.includes(heading), `${language}: the starter's lang and section`);
-      assert.equal(JSON.parse(await read(slug, "doc.json")).description, description, `${language}: the description when none is given`);
-      const checked = await gallery(language, ["check", slug]);
-      assert.ok(checked.code !== 0 && /starter placeholder content \(\[data-doc-placeholder\]\) is still present/.test(checked.stdout + checked.stderr), `${language}: gallery check fails while the starter section remains`);
-      assert.equal((await gallery(language, ["new", `${slug}-given`, "Given", "Mine"])).code, 0);
-      assert.equal(JSON.parse(await read(`${slug}-given`, "doc.json")).description, "Mine", "a description given is kept as it is");
-      const copied = await gallery(language, ["duplicate", slug]);
-      assert.equal(copied.code, 0, copied.stderr);
-      const copy = (await fs.readdir(workspace)).filter((name) => /^doc-/.test(name) && !seen.has(name));
-      assert.equal(copy.length, 1, "one copy made");
-      seen.add(copy[0]);
-      assert.equal(JSON.parse(await read(copy[0], "doc.json")).title, suffix, `${language}: the copy's title`);
+    // A Gallery document's starter is blank (no section to replace, no description: src/server/gallery-starter.mjs), its hint
+    // line and the comment for Agents in the file's language; gallery new starts the server (stopped after each).
+    try {
+      for (const [language, name, copy] of [["en", "from-en", "from-en copy.html"], ["zh", "from-zh", "from-zh 副本.html"]]) {
+        const file = path.join(folder, `${name}.html`);
+        const made = await gallery(language, ["new", file, "Title", "--add-folder"]); // its folder in the sidebar: a copy is made there
+        assert.equal(made.code, 0, `gallery new in ${language}: ${made.stdout}${made.stderr}`);
+        const html = await fs.readFile(file, "utf8");
+        assert.ok(html.includes(`<html lang="${htmlLang(language)}">`) && html.includes(fileWords(DRAFT_NOTE_WORDS, language)) && html.includes(fileWords(DRAFT_COMMENT, language)), `${language}: the starter's lang, its hint line and comment`);
+        assert.equal(language === "en" && HAN.test(html), false, "no Chinese in the English one");
+        const checked = await gallery(language, ["check", file]);
+        assert.equal(checked.code, 0, `${language}: a blank starter passes gallery check: ${checked.stdout}${checked.stderr}`);
+        const copied = await gallery(language, ["duplicate", file]);
+        assert.equal(copied.code, 0, copied.stdout + copied.stderr);
+        assert.ok((await fs.readdir(folder)).includes(copy), `${language}: the copy's name ${copy}`);
+        await gallery(language, ["stop"]); // the server speaks the language it started in: the next one starts its own
+      }
+    } finally {
+      await gallery("zh", ["stop"]);
     }
   }
 
   // ---------- an import's description ----------
+  // A page that is no export of Gallery's is described by the file it came from (src/transfer/folder-import.mjs importedFrom):
+  // the file language's words, the UI's language when the workbench says one, else the words given.
   {
-    const pages = [{ title: "Page", from: "notes.md", nodes: [], raws: [], files: [], children: [] }];
-    const descriptions = [];
-    const run = (options) => writeImportedPages(pages, {
-      create: async (slug, title, description, { lang }) => descriptions.push([description, lang]),
-      slugOf: () => "imported", folderOf: () => path.join(temp, "imported"), fill: async ({ source }) => source, place: async () => {},
-      ...options,
-    });
-    await fs.mkdir(path.join(temp, "imported"), { recursive: true });
-    await fs.writeFile(path.join(temp, "imported", "doc.html"), "<html></html>");
-    await fs.writeFile(path.join(temp, "imported", "doc.json"), "{}");
-    await speaking("en", () => run({}));
-    await run({});
-    await run({ said: "来自 {0}" });
-    assert.deepEqual(descriptions.map(([description]) => description), ["Imported from notes.md", "导入自 notes.md", "来自 notes.md"], "the file language's, else the one given");
+    const descriptions = [
+      await speaking("en", () => importedFrom()("notes.md")),
+      importedFrom()("notes.md"),
+      importedFrom(null, "en")("notes.md"),
+      importedFrom("来自 {0}")("notes.md"),
+    ];
+    assert.deepEqual(descriptions, ["Imported from notes.md", "导入自 notes.md", "Imported from notes.md", "来自 notes.md"], "the file language's, else the one given");
   }
 } finally {
   process.env[LANGUAGE_VARIABLE] = previous;

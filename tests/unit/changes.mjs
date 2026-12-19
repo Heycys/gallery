@@ -1,12 +1,8 @@
-import "./workspace-env.mjs";
+import { asGallery, galleryText, NATIVE_ID, openFolder, openedDoc, until } from "./folder-env.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
 import { readText } from "../../src/editor/page/annotate/anchors.mjs";
 import { barPlace } from "../../src/editor/page/changes/bar.mjs";
@@ -14,7 +10,6 @@ import { goneMark, placeOf, putMark, takeMark } from "../../src/editor/page/chan
 import { wordMarks } from "../../src/editor/page/changes/words.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
 import { GONE_WORDS, captureLayout, newHost, ownHTML, prepareBlock, serializeInner } from "../../src/editor/page/core.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
 import { addBlockIds, blockChanges, commitEdits, diffRows, instrument, isNewDocument, markedBefore, rebaseOnto, shownSource } from "../../src/editor/source.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 
@@ -26,6 +21,14 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // that was not its own, grown, kept (accept), reverted and the revert undone, through POST
 // /__gallery/edit/changes, the reader's commits replayed on its baseline, kept on disk over a restart,
 // never written into the report.
+
+// The edit service's review is a registered folder's: its document a Gallery document (a single .html of a folder), its review
+// kept by its file id in the data folder. A review forgotten is its state's folders deleted (the engine has no forget of its own:
+// the folder's lifecycle deletes a file's state when the file goes), as forgetReview does.
+const forgetReview = async (state) => {
+  await fs.rm(state.changes, { recursive: true, force: true });
+  await fs.rm(state.history, { recursive: true, force: true });
+};
 
 const page = (body, title = "报告") => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title></head><body>
@@ -142,6 +145,25 @@ const BASE = page(BODY);
   const many = diffRows(BASE.replace("  <p>最后一段", `${Array.from({ length: 53 }, (_, n) => `  <p>删掉的第 ${n} 段</p>\n`).join("")}  <p>最后一段`), BASE);
   assert.equal(many.removed[0].rows.length, 50);
   assert.equal(many.removed[0].more, 3, "past 50, how many more");
+
+  // Blocks of the baseline whose deletion is said apart (`marked`: the reader's saved blocks a write took out with no card
+  // raised, the service's `mine`): their group's `mine`, the answer's count and the first of them; a list whose items went
+  // with it counts its items, as the removed count does; none marked, or none deleted, nothing said.
+  const marks = page(`  <p data-block-id="pfirst01">第一段。</p>
+  <p data-block-id="preader1">读者写的一段。</p>
+  <p data-block-id="pkeep001">中间一段。</p>
+  <ul data-block-id="ulreader"><li data-block-id="lireadr1">读者的一项</li><li data-block-id="lireadr2">读者的二项</li></ul>
+  <p data-block-id="plast001">最后一段。</p>
+`);
+  const taken = marks.replace(`  <p data-block-id="preader1">读者写的一段。</p>\n`, `  <p><img src="assets/shot.png"></p>\n`).replace(/ {2}<ul data-block-id="ulreader">.*<\/ul>\n/, "");
+  const saidApart = diffRows(marks, taken, { marked: new Set(["preader1", "ulreader", "lireadr1", "lireadr2"]) });
+  assert.deepEqual(saidApart.counts, { added: 1, changed: 0, removed: 3 });
+  assert.deepEqual(saidApart.removed.map((group) => group.mine), [1, 2], "each group: how many of its count are marked (a list counted by its items)");
+  assert.deepEqual(saidApart.mine, { count: 3, first: "preader1" });
+  assert.deepEqual(diffRows(marks, taken, { marked: new Set(["lireadr2"]) }).removed.map((group) => group.mine), [undefined, 1], "only the group holding one");
+  assert.equal(diffRows(marks, taken, { marked: new Set(["pkeep001"]) }).mine, undefined, "one marked that stays: nothing said");
+  assert.equal(diffRows(marks, taken).mine, undefined, "none marked: nothing said");
+  assert.deepEqual(diffRows(marks, taken, { marked: new Set(["preader1"]) }).removed.map(({ mine: _, ...group }) => group), diffRows(marks, taken).removed, "the groups otherwise as they are");
 }
 
 // ---------- markedBefore: the page as it was before the Agent's changes ----------
@@ -320,38 +342,33 @@ function studio(source) {
 }
 
 // ---------- the service ----------
+// A registered folder's: its Gallery document demo.html (tests/unit/folder-env.mjs
+// asGallery), its engine the folder runtime's, its requests the folder's routes, its review kept in the DocumentStateStore's
+// documents/<file id>/changes/, never beside it in the folder; a restart a runtime started anew on the same folder.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-changes-"));
-  const state = path.join(root, ".gallery", "state");
-  const folder = path.join(root, "demo");
-  const file = path.join(folder, "doc.html");
-  const json = path.join(folder, "doc.json");
-  await fs.mkdir(folder, { recursive: true });
-  await fs.writeFile(file, BASE);
-  await fs.writeFile(json, `${JSON.stringify({ title: "报告", description: "d" }, null, 2)}\n`);
-  let service = null;
-  const told = [];
-  const make = () => createEditService({ reportsDirectory: root, stateDirectory: state, onChanges: (slug) => told.push(slug) });
-  service = make();
-  const server = http.createServer((request, response) => (request.url === "/__gallery/edit/changes" ? service.changes : service.commit)(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = async (route, body) => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-      body: JSON.stringify(body),
-    });
-    return { status: response.status, body: await response.json() };
+  let folder = await openFolder({ files: { "demo.html": asGallery(BASE) } });
+  let { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
+  const restart = async () => {
+    await folder.close();
+    folder = await openFolder({ root: folder.root, id: folder.id });
+    ({ engine: service } = await openedDoc(folder, "demo.html"));
   };
-  const read = async () => (await post("changes", { slug: "demo", action: "read" })).body;
-  const disk = (name) => fs.readFile(path.join(state, "changes", "demo", name), "utf8").catch(() => null);
+  // The page's event stream: what its pages are told (`data: changes` as the review moves).
+  const told = [];
+  const stream = new AbortController();
+  fetch(`${folder.origin}/__gallery/events?slug=${id}`, { signal: stream.signal }).then(async (response) => {
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body) told.push(...decoder.decode(chunk).split("\n").filter((line) => line.startsWith("data: changes ")));
+  }).catch(() => {});
+  const post = (route, body) => folder.post(`/__gallery/edit/${route}`, body);
+  const read = async () => (await post("changes", { slug: id, action: "read" })).body;
+  const disk = (name) => fs.readFile(path.join(state.changes, name), "utf8").catch(() => null);
   // A page served the file as it is now, and the preview taking it (routes.mjs).
   const open = async () => {
     const source = await fs.readFile(file, "utf8");
     const shown = shownSource(source).text;
-    service.preview("demo", shown);
-    await service.noteTaken("demo", source);
+    service.preview(id, shown);
+    await service.noteTaken(id, source);
     return studio(shown);
   };
   // A paragraph of `words` put before the last one, whatever id that has.
@@ -362,12 +379,12 @@ function studio(source) {
     const after = change(before);
     assert.notEqual(after, before, "the Agent's write changes the file");
     await fs.writeFile(file, after);
-    return service.noteTaken("demo", after);
+    return service.noteTaken(id, after);
   };
   // A commit of the page's, built from what it holds now.
   const commit = async (s) => {
     const built = s.commits.build();
-    const answer = await post("commit", { slug: "demo", opening: s.map.version, ...built.request });
+    const answer = await post("commit", { slug: id, opening: s.map.version, ...built.request });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     s.commits.apply(built.pending, answer.body);
     return answer.body;
@@ -379,20 +396,21 @@ function studio(source) {
     let review = await read();
     assert.equal(review.pending, true);
     assert.deepEqual(review.counts, { added: 1, changed: 0, removed: 0 });
-    // The page as it was before: its address in the answer, a key of the token's for the document, the review and the file it was read of.
-    assert.match(review.before, /^\/generated\/demo\.html\?present&review=[0-9a-f]{32}&at=[^&]+$/, review.before);
+    // The page as it was before: its address in the answer (the folder's), a key of the token's for the document, the review and the file it was read of.
+    assert.match(review.before, new RegExp(`^/~${folder.id}/generated/${id}\\.html\\?present&review=[0-9a-f]{32}&at=[^&]+$`), review.before);
     const reviewKey = new URL(review.before, "http://x").searchParams.get("review");
-    const before = await service.reviewShown("demo", reviewKey);
+    const before = await service.reviewShown(id, reviewKey);
     assert.ok(before && !before.text.includes("Agent 加的一段") && before.text.includes("data-ge-pair"), "its key opens the baseline, what the Agent added not in it");
-    assert.equal(await service.reviewShown("demo", "0".repeat(32)), null, "another key opens nothing");
+    assert.equal(await service.reviewShown(id, "0".repeat(32)), null, "another key opens nothing");
     assert.equal(await service.reviewShown("other", reviewKey), null, "nor the key another document's");
     assert.ok(await disk("state.json") && await disk("base.html"), "kept on disk");
+    assert.deepEqual(fsSync.readdirSync(folder.root), ["demo.html"], "in the document's state, nothing of it in the folder");
 
     // The reader's edits: of a block the Agent did not touch, in the block it added, a new block.
     s = await open();
     s.text("第一段文字").innerHTML = "第一段文字在这里，说的是开头（读者）。";
     await commit(s);
-    await service.noteTaken("demo", await fs.readFile(file, "utf8"));
+    await service.noteTaken(id, await fs.readFile(file, "utf8"));
     assert.deepEqual((await read()).counts, { added: 1, changed: 0, removed: 0 }, "the reader's edit of another block does not count");
     s.text("Agent 加的").innerHTML = "Agent 加的一段，读者补了一句。";
     const made = newHost(s.document, "paragraph");
@@ -411,88 +429,99 @@ function studio(source) {
     assert.equal(review.writes, 2);
 
     // 确认 with a stamp the review has grown past: refused; with its own: done.
-    const stale = await post("changes", { slug: "demo", action: "accept", stamp: "old|1" });
+    const stale = await post("changes", { slug: id, action: "accept", stamp: "old|1" });
     assert.equal(stale.status, 409);
     assert.equal(stale.body.reason, "changed");
-    assert.equal((await post("changes", { slug: "demo", action: "accept", stamp: review.stamp })).body.ok, true);
+    assert.equal((await post("changes", { slug: id, action: "accept", stamp: review.stamp })).body.ok, true);
     assert.equal((await read()).pending, false);
-    assert.equal(await service.reviewShown("demo", reviewKey), null, "nothing under review: the key opens nothing");
+    assert.equal(await service.reviewShown(id, reviewKey), null, "nothing under review: the key opens nothing");
     assert.equal(await disk("base.html"), null, "the baseline goes with it");
-    assert.ok(told.includes("demo"), "the pages are told");
+    await until(async () => told.length > 0, 3000).catch(() => assert.fail("the pages are told"));
 
     // The Agent writes again (its title too); the reader saved an edit meanwhile; 撤回 keeps the reader's.
     s = await open();
-    const kept = await fs.readFile(file, "utf8");
     await agentWrites((text) => beforeLast(text, "Agent 第二次加的。").replace("先理解材料", "先读懂材料").replace(/报告<\/h1>/, "Agent 的标题</h1>"));
-    await fs.writeFile(json, `${JSON.stringify({ title: "Agent 的标题", description: "d" }, null, 2)}\n`);
     s = await open();
     s.text("最后一段").innerHTML = "最后一段收尾的话（读者）。";
     await commit(s);
     review = await read();
     assert.deepEqual(review.counts, { added: 1, changed: 2, removed: 0 });
-    const reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    const reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
     let now = await fs.readFile(file, "utf8");
     assert.ok(!now.includes("Agent 第二次加的") && now.includes("先理解材料") && now.includes(">报告</h1>"), "the Agent's changes are gone");
     assert.ok(now.includes("最后一段收尾的话（读者）。"), "the reader's own saved edit stays");
     assert.ok(now.includes("第一段文字在这里，说的是开头（读者再改）。"), "and those kept before");
-    assert.equal(JSON.parse(await fs.readFile(json, "utf8")).title, "报告", "doc.json's title follows the page's");
+    assert.ok(now.includes(`<meta name="gallery:id" content="${NATIVE_ID}">`) && now.includes(`data-doc-id="${NATIVE_ID}"`), "its own identity kept");
     assert.equal((await read()).pending, false);
     assert.ok(!now.includes("ge-diff") && !now.includes("data-ge-"), "nothing of the page's marks in the file");
 
     // 撤销 of the revert: the Agent's version and its review back.
-    assert.equal((await post("changes", { slug: "demo", action: "undo", undo: reverted.body.undo })).body.ok, true);
+    assert.equal((await post("changes", { slug: id, action: "undo", undo: reverted.body.undo })).body.ok, true);
     now = await fs.readFile(file, "utf8");
     assert.ok(now.includes("Agent 第二次加的") && now.includes("最后一段收尾的话（读者）。"));
     assert.deepEqual((await read()).counts, { added: 1, changed: 2, removed: 0 }, "the review is back");
-    assert.equal((await post("changes", { slug: "demo", action: "undo", undo: reverted.body.undo })).status, 404, "an undo is used once");
+    assert.equal((await post("changes", { slug: id, action: "undo", undo: reverted.body.undo })).status, 404, "an undo is used once");
 
     // Reverted, then edited: no undo.
     review = await read();
-    const again = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    const again = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     s = await open();
     s.text("第一段文字").innerHTML = "第一段文字，撤回之后又改。";
     await commit(s);
-    const late = await post("changes", { slug: "demo", action: "undo", undo: again.body.undo });
+    const late = await post("changes", { slug: id, action: "undo", undo: again.body.undo });
     assert.equal(late.status, 409);
     assert.equal(late.body.reason, "moved-on");
 
     // Kept over a restart, and a write made while the server was not there is the Agent's.
+    stream.abort();
     await agentWrites((text) => beforeLast(text, "重启前写的。"));
-    service = make();
+    await restart();
     assert.equal((await read()).pending, true, "the review is kept on disk");
-    assert.equal((await post("changes", { slug: "demo", action: "accept", stamp: (await read()).stamp })).body.ok, true);
+    assert.equal((await post("changes", { slug: id, action: "accept", stamp: (await read()).stamp })).body.ok, true);
+    await folder.close();
     await fs.writeFile(file, beforeLast(await fs.readFile(file, "utf8"), "服务器不在时写的。"));
-    service = make();
+    folder = await openFolder({ root: folder.root, id: folder.id });
+    ({ engine: service } = await openedDoc(folder, "demo.html"));
     assert.equal((await read()).pending, true, "a write the server was not there for");
 
-    // Forgotten: by forgetChanges, and with its folder deleted.
-    await service.forgetChanges("demo");
+    // Forgotten: its state's folders deleted, the changes' alone too.
+    await forgetReview(state);
     assert.equal((await read()).pending, false);
     await agentWrites((text) => beforeLast(text, "又一段。"));
     assert.equal((await read()).pending, true);
-    await fs.rm(path.join(state, "changes"), { recursive: true, force: true });
+    await fs.rm(state.changes, { recursive: true, force: true });
     assert.equal((await read()).pending, false, "the state's folder deleted, the review is forgotten");
 
-    // A new document's first write is no change to review.
-    const starter = fsSync.readFileSync(path.join(projectRoot, "src", "render", "starter", "doc.html"), "utf8").replace(/__REPORT_TITLE__/g, "报告").replace(/__REPORT_SLUG__/g, "demo");
+    // A new document's first write is no change to review (a Gallery document's starter: src/server/gallery-starter.mjs).
+    const starter = await galleryText("报告", { nativeId: NATIVE_ID });
     await fs.writeFile(file, starter);
-    await service.forgetChanges("demo"); // as the workspace's create does
-    await service.noteTaken("demo", starter);
-    await agentWrites(() => BASE);
+    await forgetReview(state); // as a new document's first look is its starter
+    await service.noteTaken(id, starter);
+    await agentWrites(() => asGallery(BASE));
     assert.equal((await read()).pending, false, "the starter filled is no change");
-
-    // The 写作偏好 page is never reviewed.
-    const pageFolder = path.join(root, ".gallery", "pages", "instructions");
-    await fs.mkdir(pageFolder, { recursive: true });
-    await fs.writeFile(path.join(pageFolder, "doc.html"), BASE);
-    await service.noteTaken("instructions", BASE);
-    await fs.writeFile(path.join(pageFolder, "doc.html"), BASE.replace("最后一段", "改过的最后一段"));
-    assert.equal(await service.noteTaken("instructions", BASE.replace("最后一段", "改过的最后一段")), false);
-    assert.equal(fsSync.existsSync(path.join(state, "changes", "instructions")), false);
   } finally {
-    server.close();
-    await fs.rm(root, { recursive: true, force: true });
+    stream.abort();
+    await folder.close();
+  }
+}
+
+// The 写作偏好 page is never reviewed (src/server/preferences-runtime.mjs: its folder's runtime made with `reviews: false`, its
+// preferences Markdown files): a write of another program's is taken, nothing under review, nothing of a review kept.
+{
+  const PREFERENCE = "# 通用写作\n\n- 先写结论。\n";
+  const folder = await openFolder({ files: { "通用写作.md": PREFERENCE }, reviews: false });
+  try {
+    const { id, file, engine, state } = await openedDoc(folder, "通用写作.md");
+    await engine.noteTaken(id, PREFERENCE);
+    const changed = PREFERENCE.replace("先写结论。", "先写结论，再写理由。");
+    await fs.writeFile(file, changed);
+    assert.equal(await engine.noteTaken(id, changed), false);
+    assert.equal((await engine.changesAction({ slug: id, action: "read" }))[1].pending, false);
+    await engine.stored();
+    assert.equal(fsSync.existsSync(state.changes) && fsSync.readdirSync(state.changes).length > 0, false, "no review kept");
+  } finally {
+    await folder.close();
   }
 }
 
@@ -505,48 +534,34 @@ function studio(source) {
 // after the Agent wrote the block once more meanwhile, the same. 用文件里的 gives the edit up: the Agent's
 // words stay the Agent's.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-keep-mine-"));
-  const state = path.join(root, ".gallery", "state");
-  const folder = path.join(root, "demo");
-  const file = path.join(folder, "doc.html");
-  await fs.mkdir(folder, { recursive: true });
-  await fs.writeFile(path.join(folder, "doc.json"), `${JSON.stringify({ title: "报告", description: "d" }, null, 2)}\n`);
-  const service = createEditService({ reportsDirectory: root, stateDirectory: state });
-  const server = http.createServer((request, response) => (request.url === "/__gallery/edit/changes" ? service.changes : service.commit)(request, response));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const host = `127.0.0.1:${server.address().port}`;
-  const post = async (route, body) => {
-    const response = await fetch(`http://${host}/__gallery/edit/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": service.token },
-      body: JSON.stringify(body),
-    });
-    return { status: response.status, body: await response.json() };
-  };
-  const read = async () => (await post("changes", { slug: "demo", action: "read" })).body;
+  // A folder's Gallery document, its engine the folder runtime's, its requests the folder's routes.
+  const folder = await openFolder({ files: { "demo.html": asGallery(page("")) } });
+  const { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
+  const post = (route, body) => folder.post(`/__gallery/edit/${route}`, body);
+  const read = async () => (await post("changes", { slug: id, action: "read" })).body;
   // Exported once: every block has its id.
-  const START = addBlockIds(page(`  <ul>
+  const START = asGallery(addBlockIds(page(`  <ul>
     <li>一个人要 11 分钟。</li>
     <li>另一个人要 20 分钟。</li>
   </ul>
   <p>最后一段收尾的话。</p>
-`)).text;
+`)).text);
   const begin = async (source = START) => {
     await fs.writeFile(file, source);
-    await service.forgetChanges("demo");
+    await forgetReview(state);
     const shown = shownSource(source).text;
-    service.preview("demo", shown);
-    await service.noteTaken("demo", source);
+    service.preview(id, shown);
+    await service.noteTaken(id, source);
     return studio(shown);
   };
   const agentWrites = async (change) => {
     const after = change(await fs.readFile(file, "utf8"));
     await fs.writeFile(file, after);
-    await service.noteTaken("demo", after);
+    await service.noteTaken(id, after);
   };
   const commit = async (s) => {
     const built = s.commits.build();
-    const answer = await post("commit", { slug: "demo", opening: s.map.version, ...built.request });
+    const answer = await post("commit", { slug: id, opening: s.map.version, ...built.request });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     s.commits.apply(built.pending, answer.body);
     return answer.body;
@@ -614,7 +629,7 @@ function studio(source) {
     s.commits.resolve(key, "discard");
     review = await read();
     assert.equal(review.changed[0].texts?.[0]?.base, "一个人要 11 分钟。", "given up, the same");
-    let reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    let reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
     now = await fs.readFile(file, "utf8");
     assert.ok(now.includes("一个人要 11 分钟。") && !now.includes("12 分钟"), "撤回 brings back the words before the Agent's, never those the reader gave up");
@@ -646,7 +661,7 @@ function studio(source) {
     review = await read();
     assert.deepEqual(review.counts, { added: 0, changed: 1, removed: 0 }, `the item the deletion was refused for is changed, not added: ${JSON.stringify(review)}`);
     assert.equal(review.changed[0].texts?.[0]?.base, "另一个人要 20 分钟。");
-    reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
     now = await fs.readFile(file, "utf8");
     assert.ok(now.includes("另一个人要 20 分钟。") && now.includes("最后一段收尾的话（读者）。"), "撤回 puts the item back as it was");
@@ -668,7 +683,7 @@ function studio(source) {
       assert.ok(forced.wrote === true && forced.units.every((entry) => entry.status === "applied"), JSON.stringify(forced.units));
       review = await read();
       assert.deepEqual(review.counts, { added: 1, changed: 0, removed: 0 }, `${alone ? "alone" : "beside another block"}: 仍然删除 is the reader's, the Agent's paragraph alone counted: ${JSON.stringify(review)}`);
-      reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+      reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
       assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
       now = await fs.readFile(file, "utf8");
       assert.ok(!now.includes("另一个人要") && !now.includes("Agent 加的一段"), "撤回 takes the Agent's paragraph out and leaves the item deleted");
@@ -678,13 +693,13 @@ function studio(source) {
     // Agent's words, the ones the card showed (`before`), so the kept words go in from those and not from `from` (which
     // met them there as the Agent's change: the kept words marked as the Agent's, and 撤回 writing the Agent's over them).
     ({ s, key } = await conflicted());
-    assert.equal((await post("changes", { slug: "demo", action: "accept", stamp: (await read()).stamp })).body.ok, true);
+    assert.equal((await post("changes", { slug: id, action: "accept", stamp: (await read()).stamp })).body.ok, true);
     await agentWrites(agentParagraph);
     s.commits.resolve(key, "mine");
     await commit(s);
     review = await read();
     assert.deepEqual(review.counts, { added: 1, changed: 0, removed: 0 }, `kept after 确认: the Agent's paragraph alone counted: ${JSON.stringify(review)}`);
-    reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
     now = await fs.readFile(file, "utf8");
     assert.ok(now.includes("一个人要 12 分钟。") && !now.includes("11.4") && !now.includes("Agent 加的一段"), "撤回 keeps the reader's words");
@@ -700,19 +715,19 @@ function studio(source) {
     assert.ok(missing.wrote === true && missing.texts.some((entry) => entry.status === "conflict" && entry.reason === "missing"), JSON.stringify(missing.texts));
     review = await read();
     assert.deepEqual(review.removed?.[0]?.rows?.map((row) => row.text), ["最后一段收尾的话。"], `the ghost holds the words the Agent deleted: ${JSON.stringify(review.removed)}`);
-    reverted = await post("changes", { slug: "demo", action: "revert", stamp: review.stamp });
+    reverted = await post("changes", { slug: id, action: "revert", stamp: review.stamp });
     assert.equal(reverted.body.ok, true, JSON.stringify(reverted.body));
     now = await fs.readFile(file, "utf8");
     assert.ok(now.includes("最后一段收尾的话。") && !now.includes("（读者）") && now.includes("另一个人要 21 分钟。"), "撤回 puts the paragraph back as the Agent deleted it, the reader's saved item kept");
 
     // A commit whose only edit the file refused still writes when it gives the units around it their ids (a
     // file of an Agent's, none yet): replayed, it too leaves the refused words out.
-    s = await begin(page(`  <ul>
+    s = await begin(asGallery(page(`  <ul>
     <li>一个人要 11 分钟。</li>
     <li>另一个人要 20 分钟。</li>
   </ul>
   <p>最后一段收尾的话。</p>
-`));
+`)));
     s.text("11 分钟").innerHTML = "一个人要 12 分钟。";
     await agentWrites((text) => text.replace("要 11 分钟", "要 11.4 分钟"));
     const idsOnly = await commit(s);
@@ -727,7 +742,7 @@ function studio(source) {
     await begin();
     await agentWrites((text) => text.replace("要 11 分钟", "要 11.4 分钟"));
     const shown = shownSource(await fs.readFile(file, "utf8")).text;
-    service.preview("demo", shown);
+    service.preview(id, shown);
     s = studio(shown);
     s.text("20 分钟").innerHTML = "另一个人要 25 分钟。";
     s.text("11.4 分钟").innerHTML = "一个人大约要 11.4 分钟。";
@@ -740,8 +755,7 @@ function studio(source) {
     review = await read();
     assert.equal(review.changed[0].texts?.[0]?.base, "一个人大约要 11 分钟。", "typed over the Agent's words: the Agent's change still, against the same baseline");
   } finally {
-    server.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
   }
 }
 
@@ -750,25 +764,20 @@ function studio(source) {
 // while `seen` is a new document's (isNewDocument: the starter) moves `seen` alone, nothing marked; the
 // next write starts a review as any, against the document as that first write left it, with no step
 // between (no gallery open, no wait). read says no `draft`, and state.json holds none; one an older
-// Gallery wrote with `draft` is read without it (the next write reviewed, the field gone). gallery new's
-// noteNew takes the starter on disk, so a server whose first look is the Agent's first write knows it
-// was new; a document not new is reviewed from its first write; in memory the same.
+// Gallery wrote with `draft` is read without it (the next write reviewed, the field gone). A server whose
+// first look at the document is the Agent's first write (gallery new with none running wrote the starter,
+// none took it) takes that write as it finds it, no change; the write after it is reviewed. A document not
+// new is reviewed from its first write. A folder's Gallery document, its starter Gallery's own.
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-starter-"));
-  const state = path.join(root, ".gallery", "state");
-  const folder = path.join(root, "demo");
-  const file = path.join(folder, "doc.html");
-  await fs.mkdir(folder, { recursive: true });
-  await fs.writeFile(path.join(folder, "doc.json"), `${JSON.stringify({ title: "报告", description: "d" }, null, 2)}\n`);
-  const starter = fsSync.readFileSync(path.join(projectRoot, "src", "render", "starter", "doc.html"), "utf8").replace(/__REPORT_TITLE__/g, "报告").replace(/__REPORT_SLUG__/g, "demo");
-  const FIRST = starter.replace(/ *<!-- Starter[^]*?<\/section>\n/, "    <p>摘要一段。</p>\n    <h2>背景</h2>\n    <h2>结论</h2>\n");
+  let folder = await openFolder({ files: { "demo.html": asGallery(page("")) } });
+  let { id, file, engine: service, state } = await openedDoc(folder, "demo.html");
+  const starter = await galleryText("报告", { nativeId: NATIVE_ID });
+  const FIRST = starter.replace("    <p></p>\n", "    <p>摘要一段。</p>\n    <h2>背景</h2>\n    <h2>结论</h2>\n");
+  assert.notEqual(FIRST, starter, "the starter's empty paragraph filled");
   // A paragraph of `words` right after heading `heading`.
   const section = (text, heading, words) => text.replace(new RegExp(`(<h2[^>]*>${heading}</h2>\n)`), `$1    <p>${words}</p>\n`);
-  let memory = false;
-  const make = () => createEditService({ reportsDirectory: root, stateDirectory: memory ? null : state });
-  let service = make();
-  const read = async () => (await service.changesAction({ slug: "demo", action: "read" }))[1];
-  const stateFile = path.join(state, "changes", "demo", "state.json");
+  const read = async () => (await service.changesAction({ slug: id, action: "read" }))[1];
+  const stateFile = path.join(state.changes, "state.json");
   // The review's state on disk, once what was asked of it is done.
   const kept = async () => (await service.stored(), JSON.parse(await fs.readFile(stateFile, "utf8")));
   const agentWrites = async (change) => {
@@ -776,18 +785,13 @@ function studio(source) {
     const after = change(before);
     assert.notEqual(after, before, "the Agent's write changes the file");
     await fs.writeFile(file, after);
-    return service.noteTaken("demo", after);
+    return service.noteTaken(id, after);
   };
   // A new document as gallery new or 新建 makes it, which a page served (the preview took it).
   const fresh = async () => {
     await fs.writeFile(file, starter);
-    await service.forgetChanges("demo");
-    await service.noteTaken("demo", starter);
-  };
-  // A function of src/cli/hand-in.mjs run in a process of its own, as a command runs it with the workspace named: what it printed.
-  const command = (name) => {
-    const ran = spawnSync(process.execPath, ["--input-type=module", "-e", `import { ${name} } from ${JSON.stringify(pathToFileURL(path.join(projectRoot, "src", "cli", "hand-in.mjs")).href)}; console.log(await ${name}("demo"));`], { env: { ...process.env, GALLERY_WORKSPACE: root }, encoding: "utf8" });
-    return `${ran.stdout.trim()}${ran.stderr.trim()}`;
+    await forgetReview(state);
+    await service.noteTaken(id, starter);
   };
   try {
     // The starter filled: no review; the next write right after it: reviewed, its one paragraph.
@@ -812,32 +816,103 @@ function studio(source) {
     assert.deepEqual((await read()).counts, { added: 1, changed: 0, removed: 0 });
     assert.equal("draft" in (await kept()), false, "and the field is gone from the state");
 
-    // gallery new takes the starter on disk (noteNew): a server whose first look at the document is the
-    // Agent's first write (none served it a page before) knows it was new; the write after it is reviewed.
-    await fs.rm(path.join(state, "changes"), { recursive: true, force: true });
+    // A server whose first look at the document is the Agent's first write (none served it a page before, none took the
+    // starter: gallery new with no server running writes it, src/cli/gallery-file.mjs): no review; the write after it is.
+    await fs.rm(state.changes, { recursive: true, force: true });
+    await folder.close();
     await fs.writeFile(file, starter);
-    assert.equal(command("noteNew"), "undefined");
-    service = make();
-    assert.equal(await agentWrites(() => FIRST), false, "gallery new's starter filled: no review");
+    folder = await openFolder({ root: folder.root, id: folder.id });
+    ({ engine: service } = await openedDoc(folder, "demo.html"));
+    assert.equal(await agentWrites(() => FIRST), false, "the starter filled, the first look: no review");
     assert.equal(await agentWrites((text) => section(text, "背景", "第一节。")), true, "the write after it is reviewed");
     assert.deepEqual((await read()).counts, { added: 1, changed: 0, removed: 0 });
 
     // A document not new when the Agent first wrote it is reviewed from that write on.
     await fs.writeFile(file, FIRST);
-    await service.forgetChanges("demo");
-    await service.noteTaken("demo", FIRST);
+    await forgetReview(state);
+    await service.noteTaken(id, FIRST);
     assert.equal(await agentWrites((text) => section(text, "背景", "第一笔。")), true, "a document not new: its first write is reviewed");
-
-    // In memory (no state directory), the same within the server's life.
-    await fs.rm(path.join(state, "changes"), { recursive: true, force: true });
-    memory = true;
-    service = make();
-    await fresh();
-    assert.equal(await agentWrites(() => FIRST), false, "in memory: the starter filled starts no review");
-    assert.equal(await agentWrites((text) => section(text, "结论", "内存里写的。")), true, "and the next write does");
-    assert.equal(fsSync.existsSync(path.join(state, "changes")), false, "nothing of it on disk");
   } finally {
-    await fs.rm(root, { recursive: true, force: true });
+    await folder.close();
+  }
+}
+
+// ---------- 删掉的里有 N 块是你刚写的: the review's `mine` ----------
+// The reader's saved block an Agent's write from an old copy took out, a picture where it stood (the revert check takes it for
+// the writer's replacement: no card, its `replaced`), is said apart by the review's read (`mine`, and its group's) for the bar,
+// through the next writes of the same review; 撤回 takes it away and its 撤销 puts it back; 确认 takes it away, and a review after
+// says none. A write of the Agent's the revert check found nothing of the reader's in says none either.
+{
+  const folder = await openFolder({ files: { "demo.html": asGallery(BASE) } });
+  const { id, file, engine: service } = await openedDoc(folder, "demo.html");
+  const post = (route, body) => folder.post(`/__gallery/edit/${route}`, body);
+  const read = async () => (await post("changes", { slug: id, action: "read" })).body;
+  const open = async () => {
+    const source = await fs.readFile(file, "utf8");
+    const shown = shownSource(source).text;
+    service.preview(id, shown);
+    await service.noteTaken(id, source);
+    return studio(shown);
+  };
+  const commit = async (s) => {
+    const built = s.commits.build();
+    const answer = await post("commit", { slug: id, opening: s.map.version, ...built.request });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    s.commits.apply(built.pending, answer.body);
+    return answer.body;
+  };
+  const agentWrites = async (change) => {
+    const after = change(await fs.readFile(file, "utf8"));
+    await fs.writeFile(file, after);
+    await service.noteTaken(id, after);
+  };
+  // The page's revert check of what it committed (autosave.mjs checkReverted).
+  const check = (s) => post("reverted", { slug: id, opening: s.map.version, texts: s.commits.committed(), units: s.commits.placedUnits(), pageIds: s.commits.pageIds(), taken: s.commits.takenOut() });
+  try {
+    let s = await open();
+    const made = newHost(s.document, "paragraph");
+    made.textContent = "读者新写的一段：这里放截图。";
+    s.text("第一段文字").closest("p").after(made);
+    await commit(s);
+    const madeId = made.getAttribute("data-block-id");
+    assert.match(madeId ?? "", /^[a-z][a-z0-9]{7}$/, "the reader's block saved with an id");
+    // A write the page's check found nothing of the reader's in: none said.
+    await agentWrites((text) => text.replace("  <p>最后一段", "  <p>Agent 加的一段。</p>\n  <p>最后一段"));
+    assert.deepEqual((await check(s)).body.replaced, []);
+    let review = await read();
+    assert.equal(review.pending, true);
+    assert.equal(review.mine, undefined, "an ordinary write of the Agent's: none said");
+    assert.equal((await post("changes", { slug: id, action: "accept", stamp: review.stamp })).body.ok, true);
+
+    // The Agent's write from an old copy: a picture where the reader's paragraph stood, asked of by the page that made it.
+    await agentWrites((text) => text.replace(/ {2}<p[^>]*>读者新写的一段：这里放截图。<\/p>/, '  <p><img src="assets/shot.png" alt="截图"></p>'));
+    const asked = (await check(s)).body;
+    assert.deepEqual([asked.units, asked.replaced], [[], [madeId]], "no card, the block said apart");
+    review = await read();
+    assert.deepEqual(review.counts, { added: 1, changed: 0, removed: 1 });
+    assert.deepEqual(review.mine, { count: 1, first: madeId }, "the read says it: one of the blocks deleted the reader's");
+    assert.deepEqual(review.removed.map((group) => group.mine), [1]);
+    await agentWrites((text) => text.replace("  <p>最后一段", "  <p>Agent 又加的一段。</p>\n  <p>最后一段"));
+    review = await read();
+    assert.deepEqual([review.writes, review.mine], [2, { count: 1, first: madeId }], "the same review grown: said still");
+
+    // 撤回 takes it away (the block back in the file), its 撤销 puts it back.
+    const reverted = (await post("changes", { slug: id, action: "revert", stamp: review.stamp })).body;
+    assert.equal(reverted.ok, true, JSON.stringify(reverted));
+    assert.ok((await fs.readFile(file, "utf8")).includes("读者新写的一段"), "the reader's block back");
+    assert.equal((await read()).pending, false);
+    assert.equal((await post("changes", { slug: id, action: "undo", undo: reverted.undo })).body.ok, true);
+    review = await read();
+    assert.deepEqual(review.mine, { count: 1, first: madeId }, "撤销: said again");
+
+    // 确认 takes it away: a review after says none, the same block deleted in it or not.
+    assert.equal((await post("changes", { slug: id, action: "accept", stamp: review.stamp })).body.ok, true);
+    await agentWrites((text) => text.replace("  <p>最后一段", "  <p>Agent 第三次加的。</p>\n  <p>最后一段"));
+    review = await read();
+    assert.equal(review.pending, true);
+    assert.equal(review.mine, undefined, "a new review: none said");
+  } finally {
+    await folder.close();
   }
 }
 
@@ -874,4 +949,4 @@ function studio(source) {
   assert.deepEqual(at([left], 1200, 15), { x: null }, "the middle moves in by it: still clear, in the middle");
 }
 
-console.log("Checked the Agent's changes: blocks added, changed and deleted by diffRows (lists and sections by what they hold, ids, indentation and natural HTML no change, twins by their order, a picture whole, an item's own words, the deleted blocks as the ghost shows them), a new document's starter filled none and the write right after it reviewed (nothing lasting between writes: no draft said or kept, an older state's draft read without it, gallery new's starter taken on disk, a document not new reviewed from its first write, in memory alike), the marks of words, the words taken out shown in a block and never its content, the reader's commits applied to the baseline (保留我的 the reader's, from the words it was written from, kept again too; 用文件里的 the Agent's; ordinary edits apart from the Agent's words the reader's, over them the Agent's; what the file refused left out, a text, a deletion, words kept and refused again, words in a block the Agent deleted, in a commit that wrote something else or ids alone, of a list deleted item by item the items that went; 仍然删除 over the baseline's own item, alone and beside another block; 保留我的 after 确认 from the words the card showed), and the service's review started, grown, kept, reverted with the reader's edits kept, undone, kept over a restart, forgotten, never written into the report, and where the bar stands among the bottom panels (the middle, beside the nearest panel as it must, over them where there is no room).");
+console.log("Checked the Agent's changes: blocks added, changed and deleted by diffRows (lists and sections by what they hold, ids, indentation and natural HTML no change, twins by their order, a picture whole, an item's own words, the deleted blocks as the ghost shows them), a new document's starter filled none and the write right after it reviewed (nothing lasting between writes: no draft said or kept, an older state's draft read without it, a server's first look the starter filled, a document not new reviewed from its first write), the marks of words, the words taken out shown in a block and never its content, the reader's commits applied to the baseline (保留我的 the reader's, from the words it was written from, kept again too; 用文件里的 the Agent's; ordinary edits apart from the Agent's words the reader's, over them the Agent's; what the file refused left out, a text, a deletion, words kept and refused again, words in a block the Agent deleted, in a commit that wrote something else or ids alone, of a list deleted item by item the items that went; 仍然删除 over the baseline's own item, alone and beside another block; 保留我的 after 确认 from the words the card showed), and the service's review started, grown, kept, reverted with the reader's edits kept, undone, kept over a restart, forgotten, never written into the document (a folder's Gallery document, its review in its state by its file id), the deleted blocks the reader had just written said apart (`mine`: through the review's writes, back with 撤回's 撤销, gone with 确认), none of the 写作偏好 page's, and where the bar stands among the bottom panels (the middle, beside the nearest panel as it must, over them where there is no room).");

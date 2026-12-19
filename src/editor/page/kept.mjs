@@ -6,12 +6,12 @@
 // on the move (a rectangle read from a laid-out page is cheap, and a kept one would go stale with
 // every reflow). One observer for every list: a node added or taken off, or an attribute that may
 // change what a list finds or holds (what makes a block one, its kind, its class, hidden, inert, a
-// dialog open, a table locked), anywhere but in the editor's own nodes (data-doc-dev: its
+// dialog or a disclosure open, an Obsidian callout folded, a table locked), anywhere but in the editor's own nodes (data-doc-dev: its
 // drawings and controls, which hold no block), and each list is found again when next asked for.
 // What is still waiting to be said to the observer is taken first, so a list asked for in the same
 // task as the change is found again too.
 
-const ATTRIBUTES = ["data-ge-unit", "data-ge-new", "data-ge-unit-kind", "data-ge-grid", "data-ge-lock", "class", "hidden", "inert", "open"];
+const ATTRIBUTES = ["data-ge-unit", "data-ge-new", "data-ge-unit-kind", "data-ge-grid", "data-ge-lock", "class", "hidden", "inert", "open", "data-md-folded"];
 
 let version = 0;
 let observer = null; // made when a list is first asked for

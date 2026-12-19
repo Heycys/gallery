@@ -10,12 +10,14 @@ import embed from "./embed/index.mjs";
 import figure from "./figure/index.mjs";
 import file from "./file/index.mjs";
 import flowchart from "./flowchart/index.mjs";
+import footnote from "./footnote/index.mjs";
 import heading from "./heading/index.mjs";
 import highlight from "./highlight/index.mjs";
 import icon from "./icon/index.mjs";
 import image from "./image/index.mjs";
 import installed from "./installed/index.mjs";
 import list from "./list/index.mjs";
+import markdown from "./markdown/index.mjs";
 import math from "./math/index.mjs";
 import paragraph from "./paragraph/index.mjs";
 import quote from "./quote/index.mjs";
@@ -45,7 +47,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               without. What is hidden goes from "/", 在下方新建 and the handle's grid and nothing else
 //               (page/offered.mjs); its blocks, its Markdown shortcut and "Blocks at a glance" stay.
 //   units       the unit kinds it defines (blocks the reader selects, moves and deletes):
-//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, fromWords?, replacedByFile?, selectable?, picture?, looked?, attributes?, read } }
+//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, last?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, colorsBy?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, emptyWaits?, writtenEmpty?, fromWords?, replacedByFile?, selectable?, picture?, looked?, attributes?, read } }
 //               read: how gallery read writes a block of it (src/transfer/read-view.mjs, every kind has
 //               one: tests/unit/read.mjs): { name (what the view calls it), rows(node, view) (the default
 //               view's rows: read-rows.mjs), label?(node) (its name as it shows: 开头概括, 编号列表), title?(node,
@@ -65,7 +67,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               handle stands, "line" (the default: at its first line), "bar" (a bar along its right
 //               side: a section), "none" (none of its own: the blocks it holds have theirs) or "outer"
 //               (its container's: a tab's, the Sheet area's, on the tab row); below: false, its menu
-//               offers no new block below it (a tab, a Sheet area); boxed: a block with a frame of its
+//               offers no new block below it (a tab, a Sheet area); last: it stays the last block of its box, no
+//               block made or dropped after it (a Markdown page's footnotes' area: a click below it makes no
+//               paragraph, geometry.mjs endOf; a drop lands before it, drag/drop.mjs); boxed: a block with a frame of its
 //               own, no text flowing beside it: a double click between two of them makes a paragraph,
 //               a click to its right puts the caret after it (page/after/), Enter on it selected puts a paragraph after it unless
 //               it is a text block (beside.mjs), and it is a block of its own to Ctrl+A; beside: the
@@ -77,18 +81,24 @@ import { t } from "../../shared/i18n/index.mjs";
 //               change no height outside it, and what stands beside the page follows such a block's size
 //               (annotate/); entersAfter: that Enter alone (a Sheet area); resizable: the elements of
 //               it whose edges resize (a selector: resize/ knows how each is dragged, and takes one of
-//               this kind that matches); copy:
+//               this kind that matches); features: the profile's features (src/shared/profiles.mjs) its
+//               alignment (`align`) and its sizes (`sizes`) are asked by, where they are its own and not every
+//               block's (a table's frame: tableAlign, tableSize); copy:
 //               "itself", copied as itself (as a card is) although no card; clipboard: how an element of
 //               this kind is written out, where the first type of the kind does not say it (below).
 //               sizes: custom properties in its style attribute ("Sizes" in
-//               src/render/kit/styles/sizes.css) and the values each takes (a share, a length in px, none),
+//               src/render/kit/styles/sizes.css) and the values each takes (a share, a length in px, none, a
+//               shape `ratio` "W / H" of whole pixels: a picture's, styles/image.css),
 //               the one that says `height` being what its bottom edge sets (resize/);
 //               toggles: classes it may switch on the page, besides its colors (`colors`: the families of
 //               colors it takes, components/colors.mjs: ["text", "background"] for a text block (body text,
 //               headings, list items), ["background"] for a block of other blocks or of code (a highlight
 //               block, a disclosure, a code block); none without; `colorDefaults`: the color of a family it
 //               shows with none of it, when that is one of the nine (a callout's background: blue), which
-//               颜色 › marks for it in place of 默认, a pick of it taking the class away); attributes: attributes it may set on
+//               颜色 › marks for it in place of 默认, a pick of it taking the class away; `colorsBy`: on a page whose profile has no
+//               colors (src/shared/profiles.mjs `color`), the families it takes all the same where the profile has the
+//               feature named, { [feature]: families }: a highlight block's background on a Markdown page,
+//               { highlightColor: ["background"] }); attributes: attributes it may set on
 //               the page, each with the test of its values. icon: what its handle shows, for a
 //               kind no block type stands for (a type's own icon is its `types` entry's). removedEmpty:
 //               Backspace on the one empty block in it deletes it whole (a code block, a highlight block,
@@ -102,7 +112,14 @@ import { t } from "../../shared/i18n/index.mjs";
 //               that says `removedEmpty`. emptyYields: a block of it the reader made or moved, empty (no
 //               words, no formula, no chip), that someone else's write took out or put back where it was
 //               is no conflict: nothing of the reader's is lost (page/commit.mjs holdsNothing); and
-//               taken out, no change of the Agent's to review (source/changes.mjs diffRows).
+//               taken out, no change of the Agent's to review (source/changes.mjs diffRows). emptyWaits: on a
+//               page whose file holds no empty block of it (a local folder's Markdown, its map's profile), one
+//               made on the page and empty is no change until it has words (core.mjs collectEdits `quiet`), and one
+//               of the file the reader empties goes, deleted from the file, the page keeping it made there
+//               (collectEdits `emptied`); a function of the block says when one waits (an image: while it has no
+//               picture, its placeholder; a to-do item: while it has no words).
+//               writtenEmpty: one made on such a page is written at once, holding nothing but empty blocks
+//               that wait (a Markdown footnote: the reference made with it needs it in the file), never quiet.
 //               fromWords: a block of it can be made again from its words alone.
 //               replacedByFile: a file pasted at the caret in an empty block of it takes the block's place (the
 //               empty text block goes), else it goes after the block (page/clipboard/).
@@ -142,7 +159,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               flowchart's node: "paragraph", its title), which is turned into no other type (no
 //               转换为, no Markdown shortcut there) and has nothing made, dropped or pasted before it;
 //               Enter splits it, what follows the caret a plain paragraph below it (core.mjs firstLineOf);
-//               firstSays: what that first line says empty, under the caret;
+//               firstSays: what that first line says empty, under the caret; firstBold: its words are bold by
+//               default (a flowchart node's title, <p><strong>…</strong></p>): bold armed there while it is empty
+//               (format-bar/), which a footnote's first line is not;
 //               groups: a plain <div> with no class in it is a group of blocks, not a block of its own (the
 //               same boxes as the shared descriptions' GROUPING_FLOWS: tests/unit/components.mjs);
 //               holdsOne: a change that leaves it empty puts an empty paragraph in it, so there is always a
@@ -159,6 +178,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               its tag (ownerOf); attributes, the same by attribute
 //   sealed      a selector: what stands in such an element is no text of a text block around it, as
 //               a list item holding it (caret.mjs editable): its own text blocks are the only hosts in it
+//   atoms       inline elements of the document's own (page/own.mjs) the page makes anew, each a pattern
+//               of an element's whole markup: a commit writes one though the file holds none such (a
+//               Markdown footnote's reference, which the view writes so: source/checks.mjs knownIn)
 //   readOnly    why an element of it stays read-only, on hover and on a click (hints/): rules
 //               { rank, at, says }, at a selector found from the element (closest), or a function
 //               of the element saying whether the rule is its (an instance's own region, heldBy, which
@@ -167,7 +189,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               own. Every component's rules are tried in `rank` order, with the page's (PAGE below),
 //               and the first match wins: a rule ranked below the page's 80 goes before any control's,
 //               and is the one that can claim a button as its own.
-//   hosts       the kinds of text block it defines (data-ge-kind): { [kind]: { name, caps, tex?, wrapped?, parts?, opensBefore?, textFilters?, formula?, closed?, inner?, pictures?, lines?, blankSays?, placeholder?, untitled?, opensBody? } }, caps
+//   hosts       the kinds of text block it defines (data-ge-kind): { [kind]: { name, caps, tex?, wrapped?, parts?, opensBefore?, textFilters?, formula?, closed?, inner?, pictures?, lines?, blankSays?, placeholder?, untitled?, opensBody?, keepsSpaces? } }, caps
 //               ({ bound, blockLevel }) giving what such a text block can do (source/); opensBefore:
 //               Enter at its very start, with words in it, puts an empty paragraph before its block
 //               where it does not split, as one that splits does (typing/); textFilters: false, what
@@ -191,7 +213,10 @@ import { t } from "../../shared/i18n/index.mjs";
 //               is empty under the caret, whatever part it is (placeholderOf); untitled: it says its
 //               placeholder whenever it is empty, the caret in it or not (the page's title:
 //               typing/ updatePlaceholder); opensBody: Enter in it goes to the body, what
-//               follows the caret a new paragraph right below it (the page's title: typing/ enterBody)
+//               follows the caret a new paragraph right below it (the page's title: typing/ enterBody);
+//               keepsSpaces: every space of its text is a word, its edges and runs as written (a code
+//               block's code, a formula's TeX, an HTML block's words), so the commits compare the file's
+//               words with the page's as they are, never as a format holds words (commitEdits `alike`)
 //   placeholders  what an empty text block says while the caret is in it: { [part]: text }, part
 //               being a part of its shared description (src/shared/components/) whose element it is
 //               (placeholderOf); a heading's own is its type's `placeholder`, and a type's `placeholder:
@@ -199,9 +224,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               host's: a block of it says its placeholder whenever it is empty (a heading)
 //   types       the blocks the reader can make on the page or turn a block into (the "/" menu,
 //               Markdown shortcuts, the block menu), written by the server in the kit's plain markup:
-//               { [type]: { tag, className?, kind, box?, leaf?, wraps?, container?, part?, text?, inside?, tex?,
+//               { [type]: { tag, className?, kind, box?, leaf?, wraps?, keeps?, container?, part?, text?, inside?, tex?,
 //               empty?, resettable?, emptyToText?, bare?, placeholder?, untitled?, bar?, label?, icon?, hint?, markdown?, words?, turn?, menu?, fresh?,
-//               corner?, preload?, onSplit?, create?, takesAsIs?, gathers?, holder?, nests?, joins?, leadIcon?, fromSelection?, clipboard?, glance? } } and, for the blocks the page
+//               corner?, preload?, onSplit?, follows?, holds?, turnsInPlace?, enters?, create?, takesAsIs?, gathers?, holder?, nests?, joins?, leadIcon?, fromSelection?, clipboard?, glance? } } and, for the blocks the page
 //               and the server write apart from text, title?, content?, keyed?, written?,
 //               extras?, textHost?, blanks?, blankSays? (what each says is at its component). Leaves hold
 //               inline text; containers (`box`: the kind of box they are) hold blocks; bare: a block that
@@ -212,7 +237,9 @@ import { t } from "../../shared/i18n/index.mjs";
 //               quote's paragraph, a list item: typing/leave.mjs); emptyToText: Backspace in an
 //               empty block of the type turns it into an empty paragraph where it stands (a heading, small text: typing/leave.mjs). leaf: the text block a block turned
 //               into the type becomes; wraps: such a text block sits in a container of the type, found
-//               by `container` (a selector); text: a plain text leaf; empty: a leaf written with no
+//               by `container` (a selector); keeps(container): such a text block turned into another block the
+//               container holds stays in it where it was (a quote's paragraph, but the one line of a quote of nothing
+//               else: convert.mjs; turned into its leaf it leaves it); text: a plain text leaf; empty: a leaf written with no
 //               text too (a paragraph, a heading, a list item, a code block: an empty
 //               one stays; the page's core.mjs and the server's source/checks.mjs read
 //               this and nothing else); inside: the element its text is written in, as plain text
@@ -233,7 +260,13 @@ import { t } from "../../shared/i18n/index.mjs";
 //               (type-grid.mjs); preload: true, it needs something on the page as soon as a type grid
 //               offers it, and before a block with text is turned into it, which its page object's
 //               `preload` brings; onSplit(whole, tail): what the part split off a container of the type
-//               keeps of the whole (core.mjs newTail); create(what): how a type that is no text block is
+//               keeps of the whole (core.mjs newTail); follows(block, from): what a block of the type split off another
+//               takes of it (core.mjs newBlock: an item split off a Markdown page's task a task); holds(item): whether
+//               an item of another list is one of the type all the same (convert.mjs typeOf: a task among plain items a
+//               to-do); turnsInPlace(host, type, { offers }): a block of the type turned into `type` where it stands,
+//               its container as it is, true when it did (convert.mjs convertBlock: an item turned into a to-do on a
+//               Markdown page, a task into its list's kind); enters(block): what a block a conversion puts into a
+//               container of the type sheds (an item going into a numbered list a task no more); create(what): how a type that is no text block is
 //               made (convert.mjs convertBlock), here when it is DOM alone, as `create` of the page
 //               object otherwise. It does not give the data of a new block: it makes the node and
 //               places it, there being no model to place it from, and it
@@ -246,10 +279,14 @@ import { t } from "../../shared/i18n/index.mjs";
 //               takesAsIs: a block turned into it goes into it as it is, each keeping its type (a
 //               highlight block, a callout, a disclosure); gathers: several blocks turned into it at once
 //               are one block of it, their texts its lines in order (a code block, a formula block); holder: its place among the containers that turn into
-//               one another, what they hold carried along; nests: false, none inside another of its
+//               one another, what they hold carried along (one without `turn` none of the others turns into:
+//               an Obsidian callout, which a quote's 类型 makes); turnsAs: the type a block of it shows as in
+//               转换为 (an Obsidian callout, a quote of its type: 引用块, its own in the grid); nests: false, none inside another of its
 //               kind; joins: false, a block turned into it never joins the one beside it; leadIcon: the
-//               icon a new one opens with; fromSelection: { label, icon }, its row of the format bar's
-//               更多, which makes a block of it from the selected text (its page object's `fromSelection`).
+//               icon a new one opens with; fromSelection: { label, icon, keys?, rank }, its row of the format bar's
+//               更多 (`keys`: its shortcut, as shortcut() reads one; `rank`: its place among such rows, the lower first), which makes a block of it from the selected
+//               text (its page object's `fromSelection`; offered where its page object's selectionTakes(host, range)
+//               says so, else where the text takes links and the page is a document's).
 //   entry       a chip in the text that opens something of it (a link to a detail card): { at, removed },
 //               at a selector, removed what the page says when Backspace or Delete beside it took it
 //               away whole (typing/code-edges.mjs), edged as inline code is
@@ -376,7 +413,8 @@ import { t } from "../../shared/i18n/index.mjs";
 // type(host, text), text put in a text block of it that takes it as it is (`textFilters`: pasted, a
 // line break that came with no key); shortcut(host, data), what `data` just typed in a text block of it
 // makes before any type's `markdown` is read, true when it made something (a list in a cell);
-// fromSelection(), a block of its type made from the selected text; fromPage(page), one made from what
+// fromSelection(), a block of its type made from the selected text (selectionTakes(host, range): whether the format
+// bar offers it for words selected there); fromPage(page), one made from what
 // a web page says of itself (a link turned into a bookmark); pageIcon(), the page's own icon as it
 // shows, or nothing; columnOps, sectionOps, rowOps, what the block tools do with rows of columns and
 // with sections, and what the gaps in a row resize, read of whichever page object says them (as the
@@ -390,7 +428,7 @@ import { t } from "../../shared/i18n/index.mjs";
 // hold it (nothing where it writes nothing), what core.mjs dataChanges compares, dataIn(html), the same of
 // the file's markup of one (a block a commit wrote whole), dataMost, what one commit carries of it in
 // bytes, and definitionOf(unit), the stamp of what it was written by, which the commit carries;
-// prepare(block, node), of a kind of text block that says `closed` or `tex`, as editing starts,
+// prepare(block, node), of a kind of text block that says `closed` or `tex`, as editing starts (`node`: a tex one's element, a closed one's unit's),
 // returning its baseline where it has one; panel, an editor of it open over the page, which saving
 // waits for and which a press elsewhere, or the page saved or left, ends (`dismiss()`), `holds(node)`
 // saying what is no press elsewhere;
@@ -402,7 +440,7 @@ import { t } from "../../shared/i18n/index.mjs";
 // selected blocks indented or outdented; addNear(unit, before), the handle's "+" on a block of it,
 // undefined to leave it to the page; openAt(pre, point), code closed opened (caret.mjs).
 // A new kit component gets a folder of its own and a line below.
-export const COMPONENTS = [paragraph, heading, list, flowchart, quote, callout, highlight, details, code, divider, section, sheets, table, database, figure, image, file, bookmark, embed, columns, math, dialog, widget, icon, installed];
+export const COMPONENTS = [paragraph, heading, list, flowchart, quote, callout, highlight, details, code, divider, section, sheets, table, database, figure, image, file, bookmark, embed, columns, math, dialog, widget, icon, installed, markdown, footnote];
 
 // The "/" menu's groups, in order (MENU_GROUPS below says the same).
 const MENU_GROUP_ORDER = ["basic", "advanced"];
@@ -519,6 +557,9 @@ export const HOSTS = all("hosts");
 /** What a text block left blank says: its kind's or its type's (`blankSays`), or null. */
 export const blankSaysOf = (node) => HOSTS[node.getAttribute("data-ge-kind")]?.blankSays ?? BLOCK_TYPES[blockTypeOf(node)]?.blankSays ?? BLOCK_TYPES[textTypeOf(node)]?.blankSays ?? null;
 
+/** Whether every space of a text block of `kind` is a word, its edges and runs as written (`keepsSpaces`: code, a formula's TeX, an HTML block's words). */
+export const keepsSpaces = (kind) => Boolean(HOSTS[kind]?.keepsSpaces);
+
 /** Whether what is typed in a text block is read as text (`textFilters`: not in code, nor in a tab's name). */
 export const textFilters = (host) => HOSTS[host.getAttribute("data-ge-kind")]?.textFilters !== false;
 
@@ -550,7 +591,9 @@ const HINTS = COMPONENTS.flatMap((component) => Object.entries(component.placeho
  * `hosts`) or it is the part of a component that says (`placeholders` above), or null. Whatever the
  * block's source: a part of the file says the same as one made on the page.
  */
-export const placeholderOf = (host) => HOSTS[host.getAttribute("data-ge-kind")]?.placeholder ?? HINTS.find(({ match, at }) => host.closest(match)?.querySelector(at) === host)?.text ?? null;
+// An untitled host may say words of its own (data-ge-untitled: a local folder's Markdown page's title of its file's
+// name, src/server/folder-view.mjs) in place of its kind's.
+export const placeholderOf = (host) => (HOSTS[host.getAttribute("data-ge-kind")]?.untitled ? host.getAttribute("data-ge-untitled") || null : null) ?? HOSTS[host.getAttribute("data-ge-kind")]?.placeholder ?? HINTS.find(({ match, at }) => host.closest(match)?.querySelector(at) === host)?.text ?? null;
 
 // ---------- block types ----------
 
@@ -587,7 +630,7 @@ export const HOLDERS = inOrder((spec) => spec.holder);
 export const MENU_GROUPS = Object.fromEntries(MENU_GROUP_ORDER.map((group) => [group, inOrder((spec) => (spec.menu?.[0] === group ? spec.menu[1] : undefined))]));
 
 /** The types a block is made of from selected text, each with its row of the format bar's 更多 (`fromSelection`). */
-export const FROM_SELECTION = Object.entries(BLOCK_TYPES).filter(([, spec]) => spec.fromSelection).map(([type, spec]) => ({ type, ...spec.fromSelection }));
+export const FROM_SELECTION = Object.entries(BLOCK_TYPES).filter(([, spec]) => spec.fromSelection).map(([type, spec]) => ({ type, ...spec.fromSelection })).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
 
 /** The Markdown shortcuts at a block's start, in the order of the definitions: each rule with its type (`markdown` above). */
 export const MARKDOWN = Object.entries(BLOCK_TYPES).flatMap(([type, spec]) => (spec.markdown ?? []).map((rule) => ({ type, ...rule })));
@@ -637,7 +680,11 @@ export function shellShape(shell) {
  * has no class to tell it by (a paragraph, a heading, a list item). Null when none.
  */
 export function textTypeOf(element) {
-  return blockTypeOf(element) ?? PLAIN[element.localName] ?? null;
+  const marked = blockTypeOf(element);
+  if (marked) return marked;
+  // A plain h5/h6 is an author’s element in Gallery HTML, a heading block in Markdown.
+  if ((element.localName === "h5" || element.localName === "h6") && !element.closest?.("main[data-md-page]")) return null;
+  return PLAIN[element.localName] ?? null;
 }
 const PLAIN = {};
 for (const [type, spec] of Object.entries(BLOCK_TYPES)) {
@@ -652,6 +699,8 @@ export const HOST_COMPONENT = Object.fromEntries(COMPONENTS.flatMap((component) 
 // The elements that are one block (`components`, `attributes`), with the component of each.
 const ONE_BLOCK = COMPONENTS.flatMap((component) => [...(component.components ?? []).map((name) => `.${name}`), ...(component.attributes ?? []).map((name) => `[${name}]`)].map((at) => ({ at, name: component.name })));
 const ONE_BLOCK_AT = ONE_BLOCK.map(({ at }) => at).join(", ");
+/** The inline elements of the document's own the page makes anew (`atoms`): patterns of an element's whole markup (each a RegExp or { test(html) }). */
+export const MADE_ATOMS = COMPONENTS.flatMap((component) => component.atoms ?? []);
 /** What no text block around it reaches into (`sealed`), a selector, "" where no component says. */
 export const SEALED = COMPONENTS.map((component) => component.sealed).filter(Boolean).join(", ");
 
@@ -835,6 +884,16 @@ export const removedFromAnywhere = (kind) => UNITS[kind]?.removedEmpty === "anyw
 const NOTHING_EMPTY = flagged("emptyIsNothing");
 export const TEXT_BLOCKS = [...new Set(Object.values(BLOCK_TYPES).filter((spec) => NOTHING_EMPTY.has(spec.kind)).map((spec) => spec.tag)), ...Object.values(BOXES).filter((box) => box.emptyIsNothing).flatMap((box) => box.classes.map((rule) => `.${rule.class}`))].join(", ");
 
+/**
+ * Whether block `node` of kind `kind`, made on a page whose file holds none such (Markdown), waits (`emptyWaits`): true,
+ * one with no words (`empty(node)`); a function, as it says (an image with no picture yet: its placeholder).
+ */
+export const emptyWaits = (kind, node = null, empty = () => true) => {
+  const waits = UNITS[kind]?.emptyWaits;
+  return typeof waits === "function" ? Boolean(node && waits(node)) : Boolean(waits) && (!node || empty(node));
+};
+/** Whether a block of this kind made on such a page is written at once, empty (`writtenEmpty`: a Markdown footnote), never quiet. */
+export const writtenEmpty = (kind) => Boolean(UNITS[kind]?.writtenEmpty);
 /** Whether an empty unit of this kind someone else's write took out or put back raises no card (`emptyYields`). */
 export const emptyYields = (kind) => Boolean(UNITS[kind]?.emptyYields);
 
@@ -863,6 +922,9 @@ export const firstLineActs = (boxKind) => Boolean(BOXES[boxKind]?.firstLineActs)
 
 /** The type the first block of a box of this kind always is (`firstBlock`: a flowchart node's title, "paragraph"), or null. */
 export const firstBlockOf = (boxKind) => BOXES[boxKind]?.firstBlock ?? null;
+
+/** Whether that first line's words are bold by default (`firstBold`: a flowchart node's title). */
+export const firstBoldOf = (boxKind) => Boolean(BOXES[boxKind]?.firstBold);
 
 /** What that first line says empty (`firstSays`), or null. */
 export const firstSaysOf = (boxKind) => BOXES[boxKind]?.firstSays ?? null;
@@ -930,6 +992,9 @@ export const selectAllOf = (boxKind) => BOXES[boxKind]?.selectAll ?? null;
 /** Whether a block menu offers a new block below a unit of this kind (`below`: none for a tab or a Sheet area). */
 export const takesBelow = (kind) => UNITS[kind]?.below !== false;
 
+/** Whether a unit of this kind stays the last block of its box (`last`: a Markdown page's footnotes' area): nothing goes after it. */
+export const staysLast = (kind) => UNITS[kind]?.last === true;
+
 /** Where the handle of a unit of this kind stands: "line", "bar", "none" or "outer" (`handle`). */
 export const handleOf = (kind) => UNITS[kind]?.handle ?? "line";
 
@@ -941,13 +1006,14 @@ export function accepts(boxKind, unitKind) {
     case "root": return CHAPTER.has(unitKind) || !FIXED.has(unitKind); // chapters, and body text as a flow takes it
     case "flow": return !FIXED.has(unitKind);
     case "lines": return unitKind === "paragraph"; // the header: its lines (and the page's icon: `also`)
-    case "quote": return unitKind === "paragraph";
+    case "quote": return !FIXED.has(unitKind) && unitKind !== "columns"; // a quote holds blocks as a list item does (Notion's quote has children; stage P2e of the local folders' plan)
     case "column": return !FIXED.has(unitKind) && unitKind !== "columns"; // no row of columns in a column
     case "columns": return unitKind === "column";
     case "list": return unitKind === "item";
     case "nest": return !FIXED.has(unitKind) && unitKind !== "columns"; // a list item holds blocks after its text (no row of columns)
     case "steps": return unitKind === "step"; // a flowchart: its steps (nodes) alone
     case "tabs": return unitKind === "tab";
+    case "notes": return unitKind === "mdFootnote"; // a Markdown page's footnotes' area: its footnotes alone (components/footnote/)
     default: return false;
   }
 }
@@ -977,13 +1043,19 @@ export const COLOR_FAMILIES = Object.fromEntries(Object.entries(UNITS).filter(([
 
 /** The color of each family a unit kind shows with none of it, when that is one of the nine, by kind: those that say `colorDefaults` ({ background: "blue" }). */
 export const COLOR_DEFAULTS = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.colorDefaults).map(([kind, unit]) => [kind, unit.colorDefaults]));
+/** The families of colors a unit kind takes on a page of no colors where its profile has a feature, by kind, then feature: those that say `colorsBy`. */
+export const COLORS_BY = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.colorsBy).map(([kind, unit]) => [kind, unit.colorsBy]));
 
 /** Classes a block may switch on the page, by unit kind: its own, then its colors' (the server allows the same). */
 export const TOGGLES = Object.fromEntries(Object.entries(UNITS).map(([kind, unit]) => [kind, [...(unit.toggles ?? []), ...(COLOR_FAMILIES[kind] ?? []).flatMap((family) => COLOR_CLASSES[family])]]).filter(([, names]) => names.length > 0));
 
+/** The profile's features a unit kind's alignment and sizes are asked by, where its own ({ align, sizes }: a table's), by kind. */
+export const UNIT_FEATURES = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.features).map(([kind, unit]) => [kind, unit.features]));
+
 /**
  * Sizes a block may carry, by unit kind: custom properties in its style attribute ("Sizes" in
- * src/render/kit/styles/sizes.css) and the values each takes: a share (a number), a length in px, or none.
+ * src/render/kit/styles/sizes.css) and the values each takes: a share (a number), a length in px, or none; a shape (`ratio`: "W / H", whole
+ * pixels each).
  */
 export const SIZES = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.sizes).map(([kind, unit]) => [kind, unit.sizes]));
 
@@ -991,11 +1063,15 @@ export const SIZES = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) 
 // rounding error) is that, not out of range.
 const EDGE = 1e-9;
 
-/** The text a size is written as (a share to three places, a length to a whole px), or null when the kind does not take it. */
+/** The text a size is written as (a share to three places, a length to a whole px, a shape "W / H"), or null when the kind does not take it. */
 export function sizeValue(kind, name, value) {
   const rule = SIZES[kind]?.[name];
   if (!rule || typeof value !== "string") return null;
   const text = value.trim();
+  if (rule.ratio) {
+    const shape = /^(\d{1,5})\s*\/\s*(\d{1,5})$/.exec(text);
+    return shape && Number(shape[1]) > 0 && Number(shape[2]) > 0 ? `${Number(shape[1])} / ${Number(shape[2])}` : null;
+  }
   if (rule.none && text === "none") return text;
   const match = (rule.px ? /^(\d+(?:\.\d+)?)px$/ : /^(\d*\.?\d+)$/).exec(text);
   const number = match ? Number(match[1]) : NaN;

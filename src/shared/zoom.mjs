@@ -20,6 +20,7 @@ export const ZOOM_SKIP = [
   "a[href]", "button", "summary", "label", "select", "[role=button]", "[role=link]", "[role=tab]", "[data-doc-dialog-open]",
   ".doc-icon", ".doc-link-mention", ".doc-bookmark", ".doc-file",
   ".doc-zoom", "[data-doc-dev]",
+  "[data-ge-broken]", // a picture that does not show, the page's stand-in in its place (editor/page/folder-pictures.mjs)
 ].join(", ");
 
 /** The pictures the reader's runtime watches to offer to the keyboard (runtime/zoom.js), those of the rule among them. */

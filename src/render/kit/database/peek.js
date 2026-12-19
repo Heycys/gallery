@@ -39,17 +39,28 @@
 // screen moves as it does (the same slot, the same paragraph, the caret where it is). The details going, or going to
 // another record, it is taken away again (`drop`) where it is still none. Where nothing takes edits (an export) a
 // body shows as it is, read only, and a record with none its notes.
-import { titleProp } from "./data/values.js";
+//
+// Its record template (a slot of its pages named "template", src/shared/database.mjs templateOf: the body each record
+// made on the page starts with) is shown in the same details where the page edits (store.ui.template: 视图设置 › 记录模板,
+// app.js openTemplate): their bar at the side 收起, 居中打开 and, where which one of how many would be, 记录模板 in gray,
+// ··· holding 删除模板 alone; in the middle 在侧边打开, 记录模板, ··· and 关闭; no title and no values, a gray line
+// (新建的记录会带上这里的正文。) over its blocks, which the page edits as any body's. A record's blank body (none yet, or
+// empty paragraphs alone) shows 使用记录模板 over it where there is a template holding something, the page copying it in
+// (doc-database-template `apply`), gone as the body holds words.
+import { titleProp } from "../../../shared/grid/types.mjs";
 import { defaultOpen } from "./layouts.js";
-import { headNameInput, newPropMenu, propMenu } from "./props.js";
-import { isInlineEditable, openEditor } from "./editors.js";
-import { attr, fit, h, text, toggle, kids } from "./ui/dom.js";
-import { icon, sharedIcon, typeIcon } from "./ui/icons.js";
-import { anyOpen } from "./ui/menu.js";
-import { valueView } from "./ui/values.js";
+import { headNameInput } from "../../../shared/grid/name-field.mjs";
+import { newPropMenu, propMenu } from "../../../shared/grid/column-menu.mjs";
+import { isInlineEditable, openEditor } from "../../../shared/grid/editors.mjs";
+import { attr, fit, h, text, toggle, kids } from "../../../shared/grid/dom.mjs";
+import { icon, sharedIcon, typeIcon } from "../../../shared/grid/icons.mjs";
+import { anyOpen, item, pop } from "../../../shared/grid/menu.mjs";
+import { valueView } from "../../../shared/grid/values.mjs";
+import { gridHost } from "./grid-host.js";
 import { w } from "./words.js";
-import { RECORD_ATTRIBUTE, bodyOf, databasePages, newRecordId } from "../../../shared/database.mjs";
+import { RECORD_ATTRIBUTE, bodyOf, databasePages, newRecordId, templateOf } from "../../../shared/database.mjs";
 import { PROVISIONAL } from "../../../shared/provisional.mjs";
+import { isTypeCatch } from "../../../shared/type-catch.mjs";
 
 // px, the side's width by default: as Notion's side peek (its getSidePeekWidth), half the page's window (in the
 // workbench its frame's), no narrower than WIDTH and no wider than WIDEST, so that a wide window gives details wide
@@ -69,6 +80,10 @@ const FIRST = 6; // the columns the details at the side show before 另外 N 个
 // stands two to a row, each column about 245px at 620 (the user chose it knowing the columns are narrower).
 const TWO = 620;
 let peeks = 0; // each database's details their own name among the page's, in what they lend
+/** What the details of a database's record template go by where a record's id would (no record's id may hold a "#"). */
+export const TEMPLATE = "#template";
+// Whether a body holds nothing a reader wrote: empty paragraphs alone (none at all too), what the kit drew in it aside.
+const blankBody = (slot) => [...slot.children].filter((child) => !child.hasAttribute("data-doc-dev")).every((child) => child.localName === "p" && !child.textContent.trim() && !child.querySelector("img, [data-ge-atom], .doc-math-inline"));
 /** The mark on the slot of the body shown, and on the pages element while it is the details. */
 export const SHOWN = "data-doc-shown";
 export const PEEK = "data-doc-peek";
@@ -136,7 +151,7 @@ export function createPeek(store, db) {
 
   function close() {
     store.flush();
-    store.setUi({ peek: null });
+    store.setUi({ peek: null, template: false });
   }
 
   function go(id) {
@@ -161,7 +176,39 @@ export function createPeek(store, db) {
       rowMenu = null;
       return;
     }
-    if (shown) rowMenu = db.openRowMenu(shown.id, anchor) ?? null;
+    if (shown?.template) rowMenu = store.editable ? pop(store.layer, anchor, { width: 200, build: (card, api) => card.append(item({ icon: "trash", label: w("删除模板"), danger: true, onClick: () => { api.close(); removeTemplate(); } })) }) : null;
+    else if (shown) rowMenu = db.openRowMenu(shown.id, anchor) ?? null;
+  }
+
+  // ---------- its record template ----------
+  // 删除模板: the page takes it away with its blocks (one step); the details go as it does (bodies).
+  function removeTemplate() {
+    store.flush();
+    store.host.dispatchEvent(new CustomEvent("doc-database-template", { bubbles: true, cancelable: true, detail: { remove: true } }));
+  }
+  // Whether the database has a template holding something to copy (the page copies nothing of one of empty paragraphs).
+  const templateHolds = () => {
+    const slot = templateOf(store.host);
+    return Boolean(slot) && !blankBody(slot);
+  };
+  // 使用记录模板 shown over a record's blank body where the page edits and there is a template to copy.
+  function useShown(part = shown) {
+    if (!part?.use) return;
+    part.use.hidden = !(store.editable && part.slot && templateHolds() && blankBody(part.slot));
+  }
+  // 使用记录模板 pressed: the page puts a copy of the template in the body (one step; the record's id on its row where its body
+  // was made for it before its first word: giveId), or says why not.
+  function useTemplate() {
+    if (!shown?.slot || shown.template) return;
+    const record = spare && spare.slot === shown.slot ? spare.record : shown.id;
+    const detail = { apply: { record } };
+    if (store.host.dispatchEvent(new CustomEvent("doc-database-template", { bubbles: true, cancelable: true, detail }))) {
+      if (detail.refused === "size") store.snack(w("正文合起来太大，没能带上模板。"));
+      else if (detail.refused === "unsaved") store.snack(w("模板里有块还没保存，没能带上模板。"));
+      else if (detail.refused === "copy") store.snack(w("模板里有{0}：文档自己的块不能在页面上复制，没能带上模板。", detail.kind || w("组件")));
+      return;
+    }
+    useShown();
   }
 
   // A popover shown in the top layer (over what was there before it).
@@ -174,8 +221,12 @@ export function createPeek(store, db) {
     }
   };
 
-  /** The details of record `id` drawn anew, `mode` "side" or "center", in its body's pages where it has one (`slot`); `slide`: coming in. */
+  /**
+   * The details of record `id` drawn anew, `mode` "side" or "center", in its body's pages where it has one (`slot`); `slide`:
+   * coming in. `id` TEMPLATE: those of its record template (`slot`), no title, no values.
+   */
   function build(id, mode, slot, { slide = false } = {}) {
+    const template = id === TEMPLATE;
     const scrolled = shown?.id === id ? shown.panel.scrollTop : 0;
     takeDown();
     // Details still sliding away in the pages these are drawn in: gone at once.
@@ -198,15 +249,21 @@ export function createPeek(store, db) {
     const flag = h("span", { class: "peek-flag", hidden: true }, w("已不符合当前筛选"));
     const split = h("span", { class: "peek-split", "aria-hidden": "true" });
     const gap = h("span", { class: "peek-gap" });
-    const nav = h("div", { class: "peek-nav", role: "toolbar" }, ...(side ? [shut, swap, split, prev, next, count, flag, gap, more] : [swap, split, prev, next, count, flag, gap, more, shut]));
+    // The template's: which one it is, where which one of how many would be.
+    if (template) text(count, w("记录模板"));
+    const middle = template ? [count] : [prev, next, count, flag];
+    const nav = h("div", { class: "peek-nav", role: "toolbar" }, ...(side ? [shut, swap, split, ...middle, gap, more] : [swap, split, ...middle, gap, more, shut]));
     const title = h("textarea", { class: "peek-title", rows: "1", placeholder: w("无标题"), spellcheck: "false" });
     const props = h("div", { class: "peek-props" });
     const sep = h("div", { class: "peek-sep" });
     // Where its body would be, for a record with none that no editor takes edits of: its notes, read only.
     const field = slot ? null : h("div", { class: "peek-body-new" });
+    // 使用记录模板, over a blank body the page edits (useShown).
+    const use = slot && !template ? h("button", { type: "button", class: "peek-use-template", hidden: true }, icon("template", 16), h("span", null, w("使用记录模板"))) : null;
+    use?.addEventListener("click", () => useTemplate());
     // What stands still as the details scroll (sticky, the first thing in them): the bar at their top, the edge at their left.
     const pin = h("div", { class: "db-peek-pin" }, nav);
-    const chrome = h("div", { class: "db-peek-chrome" }, title, props, sep, field);
+    const chrome = template ? h("div", { class: "db-peek-chrome" }, h("div", { class: "peek-template-note" }, w("新建的记录会带上这里的正文。"))) : h("div", { class: "db-peek-chrome" }, title, props, sep, use, field);
     for (const node of [pin, chrome]) node.addEventListener("mousedown", (event) => event.stopPropagation());
     let panel;
     let root;
@@ -225,7 +282,7 @@ export function createPeek(store, db) {
       // At the side the page beside them is still in sight: what stands at its bottom stays the page's (the editor's SURFACE_SIDE).
       panel.setAttribute(SURFACE, mode === "side" ? "side" : "");
       panel.setAttribute("role", "dialog");
-      panel.setAttribute("aria-label", w("记录详情"));
+      panel.setAttribute("aria-label", template ? w("记录模板") : w("记录详情"));
     } else {
       panel = h("div", { class: `peek ${mode}`, role: "dialog", "aria-label": w("记录详情") }, pin, chrome);
     }
@@ -259,8 +316,8 @@ export function createPeek(store, db) {
       sideRoom(Math.min(widthOf(), innerWidth));
     }
     panel.scrollTop = scrolled;
-    shown = { id, mode, slot, root, panel, mask, pin, nav, chrome, title, props, sep, field, prev, next, count, flag, more, edge, two: false, lent: false };
-    wireTitle(shown);
+    shown = { id, template, mode, slot, root, panel, mask, pin, nav, chrome, title, props, sep, field, use, split, prev, next, count, flag, more, edge, two: false, lent: false };
+    if (!template) wireTitle(shown);
     // One the page could not make a body for yet (a database made a moment ago, its first save on its way): asked again as it is pressed.
     field?.addEventListener("pointerdown", () => { if (store.editable) update(); });
     const moving = slide && mode === "side" && panel.animate;
@@ -286,12 +343,14 @@ export function createPeek(store, db) {
   /**
    * The details at the side (`part`) told to whoever shows the page, which draws their bar in its top bar where it
    * takes it: `motion` "in" or "out" as they start to slide (null: at once). Taken, the bar is not drawn in them.
-   * `part` null: they are gone.
+   * `part` null: they are gone. While a database stands over the whole page nothing of the workbench's top bar stands over
+   * the frame (it gives way to the database's head: the workbench's Topbar.tsx), so they keep their bar, one lent before
+   * taken back, and lend it again as the page is back (doc-database-full-change).
    */
   let told = null; // what was lent last, but its motion
   function lend(part, motion = null) {
     let detail = { key, open: false };
-    if (part) {
+    if (part && !document.documentElement.classList.contains("doc-database-full")) {
       // Its width as its style says (no layout asked for as it is drawn), no wider than the window.
       const style = getComputedStyle(part.panel);
       const width = Math.min(parseFloat(part.panel.style.width) || part.panel.getBoundingClientRect().width, innerWidth);
@@ -307,6 +366,10 @@ export function createPeek(store, db) {
     part.lent = taken;
     toggle(part.pin, "lent", taken);
   }
+  const onFull = () => {
+    if (shown?.mode === "side") lend(shown);
+  };
+  addEventListener("doc-database-full-change", onFull);
   const motionOf = (motion) => (motion ? { way: motion, duration: still() ? FADE : SLIDE, easing: EASE, fade: still() } : null);
   // Told again where what it says may have changed (the theme: its colors; the window: its width, by which its values
   // may stand two to a row or one). The window changed (in the workbench its frame, as its sidebar opens or closes),
@@ -438,8 +501,8 @@ export function createPeek(store, db) {
   };
   // The body the page made for record `id` (by its id now, or the one it is to have), while it is still none.
   const spareOf = (id) => (spare && (spare.row === id || spare.record === id) && spare.slot.isConnected && spare.slot.hasAttribute(PROVISIONAL) && spare.slot.parentElement?.parentElement === store.host ? spare.slot : null);
-  // What the details of record `id` are drawn around now: its body, or the body made for it.
-  const slotNow = (id) => bodyOf(store.host, id) ?? spareOf(id);
+  // What the details of record `id` are drawn around now: its body, or the body made for it (TEMPLATE: the template, where the page edits).
+  const slotNow = (id) => (id === TEMPLATE ? (store.editable ? templateOf(store.host) : null) : bodyOf(store.host, id) ?? spareOf(id));
 
   /**
    * The slot the details of `row` are drawn in: its body, or where no editor takes edits none; else the body the page
@@ -465,7 +528,7 @@ export function createPeek(store, db) {
    * its row given the id its body goes by (data-record), what this reading holds of it following (renameRecord, and
    * the details', so that they are not drawn anew), its notes taken away (they are its body's words now).
    */
-  function giveId(from, id) {
+  function giveId(from, id, { keepNotes = false } = {}) {
     const row = store.doc.rows.find((each) => each.id === id) ?? store.doc.rows.find((each) => each.id === from);
     if (!row) return;
     if (row.id !== id) {
@@ -474,7 +537,7 @@ export function createPeek(store, db) {
       if (shown?.id === was) shown.id = id;
       if (spare?.row === was) spare.row = id;
     }
-    const notes = notesOf();
+    const notes = keepNotes ? null : notesOf();
     const named = (each) => ({
       ...each,
       named: true,
@@ -482,6 +545,21 @@ export function createPeek(store, db) {
       attrs: { row: [...(each.attrs?.row ?? []).filter(({ name }) => name !== RECORD_ATTRIBUTE), { name: RECORD_ATTRIBUTE, value: id }], cells: each.attrs?.cells ?? {} },
     });
     store.commit((d) => ({ ...d, rows: d.rows.map((each) => (each.id === id ? named(each) : each)) }));
+  }
+
+  /**
+   * Record `rowId` given an id of its own where its row says none (a link to it copied: app.js copyLink), as its body's
+   * first word gives it one (giveId: one step of undo, what this reading holds of it following), its notes kept: the
+   * id the body made for it before its first word goes by where there is one. Its id; null for no such record.
+   */
+  function nameRecord(rowId) {
+    const row = store.doc.rows.find((each) => each.id === rowId);
+    if (!row) return null;
+    if (row.named) return row.id;
+    const taken = new Set([...store.doc.rows.map((each) => each.id), ...databasePages(store.host).slots.map((slot) => slot.record).filter(Boolean)]);
+    const id = spare?.row === rowId ? spare.record : newRecordId(taken);
+    giveId(rowId, id, { keepNotes: true });
+    return store.doc.rows.some((each) => each.id === id && each.named) ? id : null;
   }
 
   // The body made for a record with none taken away again by the page, where it is still none (doc-database-body, `drop`).
@@ -545,7 +623,7 @@ export function createPeek(store, db) {
     if (!add) {
       add = h("button", { type: "button", class: "peek-add" }, icon("plus", 14), w("添加属性"));
       add.addEventListener("click", () => {
-        newPropMenu(store, db, { anchor: add, onCreated: (id, type) => {
+        newPropMenu(gridHost(store, db), { anchor: add, onCreated: (id, type) => {
           if (type !== "formula") return;
           requestAnimationFrame(() => {
             const label = shown?.props.querySelector(`.peek-prop[data-prop="${CSS.escape(id)}"] .peek-label`);
@@ -556,7 +634,13 @@ export function createPeek(store, db) {
     }
     // 添加属性 where every column shows (a column added would stand among those folded).
     add.hidden = !store.editable || (folded > 0 && !open);
-    props.replaceChildren(...kids(...nodes, folded ? fold : null, add));
+    // Put in order where they stand: a value edited keeps its element in place. replaceChildren takes every value out and
+    // puts it back, which blurred the field typed in, and its editor closed after the first letter or word written.
+    const want = kids(...nodes, folded ? fold : null, add);
+    want.forEach((node, at) => {
+      if (props.children[at] !== node) props.insertBefore(node, props.children[at] ?? null);
+    });
+    while (props.children.length > want.length) props.lastElementChild.remove();
   }
 
   function makeProp(id) {
@@ -607,7 +691,7 @@ export function createPeek(store, db) {
     place.replaceChildren();
     editing = { propId: prop.id, handle: null };
     let handle = null;
-    handle = openEditor(store, { row, prop, place, surface: "peek", onDone: () => {
+    handle = openEditor(gridHost(store, db), { row, prop, place, surface: "peek", onDone: () => {
       if (editing?.handle && handle && editing.handle !== handle) return;
       editing = null;
       const now = store.doc.rows.find((each) => each.id === row.id);
@@ -632,14 +716,14 @@ export function createPeek(store, db) {
     const prop = store.byId[propId];
     if (!prop) return;
     if (!page) {
-      const input = headNameInput(store, prop, { onEnter: () => menu?.close() });
+      const input = headNameInput(gridHost(store, db), prop, { onEnter: () => menu?.close() });
       renaming = { propId, input };
       label.classList.add("head-edit");
       label.querySelector(".peek-name").replaceWith(input.element);
       input.input.focus();
       input.input.select();
     }
-    const card = propMenu(store, db, {
+    const card = propMenu(gridHost(store, db), {
       propId,
       anchor: label,
       inlineName: !page,
@@ -765,7 +849,8 @@ export function createPeek(store, db) {
   const onKey = (event) => {
     if (!shown || event.isComposing || event.keyCode === 229 || event.defaultPrevented || anyOpen(store.layer) || editing) return;
     const target = event.target instanceof Element ? event.target : null;
-    const typing = target?.closest("input, textarea, [contenteditable=\"true\"]");
+    const field = target?.closest("input, textarea, [contenteditable=\"true\"]");
+    const typing = field && !isTypeCatch(field) ? field : null; // a table's own field (shared/type-catch.mjs): no typing
     if (event.key === "Escape") {
       // A field of the details' own left; in the body, the page editor's keys (it selects the block).
       if (typing && (shown.chrome.contains(typing) || shown.pin.contains(typing))) typing.blur();
@@ -786,7 +871,28 @@ export function createPeek(store, db) {
   };
   addEventListener("keydown", onKey);
 
+  // The details of its record template (store.ui.template, no record open): gone where it has none, or nothing edits.
+  function showTemplate() {
+    const slot = slotNow(TEMPLATE);
+    if (!slot) {
+      store.ui.template = false;
+      takeDown({ slide: true, release: true });
+      return;
+    }
+    if (spare) letGo();
+    const mode = modeOf();
+    if (!shown || shown.id !== TEMPLATE || shown.mode !== mode || shown.slot !== slot) build(TEMPLATE, mode, slot, { slide: !shown });
+    const part = shown;
+    part.more.hidden = false;
+    if (part.mode === "side") {
+      setWidth(part.panel, widthOf());
+      sideRoom(Math.min(widthOf(), innerWidth));
+      lend(part);
+    }
+  }
+
   function update() {
+    if (store.ui.template && !store.ui.peek) return showTemplate();
     const id = store.ui.peek;
     const row = id ? store.doc.rows.find((each) => each.id === id) : null;
     if (!row) {
@@ -814,9 +920,13 @@ export function createPeek(store, db) {
     part.prev.disabled = !prev;
     part.next.disabled = !next;
     text(part.count, at >= 0 ? `${at + 1} / ${total}` : "");
+    // A record the view does not show (a link to it opened it: app.js reveal) has no place among its records: no record
+    // before it or after it, no count.
+    for (const node of [part.split, part.prev, part.next, part.count]) node.hidden = at < 0;
     part.flag.hidden = !store.rowsOf().stale.has(id);
     // ···: the record's menu, where the reader's changes are written.
     part.more.hidden = !editable;
+    useShown(part);
     if (part.mode === "side") {
       setWidth(part.panel, widthOf());
       sideRoom(Math.min(widthOf(), innerWidth));
@@ -834,16 +944,21 @@ export function createPeek(store, db) {
 
   return {
     update,
+    nameRecord,
     /** Its records' bodies changed (one made or taken away: the page's step, its undo, someone else's write): drawn again. */
     bodies() {
       if (shown && shown.slot !== slotNow(shown.id)) update();
+      else useShown();
     },
+    /** Words typed in its bodies (its template's too): 使用记录模板 shown or not. */
+    bodyWords: () => useShown(),
     destroy() {
       removeEventListener("keydown", onKey);
       removeEventListener("doc-theme-change", tellAgain);
       removeEventListener("resize", tellAgain);
       removeEventListener("doc-record-tool", onTool);
       removeEventListener("doc-record-edge", onEdge);
+      removeEventListener("doc-database-full-change", onFull);
       takeDown();
       for (const each of [...leaving]) each.end();
       letGo();

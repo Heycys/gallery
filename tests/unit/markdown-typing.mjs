@@ -1,0 +1,117 @@
+import "./workspace-env.mjs";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { createCommits } from "../../src/editor/page/commit.mjs";
+import { captureLayout, collectEdits, editorHandles, prepareBlock } from "../../src/editor/page/core.mjs";
+import { commitEdits, instrument } from "../../src/editor/source.mjs";
+import { view } from "../../src/formats/markdown/index.mjs";
+
+// Compare the real observer, both its callback and takeRecords(), with a fresh read of
+// the whole DOM each time. Count the full walks too, so a permanent fallback cannot pass.
+const text = Array.from({ length: 1010 }, (_, i) => `Paragraph ${i} 正文`).join("\n\n");
+const source = view(text, { doc: "mdtyping", name: "note.md" }).text;
+const { html, map } = instrument(source);
+map.profile = "markdown";
+const window = new JSDOM(html).window;
+const { document } = window;
+const baselines = new Map();
+for (const host of document.querySelectorAll("[data-ge-block]")) {
+  const id = Number(host.dataset.geBlock);
+  baselines.set(id, prepareBlock(host, map.blocks[id]));
+}
+let layout = captureLayout(document, map);
+const commits = createCommits({ root: document, map, baselines, units: new Map(), boxes: new Map(), getLayout: () => layout, setLayout: (next) => { layout = next; } });
+const [p, q] = document.querySelectorAll("main p");
+const layer = document.createElement("div");
+layer.className = "ge-layer";
+layer.dataset.docDev = "";
+document.body.append(layer);
+const note = document.createElement("div");
+note.className = "ge-note-add";
+editorHandles.add(note);
+const original = p.firstChild.data;
+let walks = 0;
+const query = document.querySelectorAll.bind(document);
+document.querySelectorAll = (selector) => {
+  if (selector === "[data-ge-block]") walks++;
+  return query(selector);
+};
+function compare(label, full) {
+  walks = 0;
+  const got = commits.collect();
+  if (full !== undefined) assert.equal(walks > 0, full, label);
+  const expected = collectEdits(document, baselines, layout, { holdEmpty: true });
+  assert.deepEqual(got, expected, label);
+  return got;
+}
+compare("initial", true);
+layer.append(note);
+note.style.left = "12px";
+compare("hover at a paragraph", false);
+const lookalike = note.cloneNode();
+layer.append(lookalike);
+note.remove();
+compare("a control plus a different node", true);
+p.firstChild.appendData("一");
+p.setAttribute("data-ge-long-run", "");
+compare("the first key", false);
+p.firstChild.appendData("二");
+await Promise.resolve();
+p.firstChild.appendData("🧡");
+const edited = compare("two batches in the same paragraph", false);
+assert.equal(commits.current(edited), true);
+p.firstChild.data = original;
+assert.equal(commits.current(edited), false);
+compare("back to the baseline", false);
+p.firstChild.data = " ";
+compare("the paragraph might disappear", true);
+p.firstChild.data = original;
+compare("words again", true);
+p.firstChild.appendData("甲");
+await Promise.resolve();
+q.firstChild.appendData("乙");
+compare("two different hosts", true);
+q.firstChild.deleteData(q.firstChild.length - 1, 1);
+compare("another paragraph is dirty", true);
+p.firstChild.appendData("丙");
+compare("continuing an ordinary edit", false);
+const built = commits.build();
+layer.append(note);
+p.firstChild.appendData("丁");
+note.remove();
+const receipt = commitEdits({ current: source, opening: source, ...built.request });
+assert.ok(receipt.text.includes(original + "甲丙"));
+commits.apply(built.pending, receipt);
+assert.equal(compare("typed before the receipt", false).edits[0].parts[0].html, original + "甲丙丁");
+p.firstChild.appendData("戊");
+compare("same paragraph after the receipt", false);
+let saved = receipt.text;
+function take(change) {
+  const next = commits.build();
+  change();
+  const applied = commitEdits({ current: saved, opening: saved, ...next.request });
+  assert.equal(applied.texts[0].status, "applied");
+  commits.apply(next.pending, applied);
+  saved = applied.text;
+}
+take(() => q.firstChild.appendData("mixed"));
+assert.equal(compare("another paragraph changed in flight", true).edits.length, 1);
+q.firstChild.deleteData(q.firstChild.length - 5, 5);
+p.firstChild.appendData("typed");
+compare("pending second save", true);
+take(() => p.firstChild.deleteData(p.firstChild.length - 5, 5));
+assert.equal(compare("undone before the answer", false).edits.length, 1);
+take(() => { p.setAttribute("title", "queued"); });
+compare("a structural change before the answer", true);
+p.setAttribute("title", "test");
+compare("attribute", true);
+p.innerHTML = "Hi <em>world</em>";
+compare("markup", true);
+p.querySelector("em").firstChild.appendData("!");
+compare("inside a mark", true);
+p.before(q);
+compare("a move", true);
+p.firstChild.appendData("A");
+compare("the move has not been saved", true);
+window.close();
+console.log("markdown-typing passed");

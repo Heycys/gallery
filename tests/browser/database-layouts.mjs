@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { SAMPLE } from "../fixtures/database/sample.mjs";
 import { TASKS } from "./database.mjs";
+import { STARTER_AREA } from "./scenarios/sidebar-places.mjs";
 
 // GALLERY_TEST_SHOTS=<folder> keeps the pictures the scenarios take (none taken without it).
 const SHOTS = process.env.GALLERY_TEST_SHOTS || null;
@@ -471,7 +472,7 @@ export const databaseLayoutScenarios = {
   },
 
   // A board's column dragged by its left part: the next column gives way once the dragged one's right edge is past
-  // that column's middle, the pointer far from it (ui/reorder.js by src/shared/drag-place.mjs: by the column, not the
+  // that column's middle, the pointer far from it (src/shared/grid/reorder.mjs by src/shared/drag-place.mjs: by the column, not the
   // pointer); let go, the options' order written, one undo; Esc while held puts it back and writes nothing, the
   // release after it naming nothing.
   async databaseBoardColumnEdge(t) {
@@ -548,7 +549,7 @@ export const databaseLayoutScenarios = {
   },
 
   // A board's columns: one dragged before another (the options' order in the file, one step); one's name typed
-  // in its head, its own words made editable where they stand (none moved, no box: ui/words-field.js), the option and
+  // in its head, its own words made editable where they stand (none moved, no box: src/shared/grid/words-field.mjs), the option and
   // every cell of it renamed, one step; its menu (rename, counts as done, delete, its colors); a new one from the round
   // + past the last, named where it stands; a view's tab renamed the same way.
   async databaseBoardColumns(t) {
@@ -650,6 +651,158 @@ export const databaseLayoutScenarios = {
     await t.settle();
     t.check(boardIn(await t.read())?.name === "推进看板" && (await page.evaluate(() => document.querySelector(".doc-database-app .tab.on .tab-name")?.textContent)) === "推进看板", "Esc gives back its name", JSON.stringify(boardIn(await t.read())?.name));
     t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // A board's hidden columns (the view's `boardHidden`, the reference editor's 隐藏分组; agent-sim 2026-11-24: an Agent wrote
+  // "boardHidden": ["P2"] and the column stayed): one an Agent hides is not drawn, nor its cards, and gallery check
+  // says so; a column's ··· has 隐藏这一列 under 重命名 (the column of no value a ··· of its own, that alone), one
+  // undo each, `boardHidden` in the file by the options' ids ("__none" the column of no value); the view's settings (布局)
+  // list every column with its count and its eye (a hidden one's name faded), a press shows or hides one, 全部显示 and
+  // 全部隐藏 the lot; all hidden says so with a button giving them back; another column to go by, or the option deleted,
+  // leaves none hidden by it (the same step); an export hides them as well, with no control to hide one.
+  async databaseBoardHidden(t) {
+    const { page } = t;
+    const none = "<tr><td>没分类的事</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>";
+    const withNone = (text) => text.replace("</tbody>", `${none}\n        </tbody>`);
+    const hidingBoard = ALL.replace(BOARD, '{ "id": "v2", "name": "推进看板", "layout": "board", "boardBy": "status", "boardHidden": ["已完成"] }');
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${withNone(hidingBoard)}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    await showView(t, 1);
+    await look(t, "light", "zh");
+    const columns = () => page.evaluate(() => [...document.querySelectorAll(".doc-database-app .board-col")].map((column) => column.dataset.col));
+    const cards = () => page.evaluate(() => document.querySelectorAll(".doc-database-app .board .card").length);
+    const same = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+    const hiddenIn = async () => boardIn(await t.read())?.boardHidden;
+    // A column's ··· opened (the pointer on its head first: the ··· shows while it is on the column).
+    const openMenu = async (key) => {
+      await page.mouse.move(...Object.values(await spot(t, `.doc-database-app .board-col[data-col="${key}"] .board-head`)));
+      await t.sleep(150);
+      await page.evaluate((key) => document.querySelector(`.doc-database-app .board-col[data-col="${key}"] .board-acts .icon-btn`).click(), key);
+      await t.sleep(250);
+    };
+    const menuItems = () => page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].map((row) => row.textContent.trim()));
+    const press = (words) => page.evaluate((words) => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((node) => node.textContent.includes(words)).click(), words);
+    const listed = () => page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .board-col-row")].map((row) => `${row.querySelector(".menu-label").textContent}:${row.querySelector(".col-n").textContent}${row.classList.contains("col-hidden") ? ":hidden" : ""}`));
+    const allButton = () => page.evaluate(() => document.querySelector('.doc-database-app .popover [data-field="board-columns-all"]')?.textContent ?? null);
+    const toSettings = async () => {
+      await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings").click());
+      await t.sleep(250);
+      await press("布局");
+      await t.sleep(250);
+    };
+
+    // What an Agent wrote: 已完成 hidden by its name, so no column of it and no card.
+    t.check(same(await columns(), ["待开始", "进行中", ""]) && (await cards()) === 3, "an Agent's boardHidden: the column and its card not drawn", JSON.stringify([await columns(), await cards()]));
+    const said = t.checkReport();
+    t.check(said.includes("board by 状态: 待开始 1 · 进行中 1 · 无状态 1; hidden: 已完成 1") && !said.includes("hides no column"), "gallery check says which are hidden, and no longer that it hides none", said.split("\n").filter((line) => line.includes("board by")).join("|"));
+    await toTop(t);
+    await shoot(t, "board-hidden-light");
+    await look(t, "dark", "zh");
+    await shoot(t, "board-hidden-dark");
+    await look(t, "light", "zh");
+
+    // The settings list them: 已完成 hidden, shown again by a press on its row (the file has none hidden then).
+    await toSettings();
+    t.check(same(await listed(), ["待开始:1", "进行中:1", "已完成:1:hidden", "无状态:1"]) && (await allButton()) === "全部显示", "the settings list every column with its count, the hidden one marked; 全部显示", JSON.stringify([await listed(), await allButton()]));
+    await shoot(t, "board-hidden-settings-light");
+    await look(t, "dark", "zh");
+    await shoot(t, "board-hidden-settings-dark");
+    await look(t, "light", "zh");
+    const faded = await page.evaluate(() => { const row = document.querySelector('.doc-database-app .popover .board-col-row[data-col="已完成"]'); return [getComputedStyle(row.querySelector(".menu-label")).opacity, getComputedStyle(document.querySelector('.doc-database-app .popover .board-col-row[data-col="待开始"] .menu-label')).opacity]; });
+    t.check(faded[0] === "0.4" && faded[1] === "1", "a hidden column's name faded to 40%", JSON.stringify(faded));
+    await page.evaluate(() => document.querySelector('.doc-database-app .popover .board-col-row[data-col="已完成"]').click());
+    await t.settle();
+    t.check(same(await columns(), ["待开始", "进行中", "已完成", ""]) && (await hiddenIn()) === undefined && (await allButton()) === "全部隐藏", "a press on its row shows it: the column back, none hidden in the file; 全部隐藏", JSON.stringify([await columns(), await hiddenIn(), await allButton()]));
+    await page.keyboard.press("Escape");
+    await t.sleep(200);
+
+    // A column's ··· : 隐藏这一列 under 重命名; one step of undo.
+    await openMenu("已完成");
+    const menu = await menuItems();
+    t.check(menu.indexOf("隐藏这一列") === menu.indexOf("重命名") + 1 && menu.includes("删除这一列"), "its menu: 隐藏这一列 right under 重命名", JSON.stringify(menu));
+    await toTop(t);
+    await shoot(t, "board-hidden-menu-light");
+    await press("隐藏这一列");
+    await t.settle();
+    t.check(same(await columns(), ["待开始", "进行中", ""]) && (await cards()) === 3 && same(await hiddenIn(), ["已完成"]), "hidden: its column and cards gone, boardHidden in the file", JSON.stringify([await columns(), await cards(), await hiddenIn()]));
+    await undo(t);
+    t.check(same(await columns(), ["待开始", "进行中", "已完成", ""]) && (await hiddenIn()) === undefined, "one undo brings it back, boardHidden out of the file", JSON.stringify([await columns(), await hiddenIn()]));
+
+    // The column of no value: a ··· of its own, 隐藏这一列 alone.
+    await openMenu("");
+    t.check(same(await menuItems(), ["隐藏这一列"]), "the column of no value: its menu is 隐藏这一列 alone", JSON.stringify(await menuItems()));
+    await press("隐藏这一列");
+    await t.settle();
+    t.check(same(await columns(), ["待开始", "进行中", "已完成"]) && same(await hiddenIn(), ["__none"]), "hidden: written as __none", JSON.stringify([await columns(), await hiddenIn()]));
+    await toSettings();
+    t.check(same(await listed(), ["待开始:1", "进行中:1", "已完成:1", "无状态:1:hidden"]), "listed as hidden, to be shown again", JSON.stringify(await listed()));
+    // 全部隐藏 (all shown but one: 全部显示 first): every column hidden, the board says so and gives them back.
+    t.check((await allButton()) === "全部显示", "some hidden: 全部显示", String(await allButton()));
+    await page.evaluate(() => document.querySelector('.doc-database-app .popover [data-field="board-columns-all"]').click());
+    await t.settle();
+    t.check((await hiddenIn()) === undefined && (await allButton()) === "全部隐藏", "全部显示: none hidden", JSON.stringify([await hiddenIn(), await allButton()]));
+    await page.evaluate(() => document.querySelector('.doc-database-app .popover [data-field="board-columns-all"]').click());
+    await t.settle();
+    t.check(same(await hiddenIn(), ["待开始", "进行中", "已完成", "__none"]) && same(await columns(), []), "全部隐藏: every column hidden in the file, none drawn", JSON.stringify([await hiddenIn(), await columns()]));
+    await page.keyboard.press("Escape");
+    await t.sleep(250);
+    const empty = await page.evaluate(() => { const node = document.querySelector('.doc-database-app .board-all-hidden'); return node ? [node.querySelector("div").textContent, node.querySelector("button").textContent] : null; });
+    t.check(same(empty, ["所有的列都隐藏了", "全部显示"]), "every column hidden: the board says so, with 全部显示", JSON.stringify(empty));
+    await toTop(t);
+    await shoot(t, "board-hidden-all-light");
+    await look(t, "dark", "zh");
+    await shoot(t, "board-hidden-all-dark");
+    await look(t, "light", "zh");
+    await page.evaluate(() => document.querySelector('.doc-database-app .board-all-hidden button').click());
+    await t.settle();
+    t.check(same(await columns(), ["待开始", "进行中", "已完成", ""]) && (await hiddenIn()) === undefined, "its button shows them all again", JSON.stringify([await columns(), await hiddenIn()]));
+
+    // Another column to go by: none hidden by the old one's options (one step: undo gives both back).
+    await openMenu("已完成");
+    await press("隐藏这一列");
+    await t.settle();
+    await toSettings();
+    await press("分栏依据");
+    await t.sleep(250);
+    await press("负责人");
+    await t.settle();
+    t.check(boardIn(await t.read())?.boardBy === "owner" && (await hiddenIn()) === undefined && same(await columns(), ["林夏", "周舟", ""]), "another column to go by: boardHidden gone from the file", JSON.stringify([boardIn(await t.read()), await columns()]));
+    await page.keyboard.press("Escape");
+    await undo(t);
+    t.check(boardIn(await t.read())?.boardBy === "status" && same(await hiddenIn(), ["已完成"]), "one undo: by 状态 and 已完成 hidden again", JSON.stringify(boardIn(await t.read())));
+
+    // The option deleted while hidden: the board no longer names it, the same step (the options editor's menu).
+    await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings").click());
+    await t.sleep(250);
+    await press("编辑属性");
+    await t.sleep(250);
+    await press("状态");
+    await t.sleep(250);
+    await page.evaluate(() => document.querySelector('.doc-database-app .popover .opt-row[data-opt="已完成"]').click());
+    await t.sleep(250);
+    await press("删除选项");
+    await t.settle();
+    t.check(optionsIn(await t.read(), "status")?.join() === "待开始,进行中" && (await hiddenIn()) === undefined, "the option deleted: no boardHidden of it in the file", JSON.stringify([optionsIn(await t.read(), "status"), await hiddenIn()]));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await undo(t);
+    t.check(optionsIn(await t.read(), "status")?.join() === "待开始,进行中,已完成" && same(await hiddenIn(), ["已完成"]), "one undo: the option and its hiding back", JSON.stringify([optionsIn(await t.read(), "status"), await hiddenIn()]));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+
+    // An export hides them as well (a reader cannot hide one: no ···), and says so where every one is hidden.
+    const url = t.exportReport();
+    const errors = [];
+    const listen = (message) => { if (message.type() === "error") errors.push(message.text()); };
+    page.on("console", listen);
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(url, { waitUntil: "load" });
+    await page.waitForSelector(".doc-database-app .db-head", { timeout: 15000 });
+    await showView(t, 1);
+    const exported = await page.evaluate(() => ({ columns: [...document.querySelectorAll(".doc-database-app .board-col")].map((column) => column.dataset.col), tools: document.querySelectorAll(".doc-database-app .board-acts").length }));
+    t.check(same(exported.columns, ["待开始", "进行中", ""]) && exported.tools === 0, "an export: the hidden column not drawn, no ··· to hide one", JSON.stringify(exported));
+    page.off("console", listen);
+    t.check(errors.length === 0, "no errors in the export", JSON.stringify(errors));
   },
 
   // A board's column icons (the user's 2026-11-30: 看板的这些状态的图标应该是支持可以更换了，我们在看板里面直接点击那个符号就是
@@ -787,8 +940,8 @@ export const databaseLayoutScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
 
     // Every kind as the server serves it and as an export holds it: an image of the folder among them.
-    await fs.mkdir(path.join(t.root, "reports", "sample", "assets"), { recursive: true });
-    await fs.writeFile(path.join(t.root, "reports", "sample", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    await fs.mkdir(path.join(t.dir(), "assets"), { recursive: true });
+    await fs.writeFile(path.join(t.dir(), "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
     const kinds = none.replace('"icon": "rocket"', '"icon": "🚀"').replace('{ "name": "待开始", "color": "gray" }', '{ "name": "待开始", "color": "gray", "icon": "assets/icon-0123456789ab.png" }').replace('{ "name": "进行中", "color": "blue" }', '{ "name": "进行中", "color": "blue", "icon": "/icons/airplane_blue.svg" }');
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${kinds}\n    <p>后文</p>`));
     await t.open();
@@ -834,8 +987,11 @@ export const databaseLayoutScenarios = {
   // which goes with no copy, shows the default mark); 导出当前视图副本 carries the pictures, shown offline.
   async databaseBoardIconsCopied(t) {
     const { page } = t;
-    await fs.mkdir(path.join(t.root, "reports", "sample", "assets"), { recursive: true });
-    await fs.writeFile(path.join(t.root, "reports", "sample", "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    // (Beside the document: <studio>/sample/assets/; its picture served
+    // by the server's route, under the folder's base there: /~fp-<id>/__gallery/….)
+    const served = "img:/~fp-";
+    await fs.mkdir(path.join(t.dir(), "assets"), { recursive: true });
+    await fs.writeFile(path.join(t.dir(), "assets", "icon-0123456789ab.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
     const icons = ALL.replace('{ "name": "待开始", "color": "gray" }', '{ "name": "待开始", "color": "gray", "icon": "/icons/airplane_blue.svg" }')
       .replace('{ "name": "进行中", "color": "blue" }', '{ "name": "进行中", "color": "blue", "icon": "🚀" }')
       .replace('{ "name": "已完成", "color": "green", "done": true }', '{ "name": "已完成", "color": "green", "done": true, "icon": "assets/icon-0123456789ab.png" }');
@@ -853,7 +1009,7 @@ export const databaseLayoutScenarios = {
     const stores = (text) => (text.match(/<div class="doc-database-icons"/g) ?? []).length;
     await t.open();
     await drawn(t);
-    t.check(JSON.stringify(await shown()) === JSON.stringify([{ 待开始: "svg", 进行中: "img:data:", 已完成: "img:/__ga" }]), "the database's board: its three icons", JSON.stringify(await shown()));
+    t.check(JSON.stringify(await shown()) === JSON.stringify([{ 待开始: "svg", 进行中: "img:data:", 已完成: served }]), "the database's board: its three icons", JSON.stringify(await shown()));
     // What the copy put on the clipboard, every kind of it.
     await page.evaluate(() => addEventListener("copy", (event) => { window.__copied = Object.fromEntries([...event.clipboardData.types].map((type) => [type, event.clipboardData.getData(type)])); }));
     await t.caret("前文");
@@ -884,7 +1040,7 @@ export const databaseLayoutScenarios = {
     await drawn(t);
     boards = await shown();
     text = await t.read();
-    t.check(boards.length === 2 && boards.every((board) => board.待开始 === "svg" && board.进行中 === "img:data:" && board.已完成 === "img:/__ga") && stores(text) === 0, "opened again: both drawn from the file's icons, the file still holding none of the pictures", JSON.stringify({ boards, stores: stores(text) }));
+    t.check(boards.length === 2 && boards.every((board) => board.待开始 === "svg" && board.进行中 === "img:data:" && board.已完成 === served) && stores(text) === 0, "opened again: both drawn from the file's icons, the file still holding none of the pictures", JSON.stringify({ boards, stores: stores(text) }));
 
     // 导出当前视图副本 of the page: it carries the pictures, its boards showing the icons with no server.
     const copy = await page.evaluate(() => new Promise((resolve) => {
@@ -907,7 +1063,8 @@ export const databaseLayoutScenarios = {
 
     // Pasted in another document: none of the pictures in its file; the icon and the emoji shown there.
     t.newReport("iconsto", "去处");
-    await t.write((await t.read("iconsto")).replace(/\n[ \t]*<!-- Starter content:[^\n]*-->\n[ \t]*<section\b[^>]*\sdata-doc-placeholder\b[\s\S]*?<\/section>/, "\n    <p>去处开头</p>"), "iconsto");
+    // (A Gallery document's starter, the folder studio's: its empty paragraph after the header, scenarios/sidebar-places.mjs STARTER_AREA.)
+    await t.write((await t.read("iconsto")).replace(STARTER_AREA, "\n    <p>去处开头</p>"), "iconsto");
     await t.open("iconsto");
     await t.caret("去处开头");
     await t.combo("Control", "v");

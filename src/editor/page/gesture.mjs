@@ -4,17 +4,47 @@
 // letting go; only the ways of giving up are shared, and every one of them is idempotent.
 
 /**
- * The CSS that locks the page while a gesture is under way, the tool having set `attribute` (a
- * name, or name="value") on the document element: the cursor it asks for (`cursor`) shows wherever
- * the pointer goes, and, with `select`, nothing gets selected. The one place the editor's gesture
- * styles are !important, and they must be: the elements under a pointer that a gesture holds (the
- * tool captures it on the document element) have rules of their own for the cursor (a grip's grab,
- * a table's resize bar) and for selecting, more specific than any rule about "everything while
- * this happens".
+ * The page locked while a gesture is under way, the tool having set `attribute` (a name, or
+ * name="value") on the document element: the cursor it asks for (`cursor`) shows wherever the
+ * pointer goes, and, with `select`, nothing gets selected. Returns the CSS; `select` is a listener.
+ *
+ * Neither restyles the page. A rule for "everything while this happens" (`html[attribute] *`) did,
+ * whole, as the attribute came and went: on a page of 42,000 elements (750 formulas, the user's of
+ * 2026-12-07) 600ms as a box selection or a drag began and again as it ended, the pointer held still
+ * meanwhile; so did the cursor or user-select on the root alone, each inherited by every element
+ * (60ms). So: the cursor is the element's that holds the pointer capture (`holder`, a selector; the
+ * document element when none is said), as Chrome shows that element's cursor while it holds it and
+ * none of those under the pointer (event_handler.cc GetMouseEventTarget: the capture target stands for
+ * the hit test, for the cursor and the hover alike); the root's cursor is not handed down (its body's
+ * `auto`, the root's own before), so the root alone is restyled. !important, as the holder has a rule
+ * of its own for its cursor (a grip's grab, a table's resize bar). And no selection starts while the
+ * attribute is on (its `selectstart` cancelled, Chrome's way into a selection, by a press as by a
+ * drag: selection_controller.cc), where the rule made every element unselectable; a selection made
+ * before the gesture is let go by the tool as it starts (a box selection, a drag, a table's cells).
+ * `whole`: the rule over the whole page as it was, for a lock that is on while the pointer only rests
+ * by what it would take, no capture held yet, the cursor the element's under the pointer (an edge that
+ * resizes, resize/; a gap between columns, columns/), for a gesture that holds no capture (a Sheet's tab
+ * dragged along its row) and for one that must hold off a selection the browser goes on making
+ * (text-select/'s hold, which Chrome never needs).
  */
-export function gestureLock(attribute, { cursor = null, select = false } = {}) {
+export function gestureLock(attribute, { cursor = null, select = false, holder = null, whole = false } = {}) {
   const on = `html[${attribute}]`;
-  return `${on}, ${on} * { ${cursor ? `cursor: ${cursor} !important; ` : ""}${select ? "-webkit-user-select: none !important; user-select: none !important; " : ""}}`;
+  if (whole) return `${on}, ${on} * { ${cursor ? `cursor: ${cursor} !important; ` : ""}${select ? "-webkit-user-select: none !important; user-select: none !important; " : ""}}`;
+  if (select) unselectable(on);
+  if (!cursor) return "";
+  return holder ? `${on} :is(${holder}) { cursor: ${cursor} !important; }` : `${on} { cursor: ${cursor} !important; } ${on} > body { cursor: auto; }`;
+}
+
+// The roots of the gestures under way during which nothing gets selected (gestureLock's `select`),
+// and the one listener that keeps a selection from starting then.
+const UNSELECTABLE = [];
+function unselectable(on) {
+  if (UNSELECTABLE.includes(on)) return;
+  UNSELECTABLE.push(on);
+  if (UNSELECTABLE.length > 1 || typeof document === "undefined") return;
+  document.addEventListener("selectstart", (event) => {
+    if (document.documentElement.matches(UNSELECTABLE.join(", "))) event.preventDefault();
+  }, true);
 }
 
 /**

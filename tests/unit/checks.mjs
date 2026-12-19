@@ -12,18 +12,20 @@ import { localPathNotes } from "../../src/render/local-paths.mjs";
 import { largePictureNotes, pictureSize } from "../../src/render/picture-sizes.mjs";
 import { exportFailures, notesByKind, notesOf, offlineReports, quickFailures, reportNotes, withExportPolicy } from "../../src/render/pipeline.mjs";
 import { codeUses } from "../../src/render/typecheck.mjs";
-import { identityFailures, markedAsInstructions } from "../../src/render/identity-checks.mjs";
+import { identityFailures } from "../../src/render/identity-checks.mjs";
 import { inLanguage, told } from "../../src/shared/i18n/index.mjs";
-import { pageId } from "../../src/shared/page-links.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { exportPage } from "../../src/transfer/export.mjs";
-import { createTransferService } from "../../src/transfer/service.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
+import { galleryText, openFolder, TOKEN } from "./folder-env.mjs";
+
+// The place of the document in folder `directory` (its name its slug, the folder above it the scratch folder), as the notes take it.
+const placedAt = (directory) => placed(path.basename(directory), path.dirname(directory));
 
 // The checks that read a report's real markup (docs/render.md, "Build pipeline"): the network and
 // storage checks over its code alone (scripts of any JavaScript type, on* attributes, javascript:
 // addresses; never a code sample, prose, a comment or a chart's JSON; the global however it is
-// reached), repeated block ids counted on its elements with their places (and the refusal of
-// add-block-ids.mjs), main[data-doc-id], the size limit's message, the export's policy after the page's
+// reached), repeated block ids counted on its elements with their places, main[data-doc-id], the size limit's message, the export's policy after the page's
 // real <head> (a byte order mark before it too), its tags and references to files of its folder read
 // from its elements (there, and none an export cannot hold; nothing a comment, a <textarea> or a
 // script's string spells), and what every export runs (exportFailures; the workbench's 导出 in every
@@ -109,25 +111,6 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
   const oneLine = '<p data-block-id="x">一</p><p data-block-id="x">二</p>';
   assert.deepEqual(quickOf(oneLine).filter((failure) => failure.startsWith("data-block-id repeats")), ['data-block-id repeats: "x" on lines 10:4 and 10:30 (line:column); each id names one block: remove it from the copy, which needs none (the later one, line 10:30, unless the copy went before its original)']);
   assert.deepEqual(repeatedBlockIds(page(oneLine)), [{ id: "x", lines: [10, 10], columns: [4, 30] }]);
-
-  // add-block-ids.mjs changes nothing in a report repeating an id, and lists it (which one is the copy is the author's to say).
-  const data = await fs.mkdtemp(path.join(os.tmpdir(), "report-ids-cli-"));
-  try {
-    const source = page('<p data-block-id="abc">原件</p>\n<p>没有 id</p>\n<p data-block-id="abc">副本</p>');
-    await fs.mkdir(path.join(data, "reports", "alpha"), { recursive: true });
-    await fs.writeFile(path.join(data, "reports", "alpha", "report.html"), source);
-    await fs.writeFile(path.join(data, "reports", "alpha", "report.json"), JSON.stringify({ title: "T", description: "D", type: "note" }));
-    const run = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "add-block-ids.mjs"), "alpha"], { encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: path.join(data, "reports") } });
-    assert.equal(run.status, 1, run.stdout + run.stderr);
-    assert.match(run.stderr, /nothing changed, as block ids repeat: "abc" on lines 10 and 12\./);
-    assert.equal(await fs.readFile(path.join(data, "reports", "alpha", "report.html"), "utf8"), source, "the file as it was");
-    assert.equal(await fs.access(path.join(data, "reports", ".gallery", "backups")).then(() => true, () => false), false, "no backup: nothing was written");
-    await fs.writeFile(path.join(data, "reports", "alpha", "report.html"), page(oneLine));
-    const sameLine = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "add-block-ids.mjs"), "alpha"], { encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: path.join(data, "reports") } });
-    assert.match(sameLine.stderr, /"x" on lines 10:4 and 10:30 \(line:column\)\./, sameLine.stderr);
-  } finally {
-    await fs.rm(data, { recursive: true, force: true });
-  }
 }
 
 // ---------- a formula between single dollars: TeX the kit never draws ----------
@@ -195,9 +178,9 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
     '<figure class="doc-file"><a title="a>b" class="doc-file-link" href="assets/file-0123456789ab.csv" download="x.csv">x</a><figcaption></figcaption></figure>',
   ];
   assert.deepEqual(exportOf(blocks.join("\n")), [], exportOf(blocks.join("\n")).join("\n"));
-  for (const block of [...blocks.slice(1, 3), ...blocks.slice(7, 9)]) assert.ok(embedImages(page(block), { slug: "alpha", reportsDirectory: root }).includes(`data:image/png;base64,${PNG.toString("base64")}`), `embedded as written: ${block}`);
-  assert.ok(embedFiles(page(blocks[9]), { slug: "alpha", reportsDirectory: root }).includes(`<a title="a>b" class="doc-file-link" href="data:text/csv;base64,${Buffer.from("a,b\n1,2\n").toString("base64")}" download="x.csv">`));
-  assert.ok(embedFrames(page(blocks[6]), { slug: "alpha", reportsDirectory: root }).includes("src=\"data:application/pdf;base64,"), "an embed's frame in single quotes is embedded too");
+  for (const block of [...blocks.slice(1, 3), ...blocks.slice(7, 9)]) assert.ok(embedImages(page(block), { ...placed("alpha", root) }).includes(`data:image/png;base64,${PNG.toString("base64")}`), `embedded as written: ${block}`);
+  assert.ok(embedFiles(page(blocks[9]), { ...placed("alpha", root) }).includes(`<a title="a>b" class="doc-file-link" href="data:text/csv;base64,${Buffer.from("a,b\n1,2\n").toString("base64")}" download="x.csv">`));
+  assert.ok(embedFrames(page(blocks[6]), { ...placed("alpha", root) }).includes("src=\"data:application/pdf;base64,"), "an embed's frame in single quotes is embedded too");
   // Markup that is no element (a comment, a <textarea>'s text, a script's string, a diff's JSON) loads
   // nothing and is checked for nothing.
   const spelled = [
@@ -253,115 +236,68 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
 
 // ---------- every export: the workbench's 导出 checks too, and says why it made nothing ----------
 {
-  const render = await offlineReports({ directory: path.join(projectRoot, "tests", "fixtures") }); // the Component Catalog, tests/fixtures/component-catalog/
+  const render = await offlineReports(documentsOf(path.join(projectRoot, "tests", "fixtures"))); // the Component Catalog, tests/fixtures/component-catalog/
   const gallery = await render("component-catalog");
   assert.match(gallery, /<head>\n {2}<meta name="generator" content="Gallery">\n {2}<meta http-equiv="Content-Security-Policy"/, "the Component Catalog exports, its policy first in the head");
   assert.equal(await render.check("component-catalog"), undefined, "and passes the check alone (a Markdown export's)");
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ title: "甲报告" }));
   const failures = ["line 10: the document's script calls fetch(…): embed its data (inline JSON, DocState); the export blocks the network", "line 12: …"];
   const failing = (slug) => Object.assign(new Error(`${slug}: ${failures[0]}`), { reason: "check", slug, failures });
-  // A Markdown export, made of the source, is held to the same check first: it fails, nothing written.
-  await fs.writeFile(path.join(directory, "report.html"), page("<p>x</p>"));
-  // A link to a document or a block that is not there: a note, never a failure.
+  // A link within the page to a block or element that is not there: a note, never a failure. A link to another document is read by its
+  // folder's resolver (src/core/documents/place.mjs resolveLink: what its runtime knows of the links between its documents), which a
+  // test's scratch folder has none of: it says nothing of one.
   {
-    const folder = (slug) => path.join(root, slug);
-    await fs.mkdir(folder("linked"), { recursive: true });
-    await fs.writeFile(path.join(folder("linked"), "doc.html"), '<!doctype html><title>t</title><main data-doc-id="linked"><p data-block-id="ab12cd34">目标</p></main>');
-    await fs.mkdir(folder("older"), { recursive: true });
-    await fs.writeFile(path.join(folder("older"), "report.html"), '<!doctype html><title>t</title><main data-doc-id="older"></main>');
-    const said = (body) => notesByKind({ slug: "alpha", html: `<!doctype html><html><body><main class="doc-page" data-doc-id="alpha">${body}<h2 id="here">这里</h2><p data-block-id="own12345">段</p></main></body></html>`, directory: folder("alpha") }).notes.filter((note) => note.includes("the link to"));
-    assert.deepEqual(said('<a href="../linked/doc.html">甲</a><a href="../linked/doc.html#ab12cd34">乙</a><a href="../older/doc.html">丙</a><a href="#here">丁</a><a href="#own12345">戊</a><a href="https://example.com/#x">己</a><a href="#">庚</a><a href="#top">辛</a>'), [], "links to what is there say nothing");
-    assert.deepEqual(said('<a href="../gone/doc.html">甲</a>').length, 1);
-    assert.match(said('<a href="../gone/doc.html">甲</a>')[0], /\.\.\/gone\/doc\.html \(line 1\) names a document that is not there/);
-    assert.match(said('<a href="../linked/doc.html#zz12cd34">甲</a>')[0], /names a block document linked does not hold/);
+    const said = (body) => notesByKind({ slug: "alpha", html: `<!doctype html><html><body><main class="doc-page" data-doc-id="alpha">${body}<h2 id="here">这里</h2><p data-block-id="own12345">段</p></main></body></html>`, directory: path.join(root, "alpha"), ...placed("alpha", root) }).notes.filter((note) => note.includes("the link to"));
+    assert.deepEqual(said('<a href="#here">丁</a><a href="#own12345">戊</a><a href="https://example.com/#x">己</a><a href="#">庚</a><a href="#top">辛</a>'), [], "links to what is there say nothing");
+    assert.equal(said('<a href="#nowhere">甲</a>').length, 1);
     assert.match(said('<a href="#nowhere">甲</a>')[0], /#nowhere \(line 1\) names no block or element of this document/);
-    // What a click reads as a document's, the check reads as one; what reads like a link to one and leads to none is said.
-    assert.deepEqual(said('<a href="./../linked/doc.html">甲</a><a href="../linked/doc.html?x=1#ab12cd34">乙</a><a href="../../linked/doc.html">丙</a><a href="doc.html#own12345">丁</a><a href="assets/a.pdf">戊</a><a href="assets/a.html">己</a><a href="mailto:a@b.c">庚</a><a href="/generated/linked.html">辛</a>'), [], "every form a click takes, and a file of the folder");
-    assert.match(said('<a href="./../gone/doc.html">甲</a>')[0], /names a document that is not there/);
-    assert.match(said('<a href="doc.html#zz12cd34">甲</a>')[0], /names a block document alpha does not hold/);
-    for (const href of ["../目标页/doc.html", "../TARGET/doc.html", "../linked/", "../linked", "linked/doc.html", "other.html"]) assert.match(said(`<a href="${href}">甲</a>`)[0] ?? "", /leads to no document: a link to one is \.\.\/<slug>\/doc\.html/, href);
-    assert.deepEqual(said('<a href="http://localhost:3000/#/dashboard">甲</a><a href="http://localhost:5173/generated/x.html">乙</a><a href="http://localhost:5173/x/doc.html">丙</a>'), [], "an address with a host may be another program's");
-    // A workbench's address as a path alone reads by the folders beside the page: an id says which, whatever the words.
-    const linked = pageId("linked");
-    assert.deepEqual(said(`<a href="/#旧的词-${linked}">甲</a><a href="/#${linked}/ab12cd34">乙</a><a href="/#linked/ab12cd34">丙</a><a href="http://localhost:5173/#linked/ab12cd34">丁</a><a href="http://localhost:5173/#项目周报">戊</a>`), [], "what names a document and a block of it says nothing");
-    for (const href of ["/#随便的词-zzzzzzzz", "/#随便的词-zzzzzzzz/ab12cd34", "/#项目周报", "/#report-2/ab12cd34"]) assert.match(said(`<a href="${href}">甲</a>`)[0] ?? "", /names a document that is not there/, href);
-    for (const href of [`/#旧的词-${linked}/zz12cd34`, "/#linked/zz12cd34", `http://localhost:5173/#${linked}/zz12cd34`]) assert.match(said(`<a href="${href}">甲</a>`)[0] ?? "", /names a block document linked does not hold/, href);
+    // A link to a record of a database (<block id>/<record id>, shared/record-place.mjs): there where a row of its own table says
+    // that id (data-record); one the database has no row for said so; no such database, as any place.
+    const records = '<div class="doc-database" data-block-id="dbase123"><script type="application/json">{"columns":[{"id":"t","name":"名称","type":"title"}],"views":[{"id":"v","name":"表","layout":"table"}]}</script><table><thead><tr><th data-column="t">名称</th></tr></thead><tbody><tr data-record="rec1"><td>甲</td></tr><tr><td>乙</td></tr></tbody></table></div>';
+    assert.deepEqual(said(`${records}<a href="#dbase123/rec1">甲</a>`), [], "a link to a record its row names");
+    assert.deepEqual(said(`${records}<a href="#dbase123/gone">乙</a>`), ["the link to #dbase123/gone (line 1) names record gone, which database dbase123 has no row for (a record a link names says its id on its row: data-record)"]);
+    assert.match(said(`${records}<a href="#nobase12/rec1">丙</a>`)[0] ?? "", /names no block or element of this document/, "no such database: as any place");
+    assert.deepEqual(said('<a href="../gone/doc.html">甲</a><a href="other.html">乙</a><a href="/#随便的词-zzzzzzzz">丙</a><a href="http://localhost:3000/#/dashboard">丁</a>'), [], "a link to another document: its folder's resolver's to read");
   }
-  const markdownSite = { reportsDirectory: root, titleOf: async () => "甲报告", childrenOf: async () => [], links: async () => ({ links: new Map() }), offline: async () => assert.fail("no offline file for Markdown"), check: async (slug) => { throw failing(slug); } };
+  // A Markdown export, made of the source, is held to the same check first: it fails, nothing written.
+  const markdownSite = { places: documentsOf(root).places, titleOf: async () => "甲报告", childrenOf: async () => [], links: async () => ({ links: new Map() }), offline: async () => assert.fail("no offline file for Markdown"), check: async (slug) => { throw failing(slug); } };
   await assert.rejects(exportPage("alpha", { format: "markdown" }, markdownSite), (error) => error.reason === "check" && error.slug === "alpha");
-  const naturalized = [];
-  const edits = {
-    check: async () => ({ body: { slug: "alpha", options: { format: "html" } } }),
-    // The edit service's hand-in: the page's natural HTML made the kit's in its file (and its ids).
-    handIn: async (slug) => {
-      naturalized.push(slug);
-      const file = path.join(root, slug, "report.html");
-      const { text, changes } = naturalize(await fs.readFile(file, "utf8"));
-      if (changes.length) await fs.writeFile(file, text);
-      return { ok: true, changes, added: 0, repeated: [], written: changes.length > 0 };
-    },
-  };
-  const answer = () => ({ headers: {}, setHeader(name, value) { this.headers[name] = value; }, writeHead(status, headers) { this.statusCode = status; Object.assign(this.headers, headers); }, end(body) { this.body = body; } });
-  const service = createTransferService({
-    edits,
-    workspace: { outline: async () => ({ children: {} }) },
-    reports: {},
-    reportsDirectory: root,
-    offline: async () => async (slug) => {
-      throw failing(slug);
-    },
-  });
-  const refused = answer();
-  await service.handle({}, refused, "export");
-  assert.equal(refused.statusCode, 422);
-  // The message, and its template and parts (shared/i18n said()) for the workbench to say it in the UI's
-  // language (told(): workbench/app/workspace/transfer.ts), the title and the check's line as they are.
-  const body = JSON.parse(refused.body);
-  assert.deepEqual(body, { ok: false, reason: "check", message: `「甲报告」没有通过导出前的检查，没有生成文件：${failures[0]}（共 2 处：可以让 Agent 检查这份文档，列出全部并修好）`, text: "「{0}」没有通过导出前的检查，没有生成文件：{1}（共 {2} 处：可以让 Agent 检查这份文档，列出全部并修好）", values: ["甲报告", failures[0], 2] });
-  assert.equal(inLanguage("en", () => told(body)), `“甲报告” didn't pass the checks before export, so no file was made: ${failures[0]} (2 in all: ask the Agent to check this document, list them all and fix them)`, "an English UI says an export check failure in English");
-  assert.deepEqual(naturalized, ["alpha"], "the page made the kit's before it is checked");
-  // A component package's failure, whose line is for who writes it: which one, in a reader's words.
-  const componentFailing = Object.assign(new Error("check"), { reason: "check", slug: "alpha", failures: ["local/board: its kit.js does not run: Unexpected token '=' (line 1)"], component: "local/board" });
-  const refusedOne = answer();
-  await createTransferService({ edits, workspace: { outline: async () => ({ children: {} }) }, reports: {}, reportsDirectory: root, offline: async () => async () => { throw componentFailing; } }).handle({}, refusedOne, "export");
-  const saidOne = JSON.parse(refusedOne.body);
-  assert.deepEqual([refusedOne.statusCode, saidOne.message], [422, "「甲报告」里的组件 local/board 有错误，没有生成文件：可以让 Agent 检查这份文档并修好"]);
-  assert.equal(inLanguage("en", () => told(saidOne)), "Component local/board in “甲报告” has an error, so no file was made: an Agent can check this document and fix it", "in the UI's language");
-
-  // A picture an Agent wrote as any page would, in a page nobody opened: the export makes it the
-  // kit's first (as the preview and the CLI do), an image block (as written it passes too: an export
-  // embeds a picture wherever it stands).
-  const natural = page('<p><img src="assets/image-0123456789ab.png" alt=""></p>');
-  assert.deepEqual(exportOf('<p><img src="assets/image-0123456789ab.png" alt=""></p>'), [], "as written, it passes too");
-  await fs.writeFile(path.join(directory, "report.html"), natural);
-  const checked = async (slug) => {
-    const html = await fs.readFile(path.join(root, slug, "report.html"), "utf8");
-    const found = exportFailures({ slug, html, directory: path.join(root, slug) });
-    if (found.length > 0) throw Object.assign(new Error(found[0]), { reason: "check", slug, failures: found });
-    return html;
-  };
-  const passing = createTransferService({ edits, workspace: { outline: async () => ({ children: {} }) }, reports: {}, reportsDirectory: root, offline: async () => checked });
-  const made = answer();
-  await passing.handle({}, made, "export");
-  assert.equal(made.statusCode, 200, made.body);
-  assert.match(String(made.body), /<figure class="doc-image"><img src="assets\/image-0123456789ab\.png" alt=""><figcaption><\/figcaption><\/figure>/);
-  // A report.json that still says "template": true is any report's: the page is made the kit's too.
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ title: "甲报告", template: true }));
-  await fs.writeFile(path.join(directory, "report.html"), natural);
-  naturalized.length = 0;
-  await passing.handle({}, answer(), "export");
-  assert.notDeepEqual(naturalized, [], "an old template flag changes nothing");
-  // A page the hand-in leaves as it is fails the export, nothing made: ids that repeat (as the check
-  // says them, at the file's lines), a file that kept changing while it was written.
-  await fs.writeFile(path.join(directory, "report.json"), JSON.stringify({ title: "甲报告" }));
-  const left = (result) => createTransferService({ edits: { ...edits, handIn: async () => result }, workspace: { outline: async () => ({ children: {} }) }, reports: {}, reportsDirectory: root, offline: async () => async () => assert.fail("nothing made") });
-  const repeated = answer();
-  await left({ ok: true, changes: [], added: 0, repeated: [{ id: "twice", lines: [12, 14], columns: [5, 5] }], written: false }).handle({}, repeated, "export");
-  assert.equal(repeated.statusCode, 422, repeated.body);
-  assert.match(JSON.parse(repeated.body).message, /^「甲报告」没有通过导出前的检查，没有生成文件：data-block-id repeats: "twice" on lines 12 and 14;/);
-  const busy = answer();
-  await left({ ok: false, reason: "busy", message: "文件一再被修改（例如 Agent 正在写入），没有写入" }).handle({}, busy, "export");
-  assert.deepEqual([busy.statusCode, JSON.parse(busy.body).reason], [409, "busy"]);
+  // The workbench's 导出 (a folder runtime's route, src/server/folder-runtime.mjs transferExport) of a document the checks refuse: 422,
+  // the message in the UI's words (shared/i18n said(): its template and parts, for the workbench to say it in its own language), no
+  // file; a picture an Agent wrote as any page would is made the kit's first, as written it passes too.
+  const folder = await openFolder({ files: {
+    "甲报告.html": await galleryText("甲报告", { body: '<figure class="doc-image"><img src="assets/gone-1.png" alt=""><figcaption></figcaption></figure>\n<figure class="doc-image"><img src="assets/gone-2.png" alt=""><figcaption></figcaption></figure>' }),
+    "乙报告.html": await galleryText("乙报告", { body: '<figure class="doc-image"><img src="assets/gone-1.png" alt=""><figcaption></figcaption></figure>' }),
+    "natural.html": await galleryText("自然", { body: '<p><img src="assets/image-0123456789ab.png" alt=""></p>' }),
+  } });
+  try {
+    await fs.mkdir(path.join(folder.root, "assets"), { recursive: true });
+    await fs.writeFile(path.join(folder.root, "assets", "image-0123456789ab.png"), PNG);
+    const exportRoute = async (relative) => {
+      const slug = folder.idOf(relative);
+      await folder.page(slug); // served once: a Gallery document detected
+      const response = await fetch(`${folder.origin}/__gallery/transfer/export`, {
+        method: "POST", headers: { Origin: folder.origin, "Content-Type": "application/json", "X-Gallery-Token": TOKEN },
+        body: JSON.stringify({ slug, options: { format: "html" } }),
+      });
+      return { status: response.status, type: response.headers.get("content-type"), data: Buffer.from(await response.arrayBuffer()).toString("utf8") };
+    };
+    const refused = await exportRoute("甲报告.html");
+    assert.equal(refused.status, 422, refused.data.slice(0, 300));
+    const body = JSON.parse(refused.data);
+    assert.deepEqual({ ok: body.ok, reason: body.reason, text: body.text, values: [body.values[0], body.values[2]] }, { ok: false, reason: "check", text: "「{0}」没有通过导出前的检查，没有生成文件：{1}（共 {2} 处：可以让 Agent 检查这份文档，列出全部并修好）", values: ["甲报告", 2] });
+    assert.match(body.values[1], /^line \d+: an image's picture assets\/gone-1\.png is not in the document's folder$/);
+    assert.equal(body.message, `「甲报告」没有通过导出前的检查，没有生成文件：${body.values[1]}（共 2 处：可以让 Agent 检查这份文档，列出全部并修好）`);
+    assert.equal(inLanguage("en", () => told(body)), `“甲报告” didn't pass the checks before export, so no file was made: ${body.values[1]} (2 in all: ask the Agent to check this document, list them all and fix them)`, "an English UI says an export check failure in English");
+    const one = JSON.parse((await exportRoute("乙报告.html")).data);
+    assert.equal(one.message, `「乙报告」没有通过导出前的检查，没有生成文件：${one.values[1]}`, "one failure: no count");
+    // A picture an Agent wrote as any page would (a bare <img> in a paragraph): exported made an image block, as the preview and the commands make it.
+    const made = await exportRoute("natural.html");
+    assert.equal(made.status, 200, made.data.slice(0, 300));
+    assert.match(made.data, /<figure class="doc-image"[^>]*><img src="data:image\/png;base64,[^"]+" alt=""><figcaption><\/figcaption><\/figure>/);
+    assert.equal(await fs.readFile(path.join(folder.root, "natural.html"), "utf8").then((file) => file.includes('<p><img src="assets/image-0123456789ab.png" alt=""></p>')), true, "and its file as it was: an export writes nothing of it");
+  } finally {
+    await folder.close();
+  }
 }
 
 // ---------- notes: paths of this machine in the text a reader reads ----------
@@ -395,19 +331,19 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
   // A note, never a failure: gallery check and gallery export print it with the others (notesOf),
   // among those to act on first ("fix <slug>: …", before the "note" lines: notesByKind, reportNotes).
   assert.deepEqual(quickOf('<p>见 C:\\Users\\me\\data.csv</p>'), []);
-  assert.ok(notesOf({ slug: "alpha", html: page('<p>见 C:\\Users\\me\\data.csv</p>'), directory }).includes(said(10, "C:\\Users\\me\\data.csv")));
+  assert.ok(notesOf({ slug: "alpha", html: page('<p>见 C:\\Users\\me\\data.csv</p>'), directory, ...placedAt(directory) }).includes(said(10, "C:\\Users\\me\\data.csv")));
   // A chart drawn from a table (as the intake makes it in memory) has a reading, information printed
   // last ("chart <slug>: …"), and a card of no title a note.
   const charted = naturalize(page('<p>见 C:\\Users\\me\\data.csv</p>\n<table data-doc-chart="dots"><tr><th>项</th><th>值</th></tr><tr><td>甲</td><td>1</td></tr></table>\n<script>DocCharts.define("dots", () => {});</script>')).text;
-  const kinds = notesByKind({ slug: "alpha", html: charted, directory });
+  const kinds = notesByKind({ slug: "alpha", html: charted, directory, ...placedAt(directory) });
   assert.deepEqual(kinds.fix, [said(10, "C:\\Users\\me\\data.csv")], "the path to act on");
   assert.ok(kinds.notes.length > 0 && kinds.notes.every((note) => !note.includes("path of this machine")), `the rest: ${kinds.notes.join("\n")}`);
-  assert.deepEqual(notesOf({ slug: "alpha", html: charted, directory }), [...kinds.fix, ...kinds.notes]);
+  assert.deepEqual(notesOf({ slug: "alpha", html: charted, directory, ...placedAt(directory) }), [...kinds.fix, ...kinds.notes]);
   const printed = [];
   const log = console.log;
   console.log = (line) => printed.push(line);
   try {
-    reportNotes([{ slug: "alpha", html: charted.replace(/<p>见[^\n]*<\/p>\n/, ""), directory }, { slug: "beta", html: page('<p>见 C:\\Users\\me\\data.csv</p>'), directory }]);
+    reportNotes([{ slug: "alpha", html: charted.replace(/<p>见[^\n]*<\/p>\n/, ""), directory, ...placedAt(directory) }, { slug: "beta", html: page('<p>见 C:\\Users\\me\\data.csv</p>'), directory, ...placedAt(directory) }]);
   } finally {
     console.log = log;
   }
@@ -516,10 +452,10 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
     "assets/big.svg (line 14): 1.2 MB; the export embeds it as it is, 1.6 MB as a data: URL",
     "assets/chart.png (line 16): 1.2 MB, 1800×1200px; the export embeds it as it is, 1.6 MB as a data: URL — as a JPEG (for a photograph) it would be about 0.5 MB",
   ]);
-  assert.deepEqual(notesByKind({ slug: "heavy", html, directory: folder }, { copies: why }).fix.length, 6, "notesByKind passes copies on");
+  assert.deepEqual(notesByKind({ slug: "heavy", html, directory: folder, ...placedAt(folder) }, { copies: why }).fix.length, 6, "notesByKind passes copies on");
   // A note, never a failure: the check passes such a report, and notesOf has it among the notes.
   assert.deepEqual(exportFailures({ slug: "heavy", html, directory: folder }), []);
-  assert.ok(notesOf({ slug: "heavy", html, directory: folder }).some((note) => note.startsWith("assets/big.svg (line 14): 1.2 MB")));
+  assert.ok(notesOf({ slug: "heavy", html, directory: folder, ...placedAt(folder) }).some((note) => note.startsWith("assets/big.svg (line 14): 1.2 MB")));
   // A copy is promised only when it is a quarter lighter at least (a JPEG already as dense as the
   // copy's estimate says none), and a lossless WebP (VP8L, alone or after VP8X) is weighed as a PNG is.
   await fs.writeFile(path.join(folder, "assets", "dense.jpg"), jpeg(4001, 2999, Math.round(0.7 * MB)));
@@ -567,7 +503,7 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
 // What an Agent used to be told never to do to a document's identity, said by gallery check
 // (src/render/identity-checks.mjs, each with how to mend it): a data-block-id that is not an id Gallery
 // made (eight lowercase letters and digits, a letter first: one made up, an empty one), an id moved off
-// a list item onto the paragraph in it, and a document folder whose doc.json says "instructions": true.
+// a list item onto the paragraph in it.
 // Only what the file shows for certain: ids Gallery made, in the markup it writes (a held paragraph
 // with an id of its own under an item with one, a container's new wrapper), a code sample that spells
 // the attribute, a template's content, raise nothing.
@@ -582,19 +518,7 @@ const quickOf = (body, { metadata = {}, ...options } = {}) => quickFailures({ sl
   const held = identityFailures(page('<ul>\n<li><p data-block-id="k3xv9q2a">项</p></li>\n<li data-block-id="aaaaaaaa"><p data-block-id="bbbbbbbb">好</p></li>\n<li><p>新项，没有身份</p></li>\n</ul>'));
   assert.deepEqual(held, ['line 6: the list item has no data-block-id but the paragraph in it has one ("k3xv9q2a", line 6): an id stays on the item the words belong to, not on a paragraph in it; put "k3xv9q2a" on the <li> and take it off the <p> (a paragraph held by an item has an id of its own, or none, besides the item\'s)']);
   assert.equal(identityFailures(page('<ul><li><p data-block-id="intro">x</p></li></ul>')).length, 1, "a made-up id on the paragraph: said as a made-up id alone");
-  // The folders marked "instructions": true at the root: only those holding a page, not the dot folders, exports/, or a folder with no page.
-  const space = path.join(root, "marking");
-  for (const [name, json, html] of [["notes", { title: "n", instructions: true }, true], ["fine", { title: "f" }, true], ["bare", { instructions: true }, false], ["exports", { instructions: true }, true], [".gallery", { instructions: true }, true], ["old", { title: "o", instructions: true }, "report"]]) {
-    const folder = path.join(space, name);
-    await fs.mkdir(folder, { recursive: true });
-    await fs.writeFile(path.join(folder, html === "report" ? "report.json" : "doc.json"), JSON.stringify(json));
-    if (html) await fs.writeFile(path.join(folder, html === "report" ? "report.html" : "doc.html"), page("<p>x</p>"));
-  }
-  const marked = await markedAsInstructions(space);
-  assert.deepEqual([...marked.keys()], ["notes"], "an older layout's report.json marked so is a page a migration left at the root, not a document's mistake");
-  assert.match(marked.get("notes"), /^doc\.json says "instructions": true, which marks the 写作偏好 page .*Gallery lists, checks and exports no folder that carries it and moves it into \.gallery\/pages\/ when it next migrates the workspace\. A document never has it: take "instructions" out of doc\.json$/);
-  assert.equal((await markedAsInstructions(path.join(root, "nowhere"))).size, 0);
 }
 
 await fs.rm(root, { recursive: true, force: true });
-console.log("Checked the checks that read real markup: the network and storage in code alone (scripts, on* attributes, javascript: addresses), repeated block ids by element (and add-block-ids.mjs refusing them), a TeX formula between single dollars (never money, code or what asks for single dollars), main[data-doc-id], the size limit, the export's policy after the real <head> (a BOM before it too), tags and references to the document's folder read from elements (there, and none an export cannot hold), and every export checked (the workbench's, Markdown too, each page made the kit's first, a 422 saying why; no file for a page whose ids repeat or whose file kept changing); and its notes: the paths of this machine in the text a reader reads (not code, attributes, comments, scripts, hidden text, TeX, a web address or a project's relative folder), and the pictures an export embeds as they are over 1 MB or 2400px (none an <img> shows that the export makes a copy of, but where it makes none: no Chrome or Edge, --original-images, which the note says; their pixels read from PNG, JPEG, GIF, WebP and AVIF headers, what the export holds of them and what a 2000px copy would weigh when a quarter lighter, a lossless WebP as a PNG; one named so that it fails weighed too), and a picture shown more than once whatever its size (no link's icon); and the document identity checks (a data-block-id that is not an id Gallery made, an id moved from a list item onto its paragraph, a folder marked \"instructions\": true), each saying how to mend it and none raised by ids Gallery made.");
+console.log("Checked the checks that read real markup: the network and storage in code alone (scripts, on* attributes, javascript: addresses), repeated block ids by element, a TeX formula between single dollars (never money, code or what asks for single dollars), main[data-doc-id], the size limit, the export's policy after the real <head> (a BOM before it too), tags and references to the document's folder read from elements (there, and none an export cannot hold), and every export checked (the workbench's, a folder runtime's route, Markdown too, each page made the kit's first, a 422 saying why); and its notes: the paths of this machine in the text a reader reads (not code, attributes, comments, scripts, hidden text, TeX, a web address or a project's relative folder), and the pictures an export embeds as they are over 1 MB or 2400px (none an <img> shows that the export makes a copy of, but where it makes none: no Chrome or Edge, --original-images, which the note says; their pixels read from PNG, JPEG, GIF, WebP and AVIF headers, what the export holds of them and what a 2000px copy would weigh when a quarter lighter, a lossless WebP as a PNG; one named so that it fails weighed too), and a picture shown more than once whatever its size (no link's icon); and the document identity checks (a data-block-id that is not an id Gallery made, an id moved from a list item onto its paragraph), each saying how to mend it and none raised by ids Gallery made.");

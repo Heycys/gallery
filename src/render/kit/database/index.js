@@ -6,10 +6,13 @@
 // Agent's write, its own edit coming back), and asks to write them through its context (context.edit, which the
 // page editor takes as one step of undo); where no editor takes edits (an export, a presentation) it reads
 // only. An export of the view takes its drawing off again (`dehydrate` and its description's runtime): the
-// copy's kit draws it anew from the parts.
+// copy's kit draws it anew from the parts. What is asked of it on it: 整页打开 (doc-database-full, `detail.open` true,
+// false or none to switch it: full.js; each change said on it, bubbling, doc-database-full-change `detail.full`), and a
+// link to a record of it (doc-database-reveal, `detail.record`: canceled where it opened the record's details).
 import { createDatabase } from "./app.js";
 import { followDrag } from "./drag-cursor.js";
 import { createStore } from "./store.js";
+import { waitsFor } from "./full.js";
 import { WIDE } from "../../../shared/table-across.mjs";
 import { databasePages, slotRecord } from "../../../shared/database.mjs";
 import { PROVISIONAL } from "../../../shared/provisional.mjs";
@@ -36,7 +39,8 @@ function dehydrate(host) {
 // Its records' bodies watched: its pages made or taken away (the host's children), a slot made or taken away in
 // them (their children), whoever did it (the page editor's step, its undo, someone else's write); `heard()` then.
 // What a body holds changing besides (typed in, a block made or taken away, its first word making it the file's:
-// PROVISIONAL taken off), or a slot made or taken away: `typed(ids)`, the records', once a frame.
+// PROVISIONAL taken off), or a slot made or taken away: `typed(ids)`, the records', once a frame. Its record template
+// taken away or made again (PROVISIONAL on its slot, which the page keeps: editor database/page.mjs) is `heard()` too.
 function watchBodies(host, heard, typed) {
   let pages = null;
   let dirty = new Set();
@@ -65,6 +69,8 @@ function watchBodies(host, heard, typed) {
         }
         continue;
       }
+      // Its record template taken away or made again on the page (PROVISIONAL on its slot, which stays): as a slot made or taken away.
+      if (record.type === "attributes" && record.target.parentNode === pages && record.target.getAttribute("data-doc-slot") === "template") slots = true;
       const id = holder(record.target);
       if (id) dirty.add(id);
     }
@@ -111,6 +117,18 @@ function mount(host, context) {
   const widened = new MutationObserver(() => drawing.place());
   widened.observe(host, { attributes: true, attributeFilter: [WIDE] });
   const unwatch = watchBodies(host, () => drawing.bodies(), (ids) => drawing.bodyWords(ids));
+  const onFull = (event) => {
+    const open = event.detail?.open;
+    event.preventDefault();
+    drawing.setFull(typeof open === "boolean" ? open : !store.ui.full);
+  };
+  const onReveal = (event) => {
+    if (drawing.reveal(event.detail?.record)) event.preventDefault();
+  };
+  host.addEventListener("doc-database-full", onFull);
+  host.addEventListener("doc-database-reveal", onReveal);
+  // Drawn anew while it stood over the whole page (its block made anew by a write the page took in): it stays so.
+  if (waitsFor(host)) drawing.setFull(true);
   return {
     update(reason) {
       if (reason === "editable") store.editableChanged();
@@ -118,6 +136,8 @@ function mount(host, context) {
       else if (reason === "layout" || reason === "resize") drawing.place();
     },
     destroy() {
+      host.removeEventListener("doc-database-full", onFull);
+      host.removeEventListener("doc-database-reveal", onReveal);
       widened.disconnect();
       unwatch();
       drawing.destroy();

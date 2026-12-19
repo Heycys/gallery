@@ -20,7 +20,6 @@
   cursor: pointer;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
-  transition: background-color 0.12s ease;
 }
 
 /* The icon never stands alone on a line, apart from the last word (found testing the skill with

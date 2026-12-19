@@ -1,9 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 
-// The user's own folders for Gallery, outside every workspace: "cache", what may be thrown away (the
+// The user's own folders for Gallery, outside every folder of documents: "cache", what may be thrown away (the
 // update check's answer, src/cli/updates.mjs), and "data", what Gallery keeps of the machine (the
-// registry of the workspaces used on it, ./workspace-registry.mjs). One function, so that every system
+// registry of its folders, ./folders.mjs; the server's record, the settings: ./gallery-paths.mjs). One function, so that every system
 // finds them alike. Node's built-ins only: gallery --version reads it, and stays as fast as Node's start.
 
 /**

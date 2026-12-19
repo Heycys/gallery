@@ -97,9 +97,9 @@ function sameAddress(one, other) {
 // hint is enough; for an unspecified language, require some structure or inline formatting the
 // reader actually recognizes. Unrecognized lines remain text; the whole selection need not be
 // valid Markdown. A declared programming language wins over lookalike comments and operators.
-function editorMarkdown({ text, language }) {
+function editorMarkdown({ text, language }, statuses) {
   if (language !== "Markdown" && language !== "Plain Text") return null;
-  const specs = fromMarkdown(text);
+  const specs = fromMarkdown(text, { statuses });
   if (language === "Markdown") return specs;
   const marked = (blocks) => blocks.some((block) => block.type !== "text"
     || block.title.some((piece) => piece[1]?.length) || marked(block.children));
@@ -108,7 +108,8 @@ function editorMarkdown({ text, language }) {
 
 /**
  * Another program's content as { kind: "blocks", specs } | { kind: "rich", title } | { kind: "plain",
- * text } (read after the editor's own formats).
+ * text } (read after the editor's own formats). `options.statuses`: its Markdown read with Obsidian's task statuses (a vault's page:
+ * profile.mjs taskStatuses, markdown.mjs fromMarkdown).
  */
 export function readExternal(data, options = {}) {
   // Yuque's (yuque.mjs): its document's structure, which its HTML says only in part, or its Markdown.
@@ -119,7 +120,7 @@ export function readExternal(data, options = {}) {
   const convert = { colors: external.colors };
   const equation = EQUATION.exec(text)?.[1];
   if (equation?.trim()) return { kind: "blocks", specs: [{ type: "equation", title: [[equation]], props: {}, children: [] }] };
-  const markdown = editorMarkdown(external);
+  const markdown = editorMarkdown(external, Boolean(options.statuses));
   if (markdown?.length && (multiline(text) || markdown.some((block) => block.type !== "text"))) return { kind: "blocks", specs: markdown };
   if (multiline(text) && external.language) return { kind: "blocks", specs: [{ type: "code", title: [[text]], props: { language: external.language }, children: [] }] };
   const html = markdown ? "" : external.html;
@@ -132,7 +133,7 @@ export function readExternal(data, options = {}) {
     return title.length ? { kind: "rich", title } : { kind: "plain", text };
   }
   if (multiline(text)) {
-    const specs = fromMarkdown(text);
+    const specs = fromMarkdown(text, { statuses: Boolean(options.statuses) });
     if (specs.length) return { kind: "blocks", specs };
   }
   // One line: a whole display formula → a formula block; else inline Markdown (parseInlineMarkdown)

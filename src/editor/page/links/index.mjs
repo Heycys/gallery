@@ -1,7 +1,9 @@
 import { Z } from "../../../shared/layers.mjs";
 import { can, isMention, limitText, mentionOf, newEmptyLink, ownHTML } from "../core.mjs";
+import { markEmpty } from "../../components/placeholder.mjs";
+import { subpageNode } from "./subpage.mjs";
 import { editable, followPress, pointRange, select } from "../caret.mjs";
-import { joinMarks, rangeAt, rangeOffsets } from "../marks.mjs";
+import { joinMarks, keepingCode, rangeAt, rangeOffsets } from "../marks.mjs";
 import { wholeAddress } from "../clipboard/own/export.mjs";
 import { ICONS, createMenu } from "../menu.mjs";
 import { own } from "../overlays.mjs";
@@ -9,14 +11,19 @@ import { placeBox } from "../placement.mjs";
 import { tooltip } from "../tooltip.mjs";
 import { addStyle, appear, copyAddress, element, fadeAway, mount, swallowNext } from "../ui.mjs";
 import { typedHref } from "./address.mjs";
-import { findPages, heldList, pageRows, placeIn, readPages, titleIn, trashed, webLinkIn } from "./pages.mjs";
+import { findPages, folderAddress, heldList, leadsToDocument, onFolderPage, pageRows, pastedPage, placeIn, readPages, titleIn, trashed, webLinkIn } from "./pages.mjs";
 import { DIALOG_TRIGGER } from "../../components/dialog/index.mjs";
 import { DIALOG_ICON } from "../../components/icons.mjs";
 import { VIEWS, closeOffer, closeViews, hasViews, hrefOf, isPageChip, offerViews, openViews, pageChip, refetch, viewNodes, viewOf, viewsHold } from "./views.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { referencedFile } from "../../../shared/media.mjs";
-import { decoded, elsewhere, fileLink, fromFile, fullAddress, pageAddress, workbenchHash } from "../../../shared/page-address.mjs";
+import { documentTarget } from "../../../shared/resource-rules.mjs";
+import { refs } from "../../../shared/document-refs.mjs";
+import { browserTarget, decoded, elsewhere, fileLink, fromFile, fullAddress, pageAddress, workbenchHash } from "../../../shared/page-address.mjs";
+import { MENTION_TARGET } from "../../../shared/components/mention.mjs";
 import { inTrash } from "../../../shared/page-links.mjs";
+import { isFolderId } from "../../../shared/project-id.mjs";
+import { projectOfPath } from "../../../shared/workspace-address.mjs";
 
 // Links in the text (docs/editor.md, "Browser side"): the link card that adds, changes or removes a
 // link, and following a link while editing. The card: a field for the
@@ -51,7 +58,7 @@ import { inTrash } from "../../../shared/page-links.mjs";
 // that closes something open: this card being filled in, a formula's editor, a menu or a picker. Its
 // words are edited by going in with the arrow keys; an input method over text that starts in a link
 // keeps the link (compositionEnded). A link outside editable text opens in a new tab too, the page
-// staying (followOutside). A link shown with its icon (图标视图) is a whole, as a formula is: a click
+// staying (followOutside), whatever target it has but _blank (5a-Q). A link shown with its icon (图标视图) is a whole, as a formula is: a click
 // opens it, and only resting brings its card; its field changed, the page is read again; taken away,
 // its title stays as text. The "/" menu's 链接 puts a gray 链接 where it goes (as 公式 puts 新公式:
 // core.mjs newEmptyLink, components/placeholder.mjs), tinted while the card asks for the address: Enter makes the link, its address its text, and
@@ -64,7 +71,9 @@ import { inTrash } from "../../../shared/page-links.mjs";
 // listed at once, Enter takes the page an address names (another address says it is no page, the
 // card staying), else the row highlighted, and with no row makes a page of the words under this one
 // (a new subpage: 写作偏好, ?solo, has none); a press elsewhere keeps the page an address
-// names and nothing else, leaving the gray 页面. A detail card's entry (a link to it, the kit's chip)
+// names and nothing else, leaving the gray 页面. A local folder's Markdown page's 子页面 (no page block there) puts a gray 子页面,
+// its card asking a title alone (no list): Enter makes the note under the page and puts its link in the chip's place (subpage.mjs);
+// Esc, a press elsewhere or nothing typed take the chip away again, nothing made. A detail card's entry (a link to it, the kit's chip)
 // has a card of its own instead: 打开 and 移除 (no address: an id is no reader's business; no name:
 // the entry's words are it). Nothing is committed while the card is open (linkPending). connectLinks()
 // gives them what they need from the editor.
@@ -105,7 +114,7 @@ const LEAVE = 300; // a card opened by resting goes this long after the pointer 
 const DRAGGED = 4; // a pointer released this far from its press has dragged, not clicked
 const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>';
 
-let use = null; // { say, recordStep, hideFormatBar, active, served(file), closing(), slug, own(): this page, as pages.mjs readPages takes it, reveal(id), go(place, href), subpage(title): a new page under this one, the answer's report, null where it has none }
+let use = null; // { say, recordStep, hideFormatBar, active, served(file), closing(), slug, own(): this page, as pages.mjs readPages takes it, reveal(id), go(place, href), subpage(title): a new page under this one, the answer's report, null where it has none, note(title): a Markdown page's new note under it ({ title, ref }: subpage.mjs), null where it has none, folderLink(href, target, link, tab): a folder's page's link to another document of its folder followed (2b; a page block's target's Native ID beside it, 3e; `tab`: in a tab of the workbench's), or none, tabs(): the workbench's window opens documents in tabs of its own (the desktop app's, TB3) }
 
 export function connectLinks(editor) {
   use = editor;
@@ -163,7 +172,7 @@ export function connectLinks(editor) {
     const link = event.button === 1 && use.active() ? linkOf(event.target) : null;
     if (!link) return;
     event.preventDefault();
-    if (leadsAway(link)) follow(hrefOf(link), true);
+    if (leadsAway(link)) follow(hrefOf(link), true, link.getAttribute("data-doc-target"), link);
   }, true);
   // A link shown with its icon is a whole: a press puts no caret in it, and selects nothing with Ctrl
   // or ⌘ held. One left empty asks for its address at a click, here, ahead of the editor's listener,
@@ -182,6 +191,8 @@ export function connectLinks(editor) {
     if (linkBox?.fresh?.chip !== chip) openLinkAt(chip);
   }, true);
   document.addEventListener("click", followOutside);
+  // A middle click on a link outside editable text, in a window of tabs (followOutside's inTab); the browser's elsewhere.
+  document.addEventListener("auxclick", followOutside);
   document.addEventListener("compositionstart", compositionBegun, true);
   document.addEventListener("compositionend", compositionEnded, true);
   addEventListener("scroll", () => { if (linkBox) linkBox.paint(); }, { passive: true, capture: true });
@@ -195,7 +206,8 @@ export function connectLinks(editor) {
 // was given for the link, reading: the reading of the list of pages, once it is asked for, workspace:
 // what it read (pages.mjs readPages; null until then, and for a list that cannot be read), asksPage: it
 // fills a page block, making: a new page is on its way, entered: an Enter waits for the list, pasted:
-// what the field holds was pasted, place(): the card put by the text, tallest: the most it has been high }
+// what the field holds was pasted, composing: an input method still holds its letters, place(): the card
+// put by the text, tallest: the most it has been high }
 let linkBox = null;
 let results = null; // the pages found, under the field (a menu of the card's, made when first needed)
 let hoverTimer = 0;
@@ -228,6 +240,7 @@ export function closeLink(restore = true) {
 /** A press outside the card: what its field says is kept, when that is an address (words that are none are given up; a card opened by resting just goes). */
 export function dismissLink() {
   if (!linkBox || linkBox.making) return;
+  if (linkBox.asksNote) return closeLink(false); // a title typed makes no note but by Enter
   const typed = linkBox.input.value;
   if (linkBox.asksPage) {
     const page = listed(typedHref(typed.trim()));
@@ -240,7 +253,7 @@ export function dismissLink() {
 // Ctrl+K: add a link to the selected text, or change or remove the link under the caret; `fresh`
 // (the "/" menu's 链接): a new link at the caret, a gray 链接 there, its address asked for; with
 // `page` (its 页面) a page block, the gray 页面.
-export function openLink(host, { fresh = false, page = false } = {}) {
+export function openLink(host, { fresh = false, page = false, subpage = false } = {}) {
   if (!can(host, "links")) {
     use.say(limitText(host, "links"));
     return;
@@ -254,8 +267,9 @@ export function openLink(host, { fresh = false, page = false } = {}) {
     const before = ownHTML(host);
     range.deleteContents();
     const chip = newEmptyLink(document, page);
+    if (subpage) markEmpty(chip, "subpage");
     range.insertNode(chip);
-    askAddress(host, chip, before, true);
+    askAddress(host, chip, before, true, subpage && Boolean(use.note));
     return;
   }
   const link = linkAround(host, range);
@@ -268,19 +282,30 @@ export function openLink(host, { fresh = false, page = false } = {}) {
 }
 
 // The card asking the address of a gray 链接 (`made`: just now, by the "/" menu; else one left empty,
-// clicked), `host`'s html `before` it; the chip tinted meanwhile.
-function askAddress(host, chip, before, made) {
+// clicked), `host`'s html `before` it; the chip tinted meanwhile. `subpage`: a gray 子页面's, asking a new note's title.
+function askAddress(host, chip, before, made, subpage = false) {
   chip.setAttribute("data-ge-link-edit", "");
   const at = document.createRange();
   at.selectNode(chip);
-  showCard(host, at, null, true, { chip, before, made });
+  showCard(host, at, null, true, { chip, before, made, ...(subpage ? { subpage: true } : {}) });
 }
 
 // The gray 链接 given no address stays (one undo step when the "/" menu made it); `restore`: the
-// caret after it.
-function leaveEmpty(host, { chip, before, made }, restore) {
+// caret after it. A gray 子页面 goes again (a link left empty, which a Markdown file has no way to write), the caret where it was.
+function leaveEmpty(host, { chip, before, made, subpage }, restore) {
   chip.removeAttribute("data-ge-link-edit");
   if (!chip.isConnected) return;
+  if (subpage) {
+    const at = document.createRange();
+    at.setStartBefore(chip);
+    at.collapse(true);
+    chip.remove();
+    if (restore) {
+      host.focus({ preventScroll: true });
+      select(at);
+    }
+    return;
+  }
   if (made) use.recordStep(host, before);
   if (restore) {
     host.focus({ preventScroll: true });
@@ -353,9 +378,10 @@ function showCard(host, range, link, focus, fresh = null) {
   use.hideFormatBar();
   if (link?.classList.contains(DIALOG_TRIGGER) && !fresh) return showEntry(host, range, link);
   const asksPage = fresh?.chip.getAttribute("data-ge-empty") === "page";
-  const input = element("input", { type: "text", placeholder: asksPage ? t("输入页面标题") : t("输入链接或页面标题"), "aria-label": asksPage ? t("页面标题") : t("链接地址"), spellcheck: "false" });
-  // A link to a document shows its title, once the list is read.
-  const toPage = link ? wholeAddress(hrefOf(link)) : null;
+  const asksNote = Boolean(fresh?.subpage);
+  const input = element("input", { type: "text", placeholder: asksNote ? t("输入子页面标题") : asksPage ? t("输入页面标题") : t("输入链接或页面标题"), "aria-label": asksNote ? t("子页面标题") : asksPage ? t("页面标题") : t("链接地址"), spellcheck: "false" });
+  // A link to a document shows its title, once the list is read (a local folder's: a path from its folder to one, 5a-L).
+  const toPage = link ? wholeAddress(hrefOf(link)) ?? leadsToDocument(hrefOf(link), use.slug) : null;
   input.value = link && !toPage ? hrefOf(link) : "";
   // 复制链接 and 移除链接 only for a link there is: a new one's field takes the card's width.
   const tools = link ? [tool(t("复制链接"), ICONS.copy, () => copyLink(input.value, link)), tool(t("移除链接"), ICONS.trash, () => setLink(null))] : [];
@@ -381,17 +407,21 @@ function showCard(host, range, link, focus, fresh = null) {
   // What is typed looks for a page (an input method's letters too, as they come), what is pasted does not.
   input.addEventListener("input", (event) => {
     box.pasted = event.inputType === "insertFromPaste";
+    box.composing = event.isComposing;
     if (!box.pasted) return search(box, event.isComposing);
     results?.close();
     place();
   });
-  input.addEventListener("compositionend", () => search(box));
+  input.addEventListener("compositionend", () => {
+    box.composing = false;
+    search(box);
+  });
   // Clicking into the field keeps the card until Enter or a press elsewhere.
   input.addEventListener("focus", () => {
     if (!linkBox) return;
     linkBox.pinned = true;
     clearTimeout(hoverTimer);
-    readList(linkBox);
+    if (!linkBox.asksNote) readList(linkBox);
     linkBox.paint();
   });
   const marks = [];
@@ -408,7 +438,7 @@ function showCard(host, range, link, focus, fresh = null) {
       marks.push(mark);
     }
   };
-  const box = { node, host, range, link, input, marks, pinned: focus, held: false, paint, fresh, asksPage, making: false, entered: false, shown: input.value, reading: null, workspace: null, tallest: 0, place: () => {} };
+  const box = { node, host, range, link, input, marks, pinned: focus, held: false, paint, fresh, asksPage, asksNote, making: false, entered: false, shown: input.value, reading: null, workspace: null, tallest: 0, place: () => {} };
   linkBox = box;
   mount(node);
   // Its opacity alone comes (ui.mjs appear): the field the reader types into never moves.
@@ -432,17 +462,19 @@ function showCard(host, range, link, focus, fresh = null) {
   }
   if (toPage) readList(box).then(() => {
     if (linkBox !== box || input.value) return;
-    input.value = box.shown = titleIn(box.workspace ?? heldList(), fromFile(hrefOf(link), use.slug, location.origin)) || hrefOf(link);
+    input.value = box.shown = linkTitle(box.workspace ?? heldList(), hrefOf(link)) || hrefOf(link);
     if (document.activeElement === input) input.select();
   });
 }
 
 // The list of pages, read once for each opening of the card (for what is typed in its field, or the
-// title of the page it is about); what was typed before it came is looked for then.
+// title of the page it is about); what was typed before it came is looked for then, as it was typed
+// (`box.composing`: letters an input method still holds keep their syllables apart, as the list comes
+// at any time, however late).
 function readList(box) {
   box.reading ??= readPages(use.own()).then((list) => {
     box.workspace = list;
-    if (linkBox === box && (box.asksPage || (box.input.value !== box.shown && !box.pasted))) search(box);
+    if (linkBox === box && (box.asksPage || (box.input.value !== box.shown && !box.pasted))) search(box, box.composing);
   });
   return box.reading;
 }
@@ -453,6 +485,7 @@ function readList(box) {
 // which Enter keeps.
 function search(box, composing = false) {
   if (linkBox !== box) return;
+  if (box.asksNote) return box.place(); // a new note's title: no page looked for
   const written = box.input.value;
   const query = (composing ? written.replace(/['\s]/g, "") : written).trim();
   const found = box.workspace && (query || box.asksPage) ? findPages(box.workspace.pages, query) : [];
@@ -473,6 +506,7 @@ function search(box, composing = false) {
 // left as it was; else the row highlighted (the one the keys moved to, or the first of what is no
 // address); else what reads as an address, or a page block's own rule; else it says so and the card stays.
 async function enterField(box) {
+  if (box.asksNote) return enterSubpage(box, box.input.value.trim());
   if (box.entered) return;
   box.entered = true;
   readList(box);
@@ -498,7 +532,7 @@ async function enterPage(box, value) {
   const address = typedHref(value);
   const page = address && box.workspace ? placeIn(box.workspace, address) : null;
   if (page) return keepPage(page);
-  if (address || !use.subpage) return use.say(address ? t("这个地址不是工作区里的页面。") : t("没有找到这个页面。"), "error");
+  if (address || !use.subpage) return use.say(address ? t("这个地址不是 Gallery 里的页面。") : t("没有找到这个页面。"), "error");
   box.making = box.input.readOnly = true;
   try {
     const report = await use.subpage(value);
@@ -509,6 +543,36 @@ async function enterPage(box, value) {
     box.making = box.input.readOnly = false;
     use.say(error.message, "error");
   }
+}
+
+// Enter in a gray 子页面's field (a Markdown page's "/" 子页面): nothing typed is Esc; else the note made under this page (use.note,
+// the card holding the title until the answer comes, read only) and its link in the chip's place, one undo step (which takes the
+// link away, not the note). What fails is said, the card staying on the title.
+async function enterSubpage(box, value) {
+  if (box.making) return;
+  if (!value) return closeLink();
+  box.making = box.input.readOnly = true;
+  let made = null;
+  try {
+    made = await use.note(value);
+  } catch (error) {
+    box.making = box.input.readOnly = false;
+    return use.say(error.message, "error");
+  }
+  if (linkBox !== box) return;
+  const { host, fresh } = box;
+  const node = host.isConnected && fresh.chip.isConnected ? subpageNode(document, made.ref, made.title) : null;
+  linkBox.fresh = null; // closed as it is now
+  closeLink(false);
+  if (!node) return use.say(t("已新建子页面：{0}", made.title));
+  fresh.chip.replaceWith(node);
+  host.focus({ preventScroll: true });
+  const after = document.createRange();
+  after.setStartAfter(node);
+  after.collapse(true);
+  select(after);
+  use.recordStep(host, fresh.before);
+  use.say(t("已新建子页面：{0}", made.title));
 }
 
 // The card's view button: the link's view and ▾; a click opens its views below it (views.mjs), a
@@ -532,11 +596,16 @@ function viewButton(link) {
   return button;
 }
 
-// What the link leads to, as an address that opens it from anywhere (a document's, a block's), else as it stands.
+// The title of the page a link of this document's file leads to (`href` as written), of `list` or of its trash, or null. A local
+// folder's by its path from the folder (5a-L: pages.mjs pastedPage), which an old workspace's reading beside /<slug>/doc.html loses.
+const linkTitle = (list, href) => (onFolderPage() ? pastedPage(list, href, null, use.slug)?.title ?? null : titleIn(list, fromFile(href, use.slug, location.origin)));
+
+// What the link leads to, as an address that opens it from anywhere (a document's, a block's), else as it stands. A local
+// folder's link to a document by the list (5a-L: its path from the folder, pages.mjs folderAddress).
 function copyLink(value, link) {
   const href = fieldHref(value, link);
   if (!href) return use.say(t("还没有链接地址。"));
-  copyAddress(wholeAddress(href) ?? href, use.say);
+  copyAddress(folderAddress(listOf(), href, link?.getAttribute(MENTION_TARGET) ?? null, use.slug) ?? wholeAddress(href) ?? href, use.say);
 }
 
 // The link the whole range sits in, if any.
@@ -609,11 +678,19 @@ function keep(href, restore, page) {
   else if (href) {
     const anchor = document.createElement("a");
     anchor.setAttribute("href", href);
+    // Over part of a piece of inline code the link goes inside it, the code staying one (marks.mjs keepingCode).
+    const rejoin = range.collapsed ? null : keepingCode(host, range);
     const content = range.extractContents();
     content.querySelectorAll("a").forEach((inner) => inner.replaceWith(...(isMention(inner) ? [mentionOf(inner).title] : inner.childNodes)));
     anchor.append(content.textContent ? content : document.createTextNode(wordsFor(href, page))); // at a caret: its address, or a page's title
     range.insertNode(anchor);
-    if (restore) {
+    if (rejoin) {
+      const after = document.createRange();
+      after.setStartAfter(anchor);
+      const [end] = rangeOffsets(host, after);
+      rejoin();
+      if (restore) select(rangeAt(host, [end, end]));
+    } else if (restore) {
       const after = document.createRange();
       after.setStartAfter(anchor);
       select(after);
@@ -687,13 +764,14 @@ export async function leadsToPage(hash) {
 /**
  * A page block just pasted, shown as the server draws one (render/page-chips.mjs): the title its
  * document has now and its icon, from the list. What the file says of it stays what was copied, and
- * one the list does not hold stays as it came. The blocks of one paste read the list once.
+ * one the list does not hold stays as it came. The blocks of one paste read the list once. Found by
+ * its link and, a local folder's, its target's Native ID too (pages.mjs pastedPage).
  */
 export async function drawPasted(chip) {
   if (!isPageChip(chip)) return;
   pasted ??= readPages(use.own()).finally(() => { pasted = null; });
   const list = await pasted;
-  const page = list && placeIn(list, fromFile(hrefOf(chip), use.slug, location.origin));
+  const page = list && pastedPage(list, hrefOf(chip), chip.getAttribute(MENTION_TARGET), use.slug);
   if (page && chip.isConnected) chip.replaceChildren(...pageChip(page).childNodes);
 }
 
@@ -727,7 +805,11 @@ const targetOf = (link) => {
 function placeOf(address) {
   const hash = workbenchHash(address);
   const place = pageAddress(address);
-  return place || hash !== null ? { ...place, hash } : null;
+  if (!place && hash === null) return null;
+  // A page of another registered folder (/~fp-<its folder id>/generated/<file id>.html, 5a-L): opened in that folder (`folder`, as
+  // the folder's resolve answers one: editor.mjs goTo), its file id no document of this one.
+  const folder = place ? projectOfPath(new URL(address, location.origin).pathname) : null;
+  return { ...place, hash, ...(isFolderId(folder) && folder !== projectOfPath(location.pathname) ? { folder } : {}) };
 }
 
 // A new tab. A plain click brings it to the front; with Ctrl or ⌘ held the browser leaves it behind
@@ -757,17 +839,46 @@ function opens(event) {
 // of its own opens with the click, the list read after, for only what the click itself opens does the
 // browser leave behind the page.
 
+// The file of the folder a link names, as the media route takes it (shared/document-refs.mjs, by the document's rule: the old
+// layout's assets/<file>, its query and fragment dropped; a folder's path from the document as written, no document of the
+// folder, which is no file to hand out), or null.
+const fileOfLink = (href) => {
+  if (refs().name === "assets") return referencedFile(href);
+  const target = refs().reference(href);
+  return target && !documentTarget(target) && refs().file(href, "file") ? href : null;
+};
+
 // Go where `href`, a link of this page that is no anchor, leads, read as its file reads it, so that
 // doc.html beside it is this document: a document's address there, with `tab` in a tab of its own, a
 // workbench at its link, by the list held (an id, with none, opens it all the same); a file of the
-// report's folder (assets/<file>) in a new tab, where the preview serves it, and any other address too.
-function follow(href, tab) {
+// report's folder (assets/<file>; a folder's document's path, fileOfLink) in a new tab, where the preview serves it, and any other address too.
+// In a window that opens documents in tabs of its own (the desktop app's: use.tabs, which the workbench's keys told; TB3) a document's
+// `tab` is one of those, asked of the workbench as a click asks it to go there (use.go's and use.folderLink's `tab`: the session's open),
+// never a window of the page's; a web address and a file still open where they did.
+function follow(href, tab, docTarget = null, link = null) {
+  const inTabs = tab && Boolean(use.tabs?.());
+  // A folder's document (its rule the relative one: a folder's Gallery page, 2b): a link to another document of its folder (a path
+  // to a .md, an .html, a .csv…) is the folder's to resolve and open in Gallery (use.folderLink: the folder runtime's resolve, the
+  // workbench's open; one out of the folder, or of a file opened by itself, said so), never a tab of the page. So is a page
+  // block (3e: `docTarget`, its data-doc-target, the Native ID it finds its document by wherever it went) and a link to
+  // another drive's document (file:), which another registered folder may hold.
+  const fileUrl = /^file:/i.test(href);
+  if (use.folderLink && refs().name === "relative" && (docTarget || fileUrl || !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href))) {
+    const target = fileUrl ? href.split(/[?#]/)[0] : refs().reference(href);
+    if (docTarget || (target && documentTarget(target))) {
+      // With a key held or by the middle button, a tab of its own: a workbench at its address, as the list knows it (5a-L); one the
+      // list does not hold (not read yet, gone, one of several copies) is the folder's to resolve, here.
+      if (inTabs) return void use.folderLink(href, docTarget, link, true);
+      const whole = tab ? folderAddress(heldList(), href, docTarget, use.slug) : null;
+      return void (whole ? openTab(whole) : use.folderLink(href, docTarget, link));
+    }
+  }
   const address = fromFile(href, use.slug, location.origin);
   if (!address) return;
   if (elsewhere(address, location.origin)) return void openTab(address);
   const place = placeOf(address);
-  const file = referencedFile(href);
-  if (place && !tab) use.go(place, address);
+  const file = fileOfLink(href);
+  if (place && (!tab || inTabs)) use.go(place, address, inTabs);
   else if (place?.slug) openTab(fullAddress(location.origin, place, heldList().named));
   else openTab(file ? use.served(file) : address);
 }
@@ -790,10 +901,12 @@ export function followLink(event, link) {
   clearTimeout(hoverTimer);
   event.preventDefault();
   if (!opens(event)) return;
-  if (link.hasAttribute("data-doc-gone")) sayGone(link);
+  // A local folder's page block (3e) is the folder's to resolve, gone or not told for sure (its candidates listed) too.
+  if (use.folderLink && isMention(link) && (link.hasAttribute("data-doc-gone") || link.hasAttribute("data-doc-unsure")) && leadsAway(link)) follow(hrefOf(link), false, link.getAttribute("data-doc-target"), link);
+  else if (link.hasAttribute("data-doc-gone")) sayGone(link);
   else if (targetOf(link) instanceof HTMLDialogElement) openEntry(link, event);
   else if (anchorOf(link) !== null) use.reveal(anchorOf(link));
-  else if (leadsAway(link)) follow(hrefOf(link), event.ctrlKey || event.metaKey);
+  else if (leadsAway(link)) follow(hrefOf(link), event.ctrlKey || event.metaKey, link.getAttribute("data-doc-target"), link);
 }
 
 // A click on a link of the page outside editable text (a block the page does not edit, a card an
@@ -803,22 +916,28 @@ export function followLink(event, link) {
 // or it would take the page with it, and in a workbench the frame (not by the press that closed
 // something open); a link to a block of the page goes to it; a link with no address goes nowhere,
 // where it would load the page again. What the browser or the kit does with a click stays theirs: a
-// link to save (a file block's), one of a target of its own (a bookmark's card), any other anchor,
-// any click with a key held.
+// link to save (a file block's), one that opens a tab of its own (_blank with no rel=opener: a bookmark's card;
+// shared/page-address.mjs browserTarget), any other anchor, another scheme (mailto:), any click with a key held. Any other
+// target is read as none, as 演示视图 reads it (5a-Q): _top or _parent would take the workbench away, _self or a frame's name
+// the page, so an anchor with one is the editor's to go to too (its block, an element's id, #top, or said gone). An image map's
+// area (<map><area href target>, wherever its map stands: the picture that names it is the page's) is such a link too (5a-Q).
+// In a window that opens documents in tabs of its own (use.tabs, TB3) a click with Ctrl or ⌘ held, and the middle button (auxclick), are
+// the editor's too, as on a link in the text: a document in a tab of the workbench's (follow's `tab`), a web address where it went.
 function followOutside(event) {
-  if (!use.active() || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  const link = event.target.closest?.("main a[*|href]");
-  if (!link || link.matches("[download], [target]")) return;
+  const inTab = Boolean(use.tabs?.()) && !event.shiftKey && !event.altKey && (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey)));
+  if (!use.active() || event.defaultPrevented || ((event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) && !inTab)) return;
+  const link = event.target.closest?.("main a[*|href], area[href]");
+  if (!link || link.matches("[download]") || (link.hasAttribute("target") && browserTarget(link))) return;
   if (link.matches("[*|href='']")) return event.preventDefault();
   const href = link.href.baseVal ?? link.getAttribute("href");
   const url = URL.parse(fromFile(href, use.slug, location.origin) ?? "");
   if (!url || !/^https?:$/.test(url.protocol)) return;
   const anchor = link.matches("[*|href^='#']") ? decoded(url.hash.slice(1)) : null;
-  if (anchor !== null && !document.querySelector(`[data-block-id="${CSS.escape(anchor)}"]`)) return;
+  if (anchor !== null && !link.hasAttribute("target") && !document.querySelector(`[data-block-id="${CSS.escape(anchor)}"]`)) return;
   event.preventDefault();
   if (event.detail > 1 || press?.keeps) return;
-  if (anchor !== null) use.reveal(anchor);
-  else follow(href, false);
+  if (anchor !== null) use.reveal(anchor || "top");
+  else follow(href, inTab, link.getAttribute("data-doc-target"), link);
 }
 
 // ---------- an input method over a link ----------

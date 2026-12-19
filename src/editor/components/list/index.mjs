@@ -1,5 +1,6 @@
 import { svg } from "../icons.mjs";
 import { FLOW, FLOW_DIRECTION, HELD_TAGS } from "../../../shared/components/list.mjs";
+import { TASK, TASK_STATUS, isTaskStatus } from "../../../shared/components/markdown.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { labeled, plainRow, prefixed, rowOf } from "../read-rows.mjs";
 
@@ -32,8 +33,25 @@ export const CONTINUE = "data-continue";
 export const validStart = (value) => typeof value === "string" && /^[1-9]\d{0,8}$/.test(value);
 // A to-do list (a box before each item, checked or not) is a ul of this class, a
 // checked item one with this attribute: a class switch of the list, an attribute of the item.
+// On a local folder's Markdown page a task stands in a list that is no to-do list too (GFM's `- [ ]` among plain items,
+// or in a numbered list: li[data-md-task], src/formats/markdown/render.mjs): an item of a to-do all the same, its box
+// the kit's as a to-do's (todo.css), checked by a click or Ctrl+Enter as one (page.mjs isTodo). An attribute of the item
+// its kind sets (never carried to another type), as its checked state is. A vault's done task of a status of Obsidian's (`- [/] x`)
+// carries that character (TASK_STATUS, render.mjs), taken off with its tick by a click on its box and put back with it by the undo
+// (page.mjs check), so that the file's box goes ` `, then `x`, as Obsidian's click writes it, and its undo the character again.
 export const TODO = "doc-todo";
 export const CHECKED = "data-checked";
+export { TASK, TASK_STATUS };
+/**
+ * A done item's status of Obsidian's (`- [/] x`: TASK_STATUS) as a copy carries it (`status`: the clipboard's own data and its
+ * Markdown, own/writers.mjs `- [/] `, a page export's too), none of an item not done.
+ */
+export const statusOf = (item) => {
+  const status = item.hasAttribute(CHECKED) ? item.getAttribute(TASK_STATUS) : null;
+  return isTaskStatus(status) ? { status } : {};
+};
+/** Whether a list item is a to-do (one with a box): an item of a to-do list, or a task in another list. */
+export const isTodoItem = (item) => item?.localName === "li" && (item.parentElement?.classList.contains(TODO) || item.hasAttribute(TASK));
 // A flowchart is an ol of its class (components/flowchart/); its layout fixed, an attribute of the
 // list (and of a step): row or column, none while the kit chooses.
 export { FLOW, FLOW_DIRECTION };
@@ -72,14 +90,15 @@ export const mergeSays = (blocks) => (holdsItems(blocks) ? t("这一项下面还
 
 /**
  * What a page export writes of a list: its first number and its items, each with whether it is
- * checked and `written()`, the text of its line and the blocks it holds, which are asked as each is
+ * checked, whether it is a task among other items (`task`: li[data-md-task]) and `written()`, the text of its line and the
+ * blocks it holds, which are asked as each is
  * written, a text naming the files it shows. By default an item's own text (not the blocks it holds,
  * written below), its pictures kept: one holding a picture is no text block of the editor's, but
  * its content all the same.
  */
 export const readList = (list, how, written = (item) => ({ text: how.own(item), held: how.nestedBlocks(item) })) => ({
   start: Number(list.getAttribute(START)) || 1,
-  items: how.unitsOf(list).map((item) => ({ checked: item.hasAttribute(CHECKED), written: () => written(item) })),
+  items: how.unitsOf(list).map((item) => ({ checked: item.hasAttribute(CHECKED), ...statusOf(item), ...(item.hasAttribute(TASK) ? { task: true } : {}), written: () => written(item) })),
 });
 
 // How a list is copied: the blocks it holds checked as any box's. A list a selection goes through
@@ -114,9 +133,9 @@ const CLIPBOARDS = {
 export function describeItem(node, { isHost, nestedBlocks, describe, serializeInner }) {
   if (node.localName !== "li" || !isHost(node)) return undefined;
   const lists = nestedBlocks(node).map(describe);
-  return lists.every(Boolean) ? { type: "item", html: serializeInner(node), ...(node.hasAttribute(CHECKED) ? { checked: true } : {}), lists } : null;
+  return lists.every(Boolean) ? { type: "item", html: serializeInner(node), ...(node.hasAttribute(CHECKED) ? { checked: true, ...statusOf(node) } : {}), lists } : null;
 }
-export const itemPiece = (host, html, { walk, groupItems }) => (host.localName === "li" ? { type: "item", html, ...(host.hasAttribute(CHECKED) ? { checked: true } : {}), lists: groupItems(walk(host)) } : undefined);
+export const itemPiece = (host, html, { walk, groupItems }) => (host.localName === "li" ? { type: "item", html, ...(host.hasAttribute(CHECKED) ? { checked: true, ...statusOf(host) } : {}), lists: groupItems(walk(host)) } : undefined);
 
 // What gallery read calls each kind of list.
 const READ_NAMES = { bullets: "符号列表", numbers: "编号列表", todo: "待办事项", flowchart: "步骤流程图" };
@@ -145,6 +164,23 @@ function listWords(node, view, depth) {
   return lines;
 }
 
+// A Markdown page's tasks among other items (TASK): what the conversions and a split read of the list's types
+// (convert.mjs typeOf, convertBlock; core.mjs newBlock). An item turned into a to-do where tasks stand among other items
+// (the page offers "taskItem": a Markdown page) becomes a task where it stands, its list as it is (GFM's task is the
+// item's); a task turned into its list's own kind (a bulleted or a numbered item) an item of it again, its box gone, its
+// tick kept (as a to-do list turned another kind keeps its items': the writer writes none). An item going into a list
+// of another kind than a to-do list is a task there no more; one split off a task (Enter) is a task, unticked.
+const ownListType = (item) => (item.parentElement?.localName === "ol" ? (item.parentElement.classList.contains(FLOW) ? null : "numbers") : item.parentElement?.localName === "ul" && !item.parentElement.classList.contains(TODO) ? "bullets" : null);
+function turnsInPlace(item, type, { offers }) {
+  if (item.localName !== "li" || !offers("taskItem")) return false;
+  const own = ownListType(item);
+  if (!own || (item.hasAttribute(TASK) ? type !== own : type !== "todo")) return false;
+  item.toggleAttribute(TASK, type === "todo");
+  return true;
+}
+const shedsTask = (block) => block.localName === "li" && block.removeAttribute(TASK);
+const followsTask = (item, from) => { if (from?.localName === "li" && from.hasAttribute(TASK)) item.setAttribute(TASK, ""); };
+
 export default {
   name: "list",
   listed: () => t("列表"), hideable: false,
@@ -168,8 +204,11 @@ export default {
     // An item's color (颜色 in the block menu): its text and its marker, or a
     // background behind it, its marker and the items it holds.
     // Outside a list, which a file may leave it, a page export has its words.
+    // A to-do of no words on a page whose file has none (a local folder's Markdown: GFM's box needs words after it, and
+    // `- [ ]` alone is the words "[ ]"): no change until it has words (core.mjs collectEdits), as an empty paragraph there.
     item: {
-      name: t("列表项"), match: [{ rank: 160, tag: "li" }], fixed: true, emptyIsNothing: true, colors: ["text", "background"], attributes: { [CHECKED]: (value) => value === "" }, clipboard: { kind: "words" },
+      name: t("列表项"), match: [{ rank: 160, tag: "li" }], fixed: true, emptyIsNothing: true, colors: ["text", "background"], attributes: { [CHECKED]: (value) => value === "", [TASK]: (value) => value === "", [TASK_STATUS]: isTaskStatus }, clipboard: { kind: "words" },
+      emptyWaits: (item) => isTodoItem(item) && !item.textContent.trim(),
       read: {
         name: "列表项",
         rows: (node, view) => itemRows(node, view),
@@ -194,6 +233,7 @@ export default {
   types: {
     item: {
       tag: "li", kind: "item", empty: true, placeholder: false, // its marker says what it is
+      follows: followsTask, // an item split off a task (Enter) a task too
       // Copied with what it holds after its text (its lists, a paragraph, an image…) as `lists`; run
       // of its own: a bulleted list, unless it carries its list's kind (`list`). A flowchart takes one
       // from the clipboard, each made a node (a flowchart copied before its steps were nodes).
@@ -204,10 +244,14 @@ export default {
         piece: itemPiece,
         across: (unit, { walk }) => (unit.localName === "li" ? walk(unit) : undefined), // its own text comes before the start: what it holds
         check: (block, { string, valid }) => string(block.html) && (block.checked === undefined || block.checked === true) && (block.list === undefined || LIST_TYPES.includes(block.list))
+          && (block.status === undefined || (block.checked === true && isTaskStatus(block.status)))
           && (block.lists ?? []).every((list) => valid(list, "nest")),
-        build({ block, host, inline, one }) {
+        // A done one's status of Obsidian's (`- [/] x`) on a vault's page alone (`taskStatuses`: page/profile.mjs, own/blocks.mjs), its
+        // file's box written with it (put.mjs); a Gallery document's and another Markdown page's a done one, no more.
+        build({ block, host, inline, one, taskStatuses }) {
           const item = host();
           if (block.checked) item.setAttribute(CHECKED, "");
+          if (block.checked && taskStatuses && isTaskStatus(block.status)) item.setAttribute(TASK_STATUS, block.status);
           item.append(...inline(block.html));
           for (const list of block.lists ?? []) item.append(one(list));
           return item;
@@ -218,6 +262,7 @@ export default {
     bullets: {
       turn: 7, menu: ["basic", 7],
       tag: "ul", kind: "list", box: "list", leaf: "item", wraps: true, resettable: true, container: `ul:not(.${TODO})`, clipboard: CLIPBOARDS.bullets,
+      turnsInPlace, enters: shedsTask,
       label: t("符号列表"),
       icon: svg('<circle cx="4.75" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.75" cy="13.5" r="1.2" fill="currentColor" stroke="none"/><path d="M8.5 6.5h8M8.5 13.5h8"/>'),
       hint: "-", markdown: [{ match: /^[-*+－•·][ \u00a0\u3000]$/ }], words: "符号列表 项目符号 无序列表 列表 fuhao liebiao wuxu fhlb lb bullet list ul",
@@ -226,6 +271,7 @@ export default {
     numbers: {
       turn: 8, menu: ["basic", 8],
       tag: "ol", kind: "list", box: "list", leaf: "item", wraps: true, resettable: true, container: `ol:not(.${FLOW})`, clipboard: CLIPBOARDS.numbers,
+      turnsInPlace, enters: shedsTask,
       // A numbered list made on the page carries its first number (1 too: a list right after another
       // with a start of its own, list/page.mjs) and whether it counts on.
       extras: (element) => ({
@@ -241,6 +287,7 @@ export default {
     todo: {
       turn: 9, menu: ["basic", 9],
       tag: "ul", className: TODO, kind: "list", box: "list", leaf: "item", wraps: true, resettable: true, container: `ul.${TODO}`, clipboard: CLIPBOARDS.todo,
+      turnsInPlace, holds: (item) => item.hasAttribute(TASK) && ownListType(item) !== null, // a task among other items: a to-do
       label: t("待办事项"),
       icon: svg('<rect x="3.5" y="4.75" width="4.25" height="4.25" rx="1"/><rect x="3.5" y="11" width="4.25" height="4.25" rx="1"/><path d="M10.5 6.875h6M10.5 13.125h6"/>'),
       // "[] ", "[ ] " (or 【】, 【 】), and "[x] " checked.

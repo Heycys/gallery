@@ -38,11 +38,16 @@
   overscroll-behavior-inline: none;
   isolation: isolate;
   /* No scrollbar of the system's takes room from the columns: the kit draws its own over the frame,
-     their thumbs moved along these timelines of its scroll (scrollbar.css). */
+     their thumbs moved along the timelines of its scroll (below). */
   scrollbar-width: none;
-  scroll-timeline: --doc-scrollbar-x x, --doc-scrollbar-y y;
 }
 .doc-table-wrap::-webkit-scrollbar { display: none; } /* WebKit without scrollbar-width */
+/* The frame, the table and its columns take the widths the kit writes at once, never by a transition: the layout
+   (tables/layout.js) measures a frame's room by putting it at 100% and reading its width back in the same moment, and
+   reads what it wrote, which a running transition answers with the width it had. Where motion is reduced every
+   property of every element transitions for .01ms (base.css): a table's frame read back its own width as its room,
+   went to the text's width (100%) with the table at its own, and the two took turns every second (2026-12-15). */
+.doc-table-wrap, .doc-table, .doc-table > colgroup > col { transition: none; }
 /* A table narrower than the text is placed on the page as a paragraph's words are (对齐 in the page
    editor's block menu, a text block's classes: components/align.mjs): at the left unless its frame
    says centred or at the right, where the text has room (a frame as wide as the text has none). */
@@ -74,6 +79,22 @@
 .doc-scrollbars > .doc-scrollbar { display: none; }
 .doc-scrollbars[data-y] > .doc-scrollbar--y,
 .doc-scrollbars[data-x] > .doc-scrollbar--x { display: block; }
+/* The timelines of its scroll its thumbs move along (scrollbar.css), named by a frame that scrolls along an axis
+   (data-x, data-y), the only one a rail shows on, and only while its rails can show: the pointer over it, as it
+   scrolls or is pushed (data-active on the layer), as a thumb is dragged (data-drag). Chrome weighs every timeline a
+   page names again on each read of a style or a box anywhere in it: on a page of 1,463 tables each read took 30 to 60
+   times as long, laying the tables out read tens of thousands, and every frame that scrolls naming its two, a page of
+   900 wide tables took 7.7 s to lay out again as the window was resized (0.7 s named by none). So a page names one or
+   two at a time. A frame naming none has its thumbs not animated (a thumb in a frame inside another would follow the
+   outer frame's timeline of the same name), where the script last put them: where the timeline had them as the
+   scroll came to rest, or as a size changed (--doc-scrollbar-thumb-at: src/shared/scrollbar/scrollbar.mjs, restThumb), so that a rail
+   fading out as the pointer leaves keeps its thumb where it was. */
+.doc-table-wrap:has(> .doc-scrollbars:is([data-x], [data-y])):is(:hover, :has(> .doc-scrollbars[data-active]), :has(> .doc-scrollbars > .doc-scrollbar[data-drag])) {
+  scroll-timeline: --doc-scrollbar-x x, --doc-scrollbar-y y;
+}
+.doc-table-wrap:not(:hover, :has(> .doc-scrollbars[data-active]), :has(> .doc-scrollbars > .doc-scrollbar[data-drag])) > .doc-scrollbars > .doc-scrollbar > .doc-scrollbar-thumb {
+  animation-name: none;
+}
 .doc-table-wrap:hover > .doc-scrollbars > .doc-scrollbar,
 .doc-scrollbars[data-active] > .doc-scrollbar { opacity: 1; }
 /* The frame's line above everything in the frame (a header row or column that sticks over the
@@ -308,7 +329,7 @@
   transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 100ms ease, background-color 100ms ease;
+  transition: opacity 100ms ease;
 }
 .doc-table-sort-button[data-doc-sort-arrow="asc"]::after { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Cpath d='M2 5.75h6L5 1.75z' fill='black' stroke='black' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .doc-table-sort-button[data-doc-sort-arrow="desc"]::after { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16'%3E%3Cpath d='M2 10.25h6L5 14.25z' fill='black' stroke='black' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E"); }

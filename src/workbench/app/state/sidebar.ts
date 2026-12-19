@@ -3,7 +3,7 @@ import { clamp, storage } from '../lib/util';
 import { KEYS } from '../../../shared/renamed-storage.mjs';
 
 /**
- * 侧栏状态。expanded / width 存在本机（KEYS.sidebar）。
+ * 侧栏状态。expanded / width / density 存在本机（KEYS.sidebar）。
  * 收起后的“浮出（peek）”逻辑也在这里：悬停 ≡ 或窗口左边缘浮出，离开 300ms 后收回；
  * 菜单开着或正在拖拽时通过 holdPeek() 保持不收回。
  */
@@ -11,23 +11,33 @@ export const SIDEBAR_MIN = 216;
 /** 最宽 480px */
 export const SIDEBAR_MAX = 480;
 /** 默认宽度（与 tokens.css 的 --sb-w 一致） */
-const SIDEBAR_DEFAULT = 270;
+export const SIDEBAR_DEFAULT = 270;
+export type SidebarDensity = 'compact' | 'regular' | 'roomy';
 const KEY = KEYS.sidebar;
 
 interface SidebarState {
   expanded: boolean;
   width: number;
+  density: SidebarDensity;
   peek: boolean;
   mobile: boolean;
   mobileOpen: boolean;
 }
 
 const mq = window.matchMedia('(max-width: 768px)');
-const saved = storage.get<{ expanded: boolean; width: number }>(KEY);
+type Layout = Pick<SidebarState, 'expanded' | 'width' | 'density'>;
+function readLayout(): Layout {
+  const saved = storage.get<Partial<Layout>>(KEY);
+  return {
+    expanded: saved?.expanded !== false,
+    width: typeof saved?.width === 'number' && Number.isFinite(saved.width)
+      ? clamp(saved.width, SIDEBAR_MIN, SIDEBAR_MAX) : SIDEBAR_DEFAULT,
+    density: saved?.density === 'compact' || saved?.density === 'roomy' ? saved.density : 'regular',
+  };
+}
 
 export const sidebarStore = createStore<SidebarState>({
-  expanded: saved?.expanded ?? true,
-  width: clamp(saved?.width ?? SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX),
+  ...readLayout(),
   peek: false,
   mobile: mq.matches,
   mobileOpen: false,
@@ -35,11 +45,18 @@ export const sidebarStore = createStore<SidebarState>({
 
 const patch = (p: Partial<SidebarState>) => sidebarStore.set(s => ({ ...s, ...p }));
 
-let lastSaved = '';
-sidebarStore.subscribe(() => {
-  const { expanded, width } = sidebarStore.get();
-  const json = JSON.stringify({ expanded, width });
-  if (json !== lastSaved) { lastSaved = json; storage.set(KEY, { expanded, width }); }
+// Only an explicit choice writes. Peeking or resizing an older window must not
+// overwrite newer settings from another window. The expanded flag seeds new
+// windows, but an open window keeps its own choice of showing the sidebar.
+function setLayout(change: Partial<Layout>) {
+  storage.set(KEY, { ...readLayout(), ...change });
+  patch(change.expanded === undefined ? change : { ...change, peek: false });
+}
+window.addEventListener('storage', event => {
+  if (event.key !== KEY && event.key !== null) return;
+  const { width, density } = readLayout();
+  const current = sidebarStore.get();
+  if (width !== current.width || density !== current.density) patch({ width, density });
 });
 mq.addEventListener('change', () => patch({ mobile: mq.matches, mobileOpen: false, peek: false }));
 
@@ -52,7 +69,7 @@ export function setExpanded(expanded: boolean, { fromClick = false } = {}) {
   if (sidebarStore.get().mobile) { patch({ mobileOpen: expanded }); return; }
   clearTimeout(peekTimer);
   if (!expanded && fromClick) suppressPeek = true;
-  patch({ expanded, peek: false });
+  setLayout({ expanded });
 }
 
 export function toggleSidebar() {
@@ -62,7 +79,8 @@ export function toggleSidebar() {
 }
 
 export const setMobileOpen = (open: boolean) => patch({ mobileOpen: open });
-export const setSidebarWidth = (w: number) => patch({ width: clamp(w, SIDEBAR_MIN, SIDEBAR_MAX) });
+export const setSidebarDensity = (density: SidebarDensity) => setLayout({ density });
+export const setSidebarWidth = (w: number) => setLayout({ width: clamp(w, SIDEBAR_MIN, SIDEBAR_MAX) });
 
 export function showPeek(delay = 60) {
   const s = sidebarStore.get();

@@ -101,7 +101,7 @@ assert.throws(() => wordIn(parts.code, "zh", "legend"), /no word "legend"/, "a p
   // The stylesheet's words: shown where report.css asks for them.
   const css = await loadKitFile("report.css");
   for (const [key, property] of Object.entries(STYLE_WORDS)) {
-    assert.ok(["code", "lists", "math"].includes(partOf.get(key)) && property.startsWith("--doc-word-") && css.includes(`var(${property})`), `the stylesheet shows "${key}"`);
+    assert.ok(["code", "lists", "math", "markdown"].includes(partOf.get(key)) && property.startsWith("--doc-word-") && css.includes(`var(${property})`), `the stylesheet shows "${key}"`);
     said.get(partOf.get(key)).add(key);
   }
   assert.ok(css.includes(wordsCss()) && !css.includes("@kit-words"), "report.css holds the words' properties, written from the table");

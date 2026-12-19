@@ -7,7 +7,7 @@ import { ATTRIBUTE } from "../shared/components/installed.mjs";
 import { attr, walk } from "../shared/html-tree.mjs";
 import { readPage, withCardIds } from "../shared/page-cards.mjs";
 import { pageExists, pageFiles } from "../shared/pages.mjs";
-import { layoutOf } from "../shared/workspace.mjs";
+import { layoutOf } from "../shared/places.mjs";
 import { findBrowser, lookingArguments, startBrowser } from "../transfer/browser.mjs";
 import { UsageError } from "./arguments.mjs";
 import { firstLine } from "./component-look.mjs";
@@ -24,7 +24,7 @@ import { serverFor } from "./server-process.mjs";
 // default on a scratch copy of the page (its page.html, its page.json and assets/, in
 // .gallery/try/try-<8 hex>/, which shared/pages.mjs pageFiles serves as any page's and lists nowhere):
 // page.html is never written and no page of the user's shows the trial; --keep makes it on the page
-// itself. The copy's page alone (/pages/<slug>, the Agent's own) opens on the workspace's server, found
+// itself. The copy's page alone (/pages/<slug>, the Agent's own) opens on the Gallery server, found
 // or started as gallery page open does, in a headless Chrome or Edge of its own, and is taken as come to
 // edit once the kit says it is ready and the board said its blocks may write (doc-editable). A write is
 // what the page service is sent (POST /__gallery/pages/<slug>/cards, heard on the tab: pageSaves) and
@@ -266,7 +266,7 @@ export async function pageTryCommand(root, { named, values, seconds = {}, keep, 
   const found = catalog.packages.get(block);
   if (!found) {
     const problem = catalog.problems.get(block);
-    console.error(problem?.off ? `${block} is turned off in 设置 › 组件列表: its card says so on the page and runs nothing.` : problem ? `${block} does not load (${problemIn("en", problem.problem)}), so its card runs nothing: gallery block check ${block} says why.` : `No custom block ${block} in this workspace, so its card runs nothing: gallery block list says which there are${block.startsWith("gallery/") ? `, and gallery block add ${block.slice("gallery/".length)} puts one of Gallery's own in` : ""}.`);
+    console.error(problem?.off ? `${block} is turned off in 设置 › 组件列表: its card says so on the page and runs nothing.` : problem ? `${block} does not load (${problemIn("en", problem.problem)}), so its card runs nothing: gallery block check ${block} says why.` : `No custom block ${block} among yours, so its card runs nothing: gallery block list says which there are${block.startsWith("gallery/") ? `, and gallery block add ${block.slice("gallery/".length)} puts one of Gallery's own in` : ""}.`);
     process.exit(1);
   }
   if (!found.places.includes("page")) {
@@ -310,7 +310,7 @@ export async function pageTryCommand(root, { named, values, seconds = {}, keep, 
       process.exitCode = 3;
       return;
     }
-    const out = path.join(layoutOf(root).qa, slug, "try");
+    const out = path.join(layoutOf(root).pageQa, slug, "try");
     try {
       await fsp.rm(out, { recursive: true, force: true });
       await fsp.mkdir(out, { recursive: true });

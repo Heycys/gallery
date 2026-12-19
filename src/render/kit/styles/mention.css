@@ -34,6 +34,9 @@ span.doc-link-mention-icon {
 }
 /* A page block whose document is not there (render/page-chips.mjs): its words, gray, no line. */
 .doc-link-mention[data-doc-gone] { color: var(--doc-muted); text-decoration: none; }
+/* One whose document cannot be told for sure (copies of it in several folders: render/page-chips.mjs, 3e): its words, gray,
+   a dotted line under them; a click lists the documents it may be. */
+.doc-link-mention[data-doc-unsure] { color: var(--doc-muted); text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* One left empty (no address yet: the editor's gray 链接 or 页面) shows to no reader. */
 .doc-link-mention:empty { display: none; }

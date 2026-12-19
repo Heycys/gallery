@@ -7,6 +7,7 @@ import { matchesNode, partOf } from "../../shared/components/index.mjs";
 import { currentCatalog } from "../../shared/component-catalog.mjs";
 import { FILES } from "../components/files.mjs";
 import { FLOW, HELD_TAGS } from "../components/list/index.mjs";
+import { CALLOUT, CALLOUT_HEAD } from "../../shared/components/markdown.mjs";
 
 // ---------- units: the blocks the reader can select and delete ----------
 // Units are the element children of boxes: main, Sheet panels, sections, highlight panels (the
@@ -94,6 +95,9 @@ function holdsBlocks(node) {
   return kids.length > 0 && !kids.some((kid) => CONTROLS.has(kid.tagName) || !(BLOCK_LEVEL.has(kid.tagName) || MEDIA.has(kid.tagName) || NOT_UNITS.has(kid.tagName)));
 }
 
+/** An Obsidian callout's title row (the first child of a quote marked with its type): no unit, its label a text block of the callout's. */
+export const calloutHead = (node, box) => box != null && attr(box, CALLOUT) !== undefined && node.tagName === "div" && hasClass(node, CALLOUT_HEAD);
+
 // What kind of box an element is, inside a box of `parent` kind, or null when its children are
 // not units of their own (a component, a report widget, text with inline content).
 export function boxKind(node, parent = null) {
@@ -120,7 +124,8 @@ export function boxKind(node, parent = null) {
   if (!holdsBlocks(node)) return null;
   if (kit) return kit;
   if (classes.length > 0) return null;
-  if (tag === "blockquote") return "quote";
+  // An Obsidian callout (a quote marked with its type: components/quote/) a box of its own kind, its title row no unit (calloutHead).
+  if (tag === "blockquote") return attr(node, CALLOUT) !== undefined ? "mdCallout" : "quote";
   // A plain <div> (no class) groups blocks in the flows the descriptions say (`groups`: the same as "body
   // text in flows" in the kit's styles/flow.css, which styles the text blocks of such a div only there).
   return GROUPING.has(parent) ? "plain" : null;
@@ -132,14 +137,23 @@ export const carriedOf = (source, node, leaves = () => false) => Object.entries(
   .filter(([name]) => name !== "class" && name !== IDENTITY && !leaves(name, attr(node, name)))
   .sort((a, b) => a[1].startOffset - b[1].startOffset).map(([, at]) => ` ${source.slice(at.startOffset, at.endOffset)}`).join("");
 
+const tagMatches = (tag, name) => !tag || (Array.isArray(tag) ? tag.includes(name) : tag === name);
+
 // What kind of unit an element is (registry.mjs UNIT_KINDS: its tag, class and attribute, and the
 // element it stands in, `parent`: a flowchart's step is an li of an ol.doc-flow). `parent` the
 // element it stands in, or one standing for the box it is to go into (a unit put back: kindIn).
 export function unitKind(node, parent = node.parentNode) {
-  const is = (element, tag, name) => (!tag || [tag].flat().includes(element?.tagName)) && (!name || hasClass(element, name));
-  const rule = UNIT_KINDS.find(({ tag, class: name, attr: attribute, parent: around }) => is(node, tag, name)
-    && (!attribute || attr(node, attribute) !== undefined) && (!around || (parent?.tagName && is(parent, around.tag, around.class))));
-  return rule?.kind ?? "block";
+  // A Markdown save visits thousands of units in several scans. Test rules in their original
+  // order, splitting this element's classes just once, even when many rules refer to them.
+  const classes = attr(node, "class")?.split(/\s+/);
+  for (const rule of UNIT_KINDS) {
+    if (!tagMatches(rule.tag, node.tagName) || (rule.class && !classes?.includes(rule.class))) continue;
+    if (rule.attr && attr(node, rule.attr) === undefined) continue;
+    const around = rule.parent;
+    if (around && (!parent?.tagName || !tagMatches(around.tag, parent.tagName) || (around.class && !hasClass(parent, around.class)))) continue;
+    return rule.kind;
+  }
+  return "block";
 }
 
 // The element a box of each kind is, as a unit's `parent` sees it, for the kinds whose units are told
@@ -152,8 +166,19 @@ export const kindIn = (node, boxKind) => unitKind(node, BOX_ELEMENTS[boxKind] ??
 export function scanUnits(document, source) {
   const units = [];
   const boxes = [];
-  const siblings = (node) => node.parentNode.childNodes;
-  const before = (node) => siblings(node)[siblings(node).indexOf(node) - 1] ?? null;
+  // The node before each one among its parent's children, found for all of them at the first asked (indexOf for each was
+  // O(siblings): a Markdown view's main holds every top-level block, 2026-12-12).
+  const previous = new WeakMap();
+  const before = (node) => {
+    if (!previous.has(node)) {
+      let last = null;
+      for (const child of node.parentNode.childNodes) {
+        previous.set(child, last);
+        last = child;
+      }
+    }
+    return previous.get(node) ?? null;
+  };
   const startsLine = (offset) => /^[ \t]*$/.test(source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset));
   // The previous element sibling when only whitespace lies between.
   const adjacentBefore = (node) => {
@@ -257,7 +282,7 @@ export function scanUnits(document, source) {
     kids.forEach((child, index) => {
       if (kids[index + 1] && leadOf(kids[index + 1]) === child) return; // taken along by the table below
       const reportTitle = kind === "header" && child.tagName === "h1";
-      if (reportTitle || !isUnitElement(child)) {
+      if (reportTitle || !isUnitElement(child) || calloutHead(child, node)) {
         box.pure = false;
         if (child.tagName === "dialog") dialog(child, parent);
         if (kind === "main" && matchesNode(child, PAGE.header) && child.sourceCodeLocation?.endTag) walkBox(child, "header", null);
@@ -648,19 +673,41 @@ const folded = (source, ranges, cuts) => {
 export function unitShell(source, unit, scanned) {
   const ranges = [[unit.start, unit.end], ...(unit.companion ? [[unit.companion.start, unit.companion.end]] : [])];
   const inCompanion = (start, end) => Boolean(unit.companion) && unit.companion.start <= start && end <= unit.companion.end;
+  // A unit with no companion: its own blocks and the units in it, by the scan's index of them (groupsOf: each block and
+  // unit filtered for every unit of a page was O(units x blocks), 2026-12-12); with one (a Sheet tab's), every block and
+  // unit looked at, as ever.
+  const grouped = unit.companion ? null : groupsOf(scanned);
+  const ownBlocks = grouped ? grouped.blocks.get(unit.id) ?? [] : scanned.blocks.filter((block) => block.unit === unit.id || inCompanion(block.innerStart, block.innerEnd));
+  const inner = grouped ? grouped.units.get(unit.id) ?? [] : scanned.units.filter((other) => other !== unit && (other.parent === unit.id || inCompanion(other.start, other.end)));
   const cuts = [
     ...blockIdSpans(source, unit.nodes),
-    ...scanned.blocks.filter((block) => block.unit === unit.id || inCompanion(block.innerStart, block.innerEnd)).map((block) => ({ start: block.innerStart, end: block.innerEnd })),
-    ...scanned.units.filter((other) => other !== unit && (other.parent === unit.id || inCompanion(other.start, other.end))).flatMap((other) => [{ start: other.start, end: other.end }, ...(other.companion ? [other.companion] : [])]),
+    ...ownBlocks.map((block) => ({ start: block.innerStart, end: block.innerEnd })),
+    ...inner.flatMap((other) => [{ start: other.start, end: other.end }, ...(other.companion ? [other.companion] : [])]),
   ];
   return hashOf(folded(source, ranges, cuts));
+}
+
+// A scan's blocks by the unit they belong to and its units by their parent, each in the scan's order: made once a scan
+// (what scan gives is never changed after: every caller only reads it).
+const GROUPS = new WeakMap();
+export function groupsOf(scanned) {
+  let found = GROUPS.get(scanned);
+  if (!found) {
+    found = { blocks: new Map(), units: new Map() };
+    for (const block of scanned.blocks) if (block.unit !== null && block.unit !== undefined) (found.blocks.get(block.unit) ?? found.blocks.set(block.unit, []).get(block.unit)).push(block);
+    for (const other of scanned.units) if (other.parent !== null && other.parent !== undefined) (found.units.get(other.parent) ?? found.units.set(other.parent, []).get(other.parent)).push(other);
+    GROUPS.set(scanned, found);
+  }
+  return found;
 }
 
 /**
  * What a document is besides its units and the words of the text blocks outside them (its title): its
  * head, the page's frame around its blocks (the header, a detail card's frame), its scripts, as a hash,
  * with the units outside any unit taken out whole, the insides of those text blocks and of <title> (the
- * title the page's commits keep it in step with), and its whitespace folded. As unitShell is a unit's.
+ * title the page's commits keep it in step with), and its whitespace folded. As unitShell is a unit's. A
+ * Gallery document's author's look (its <head>'s gallery:look) is no part of it either (lookSpans), nor are its
+ * properties (propertiesSpans).
  */
 export function frameShell(source, scanned) {
   const head = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(source.slice(0, Math.max(0, source.search(/<body\b/i))));
@@ -668,6 +715,43 @@ export function frameShell(source, scanned) {
     ...scanned.units.filter((unit) => unit.parent === null).flatMap((unit) => [{ start: unit.start, end: unit.end }, ...(unit.companion ? [unit.companion] : [])]),
     ...scanned.blocks.filter((block) => block.unit === null).map((block) => ({ start: block.innerStart, end: block.innerEnd })),
     ...(head ? [{ start: head.index + head[0].length - head[1].length - "</title>".length, end: head.index + head[0].length - "</title>".length }] : []),
+    ...frontBarSpans(source),
+    ...lookSpans(source),
+    ...propertiesSpans(source),
   ];
   return hashOf(folded(source, [[0, source.length]], cuts));
+}
+
+// A Gallery document's author's look (<meta name="gallery:look"> in its <head>: src/formats/gallery-html/index.mjs headSplices): no
+// part of the frame. Its page is told the look it shows (the server's "look" news, as a workspace's doc.json's look is told:
+// the kit's doc-look-request), so that 保存为文档版式 and an Agent's look alone show the page anew for nothing: its undo, its
+// selection and where the reader is kept (5a-O; docs/editor.md "Someone else's writes").
+const LOOK_META = /<meta\b[^>]*?\bname\s*=\s*(["']?)gallery:look\1(?=[\s/>])[^>]*>/gi;
+function lookSpans(source) {
+  const body = source.search(/<body\b/i);
+  const head = body < 0 ? source : source.slice(0, body);
+  return [...head.matchAll(LOOK_META)].map((found) => ({ start: found.index, end: found.index + found[0].length }));
+}
+// A Gallery document's properties (<script data-gallery-properties> in its <head>: src/formats/gallery-html/properties.mjs, which
+// refuses a source holding "</script", "<!--", "</head" or "<body", so that the first "</script" after its start tag ends it):
+// no part of the frame. Its page draws their bar again from what a change of the property table answers, or reads it again
+// after a write it takes in (editor/page/front-bar/), so that a property changed by the reader or by an Agent shows the page
+// anew for nothing: its undo, its selection and where the reader is kept (docs/folders.md "The properties").
+const PROPERTIES_SCRIPT = /<script\b[^>]*?\sdata-gallery-properties(?=[\s/>=])[^>]*>[\s\S]*?<\/script\s*>/gi;
+function propertiesSpans(source) {
+  if (!source.includes("data-gallery-properties")) return [];
+  const body = source.search(/<body\b/i);
+  const head = body < 0 ? source : source.slice(0, body);
+  return [...head.matchAll(PROPERTIES_SCRIPT)].map((found) => ({ start: found.index, end: found.index + found[0].length }));
+}
+// A local folder's Markdown view's front matter bar (src/formats/markdown/render.mjs frontBar: div.doc-md-front, its
+// <details> last, nothing of the file's words unescaped in it): no part of the frame. Its page draws it again from what
+// a change of it answers, or reads it again after a write it takes in (editor/page/front-bar/), so a change of the front
+// matter alone shows the page anew for nothing (docs/folders.md "The properties").
+const FRONT_BAR = '<div class="doc-md-front"';
+function frontBarSpans(source) {
+  const start = source.indexOf(FRONT_BAR);
+  if (start < 0) return [];
+  const close = source.indexOf("</details></div>", start);
+  return close < 0 ? [] : [{ start, end: close + "</details></div>".length }];
 }

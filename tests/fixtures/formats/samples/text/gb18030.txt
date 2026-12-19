@@ -1,0 +1,6 @@
+第一行：你好，世界。
+Second line: plain ASCII text.
+第三行：中英 mixed 文字 123。
+
+最后一段，没有多余的东西。
+四字节：𐀀

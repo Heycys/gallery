@@ -7,6 +7,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { TASKS } from "./database.mjs";
+import { docArg } from "./scenarios/sidebar-places.mjs";
+import { addBlockIds } from "../../src/editor/source.mjs";
 
 // GALLERY_TEST_SHOTS=<folder> keeps the pictures the scenarios take (none taken without it).
 const SHOTS = process.env.GALLERY_TEST_SHOTS || null;
@@ -34,6 +36,54 @@ export const WITH_BODIES = TASKS
           </ul>
         </div>
       </div>`);
+
+// WITH_BODIES with a record template as an Agent writes one: first in its pages, a heading and a paragraph.
+export const WITH_TEMPLATE = WITH_BODIES.replace('<div class="doc-database-pages">', `<div class="doc-database-pages">
+        <div data-doc-slot="template">
+          <h2 data-block-id="tplgoal1">目标</h2>
+          <p data-block-id="tplgoal2">写下要做到什么。</p>
+        </div>`);
+
+// WITH_TEMPLATE whose template holds cards and lists too (a divider, a callout, a nested list, a table: blocks no text block
+// of, which an undo once left in the file in a slot of no row), and whose first record's body a callout.
+const RICH_TEMPLATE = WITH_TEMPLATE.replace('<p data-block-id="tplgoal2">写下要做到什么。</p>', `<p data-block-id="tplgoal2">写下要做到什么。</p>
+          <hr>
+          <div class="doc-callout"><p>提示的话</p></div>
+          <ul><li>外层<ul><li>内层</li></ul></li></ul>
+          <table><thead><tr><th>甲</th><th>乙</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>`)
+  .replace("<p>登录页的正文：先做手机号登录。</p>", '<p>登录页的正文：先做手机号登录。</p>\n          <div class="doc-callout"><p>登录的提示</p></div>');
+
+// What a slot of the file holds (its name `name`), its blanks folded; null for none.
+const slotIn = (text, name) => {
+  const found = new RegExp(`<div data-doc-slot="${name}">([\\s\\S]*?)\\n\\s*</div>`).exec(text);
+  return found ? found[1].replace(/\s+/g, " ").trim() : null;
+};
+// The ids of the blocks a slot of the file holds.
+const idsIn = (text, name) => [...(slotIn(text, name) ?? "").matchAll(/data-block-id="([^"]+)"/g)].map((found) => found[1]);
+// The ids of the file's records, as its rows say them.
+const recordsIn = (text) => [...text.matchAll(/<tr data-record="([^"]+)"/g)].map((found) => found[1]);
+// A slot of the file whole (to its own end tag, which stands at its indent: a callout in it ends a line with </div> too), its
+// blanks folded; null for none.
+const wholeSlot = (text, name) => {
+  const found = new RegExp(`\\n( *)<div data-doc-slot="${name}">([\\s\\S]*?)\\n\\1</div>`).exec(text);
+  return found ? found[2].replace(/\s+/g, " ").trim() : null;
+};
+// The block ids of the file's body (main), each as often as it is there.
+const blockIds = (text) => [...(/<main[\s\S]*<\/main>/.exec(text)?.[0] ?? "").matchAll(/data-block-id="([^"]+)"/g)].map((found) => found[1]);
+
+// A row of the open menu card of the drawing's by its words, pressed; or what it says (its words at the right, its chevron).
+const menuRow = (t, label, press = false) => t.page.evaluate((label, press) => {
+  const row = [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((node) => node.querySelector(".menu-label")?.textContent === label);
+  if (!row) return null;
+  if (press) row.click();
+  return { right: row.querySelector(".menu-right")?.textContent ?? null, chevron: Boolean(row.querySelector(".menu-chev")), danger: row.classList.contains("danger") };
+}, label, press);
+
+// The page's theme as the workbench sets it.
+const themed = async (t, theme) => {
+  await t.page.evaluate((theme) => { document.documentElement.setAttribute("data-doc-theme", theme); dispatchEvent(new Event("doc-theme-change")); }, theme);
+  await t.sleep(250);
+};
 
 async function shoot(t, name) {
   if (!SHOTS) return;
@@ -745,9 +795,9 @@ export const databaseBodyScenarios = {
   async databaseRecordBodyRead(t) {
     const { page } = t;
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    <p>后文</p>`));
-    const read = t.gallery("read", "sample");
+    const read = t.gallery("read", docArg(t)); // (the folder studio's by its path: scenarios/sidebar-places.mjs)
     t.check(/正文「登录页改版」（record:login）/.test(read) && read.indexOf("改版要点") > read.indexOf("正文「登录页改版」") && /正文「日历视图」/.test(read), "gallery read: each body boxed under its record's title", read.slice(read.indexOf("正文"), read.indexOf("正文") + 300));
-    const markdown = t.gallery("read", "sample", "--format", "markdown");
+    const markdown = t.gallery("read", docArg(t), "--format", "markdown");
     t.check(/\*\*登录页改版\*\*\s+## 改版要点\s+登录页的正文/.test(markdown) && /\*\*日历视图\*\*\s+- 月视图/.test(markdown) && markdown.indexOf("**登录页改版**") > markdown.indexOf("| 登录页改版"), "Markdown: after the table, each body under its record's title in bold", markdown.slice(markdown.indexOf("| 任务"), markdown.indexOf("| 任务") + 700));
     const check = t.checkReport();
     t.check(!/the <div> inside the database is none of it/.test(check), "gallery check takes its pages", check.slice(0, 400));
@@ -765,6 +815,353 @@ export const databaseBodyScenarios = {
     });
     t.check(shown.body?.includes("改版要点") && !shown.editable, "the export: the body in the record's details, read only", JSON.stringify(shown));
     t.check(shown.bar === "0:flex" && !shown.more, "the export: the details' own bar at their top (no workbench to lend it to), no ··· (nothing written)", JSON.stringify(shown));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // A record template (D7, 2026-12-12): 视图设置 › 记录模板 says 未设置, and pressed makes an empty one (one step) and
+  // opens its details: the details' bar with 记录模板 where which one of how many would be, no ↑ ↓, ··· holding 删除模板
+  // alone; a gray line over its blocks, no title and no values; the caret in its paragraph. Typed in, it is written first
+  // in the pages; "/" there offers no 多维表格; the settings then say 已设置. 删除模板 takes it away (one undo back).
+  async databaseTemplateEdit(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    await themed(t, "light");
+    await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings").click());
+    await t.sleep(300);
+    const unset = await menuRow(t, "记录模板");
+    t.check(unset?.right === "未设置" && unset.chevron, "the view's settings: 记录模板, 未设置 in gray, a chevron", JSON.stringify(unset));
+    await shoot(t, "template-settings-light");
+    await menuRow(t, "记录模板", true);
+    await t.sleep(700);
+    const shown = () => page.evaluate(() => {
+      const pages = document.querySelector(".doc-database-pages[data-doc-peek]");
+      const slot = pages?.querySelector(":scope > [data-doc-slot][data-doc-shown]");
+      const nav = pages?.querySelector(".peek-nav");
+      return {
+        slot: slot?.getAttribute("data-doc-slot") ?? null,
+        first: Boolean(slot) && pages.querySelector(":scope > [data-doc-slot]") === slot,
+        count: nav?.querySelector(".peek-count")?.textContent ?? null,
+        tools: [...(nav?.querySelectorAll("button") ?? [])].filter((node) => !node.hidden).map((node) => node.dataset.tool),
+        note: pages?.querySelector(".peek-template-note")?.textContent ?? null,
+        noteGray: pages?.querySelector(".peek-template-note") ? getComputedStyle(pages.querySelector(".peek-template-note")).color : null,
+        title: Boolean(pages?.querySelector(".peek-title")),
+        props: Boolean(pages?.querySelector(".peek-props")),
+        body: slot ? [...slot.children].filter((child) => !child.hasAttribute("data-doc-dev")).map((child) => `${child.localName}:${child.textContent.replace(/\s+/g, " ").trim()}`) : null,
+        caret: Boolean(slot) && document.activeElement === slot.querySelector(":scope > p"),
+        editable: Boolean(slot?.querySelector(":scope > [contenteditable=true]")),
+      };
+    });
+    let now = await shown();
+    t.check(now.slot === "template" && now.first && now.count === "记录模板" && !now.tools.includes("prev") && !now.tools.includes("next") && ["close", "switch", "more"].every((tool) => now.tools.includes(tool)), "its details: the template's slot, first in the pages; 记录模板 on the bar, no ↑ ↓, 收起, 居中打开 and ···", JSON.stringify(now));
+    t.check(now.note === "新建的记录会带上这里的正文。" && !now.title && !now.props && now.body?.join("|") === "p:" && now.caret && now.editable, "a gray line over an empty paragraph of the editor's, the caret in it; no title, no values", JSON.stringify(now));
+    await t.type("写下这条任务的目标");
+    await t.press("Enter");
+    await t.type("验收标准");
+    await t.settle();
+    let file = await t.read();
+    const pages = pagesIn(file);
+    t.check(/^<div class="doc-database-pages"> <div data-doc-slot="template"> <p data-block-id="[^"]+">写下这条任务的目标<\/p> <p data-block-id="[^"]+">验收标准<\/p> <\/div> <div data-doc-slot="record:login">/.test(pages), "in the file: the template first in the pages, its two paragraphs, the bodies after it", pages.slice(0, 400));
+    await themed(t, "light");
+    await shoot(t, "template-edit-light");
+    await themed(t, "dark");
+    await shoot(t, "template-edit-dark");
+    await themed(t, "light");
+    // "/" there: no 多维表格.
+    await t.press("Enter");
+    await t.type("/多维");
+    await t.sleep(300);
+    const offered = await page.evaluate(() => [...(document.querySelector(".ge-pop")?.querySelectorAll("*") ?? [])].some((node) => node.childElementCount === 0 && node.textContent.trim() === "多维表格"));
+    t.check(!offered, "no 多维表格 offered in the template");
+    for (let index = 0; index < 4; index++) await t.press("Backspace");
+    await t.settle();
+    // The settings say 已设置 now; ··· holds 删除模板 alone, in red.
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => node.dataset.tool === "close").click());
+    await t.sleep(500);
+    await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings").click());
+    await t.sleep(300);
+    const set = await menuRow(t, "记录模板");
+    t.check(set?.right === "已设置", "the settings then: 已设置", JSON.stringify(set));
+    await menuRow(t, "记录模板", true);
+    await t.sleep(700);
+    now = await shown();
+    t.check(now.slot === "template" && now.body?.join("|") === "p:写下这条任务的目标|p:验收标准", "pressed again: the template it has, opened", JSON.stringify(now));
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => node.dataset.tool === "more").click());
+    await t.sleep(300);
+    const items = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].map((node) => `${node.querySelector(".menu-label")?.textContent}:${node.classList.contains("danger")}`));
+    t.check(items.join("|") === "删除模板:true", "···: 删除模板 alone, red", JSON.stringify(items));
+    await menuRow(t, "删除模板", true);
+    await t.sleep(600);
+    await t.settle();
+    file = await t.read();
+    now = await shown();
+    t.check(slotIn(file, "template") === null && slotIn(file, "record:login") !== null && now.slot === null, "删除模板: the template gone from the file with its blocks, the bodies left; its details gone", JSON.stringify({ now, pages: pagesIn(file).slice(0, 500) }));
+    await page.evaluate(() => document.querySelector(".doc-database-app .tbl-wrap").focus());
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    file = await t.read();
+    t.check(/写下这条任务的目标/.test(slotIn(file, "template") ?? ""), "one undo: the template back", JSON.stringify({ state: await t.state(), pages: pagesIn(file).slice(0, 300) }));
+    // Taken away again, then made again from the settings: 未设置, an empty one, written as it is typed in.
+    await t.combo("Control", "y");
+    await t.sleep(400);
+    await t.settle();
+    await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings").click());
+    await t.sleep(300);
+    const again = await menuRow(t, "记录模板", true);
+    await t.sleep(700);
+    now = await shown();
+    t.check(again?.right === "未设置" && now.slot === "template" && now.first && now.body?.join("|") === "p:" && now.caret, "taken away and made again: 未设置, an empty template opened, the caret in it", JSON.stringify({ again, now }));
+    await t.type("新的模板");
+    await t.settle();
+    file = await t.read();
+    t.check(/^<p data-block-id="[^"]+">新的模板<\/p>$/.test(slotIn(file, "template") ?? "") && pagesIn(file).indexOf('data-doc-slot="template"') < pagesIn(file).indexOf('data-doc-slot="record:login"') && (pagesIn(file).match(/data-doc-slot="template"/g) ?? []).length === 1, "in the file: one template, first, what was typed", pagesIn(file).slice(0, 300));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // Records made by 新建 with a template (D7): the table's + between rows and a board's column foot each make a record
+  // whose body is a copy of the template (its blocks with ids of their own, none the template's; the row's data-record),
+  // the row and the body one step: one undo takes both away, the file byte for byte as it was (ids and all), redo brings
+  // both back. Its template holds a divider, a callout, a nested list and a table besides a heading and a paragraph: an
+  // undo once took the row away and left those in the file, in a slot of no row (and a nested list or a table, a
+  // conflict card). A record deleted from its ··· goes with its body whole, a callout in it too (one was left in the
+  // file, emptied, in its slot, on main before 2026-12-12), one undo for both.
+  async databaseTemplateNew(t) {
+    const { page } = t;
+    await t.agentEdit((text) => addBlockIds(pageOf("任务", `<p>前文</p>\n    ${RICH_TEMPLATE}\n    <p>后文</p>`)(text)).text);
+    await t.open();
+    await drawn(t);
+    // The first save gives the document the kit's files: the file after it is the one to compare with.
+    await t.caret("前文");
+    await t.type("1");
+    await t.settle();
+    const original = await t.read();
+    const kept = recordsIn(original);
+    const template = [...(wholeSlot(original, "template") ?? "").matchAll(/data-block-id="([^"]+)"/g)].map((found) => found[1]);
+    const KINDS = /^<h2 data-block-id="[^"]+">目标<\/h2> <p data-block-id="[^"]+">写下要做到什么。<\/p> <hr data-block-id="[^"]+"> <div class="doc-callout" data-block-id="[^"]+"> <p data-block-id="[^"]+">提示的话<\/p> <\/div> <ul data-block-id="[^"]+"> <li data-block-id="[^"]+">外层 <ul data-block-id="[^"]+"> <li data-block-id="[^"]+">内层<\/li> <\/ul> <\/li> <\/ul> <div class="doc-table-wrap" data-block-id="[^"]+">/;
+    // The table's + after the first row.
+    const edge = await page.evaluate(() => {
+      const row = document.querySelector('.doc-database-app [data-cell="0-0"]').getBoundingClientRect();
+      return { x: row.left - 16, y: row.bottom - 3, bottom: row.bottom };
+    });
+    await page.mouse.move(edge.x, edge.y);
+    await t.sleep(200);
+    const plus = await page.evaluate((bottom) => {
+      const nodes = [...document.querySelectorAll(".doc-database-app .edge-plus")].map((node) => node.getBoundingClientRect());
+      const after = nodes.find((rect) => Math.abs(rect.top + rect.height / 2 - bottom) < 3);
+      return after ? { x: after.left + after.width / 2, y: after.top + after.height / 2 } : null;
+    }, edge.bottom);
+    t.check(Boolean(plus), "the table's + after the first row", JSON.stringify(plus));
+    if (!plus) return;
+    await page.mouse.move(plus.x, plus.y);
+    await t.sleep(150);
+    await page.mouse.down();
+    await page.mouse.up();
+    await t.sleep(400);
+    await t.press("Escape");
+    await t.settle();
+    let file = await t.read();
+    const made = recordsIn(file).filter((id) => !kept.includes(id));
+    const body = made.length === 1 ? wholeSlot(file, `record:${made[0]}`) : null;
+    const ids = [...(body ?? "").matchAll(/data-block-id="([^"]+)"/g)].map((found) => found[1]);
+    t.check(made.length === 1 && KINDS.test(body ?? "") && recordsIn(file).indexOf(made[0]) === 1, "the table's 新建: a record after the first, its row's data-record, its body a copy of the template, cards and lists too", JSON.stringify({ made, body }));
+    t.check(ids.length >= 10 && ids.every((id) => !template.includes(id)) && new Set(blockIds(file)).size === blockIds(file).length, "its blocks new, none of the template's ids, no id twice in the file", JSON.stringify({ template, ids }));
+    await page.evaluate(() => document.querySelector(".doc-database-app .tbl-wrap").focus());
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    file = await t.read();
+    t.check(file === original && await t.state() === "saved", "one undo: the row and its body gone, the file byte for byte as it was", differ(original, file));
+    await t.combo("Control", "y");
+    await t.sleep(400);
+    await t.settle();
+    file = await t.read();
+    t.check(made.length === 1 && recordsIn(file).includes(made[0]) && KINDS.test(wholeSlot(file, `record:${made[0]}`) ?? ""), "redo: both back", recordsIn(file).join(","));
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    t.check(await t.read() === original, "undone again: the file as it was", differ(original, await t.read()));
+    // A board's column foot: a record of that column, opened, its details around the copy.
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .tab")][1].click());
+    await t.sleep(300);
+    await page.evaluate(() => document.querySelector('.doc-database-app .board-col .board-add').click());
+    await t.sleep(700);
+    const now = await detailsNow(t);
+    t.check(now?.where === "pages" && !now.provisional && now.body?.slice(0, 2).join("|") === "h2:目标|p:写下要做到什么。" && now.body.map((each) => each.split(":")[0]).join(",") === "h2,p,hr,div,ul,div" && /^record:/.test(now.slot ?? ""), "the board's 新建: the record opened, its body the template's copy", JSON.stringify(now));
+    await t.settle();
+    file = await t.read();
+    const id = /^record:(.+)$/.exec(now?.slot ?? "")?.[1];
+    const boardBody = wholeSlot(file, `record:${id}`) ?? "";
+    t.check(Boolean(id) && recordsIn(file).includes(id) && KINDS.test(boardBody) && [...boardBody.matchAll(/data-block-id="([^"]+)"/g)].every((found) => !template.includes(found[1])), "in the file: its row and body", JSON.stringify({ id, body: boardBody }));
+    await themed(t, "light");
+    await shoot(t, "template-new-light");
+    await themed(t, "dark");
+    await shoot(t, "template-new-dark");
+    await themed(t, "light");
+    // Deleted from its ···: the row and the body it was made with go from the file, one undo gives both back.
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => node.dataset.tool === "more").click());
+    await t.sleep(300);
+    await menuRow(t, "删除", true);
+    await t.sleep(500);
+    await t.settle();
+    file = await t.read();
+    t.check(!recordsIn(file).includes(id) && !file.includes(`data-doc-slot="record:${id}"`), "deleted: its row and its body gone from the file", JSON.stringify({ records: recordsIn(file), pages: pagesIn(file).slice(0, 300) }));
+    await t.caret("前文");
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    file = await t.read();
+    t.check(recordsIn(file).includes(id) && KINDS.test(wholeSlot(file, `record:${id}`) ?? ""), "its undo: both back", JSON.stringify({ records: recordsIn(file) }));
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    t.check(await t.read() === original, "and the 新建's undo: one step, the file byte for byte as it was", differ(original, await t.read()));
+    // The Agent's record whose body holds a callout, deleted from its ···: no slot of it left, nothing of its body.
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .tab")][0].click());
+    await t.sleep(300);
+    await openRecord(t, 0);
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => node.dataset.tool === "more").click());
+    await t.sleep(300);
+    await menuRow(t, "删除", true);
+    await t.sleep(500);
+    await t.settle();
+    file = await t.read();
+    t.check(!recordsIn(file).includes("login") && !file.includes('data-doc-slot="record:login"') && !file.includes("登录的提示") && !file.includes("先做手机号登录"), "a record whose body holds a callout deleted: its row and its whole body gone, no slot left", pagesIn(file).slice(0, 400));
+    await t.caret("前文");
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    // Its undo: the row and the body back whole (the body's slot then last in the pages, as one made again is: main does so too).
+    file = await t.read();
+    t.check(recordsIn(file).join(",") === recordsIn(original).join(",") && wholeSlot(file, "record:login") === wholeSlot(original, "record:login") && (file.match(/data-doc-slot="record:login"/g) ?? []).length === 1 && await t.state() === "saved",
+      "its undo: the row and the body back, as they were", JSON.stringify({ records: recordsIn(file), body: wholeSlot(file, "record:login") }));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // 使用记录模板 (D7): over a blank body (a record with none, no notes) where there is a template, gray words and no fill
+  // at rest, gray under the pointer; pressed, the body a copy of the template, the record's data-record, one undo; none
+  // over a body with words, and it goes as a word is typed in a blank one.
+  async databaseTemplateApply(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_TEMPLATE.replace("<td>只做四则运算</td>", "<td></td>")}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    const original = mainOf(await t.read());
+    const button = () => page.evaluate(() => {
+      const node = document.querySelector(".doc-database-pages[data-doc-peek] .peek-use-template");
+      if (!node) return null;
+      const style = getComputedStyle(node);
+      return { shown: !node.hidden && node.getClientRects().length > 0, words: node.textContent, fill: style.backgroundColor, color: style.color, border: style.borderStyle, hovered: node.matches(":hover") };
+    });
+    await openRecord(t, 0);
+    t.check(!(await button())?.shown, "none over a body with words", JSON.stringify(await button()));
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-nav button")].find((node) => node.dataset.tool === "next").click());
+    await t.sleep(500);
+    let now = await detailsNow(t);
+    const resting = await button();
+    t.check(now?.provisional && now.body?.join("|") === "p:" && resting?.shown && resting.words === "使用记录模板" && /rgba\(0, 0, 0, 0\)|transparent/.test(resting.fill) && resting.border === "none", "a record with no body: 使用记录模板 over its empty paragraph, no fill at rest, no line", JSON.stringify({ now, resting }));
+    const spot = await page.evaluate(() => { const box = document.querySelector(".doc-database-pages[data-doc-peek] .peek-use-template").getBoundingClientRect(); return { x: box.left + 30, y: box.top + box.height / 2 }; });
+    await page.mouse.move(spot.x, spot.y);
+    await t.sleep(250);
+    const hovered = await button();
+    t.check(hovered?.hovered && !/rgba\(0, 0, 0, 0\)|transparent/.test(hovered.fill), "gray under the pointer", JSON.stringify(hovered));
+    await shoot(t, "template-apply-button");
+    await page.mouse.click(spot.x, spot.y);
+    await t.sleep(400);
+    await t.settle();
+    now = await detailsNow(t);
+    let file = await t.read();
+    const id = /^record:(.+)$/.exec(now?.slot ?? "")?.[1];
+    t.check(!now?.provisional && now?.body?.join("|") === "h2:目标|p:写下要做到什么。" && !(await button())?.shown, "pressed: the body a copy of the template, the button gone", JSON.stringify(now));
+    t.check(Boolean(id) && rowOf(file, "公式引擎").includes(`data-record="${id}"`) && /目标/.test(slotIn(file, `record:${id}`) ?? ""), "in the file: the row's id and the body", rowOf(file, "公式引擎"));
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    now = await detailsNow(t);
+    t.check(mainOf(await t.read()) === original && now?.provisional && now.body?.join("|") === "p:" && (await button())?.shown, "one undo: the file as it was, the empty paragraph and the button back", JSON.stringify(now));
+    // A word typed in the blank body: the button goes.
+    await page.click(".doc-database-pages[data-doc-peek] > [data-doc-shown] > p");
+    await t.sleep(150);
+    await t.type("x");
+    await t.sleep(300);
+    t.check(!(await button())?.shown, "a word typed: the button gone", JSON.stringify(await button()));
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    await t.settle();
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // A template holding a to-do list as the skill tells an Agent to write one (<ul><li><input type="checkbox"> …), in a
+  // database with a checkbox column (its JSON says "checkbox"): the list is the kit's to-do list on the page and 新建
+  // copies it (its JSON was read as a script of the document's reading checkboxes, the list kept as written, read-only,
+  // and every 新建 said the template was not saved yet, on the code before 2026-12-12). In a document whose own style
+  // styles GFM's classes the list is kept as written: 新建 adds the row alone and says which block the page cannot copy
+  // and why (not that it is unsaved), and gallery check says it of the template.
+  async databaseTemplateUncopied(t) {
+    const TODO = '<ul><li><input type="checkbox"> 问过项目经历</li><li><input type="checkbox" checked> 问过期望薪资</li></ul>';
+    const doc = WITH_TEMPLATE.replace('<p data-block-id="tplgoal2">写下要做到什么。</p>', `<p data-block-id="tplgoal2">写下要做到什么。</p>\n          ${TODO}`);
+    const snack = () => t.page.evaluate(() => document.querySelector(".doc-database-app .snack, .snack[role=status]")?.textContent ?? "");
+    const boardNew = async () => {
+      await t.page.evaluate(() => [...document.querySelectorAll(".doc-database-app .tab")][1].click());
+      await t.sleep(300);
+      await t.page.evaluate(() => document.querySelector(".doc-database-app .board-col .board-add").click());
+      await t.sleep(700);
+    };
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${doc}\n    <p>后文</p>`));
+    t.check(!/its record template holds/.test(t.checkReport()), "gallery check: nothing to say of the template", "");
+    await t.open();
+    await drawn(t);
+    await boardNew();
+    let now = await detailsNow(t);
+    t.check(now?.body?.map((each) => each.split(":")[0]).join(",") === "h2,p,ul" && /问过项目经历/.test(now.body[2]) && !(await snack()), "the Agent's checkbox list: copied into the new record", JSON.stringify({ now, said: await snack() }));
+    await t.settle();
+    const file = await t.read();
+    const id = /^record:(.+)$/.exec(now?.slot ?? "")?.[1];
+    t.check(/<ul class="doc-todo"[^>]*> <li[^>]*>问过项目经历<\/li> <li data-checked[^>]*>问过期望薪资<\/li> <\/ul>/.test(wholeSlot(file, `record:${id}`) ?? ""), "in the file: a to-do list, its second item checked", wholeSlot(file, `record:${id}`));
+    // Kept as written by the document's own style: refused, said as the document's own block.
+    await t.agentEdit((text) => pageOf("任务", `<p>前文</p>\n    ${doc}\n    <p>后文</p>`)(text).replace("</head>", "<style>.task-list-item { list-style: none }</style>\n</head>"));
+    const check = t.checkReport();
+    t.check(/its record template holds checkboxes \(<input type="checkbox">\)[^\n]*ul\.doc-todo/.test(check), "gallery check: the template's checkboxes, and how to write a to-do list", check.split("\n").filter((line) => /template/.test(line)).join("\n"));
+    await t.open();
+    await drawn(t);
+    const rows = (text) => (text.match(/<tr[ >]/g) ?? []).length;
+    const before = rows(await t.read());
+    await boardNew();
+    const said = await snack();
+    now = await detailsNow(t);
+    t.check(said === "模板里有列表项：文档自己的块不能在页面上复制，这条新记录没有带上模板。" && now?.body?.join("|") === "p:", "kept as written: the row alone, and why said", JSON.stringify({ said, now }));
+    await t.press("Escape");
+    await t.settle();
+    t.check(rows(await t.read()) === before + 1 && !/问过项目经历[\s\S]*问过项目经历/.test(await t.read()), "the row made, nothing of the template copied", "");
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // Readers with no editor (D7): gallery read says the template after the bodies, Markdown leaves it out, gallery check
+  // says it among the database's line and no problem of it; an export shows it nowhere and offers no 记录模板.
+  async databaseTemplateExport(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_TEMPLATE}\n    <p>后文</p>`));
+    const read = t.gallery("read", docArg(t));
+    t.check(/记录模板（template/.test(read) && read.indexOf("记录模板（template") > read.indexOf("正文「日历视图」") && read.indexOf("写下要做到什么") > read.indexOf("记录模板（template"), "gallery read: the template after the bodies", read.slice(read.indexOf("正文"), read.indexOf("正文") + 500));
+    const markdown = t.gallery("read", docArg(t), "--format", "markdown");
+    t.check(!markdown.includes("写下要做到什么") && /\*\*登录页改版\*\*/.test(markdown), "Markdown: the bodies, not the template", markdown.slice(markdown.indexOf("| 任务"), markdown.indexOf("| 任务") + 600));
+    const check = t.checkReport();
+    t.check(/a record template \(2 blocks\)/.test(check) && !/template.*(no record's|is not read|not shown)/.test(check), "gallery check: the template on its line, no problem of it", check.slice(0, 600));
+    const file = t.exportReport();
+    await page.goto(file, { waitUntil: "load" });
+    await page.waitForFunction(() => document.querySelector(".doc-database-app .db-head"), { polling: 50, timeout: 15000 });
+    await t.sleep(300);
+    const page0 = await page.evaluate(() => ({ text: document.body.innerText.includes("写下要做到什么") }));
+    await page.evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0]?.click());
+    await t.sleep(600);
+    const opened = await page.evaluate(() => ({ text: document.body.innerText.includes("写下要做到什么"), body: document.querySelector(".doc-database-pages [data-doc-shown]")?.getAttribute("data-doc-slot") ?? null }));
+    await page.keyboard.press("Escape");
+    await t.sleep(500);
+    await page.evaluate(() => document.querySelector(".doc-database-app .tool-settings")?.click());
+    await t.sleep(300);
+    const offered = await menuRow(t, "记录模板");
+    t.check(!page0.text && !opened.text && opened.body === "record:login" && offered === null, "the export: the template shown nowhere (on the page, in a record's details), no 记录模板 in the settings", JSON.stringify({ page0, opened, offered }));
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
@@ -897,15 +1294,16 @@ export const databaseBodyScenarios = {
   async databaseRecordBand(t) {
     const { page } = t;
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ")}`));
-    await page.goto(t.home(), { waitUntil: "load" });
-    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    // the folder studio's sample opened by its link (nothing opens by itself there).
+    await page.goto(`${t.home()}#${t.link()}`, { waitUntil: "load" });
+    await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
     // A workspace that opens its home page first: the document by its row.
     if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
       await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
     }
     await page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
     await t.sleep(600);
-    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes(new URL(t.url("sample")).pathname));
     const where = () => page.evaluate(() => {
       const doc = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument;
       const box = (node) => { const rect = node.getBoundingClientRect(); return [rect.left, rect.top, rect.width].map((each) => Math.round(each * 100) / 100).join(","); };
@@ -962,7 +1360,7 @@ export const databaseBodyScenarios = {
     });
     await page.evaluate(() => document.querySelector('.record-band [data-tool="more"]').click());
     await t.sleep(300);
-    t.check(menu?.words === "创建副本删除" && Math.abs(menu.right) < 40 && !(await frame().$(".doc-database-app .popover")), "the band's ···: the record's menu under it, closed by a second press", JSON.stringify(menu));
+    t.check(menu?.words === "复制链接创建副本删除" && Math.abs(menu.right) < 40 && !(await frame().$(".doc-database-app .popover")), "the band's ···: the record's menu under it, closed by a second press", JSON.stringify(menu));
     // The body edited in the details and saved, as any block's.
     await frame().evaluate(() => {
       const host = [...document.querySelectorAll(".doc-database-pages[data-doc-peek] [data-doc-shown] [data-ge-block], .doc-database-pages[data-doc-peek] [data-doc-shown] [data-ge-new]")].find((node) => node.textContent.includes("先做手机号登录"));
@@ -1037,14 +1435,15 @@ export const databaseBodyScenarios = {
     });
     t.check(Math.abs(alone.left + 2) < 0.5 && Math.abs(alone.width - 4) < 0.5 && Math.abs(alone.top) < 0.5 && Math.abs(alone.bottom) < 0.5 && alone.line === "2px" && alone.shown === "0", "the page alone: the edge 4px across the details' left edge, the window's height, its 2px line out of sight at rest", JSON.stringify(alone));
     // The workbench.
-    await page.goto(t.home(), { waitUntil: "load" });
-    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    // the folder studio's sample opened by its link (nothing opens by itself there).
+    await page.goto(`${t.home()}#${t.link()}`, { waitUntil: "load" });
+    await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
     if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
       await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
     }
     await page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector(".doc-database-app .db-head") && document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.documentElement.hasAttribute("data-ge-editing"), { polling: 50, timeout: 20000 });
     await t.sleep(600);
-    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes(new URL(t.url("sample")).pathname));
     await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
     await t.sleep(700);
     // Where the two parts stand (window coordinates), whether each is lit, the details' width.
@@ -1198,13 +1597,17 @@ export const databaseBodyScenarios = {
   async databaseRecordSideWidth(t) {
     const { page } = t;
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    <p>后文</p>`));
-    const view = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const view = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes(new URL(t.url("sample")).pathname));
+    // the folder studio's sample opened by its link (nothing opens by itself there), a blank page between the two so
+    // that the second is a load and not a move to the same fragment.
+    const home = `${t.home()}#${t.link()}`;
     const opened = async (width, expanded) => {
       await page.setViewport({ width, height: 900 });
-      await page.goto(t.home(), { waitUntil: "load" });
+      await page.goto(home, { waitUntil: "load" });
       await page.evaluate((expanded) => localStorage.setItem("gallery/workbench:sidebar", JSON.stringify({ expanded, width: 270 })), expanded);
-      await page.goto(t.home(), { waitUntil: "load" });
-      await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+      await page.goto("about:blank");
+      await page.goto(home, { waitUntil: "load" });
+      await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
       if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
         await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
       }
@@ -1370,7 +1773,7 @@ export const databaseBodyScenarios = {
     const column = () => page.evaluate(() => Math.round((document.querySelector("main.doc-page") ?? document.querySelector("main")).getBoundingClientRect().left * 100) / 100);
     const before = await column();
     await openRecord(t, 0);
-    const noteFile = async () => { const text = await t.file("reports/sample/annotations.json"); return text === null ? null : JSON.parse(text); };
+    const noteFile = async () => { const text = await fs.readFile(t.statePath("annotations"), "utf8").catch(() => null); return text === null ? null : JSON.parse(text); };
     const until = async (test, timeout = 5000) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await test()) return true; await t.sleep(100); } return false; };
     // Where things stand: the paragraph, the body's column, the details' inner box, the card and the markers.
     const seen = () => page.evaluate(() => {
@@ -1536,10 +1939,11 @@ export const databaseBodyScenarios = {
     const { page } = t;
     const filler = Array.from({ length: 30 }, (_, at) => `<p>后文 ${at + 1}</p>`).join("\n    ");
     await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${WITH_BODIES}\n    ${filler}`));
-    await page.goto(t.home(), { waitUntil: "load" });
+    // the folder studio's sample opened by its link (nothing opens by itself there).
+    await page.goto(`${t.home()}#${t.link()}`, { waitUntil: "load" });
     await page.evaluate(() => localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: true, showChanges: true })));
     await page.reload({ waitUntil: "load" });
-    await page.waitForSelector('.row[data-scope="tree"]', { timeout: 20000 });
+    await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
     if (await page.waitForFunction(() => location.hash.length > 1, { timeout: 5000 }).then(() => page.evaluate(() => location.hash.startsWith("#@")), () => false)) {
       await page.evaluate(() => document.querySelector('.row[data-scope="tree"]').click());
     }
@@ -1559,7 +1963,7 @@ export const databaseBodyScenarios = {
       return doc?.querySelector(".ge-changes:not([hidden])") && doc.querySelector(".doc-database-app .db-head") && doc.documentElement.hasAttribute("data-ge-editing");
     }, { polling: 100, timeout: 20000 });
     await t.sleep(800);
-    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes("/generated/sample.html"));
+    const frame = () => page.frames().find((one) => one !== page.mainFrame() && !one.isDetached() && one.url().includes(new URL(t.url("sample")).pathname));
     // Opened by its button (no pointer moving after it, nothing else on the page changing).
     await frame().evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[0].click());
     await t.sleep(900);

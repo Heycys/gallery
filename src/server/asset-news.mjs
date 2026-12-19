@@ -23,6 +23,14 @@ import { stampOfStat } from "../render/media-ref.mjs";
 export const QUIET = 250;
 export const PATIENCE = 10000;
 
+/**
+ * A file's name or reference as a line of news names it ("asset new <name>=<stamp>", "asset now <name>=<stamp>,…"): what
+ * would end it there (a space ends the line's word, a comma the pair, an "=" its name) written as a part of an address writes
+ * it (encodeURIComponent), its slashes as they are; the page reads it back (routes.mjs liveReloadScript: decodeURIComponent).
+ * 5a-Q: before, a picture named "截图 1.png", "a,b.png" or "x=y.png" was told as another name, or none.
+ */
+export const newsName = (reference) => encodeURIComponent(String(reference)).replace(/%2F/gi, "/");
+
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const PNG_END = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]); // IEND and its CRC
 const JPEG = Buffer.from([0xff, 0xd8, 0xff]);

@@ -92,6 +92,54 @@ function cardParts(unit, how) {
   return parts;
 }
 
+// What a card holds for other programs' editors (复制为富文本, Word: writers.mjs cardRich), by what cardParts reads, in no
+// language of its own: its title, whether it draws a chart, the data its charts hold (records alike: `keys` and `rows` of
+// words; else the JSON as the file writes it), its tables, a drawing's parts, its caption, else its paragraphs.
+function richPieces(unit) {
+  const heading = unit.querySelector(":scope > h2, :scope > h3, :scope > h4");
+  const charted = Boolean(unit.querySelector("[data-doc-chart]"));
+  const data = chartsIn(unit).flatMap((host) => {
+    const script = host.querySelector(':scope > script[type="application/json"]');
+    if (!script?.textContent.trim()) return [];
+    const value = scriptData(script);
+    if (value && typeof value === "object" && Object.keys(value).length === 0) return [];
+    const records = Array.isArray(value) && value.length > 0 && value.every((each) => each && typeof each === "object" && !Array.isArray(each) && Object.values(each).every(scalar));
+    if (!records) return [{ json: dedented(script.textContent).join("\n") }];
+    const keys = [...new Set(value.flatMap((each) => Object.keys(each)))];
+    return [{ keys, rows: value.map((each) => keys.map((key) => (each[key] === null || each[key] === undefined ? "" : String(each[key])))) }];
+  });
+  const drawing = charted ? [] : [...unit.children].filter((child) => child !== heading && !child.matches("figcaption, .doc-figure-caption, p, table, .doc-table-wrap, .doc-table-meta, script, style, template"));
+  return { heading, charted, data, tables: [...unit.querySelectorAll("table")], drawing, caption: writtenCaption(unit), paragraphs: [...unit.querySelectorAll(":scope > p")] };
+}
+
+// What of a card its picture takes (复制为富文本's and Word's, src/transfer/browser.mjs), run in the page that draws it: a box
+// relative to the card's (CSS px: { x, y, width, height }), what it draws (its chart, its drawing) and `room` of its ground round
+// that, inside its frame. Never its title, its caption, its paragraphs where it has no caption, nor a picture straight in it: what
+// cardRich of writers.mjs writes beside its picture (richPieces), so that none is there twice. Null where `node` is no card or
+// nothing else of it takes room (the whole of it then). Passed to the page as it is written: it names nothing of this module's.
+export function cardDrawnBox(node, room) {
+  if (!node.matches(".doc-figure")) return null;
+  const heading = node.querySelector(":scope > :is(h2, h3, h4)");
+  const caption = node.querySelector(":scope > :is(figcaption, .doc-figure-caption)");
+  const said = caption ? [] : [...node.querySelectorAll(":scope > p")];
+  const boxes = [...node.children]
+    .filter((child) => child !== heading && child !== caption && !said.includes(child) && !child.matches("script, style, template, img"))
+    .map((child) => child.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0);
+  if (!boxes.length) return null;
+  const card = node.getBoundingClientRect();
+  const style = getComputedStyle(node);
+  const inner = { left: card.left + parseFloat(style.borderLeftWidth), top: card.top + parseFloat(style.borderTopWidth), right: card.right - parseFloat(style.borderRightWidth), bottom: card.bottom - parseFloat(style.borderBottomWidth) };
+  const left = Math.max(inner.left, Math.min(...boxes.map((box) => box.left)) - room);
+  const top = Math.max(inner.top, Math.min(...boxes.map((box) => box.top)) - room);
+  const right = Math.min(inner.right, Math.max(...boxes.map((box) => box.right)) + room);
+  const bottom = Math.min(inner.bottom, Math.max(...boxes.map((box) => box.bottom)) + room);
+  if (right - left < 1 || bottom - top < 1) return null;
+  const x = Math.floor(left - card.left);
+  const y = Math.floor(top - card.top);
+  return { x, y, width: Math.ceil(right - card.left) - x, height: Math.ceil(bottom - card.top) - y };
+}
+
 // ---------- gallery read (../read-rows.mjs) ----------
 
 const CARD = "doc-figure"; // every card's class, the kit's look of it
@@ -162,7 +210,7 @@ export default {
         [SPAN]: { min: 0.15, max: 1 },
         [CHART_HEIGHT]: { min: 120, max: 2000, px: true, height: true },
       },
-      clipboard: { kind: "parts", read: cardParts, unsaid: "[data-doc-chart]" }, // copied as itself; a chart's data are no words of it
+      clipboard: { kind: "parts", read: cardParts, card: richPieces, unsaid: "[data-doc-chart]" }, // copied as itself; a chart's data are no words of it
       // 下载为图片, as a whole block has it: a chart or a drawing is a picture of its own; its file named by its title, else its caption.
       picture: {
         name(card) {

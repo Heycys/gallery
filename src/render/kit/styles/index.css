@@ -11,6 +11,7 @@
                   take none whatever the block: flow.css)
      table        before details: a table in a disclosure fits it
      scrollbar    before table: a table frame's rails are shown and hidden as its frame says
+     markdown     before obsidian: a vault's wikilink takes Obsidian's link look over a Markdown atom's
    The rules for narrow widths and print stand at the end of each file, after what they override. */
 
 @import "./tokens.css";
@@ -38,6 +39,9 @@
 @import "./chart.css";
 @import "./dialog.css";
 @import "./zoom.css";
+@import "./markdown.css";
+@import "./obsidian.css";
+@import "./footnote.css";
 @import "./scrollbar.css";
 @import "./table.css";
 @import "./callout.css";

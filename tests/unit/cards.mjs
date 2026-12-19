@@ -62,10 +62,11 @@ const quick = fs.readFileSync(path.join(projectRoot, "docs", "quick-reference.md
 for (const { file } of cards) assert.ok(quick.includes(`(components/${path.basename(file)})`), `docs/quick-reference.md lists ${path.basename(file)}`);
 
 // The Component Catalog holds every component (but an instance of a package, which stands for no
-// component of the kit's), and holds it as the kit's markup: naturalize changes nothing in it.
+// component of the kit's, and the markdown one, which only a local folder's Markdown view shows: docs/folders.md),
+// and holds it as the kit's markup: naturalize changes nothing in it.
 const galleryHtml = newNames(fs.readFileSync(path.join(projectRoot, "tests", "fixtures", "component-catalog", "doc.html"), "utf8")); // as the tools read it (its old names new)
 const gallery = parse(galleryHtml);
-for (const component of COMPONENTS.filter((entry) => entry.match && entry.id !== "installed")) {
+for (const component of COMPONENTS.filter((entry) => entry.match && !["installed", "markdown"].includes(entry.id))) {
   assert.ok(instancesOf(gallery, component).length > 0, `the Component Catalog shows ${component.id} (${component.match})`);
 }
 const rewritten = naturalize(galleryHtml).changes.map(({ line, rule }) => `line ${line}: ${rule}`);

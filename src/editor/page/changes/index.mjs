@@ -5,14 +5,18 @@ import { heardKey } from "../../../shared/session.mjs";
 import { GONE_WORDS, nestedBlocks } from "../core.mjs";
 import { createBars, createFills, createFormulaFills } from "../fills.mjs";
 import { FOLLOW, task } from "../frames.mjs";
+import { reveal } from "../folded.mjs";
 import { onSettle, own, provide } from "../overlays.mjs";
 import { failure, postAnswer } from "../post.mjs";
-import { addStyle, still } from "../ui.mjs";
+import { MARKS_OUT, addStyle, still } from "../ui.mjs";
 import { UNDO_SHOWN, createBar } from "./bar.mjs";
 import { createBefore } from "./before.mjs";
+import { createLines } from "./lines.mjs";
+import { said } from "../outside.mjs";
 import { GHOST_STYLE, createGhosts } from "./ghost.mjs";
 import { editsBy, goneMark, placeOf, putMark, takeMark } from "./gone-words.mjs";
 import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
+import { prepareAll } from "../later.mjs";
 
 // The Agent's changes on the page (docs/editor.md "Agent's changes"), shown for the reader to review:
 // what an Agent wrote to the report since the reader last kept or reverted it (the server's review,
@@ -45,7 +49,9 @@ import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
 // nothing is drawn and a review read is kept at once, quietly. The page reads the review again when
 // its server says it changed (another tab kept it, an Agent wrote more) and 1.5s after a commit of its
 // own while the bar shows. Not on a page opened on its own in a frame (?solo), printed, or presented
-// (the preview's ?present has no editor).
+// (the preview's ?present has no editor). Where what was deleted holds blocks the reader had just written (the read's
+// `mine`), the bar says how many, and its 查看 (`viewMine`) turns the red switch on and brings the first into sight: its
+// ghost, or its block on the page as it was before.
 //
 // Beside every block it marks green (added, changed whole, or with words of the Agent's marked), and beside
 // every ghost, a 2px bar in the left margin (fills.mjs createBars; the ghost's own ::before), green and red:
@@ -67,7 +73,7 @@ import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
 const ROUTE = "/__gallery/edit/changes";
 const ARRIVE = 1100; // ms: an arrival's light, from its start to the resting tint
 const ARRIVE_STILL = 400; // ms: the same for a reader who prefers reduced motion, no hold
-const LEAVE = 160; // ms: 确认's marks fading out
+const LEAVE = MARKS_OUT; // ms: 确认's marks fading out (160)
 const ANEW_RECENT = 15000; // ms: a page loaded this soon after its tab heard a write it showed anew is that write's
 const REREAD_AFTER = 1500; // after a commit of the page's own, the review read again this long after (the reader paused)
 const LEFT_AFTER = 150; // the caret left a block the reader edited: the review read again this long after (once saved)
@@ -108,10 +114,12 @@ const holdsSelection = (block) => {
  * slug, token: the map's; commits(), autosave(): the page's (made later than this); flush(): what
  * waits saved now (as Ctrl+S); say(text, kind); session: sessionStorage (storage.mjs storageOf), where
  * a revert's undo is kept over the page shown again; across: the selection across blocks (text-select/:
- * texts(), redraw(texts)), kept on its words while marks go and come. Returns { start(),
- * pulled(), committed(receipt), leave() }.
+ * texts(), redraw(texts)), kept on its words while marks go and come; front(): a local folder's Markdown page's property
+ * table (front-bar/: its marks(state)), which marks what the review says of its front matter (the read's `front`: the
+ * baseline's model) as the page marks blocks, by the same switches (stage P2f). Returns { start(), pulled(),
+ * committed(receipt), propertyWrote(), leave() }.
  */
-export function createChanges({ slug, token, commits, autosave, flush, say, session, across = null }) {
+export function createChanges({ slug, token, commits, autosave, flush, say, session, across = null, front = () => null }) {
   const undoKey = `gallery-edit:${slug}:changes-undo`;
   const shows = () => preference("showChanges");
   const marksAdded = () => preference("showChangesAdded");
@@ -134,6 +142,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
   const edited = new Set(); // text blocks the reader edited since their words taken out were drawn
   const unmarked = new Set(); // changed text blocks left unmarked for the reader's unsaved words, the caret in them
   const ghosts = createGhosts();
+  let mineGhost = null; // the ghost holding the first deleted block the reader had just written (the read's `mine`), as drawn
   let fills = null;
   let bars = null; // beside every block filled or with words marked (wordUnits)
   let glows = null; // an arrival's fill over a block whose words alone changed
@@ -153,7 +162,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     resolve: () => resolver(),
     say,
     failed() {
-      say(t("没能显示 Agent 修改前的样子"), "error");
+      say(said(t("没能显示 Agent 修改前的样子"), t("没能显示外部修改前的样子")), "error");
       setPreference("showChangesAdded", true);
       applied = switches();
       bar.sync();
@@ -161,9 +170,13 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
       heard();
     },
   });
+  // What changed of the file that shows nowhere on the page, as its lines (a local folder's document: lines.mjs).
+  const lines = createLines({ slug, token, say });
   const bar = createBar({
     revert: () => revert(),
     accept: () => keep(),
+    view: () => (lines.shown ? lines.close() : lines.open()),
+    viewMine: () => viewMine(),
     shown: (name) => preference(name),
     toggle(name) {
       setPreference(name, !preference(name));
@@ -255,6 +268,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     if (texts) across.redraw(texts);
   }
   function takeDown(ranges = []) {
+    mineGhost = null;
     fills?.clear();
     bars?.clear();
     glows?.clear();
@@ -279,6 +293,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     return { back, red: marksRemoved() };
   }
   function draw() {
+    if (review && shows()) prepareAll(); // a long page's text blocks that wait (later.mjs): marked as prepared, never rebuilt after
     keepingAcross((ranges) => drawNow(ranges));
   }
   function drawNow(ranges) {
@@ -288,6 +303,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     firstDraw = false;
     if (!review || !shows()) {
       before.hide();
+      front()?.marks(null);
       edited.clear();
       unmarked.clear();
       known = review || !shows() ? null : new Set(); // nothing under review: whatever comes next is new; the marks off, nothing is
@@ -300,6 +316,9 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     // known all the same, below: a switch pressed brings nothing new); else the page's own.
     if (back) before.show(review.before, { red: struck, cover: first });
     else before.hide();
+    // The property table: what the review says of the front matter, marked by the same switches (the page as it was before
+    // shown over the page, none of it).
+    front()?.marks(review.front && !back ? { before: review.front.before, green: true, red: struck } : null);
     fills ??= createFills({ kind: "changes", className: "ge-diff-halo", stands: (block) => filled.has(block), made: (block, fill) => arriving(fill, keyOf.get(block)) });
     bars ??= createBars({ kind: "changes", className: "ge-diff-bar", stands: (block) => filled.has(block) || wordUnits.has(block) });
     // A glow stands while its key is lit (forgotten, the frames woken, it goes before any audit could find it over).
@@ -360,7 +379,10 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     paintAdded();
     for (const group of red ? review.removed : []) {
       const anchor = group.before ? find(group.before) : group.after ? find(group.after) : body();
-      if (anchor) arriving(ghosts.add(group, anchor, group.before ? "before" : group.after ? "after" : "into").drawn, ghostKey(group));
+      if (!anchor) continue;
+      const ghost = ghosts.add(group, anchor, group.before ? "before" : group.after ? "after" : "into");
+      arriving(ghost.drawn, ghostKey(group));
+      if (group.mine > 0) mineGhost ??= ghost;
     }
     if (filled.size || wordUnits.size || added.size || formulasOf.size || dels.length || ghosts.count) frames.wake();
   }
@@ -540,22 +562,61 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
   document.addEventListener("selectionchange", moved);
 
   // ---------- what the server says ----------
+  // What the bar says besides the numbers: what changed that shows nowhere, a reader's edit the baseline did not take, and how
+  // many of the blocks deleted the reader had just written (`mine`, the service's).
+  const barSays = (said) => ({ hidden: said.hidden === true, untaken: said.untaken === true, mine: Number(said.mine?.count) > 0 ? Number(said.mine.count) : 0 });
+
+  // 查看 of the deleted blocks the reader had just written: what was deleted marked (the red switch on, left on where it is),
+  // then the first of them brought into sight once drawn: its ghost where it was (what hides it opened first: a fold, a
+  // disclosure), or, the page as it was before showing (the green switch off), its block there.
+  function viewMine() {
+    if (!review?.mine?.count) return;
+    if (!marksRemoved()) {
+      setPreference("showChangesRemoved", true);
+      applied = switches();
+      bar.sync();
+      draw();
+    }
+    const behavior = still() ? "instant" : "smooth";
+    if (looks().back) return void before.reveal(review.mine.first, { behavior });
+    const ghost = mineGhost;
+    if (!ghost) return;
+    reveal(ghost.anchor);
+    frames.wake();
+    // Placed by the overlays' frame loop (ghost.mjs place): looked at two frames on.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (ghost !== mineGhost) return;
+      (ghost.drawn.isConnected ? ghost.drawn : ghost.anchor).scrollIntoView({ block: "center", behavior });
+    }));
+  }
+
   function take(answer) {
     if (left) return;
+    // A read that failed says nothing of the review: what the page drew stays, and what it knows (5a-N: a reread the
+    // server's "changes" asked for, cut off as the page reloads for the write, before its pagehide, was taken as nothing
+    // under review, and the page remembered an empty set for the page shown anew, which then lit every block under review).
+    if (!answer?.ok) return;
     const had = review;
     review = answer?.ok && answer.pending ? answer : null;
     if (had && answer?.ok && !answer.pending) ended(); // kept or reverted elsewhere, written back by the Agent
     if (review && !shows()) return void keep({ quiet: true });
     if (busy) return;
-    if (review) bar.counts(review.counts);
+    if (review) bar.counts(review.counts, barSays(review));
     else if (Date.now() >= offering) bar.hide();
+    if (!review?.hidden) lines.close();
+    else lines.reread();
     draw();
   }
+  // A read answered after a newer one was asked (two in flight: the server's word after a revert, and the reread after
+  // its 撤销, on a loaded machine) is the older review's: the newer one's answer says.
+  let readSerial = 0;
   async function reread() {
     clearTimeout(rereadTimer);
     if (left || !started) return;
+    const serial = ++readSerial;
     reading = read();
-    take(await reading);
+    const answer = await reading;
+    if (serial === readSerial) take(answer);
   }
   // Read again `after` ms from now, once nothing waits to be saved (the reader paused).
   function rereadSaved(after) {
@@ -581,6 +642,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     busy = true;
     review = null;
     bar.hide();
+    lines.close();
     const posting = postAnswer(ROUTE, token, { slug, action: "accept", stamp });
     // A review read while 确认 is under way is take()'s to set and this one's to show (busy): the one kept, read
     // before the server ended it, is over; a newer one (a write since) is drawn, with its bar, once 确认 is answered.
@@ -597,7 +659,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
       ended();
       over();
       if (review) {
-        bar.counts(review.counts);
+        bar.counts(review.counts, barSays(review));
         draw();
       }
       return;
@@ -606,7 +668,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     // Refused (the review grew meanwhile, the file was held): read again, and kept again when quiet, a few times at most.
     if (quiet) {
       if (++keepTries > KEEP_TRIES) return;
-    } else if (answer.reason === "changed") say(failure(answer, t("Agent 刚刚又改了文档，再看一眼")), "note");
+    } else if (answer.reason === "changed") say(failure(answer, said(t("Agent 刚刚又改了文档，再看一眼"), t("文件刚刚又在外部改过，再看一眼"))), "note");
     else say(t("没能确认：{0}", failure(answer, t("预览服务器出错"))), "error");
     reread();
   }
@@ -653,7 +715,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     if (shown) return; // the page goes: the one shown again offers 撤销
     busy = false;
     if (answer?.ok) return void reread(); // nothing was under review any more
-    say(answer?.reason === "changed" ? failure(answer, t("Agent 刚刚又改了文档，再看一眼")) : t("没能撤回：{0}", failure(answer ?? {}, t("预览服务器出错"))), answer?.reason === "changed" ? "note" : "error");
+    say(answer?.reason === "changed" ? failure(answer, said(t("Agent 刚刚又改了文档，再看一眼"), t("文件刚刚又在外部改过，再看一眼"))) : t("没能撤回：{0}", failure(answer ?? {}, t("预览服务器出错"))), answer?.reason === "changed" ? "note" : "error");
     reread();
   }
 
@@ -718,7 +780,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     reread();
   });
 
-  provide("changes", () => ({ pending: Boolean(review), counts: review?.counts ?? null, filled: filled.size, bars: bars?.count ?? 0, words: dels.length, formulas: formulaFills?.count ?? 0, ghosts: ghosts.count, edited: edited.size, arriving: [...lit.keys()].filter(glowing).length, before: before.state }));
+  provide("changes", () => ({ pending: Boolean(review), counts: review?.counts ?? null, mine: review?.mine?.count ?? 0, filled: filled.size, bars: bars?.count ?? 0, words: dels.length, formulas: formulaFills?.count ?? 0, ghosts: ghosts.count, edited: edited.size, arriving: [...lit.keys()].filter(glowing).length, before: before.state }));
 
   return {
     /** The page is ready: what was read is drawn (the bar, or 撤销 after a revert of this tab's). */
@@ -746,6 +808,11 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
       if (!receipt?.wrote || !review || !started) return;
       rereadSaved(REREAD_AFTER);
     },
+    /** A change of the property table was written (front-bar/): while the bar shows, the review is read again (its counts). */
+    propertyWrote() {
+      if (!review || !started || left) return;
+      rereadSaved(LEFT_AFTER);
+    },
     /** The page goes. */
     leave() {
       left = true;
@@ -757,6 +824,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
       document.removeEventListener("visibilitychange", shownAgain);
       clearTimeout(litTimer);
       before.leave();
+      lines.close();
     },
   };
 }

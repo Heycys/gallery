@@ -123,10 +123,30 @@ assert.deepEqual(formats([describe(emptyFormula)]), { html: "", text: "" }, "an 
 // Markdown takes for the character; they read back as those words, the next block a block of its own.
 assert.equal(formats([{ type: "paragraph", html: "&lt;aside&gt;" }, { type: "paragraph", html: "后" }]).text, "\\<aside>\n\n后", "a tag on a line of a paragraph");
 assert.equal(formats([{ type: "paragraph", html: "一行<br>&lt;/details&gt;" }]).text, "一行\n\\</details>", "on any of its lines");
+// A Markdown page's footnote reference [^label], the footnotes the copy refers to after its blocks (and those they refer to),
+// as their definitions; a piece of its own source (a wikilink) as it is.
+{
+  const area = document.createElement("section");
+  area.className = "doc-md-footnotes";
+  area.innerHTML = '<div class="doc-md-footnote" data-md-footnote="n"><p>注<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="m"><sup>2</sup></span></p><p>二段</p></div><div class="doc-md-footnote" data-md-footnote="m"><p>另注</p></div><div class="doc-md-footnote" data-md-footnote="x"><p>不提</p></div>';
+  document.querySelector("main").append(area);
+  const copied = formats([{ type: "paragraph", html: '甲<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="n"><sup>1</sup></span> <span class="doc-md-atom" data-md-kind="wikilink" data-md-src="[[别处|那里]]">那里</span>' }]).text;
+  assert.equal(copied, "甲[^n] [[别处|那里]]\n\n[^n]: 注[^m]\n\n    二段\n\n[^m]: 另注", copied);
+  area.remove();
+}
+// Inline code holding a mark (bold over half of it: one <code>, the mark inside, marks.mjs keepingCode) as Markdown: a code
+// span a run of its words, each run's marks around it (shared/code-runs.mjs, the reference editor's export); its HTML as it is.
+const markedCode = formats([{ type: "paragraph", html: "这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块" }]);
+assert.equal(markedCode.text, "这份**文档是 `{ rootId, blo`**`cks, key }`，块", "inline code holding a bold: a code span each run, the bold before it and its bold run one (no ****)");
+assert.equal(formats([{ type: "paragraph", html: "<code>a`b</code> <code>`x</code>" }]).text, "``a`b`` `` `x ``", "a backtick in inline code: fenced by more");
+assert.ok(markedCode.html.includes("<code><strong>{ rootId, blo</strong>cks, key }</code>"), markedCode.html);
+// A link in it: the clipboard's Markdown writes a link's words alone, so no run of it (two code spans side by side read as one).
+assert.equal(formats([{ type: "paragraph", html: '这份<a href="https://x.example/">文档是 </a><code><a href="https://x.example/">{ rootId, blo</a>cks, key }</code>，块' }]).text, "这份文档是 `{ rootId, blocks, key }`，块", "a link in inline code: one code span of its words");
+assert.equal(formats([{ type: "paragraph", html: '<code>a<a href="https://y.example/"><strong>b</strong>c</a>d</code>' }]).text, "`a`**`b`**`cd`", "a link and a bold in it: runs of the bold alone");
 assert.equal(formats([{ type: "paragraph", html: "```js" }]).text, "\\```js", "a fence");
 assert.equal(formats([{ type: "paragraph", html: "a &lt;b&gt; 3 &lt; 4" }]).text, "a <b> 3 < 4", "amid words nothing opens");
 assert.equal(formats([{ type: "paragraph", html: "&lt; 4 &lt;5" }]).text, "< 4 <5", "nor a < that is no tag");
-assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "&lt;/aside&gt;" }] }]).text, "<aside>\n\\</aside>\n\n</aside>", "a callout's words that read as its end");
+assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "&lt;/aside&gt;" }] }]).text, "> [!NOTE]\n> \\</aside>", "a callout's words that read as a tag, escaped under its mark");
 {
   const { fromMarkdown } = await import("../../src/editor/page/clipboard/import/markdown.mjs");
   const read = (blocks) => fromMarkdown(formats(blocks).text).map(({ type, title }) => [type, title]);
@@ -148,16 +168,21 @@ assert.deepEqual(formats([{ type: "paragraph", html: "前" }, { type: "math", te
 formula.remove();
 
 // The clipboard's formats for other programs: plain markup, and Markdown as a page export writes it.
-// A callout's Markdown is a page export's, as a highlight block's (writers.mjs `aside`): <aside>, the words
-// of its first block, its other blocks after an empty line; its HTML a group of its blocks. Copied, it
+// A callout's Markdown is a page export's (writers.mjs `callout`, md-highlight): GitHub's alert, a note (`> [!NOTE]`), its
+// blocks under it an empty line apart; its HTML a group of its blocks. Copied, it
 // carries its blocks and its color, and is pasted back a callout of them (set-apart.mjs, the highlight
 // block's rule).
 {
   const callout = { type: "callout", blocks: [{ type: "paragraph", html: "提示<strong>加粗</strong>的话" }, { type: "bullets", blocks: [{ type: "item", html: "一", lists: [] }] }], color: "doc-highlight-green" };
-  assert.deepEqual(formats([callout]).text, "<aside>\n提示**加粗**的话\n\n- 一\n\n</aside>", "a callout");
+  assert.deepEqual(formats([callout]).text, "> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一", "a callout");
   assert.ok(/^<div[^>]*>$/.test(formats([callout]).html.split("<p>")[0]) && formats([callout]).html.endsWith("<p>提示<strong>加粗</strong>的话</p><ul><li>一</li></ul></div>"), `its HTML a group of its blocks: ${formats([callout]).html}`);
-  assert.deepEqual(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "一行<br>二行" }] }]).text, "<aside>\n一行\n二行\n\n</aside>", "its lines");
-  assert.equal(formats([{ type: "paragraph", html: "前" }, { type: "callout", blocks: [{ type: "paragraph", html: "中" }] }, { type: "paragraph", html: "后" }]).text, "前\n\n<aside>\n中\n\n</aside>\n\n后", "an empty line around it, as any block");
+  assert.deepEqual(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "一行<br>二行" }] }]).text, "> [!NOTE]\n> 一行\n> 二行", "its lines");
+  assert.equal(formats([{ type: "paragraph", html: "前" }, { type: "callout", blocks: [{ type: "paragraph", html: "中" }] }, { type: "paragraph", html: "后" }]).text, "前\n\n> [!NOTE]\n> 中\n\n后", "an empty line around it, as any block");
+  // A first paragraph of marks alone (`===`, `---`) right under the mark would make that line a heading's (md-highlight's
+  // review): an empty line of the mark between them, the mark kept.
+  assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "===" }] }]).text, "> [!NOTE]\n>\n> ===", "a callout's first paragraph of = alone: after an empty line");
+  assert.equal(formats([{ type: "highlight", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "---" }] }]).text, "> [!highlight] 💡\n>\n> ---", "a highlight block's first paragraph of - alone: after an empty line");
+  assert.equal(formats([{ type: "highlight", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "== 不是 =" }] }]).text, "> [!highlight] 💡\n> == 不是 =", "words amid the marks: right under it");
   $("a").insertAdjacentHTML("afterend", '<div id="callout" class="doc-callout doc-highlight-green" data-ge-unit="50" data-ge-unit-kind="callout" data-ge-box="50" data-ge-box-kind="callout"><p contenteditable="true" data-ge-block="50" data-ge-unit="51" data-ge-unit-kind="paragraph">提示<strong>加粗</strong>的话</p><ul data-ge-unit="52" data-ge-unit-kind="list" data-ge-box="51" data-ge-box-kind="list"><li contenteditable="true" data-ge-block="51" data-ge-unit="53" data-ge-unit-kind="item">一</li></ul></div>');
   assert.deepEqual(describe($("callout")), callout, "copied: its blocks and its color");
   $("callout").remove();
@@ -248,7 +273,8 @@ assert.equal(parse(data([{ ...card, kind: "block" }])), null, "of a card, a tabl
 // takes its kind, and made as the copy of its unit (the commit writes the new container with a copy
 // of the unit in it).
 assert.deepEqual(parse(data([{ type: "section", blocks: [card] }])), [{ type: "section", blocks: [card] }], "a copy in a section stays a copy");
-assert.equal(parse(data([{ type: "quote", blocks: [card] }])), null, "where the box takes its kind only");
+assert.deepEqual(parse(data([{ type: "quote", blocks: [card] }])), [{ type: "quote", blocks: [card] }], "a copy in a quote stays a copy (a quote a box of any block since stage P2e)");
+assert.equal(parse(data([{ type: "bullets", blocks: [card] }])), null, "where the box takes its kind only");
 assert.equal(unmadeCopy(document, [{ type: "section", blocks: [card] }]), null, "its unit is on the page: nothing unmade");
 assert.equal(unmadeCopy(document, [{ type: "section", blocks: [{ ...card, report: "other" }] }]).kind, "figure", "another report's card in a section: the one that cannot be made, named by its kind");
 assert.equal(unmadeCopy(document, [{ type: "bullets", blocks: [{ type: "item", html: "x", lists: [{ type: "bullets", blocks: [{ type: "item", html: "y", lists: [] }] }] }] }]), null, "text alone: none");

@@ -1,14 +1,15 @@
 # Databases (多维表格)
 
-A 多维表格 is a block of records that the reader sees as a table, a board, a list, cards, a calendar or a chart. Each view has its own filters, sorts, grouping, hidden columns and totals, and the reader edits where it stands: every change the reader makes is written back into `doc.html`. Read this before you write one, change one, or turn a table into one. [writing-html.md](writing-html.md) has the rest of the page's rules.
+A 多维表格 is a block of records that the reader sees as a table, a board, a list, cards, a calendar or a chart. Each view has its own filters, sorts, grouping, hidden columns and totals, and the reader edits where it stands: every change the reader makes is written back into the document's file. Read this before you write one, change one, or turn a table into one. [writing-html.md](writing-html.md) has the rest of the page's rules.
 
-Everything a reader can do to a database you do by editing its two parts in `doc.html`: the JSON of its columns and views, and the table of its records. The file is the truth: the page reads it again as you write it, a reader's open page too.
+Everything a reader can do to a database you do by editing its two parts in the file: the JSON of its columns and views, and the table of its records. The file is the truth: the page reads it again as you write it, a reader's open page too.
 
 Sections: [When to use one](#when-to-use-one) · [The format](#the-format) · [Columns](#columns) · [Values in cells](#values-in-cells) · [Views](#views) · [Formulas](#formulas) · [Records' bodies](#records-bodies) · [Changing one](#changing-one) (records, columns, options, views, width, a table turned into one) · [Read-only](#read-only) · [Reading and checking it](#reading-and-checking-it).
 
 ## When to use one
 
 - **A database:** records of the same fields that the user keeps changing or looks at in several ways: tasks by status and owner, a backlog, a pipeline, a reading list, people and their roles, a log with dates. Use one when the user asks for a board (看板), a calendar (日历), a filtered or sorted view, totals per group, or a chart of records counted or summed.
+- **A filter on a table** (“给表格加个筛选”, “只看本月完成的”, “按负责人筛选”): the table is a database and each choice a view of it (“全部” first, then “本月完成”, “林夏的”), so that the reader sees the one table, filtered where it stands. Never a block of yours that lists the matching rows below the table again, which shows the records twice. A plain table is turned into one ([Turning a plain table into one](#changing-one)); where it holds what a database cannot, ask the user first.
 - **A plain table** ([writing-html.md](writing-html.md#tables)): a fixed table of figures, a comparison, a table whose cells need bold, links, code or pictures, merged cells or a total row, and a table a chart of yours draws from (`data-doc-chart`). A database's cells hold words alone.
 - A count or sum of a plain table kept in step is `gallery/metric` (SKILL.md); inside a database, totals are its own (`calc`, below), and a chart of its records is a view of it.
 - A page of its own for each record (the user's 详情页, “每条一页”, “这条记录自己的页面”, notes or minutes about one record) is that record's body: [Records' bodies](#records-bodies).
@@ -92,7 +93,7 @@ Every column takes `id`, `name`, `type`, and `width` (pixels, 40 or more; else a
   - `format`: `number` (the default), `thousands` (1,234.5), `percent` (the cell holds `0.6` and shows `60%`), `cny` (¥1,234.50), `usd`.
   - `decimals`: 0 to 6 (none: as many as the value has, money two).
   - `display`: `number`; `bar`, a bar of the value: of a percent's own (write `"format": "percent"` for values from 0 to 1, a progress), else against the column's largest; `stars`, the value as stars out of five (rounded: 3.5 shows four, more than 5 shows five; `decimals` does nothing to them). An empty cell shows no bar and no stars.
-  - A formula column has no `numberFormat`: its numbers show as numbers; a bar or stars need a number column.
+  - A formula column may say `numberFormat` too, the same three fields, and shows the number it works out by it: a bar, stars, a percent. One that says none shows its numbers as numbers, to two decimals at most. Words, a date or a box a formula gives show as they are. A progress, spent over planned: `{ "id": "done", "name": "完成度", "type": "formula", "formula": "{已用} / {预计}", "numberFormat": { "format": "percent", "decimals": 0, "display": "bar" } }` (a bar of its percent, 0.75 shows 75%). Any other bar, a number column's or a formula's, is drawn against the column's largest over all the records.
 - **The notes column:** a `text` column with `"notes": true` is the records' notes: words of several lines (`<br>`), never a column of a view; a board's card shows them in gray under its title (two lines at most), with the text columns it shows and a record's body's words. It has a header cell and a cell in each row like any column. One per database.
   - A record's details show its notes under its values where it has no body, and the reader's first word there turns them into the body's first paragraph (the notes cell emptied).
   - Where a record has a body and notes, the details show the notes among its values, over the body. Write longer words about a record as its body ([Records' bodies](#records-bodies)).
@@ -114,7 +115,7 @@ A view is `{ "id": "…", "name": "…", "layout": "…" }` with the settings be
 
 | `layout` | Shows | Its own settings |
 |---|---|---|
-| `table` | a grid, a column each | `groupBy`, `calc`, `showCalc`, `wrap`, `clickEdit` |
+| `table` | a grid, a column each | `groupBy`, `calc`, `showCalc`, `wrap`, `clickEdit`, `frozen` |
 | `board` | a column per option of a select, a card per record | `boardBy` (needed), `cardSize` |
 | `list` | a line per record: its title, its values at the right | |
 | `gallery` | a wall of cards | `cardSize` |
@@ -132,14 +133,14 @@ Every layout takes `filters`, `hidden` and `open`, and all but a chart `sorts`.
 | number | `eq`, `ne`, `gt`, `lt`, `gte`, `lte` | a number; a percent column's as it shows (`60` for 60%) |
 | select | `is`, `isnot` | a list of option names: `["进行中", "待开始"]`; `"__none"` for no value |
 | multi | `has` (any of them), `nhas` | a list of option names |
-| date | `on`, `before`, `after` (the day itself out), `onbefore`, `onafter` (the day itself in) | `"2026-11-30"`, or `"today"`, `"tomorrow"`, `"yesterday"`, `"nextweek"`, `"lastweek"` (the day a week on, or back) |
+| date | `on`, `before`, `after` (the day itself out), `onbefore`, `onafter` (the day itself in), `within` (a range of days that moves with today, below) | `"2026-11-30"`, or `"today"`, `"tomorrow"`, `"yesterday"`, `"nextweek"`, `"lastweek"` (the day a week on, or back); `within` takes one of the words below |
 | checkbox | `is` | `true` or `false` |
 | formula | `contains` (words), `gt`, `lt` (a number) | |
 | any | `empty`, `nempty` | none |
 
   - A select's or a multi's value is always a list, even of one name. "Not done" is `isnot` the done options (`["已完成"]`), or `is` the others. A view that already filters takes a new condition beside its others (they all hold).
-  - There is no "me", no reader a view knows: "my tasks" filters the column of people by the user's own name (ask it when you do not know it), and says so in its view's name.
-  - There is no "this month" or "this week": the dates a filter moves with are those five days. A month is `onafter` its first day and `onbefore` its last, fixed (say so in the handoff: it does not move on to the next month).
+  - **"Me":** `"value": ["__me"]` on a select's or a multi's filter (`is`, `isnot`, `has`, `nhas`) is the option of the reader's own name: "my tasks" is `{ "prop": "owner", "op": "is", "value": ["__me"] }`. Gallery has no accounts, so each reader says which option is them the first time (the filter's card asks; the name stays in their browser, never in the file), and until then it keeps no record. A view for one named person still names that option (`["张三"]`). Say in the handoff that each reader picks their own name once.
+  - **A range of days that moves with today:** a date filter's `"op": "within"` with `"value"` one of `this_week`, `this_month`, `this_year`, `last_week`, `last_month`, `next_week`, `next_month`, `past_7_days`, `past_30_days`, `next_7_days`, `next_30_days`; a record is in it when its day is, both ends in. Weeks run Monday to Sunday; the past 7 days are today and the six before, the next 7 days today and the six after (30: the 29). "Finished this month" is `{ "prop": "done", "op": "within", "value": "this_month" }`, and it moves on with the date: no fixed first and last day. These words go with `within` alone (`"nextweek"` and `"lastweek"` stay the one day a week on or back, for `on`, `before`, `after`, `onbefore`, `onafter`).
   - `"segments": true` on a select's `is` or a multi's `has` filter shows its options as a row of buttons with their counts, one click switching between them (its `value` `[]`: all). A filter may carry an `id`; the page gives one where it has none.
 - **`sorts`:** `[{ "prop": "<column id>", "dir": "asc" }, …]` (`asc` or `desc`), the first deciding first; records of no value come last. A select sorts by its options' order. Where a view sorts, a reader's drag cannot reorder its records.
 - **`open`:** where a record's details open, `side` (the default for a table, a board, a list) or `center` (for cards, a calendar, a chart).
@@ -148,8 +149,9 @@ Every layout takes `filters`, `hidden` and `open`, and all but a chart `sorts`.
   - `calc`: totals under the table and on each group's heading, `{ "<column id>": "<kind>" }`, shown with `"showCalc": true` (without it they are kept but hidden).
   - The kinds of total: every column `count`; all but a checkbox `filled`, `empty`; a number or formula `sum`, `avg`, `min`, `max`, `range`; a checkbox `checked`, `unchecked`, `pctChecked`; a title, text, select, multi, url or date column `unique`, `pctFilled`; a date `earliest`, `latest`.
   - `"wrap": true` wraps long words in cells; `"clickEdit": true` has a click edit a cell at once (else a click selects it and a second click or typing edits).
+  - `"frozen": 2`: how many of the columns it shows, from the first, stay as the table scrolls sideways (固定列; a whole number, `0` none). Leave it out for the first column alone (the default); it counts the columns shown, a hidden one not.
 - **A board:** `boardBy`, a select column's id. Its columns are that column's options in their order (reorder the options to reorder them), with a column of the records of no value while there are some.
-  - A board shows a column for every option: it hides none (a `boardHidden` in the file is kept and does nothing). To leave an option's records off it, filter the view (`isnot` that option), and say so to the user.
+  - `"boardHidden": ["已完成"]` hides the columns of those options (names or ids; `"__none"` is the column of the records of no value): the column and its cards are not drawn, the records stay in the database. The page hides a column in its ··· menu and shows it again in the view's settings (布局); `gallery check` prints `hidden: 已完成 5` for it. To leave records out of the view altogether, filter it (`isnot`).
   - `cardSize` `s`, `m` or `l`. A card dragged to another column changes that cell.
   - With `sorts` the cards of a column keep that order and a drag cannot put one between others, so a board grouped by a column needs no sort by that same column.
 - **A calendar:** `dateBy`, a date column's id (a formula giving a date works too). The month shown is the reader's.
@@ -160,7 +162,7 @@ Every layout takes `filters`, `hidden` and `open`, and all but a chart `sorts`.
   - `agg`: `count` (the records), `sum` or `avg` of `y`, a number or formula column's id (needed with sum and avg).
   - `color`: one of the nine, the categories in shades of it, in their order ("in greens", 绿色系: `"green"`); none: each category its option's color (a brown or orange option drawn in another).
 
-What a reader does that is theirs alone, never the file's: the view shown, the search, the calendar's month, a group folded, the width of a record's details, a CSV exported. The rest is in the file.
+What a reader does that is theirs alone, never the file's: the view shown, the search, the calendar's month, a group folded, the width of a record's details, a CSV exported. The rest is in the file. So a filter the reader switches without changing the file is a view per choice (three to six: for more, one view with a `segments` filter): switching views is the reader's own and never written; changing a view's filters, or clicking its segments, is an edit and is written.
 
 ## Formulas
 
@@ -168,11 +170,11 @@ A formula column's `formula` works out a value for each record from the record's
 
 - `{name}` or `{id}` is the record's value of that column; either reads, mixed too. The page writes ids, `{hours}`, once it changes the database; `gallery read` prints names. A select gives its option's name, a multi its names (`LEN` counts them), a date `"2026-11-12"`, a checkbox `true` or `false`, an empty cell `""` (0 in arithmetic).
 - `+ - * /`, `&` joins words (`"共 " & {工时} & " 小时"`), comparisons `= != < > <= >=` (dates compare as their words), `"words"` in double quotes, `TRUE`, `FALSE`, parentheses.
-- Functions: `IF(cond, yes, no)`, `ROUND(n, places)`, `ABS(n)`, `MIN(a, b, …)`, `MAX(…)`, `SUM(…)`, `CONCAT(a, b, …)`, `LEN(words)`, `TODAY()`, `DAYS(end, start)` (days between two dates), `AND(…)`, `OR(…)`, `NOT(a)`. Nothing else: no `IFS`, `SWITCH`, `YEAR`, `MONTH`, `COUNT` over records, no reference to other records.
+- Functions: `IF(cond, yes, no)`, `ROUND(n, places)`, `ABS(n)`, `MIN(a, b, …)`, `MAX(…)`, `SUM(…)`, `CONCAT(a, b, …)`, `LEN(words)`, `TODAY()`, `DAYS(end, start)` (days between two dates), `YEAR(date)`, `MONTH(date)` (1 to 12), `DAY(date)` (the day of the month), `AND(…)`, `OR(…)`, `NOT(a)`. Nothing else: no `IFS`, `SWITCH`, `WEEKDAY`, `COUNT` over records, no reference to other records.
 - A failure shows in the cell (`#错误`, its reason under the pointer): a column it names that there is not, a division by 0, words that are no number in arithmetic, formulas naming each other round. `gallery check` notes a column or a function that is not there.
-- Examples: `IF({进度} >= 1, "已完成", "进行中")`; `DAYS({截止}, TODAY())` (days left, negative when late); `IF(AND({状态} != "已完成", DAYS({截止}, TODAY()) < 0), "逾期", "")`; `ROUND({金额} * 0.06, 2)`; `IF({状态} = "已解决", 0, MAX(0, {预计} - {已用}))` (what is left, never below 0).
+- Examples: `IF({进度} >= 1, "已完成", "进行中")`; `DAYS({截止}, TODAY())` (days left, negative when late); `IF(AND({状态} != "已完成", DAYS({截止}, TODAY()) < 0), "逾期", "")`; `ROUND({金额} * 0.06, 2)`; `IF({状态} = "已解决", 0, MAX(0, {预计} - {已用}))` (what is left, never below 0); `AND(YEAR({读完}) = YEAR(TODAY()), MONTH({读完}) = MONTH(TODAY()))` (read this month); `{已用} / {预计}` with a percent `numberFormat` (a progress bar).
 
-A formula's values show as numbers (two decimals at most), words or a box; views filter, sort, total and chart them like any column. A sum, an average, a minimum or a maximum (a total's or a chart's) takes its numbers alone, `""` and words left out; a sort puts the empty last.
+A formula's values show as numbers (two decimals at most, or as its `numberFormat` says), words or a box; views filter, sort, total and chart them like any column. A sum, an average, a minimum or a maximum (a total's or a chart's) takes its numbers alone, `""` and words left out; a sort puts the empty last.
 
 `TODAY()` is the reader's day, worked out as the page shows (an export's too, on the day it is opened). `IF({截止} = "", "", DAYS({截止}, TODAY()))` leaves a record of no date empty.
 
@@ -206,17 +208,18 @@ Its row names it (`data-record="<id>"` on its `<tr>`: letters, digits, `-` and `
 ```
 
 - A record with no body has no slot, and its row needs no `data-record`. To give one a body, add the attribute to its row and its slot to the pages (the pages after the table, where there are none yet).
+- **A link to a record** opens its details: `计划.html#<block id>/<record id>`, `#<block id>/<record id>` within the document (the database div's `data-block-id`, a slash, its row's `data-record`, which the row needs for this too: add one as for a body). A reader's 复制链接 of a record writes it so; `gallery check` notes a link to a record no row of that database names.
 - A body holds blocks alone (no words straight in the slot) and no database, however far in. Its blocks are written as anywhere ([writing-html.md](writing-html.md)), and work in the details as on the page:
   - a to-do list (`<ul><li><input type="checkbox"> …`), its boxes ticked there;
   - a place for a picture the reader adds later: `<figure class="doc-image"></figure>`, the editor's empty picture (添加图片, which a click or a paste fills), no reader's export shows it. Not a line of words asking for one.
 - **A record with notes** given a body: move its notes into the body's first paragraph and empty its notes cell, as the page does; or leave them in the cell, where its details show them among its values, over the body. Not the same words in both places, which the details would show twice: `gallery check` notes a body that opens with its notes word for word.
-- There is no template: a body is one record's, and a record added later has none until someone writes one. Say so in the handoff when the user asked for the same page in every record.
+- **A record template** gives every record made on the page the same body to start with: `<div data-doc-slot="template">` first in the pages, holding blocks as a body does (no words straight in it, no database), the kit's blocks alone: a block of your own class (a whole block) is copied into no record, nor is the whole template then (`gallery check` says so). Write one where the user wants the same page in every record; the reader edits it in 视图设置 › 记录模板, and the page's 新建 copies it into each record made there. Existing records do not get it. A record you add takes none by itself: to give it the template, copy the template's blocks into its new `<div data-doc-slot="record:<id>">` and write `data-record="<id>"` on its row, the copies with no `data-block-id` (each gets its own).
 - Change a body as any blocks of the document, finding it by its slot. Take a record's slot out to take its body away; deleting a record, take its slot out too.
-- `gallery read <slug>` shows each body under its record's title, after the table; `--format markdown` writes them there too. `gallery check` names the records that have a body in its `database` line, and notes a body of no record (no row says its id), two bodies of one record, two rows of one id, and what in the pages is no body.
+- `gallery read <file>` shows each body under its record's title, after the table; `--format markdown` writes them there too. `gallery check` names the records that have a body in its `database` line, and notes a body of no record (no row says its id), two bodies of one record, two rows of one id, and what in the pages is no body.
 
 ## Changing one
 
-Edit the parts in place, as SKILL.md's Revising a document says: replace exact spans, keep what you do not change byte for byte (the reader's edits are in it: its layout, its options' colors, its views). Change the JSON and the table together when a change touches both, in one write. Read it first with `gallery read <slug>` (below).
+Edit the parts in place, as SKILL.md's Revising a document says: replace exact spans, keep what you do not change byte for byte (the reader's edits are in it: its layout, its options' colors, its views). Change the JSON and the table together when a change touches both, in one write. Read it first with `gallery read <file>` (below).
 
 - **Add records:** a `<tr>` with a `<td>` per header cell, in the header's order, where it should stand (the end, or among the rows it belongs with). An empty cell is no value.
 - **Change records:** change the cells' words; to change many (everything of one owner to 已完成), change each row's cell of that column, finding each row by its cells. A select's cell takes one of its options' names exactly.
@@ -238,9 +241,9 @@ Edit the parts in place, as SKILL.md's Revising a document says: replace exact s
   - Delete one: take it out of `options` and change or empty each cell that names it (one still naming it shows it again as a new option).
 - **Add a view:** an object at its place in `views`, an `id` no other view has; a filtered and sorted one is `filters` and `sorts` as above. Change a view by its settings; delete one by taking it out (keep at least one).
 - **Move records or columns:** move the `<tr>`; reorder `columns`.
-- **Wide:** 宽多维表格 (a database wider than the text drawn across the page, every view as wide as its table) is the document's look: `gallery set <slug> --wide-databases on`. `data-doc-wide="on"` or `"off"` on one `div.doc-database` sets that database alone, over the look: "this one wide" is the attribute, and the document's other tables and databases stay as they are.
+- **Wide:** 宽多维表格 (a database wider than the text drawn across the page, every view as wide as its table) is the document's look: `gallery set <file> --wide-databases on`. `data-doc-wide="on"` or `"off"` on one `div.doc-database` sets that database alone, over the look: "this one wide" is the attribute, and the document's other tables and databases stay as they are.
 
-**Turning a plain table into one:** make `div.doc-database` hold a JSON script and the table itself. After an export a table stands in a `div.doc-table-wrap`: the database replaces that div, keeping its `data-block-id`, the `<table>` moved into it as it is (its `class` attributes may stay). Run `gallery read <slug> --format json` before and after, and compare the records (`records` under the block's `data`) with the table's rows, so that nothing is lost.
+**Turning a plain table into one:** ask the user first when it holds bold, code or a picture in its cells, merged cells, or a chart or a `gallery/metric` reads it (steps 2 to 4): say what would go, and offer to turn it into a database without that, or to leave it plain with no filter. A table that holds none of that you turn at once, and the handoff says it is a 多维表格 now. Make `div.doc-database` hold a JSON script and the table itself. After an export a table stands in a `div.doc-table-wrap`: the database replaces that div, keeping its `data-block-id`, the `<table>` moved into it as it is (its `class` attributes may stay). Run `gallery read <file> --format json` before and after, and compare the records (`records` under the block's `data`) with the table's rows, so that nothing is lost.
 
 1. One header row: each `<th>` gets `data-column="<id>"`, and the JSON a column of that id and name, with the kind its cells are (a column of a few repeated words is a select, its options those words; numbers a number column; dates a date column).
 2. Cells hold their values alone: take out bold, code, spans and links, unit words (into the column's name), and percent signs where you set the percent format (or keep `60%`, read as 0.6).
@@ -252,7 +255,7 @@ Edit the parts in place, as SKILL.md's Revising a document says: replace exact s
 
 ## Read-only
 
-A database whose file holds what its format cannot is shown read-only, with a note under its head saying why, and the page writes nothing of it: the reader's edits are refused until you fix it. `gallery check` fails JSON that does not read, and prints the rest first among its lines, each problem at its line (`fix <slug>: line N: database read-only: …`). Each, and its fix:
+A database whose file holds what its format cannot is shown read-only, with a note under its head saying why, and the page writes nothing of it: the reader's edits are refused until you fix it. `gallery check` fails JSON that does not read, and prints the rest first among its lines, each problem at its line (`fix <file>: line N: database read-only: …`). Each, and its fix:
 
 | Said | Fix |
 |---|---|
@@ -270,20 +273,20 @@ A database whose file holds what its format cannot is shown read-only, with a no
 
 ## Reading and checking it
 
-- **Find it:** `gallery read <slug> --outline` lists the document's databases after its headings, each with its line, its id, the heading it follows, its columns, records and views. `gallery read <slug> --block <id>` then reads that database alone (one with no id yet: `--section <heading id>`, the section holding it).
-- **Read it:** `gallery read <slug>` shows a database as a box:
+- **Find it:** `gallery read <file> --outline` lists the document's databases after its headings, each with its line, its id, the heading it follows, its columns, records and views. `gallery read <file> --block <id>` then reads that database alone (one with no id yet: `--section <heading id>`, the section holding it).
+- **Read it:** `gallery read <file>` shows a database as a box:
   - its columns, each with its id, kind and options (options the cells name that the JSON does not list; a number's format and its bar or stars; a formula as written), and its views with their ids;
   - the problems that make it read-only (`提示：`);
-  - its records as a Markdown table of the file's cells, each row at its line in `doc.html` (a formula column has no cells: the box says so; `gallery check` gives its values, worked out);
+  - its records as a Markdown table of the file's cells, each row at its line in the file (a formula column has no cells: the box says so; `gallery check` gives its values, worked out);
   - its records' bodies, each under its record's title;
-  - its JSON as the file has it, each line at its line in `doc.html` too (find a column or a view there by its id).
+  - its JSON as the file has it, each line at its line in the file too (find a column or a view there by its id).
 - **As data:** `--format json` gives, under the block's `data`, `columns`, `views` (as read, with their defaults), `records` (each the cells' words by column id), `rows` (each the values by column id: an option by its id, a number as a number), `readOnly` and `problems`. A question about its data needs nothing more: answer from what `gallery read` prints, the database alone by `--block`.
-- **Check it:** `gallery check <slug>` (and `gallery export`) prints, for every database:
-  - `fix <slug>: line N: database read-only: …` first, when the page shows it read-only: each problem at its line ([Read-only](#read-only)); fix these before anything else.
-  - `note <slug>: line N: database: …`, each at its line, what of it reads otherwise than you wrote it. None stops the export, but each is a database that does not do what you meant: fix each and check again until none is left.
+- **Check it:** `gallery check <file>` (and `gallery export`) prints, for every database:
+  - `fix <file>: line N: database read-only: …` first, when the page shows it read-only: each problem at its line ([Read-only](#read-only)); fix these before anything else.
+  - `note <file>: line N: database: …`, each at its line, what of it reads otherwise than you wrote it. None stops the export, but each is a database that does not do what you meant: fix each and check again until none is left.
     - Of its JSON: a view naming a column by its name or naming none, a field or a layout that is none, a filter whose condition or value is not of its column's kind, an option's color or icon that is none, a formula naming a column or a function there is not.
     - Of its table and bodies: a header cell of no column or a column of no header cell, cells that are no value of their column, options the cells name that the column does not list, a body that repeats its record's notes.
-  - `database <slug>: line N: …`, always. Read it against what the user asked for: it is how you see a view without a browser. It says:
+  - `database <file>: line N: …`, always. Read it against what the user asked for: it is how you see a view without a browser. It says:
     - its records and columns, whether the page edits it (`editable`: its file is as the format holds it, so the page takes edits; no browser opened it), and how wide it is drawn where it or the document says wide;
     - each view: its filters in words and its sorts, how many records it shows and, when it filters them to 12 or fewer, their titles in its order; a table's groups with their counts and a table's totals (with `showCalc`), each group's too, worked out; a board's columns with their counts and the icons of those that have one; a calendar's records with a date and without; a chart's numbers by category and its color; what a card shows (the title, a board's text columns and notes under it, then its columns) and its size;
     - its number columns drawn as bars or stars, and the records that have a body;

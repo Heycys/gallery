@@ -5,6 +5,7 @@ import { blockPreview, hideBlockPreview, keyedBlockPreview } from "./block-previ
 import { SECTION_ICON, svg } from "../components/icons.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 import { UI_ICONS } from "../../shared/ui-icons.mjs";
+import { createTypeCatch, imeKey, isTypeCatch } from "../../shared/type-catch.mjs";
 
 // The editor's menu card, used by the "/" menu (slash-menu/: block types, filtered as the reader
 // types) and by the block menu a block's handle opens (block-menu/: a header with the block's type,
@@ -86,6 +87,9 @@ const STYLE = `
      words and the hint takes what is left, cut short with an ellipsis where it is too long (an English
      row's current choice once took the whole row, its label drawn 0px wide). */
   .ge-pop-label:has(+ .ge-pop-hint) { flex: 1 0 auto; max-width: 100%; }
+  /* A card as wide as its rows: a row's label and its hint (a key, a choice) at least 20px apart, the card the wider for it (the
+     text page's English menu had its Copy reference for Agent 8px from Ctrl+Alt+C, the two run together). */
+  .ge-pop:not([data-sized]) .ge-pop-row:not([data-long]) .ge-pop-label:has(+ .ge-pop-hint) { margin-right: 12px; }
   .ge-pop-of { color: var(--ge-tx3); }
   .ge-pop-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ge-tx3); font-size: 12px; white-space: nowrap; }
   /* A row of a page (its title, the page it is under as its hint): a long title is what an ellipsis
@@ -120,6 +124,12 @@ const STYLE = `
   .ge-pop-search input { box-sizing: border-box; width: 100%; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); outline: none; background: var(--ge-field); color: var(--ge-tx); font: inherit; box-shadow: inset 0 0 0 1px var(--ge-edge); }
   .ge-pop-search input:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ge-tx3) 60%, transparent); }
   .ge-pop-search input::placeholder { color: var(--ge-tx3); }
+  /* The menu's own field over a search field the pointer opened (catchTyping, shared/type-catch.mjs): unseen, the focus resting
+     on it; as an input method composes there, drawn as the search field is with the focus, the letters in it. */
+  .ge-pop-catch { position: absolute; left: 0; top: 5px; box-sizing: border-box; width: 100%; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); outline: none; resize: none; overflow: hidden;
+    white-space: pre; font: inherit; line-height: 28px; color: var(--ge-tx); background: var(--ge-field); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ge-tx3) 60%, transparent);
+    opacity: 0; pointer-events: none; caret-color: transparent; }
+  .ge-pop-catch.is-composing { opacity: 1; caret-color: auto; }
   /* Rows in a card that is there already (inside: a link card's pages): under what stands in it, as wide as it, no card of their own. */
   .ge-pop[data-inside] { position: static; flex: 0 0 100%; width: auto; min-width: 0; max-width: none; padding: 4px 0 0; border-radius: 0; background: none; box-shadow: none; }
 `;
@@ -192,7 +202,7 @@ export const menuOpen = () => opened.size > 0;
  * go in, in place of a card over the page (a link card's pages): they stand where it has them.
  * search: { placeholder, filter(text) }: a field above the rows, which takes the focus (unless
  * `focus` is false: a submenu the pointer opened, whose field the first letter typed goes to,
- * menu.type); what is typed in it gives the rows anew (filter returns the items), its keys moving the
+ * menu.type, an input method's word from catchTyping); what is typed in it gives the rows anew (filter returns the items), its keys moving the
  * highlight (↑/↓), running the row (Enter) and closing the menu (Esc). typed: a card with a field of
  * its own the reader types into (a list's 修改编号值), which comes by its opacity alone, as one with a
  * search field does (ui.mjs appear).
@@ -213,6 +223,8 @@ export function createMenu() {
   let subRow = null; // the row it is open from
   let subKeys = false; // opened from the keys: they move in it
   let subTimer = 0;
+  let catcher = null; // the menu's own field the focus rests on over a submenu's search field the pointer opened (catchTyping)
+  let catchFrom = null; // where the focus was before it
   let pointedRow = null;
   let pointedMore = false; // the pointer on a split row's › (not on its words)
 
@@ -460,9 +472,48 @@ export function createMenu() {
           subRow = null;
           subKeys = false;
         }
+        giveFocusBack();
       },
     });
     for (const card of sub.nodes) card.addEventListener("pointerenter", () => clearTimeout(subTimer));
+    if (!keys && search) catchTyping();
+  }
+
+  // A submenu the pointer opened with a search field (在下方新建), the focus on no field (the page, a block selected): an
+  // input method is off there (Chrome, Firefox and Safari turn it on only with the focus in a field), so a word's first
+  // letter came plain into the search and the rest were composed after it, "b表格" for biao'ge (as on a table's cells
+  // selected, the user's 2026-12-14). Meanwhile the focus rests on a field of the menu's own over the search field: an input
+  // method composes there from the first letter, and the word chosen goes into the search, its keys then moving in the
+  // submenu, as a letter typed does (`type`). Every other key is the caller's as ever (the page's keydown: ↑/↓ the menu,
+  // Enter, Esc), nothing going into it. The focus goes back where it was as the submenu closes.
+  function catchTyping() {
+    const wrap = sub?.isOpen ? sub.nodes[0]?.querySelector(".ge-pop-search") : null;
+    const now = document.activeElement;
+    if (!wrap || now?.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(now?.tagName ?? "") && !isTypeCatch(now))) return;
+    catcher ??= createTypeCatch(document, { className: "ge-pop-catch", typed: (words) => {
+      const field = sub?.isOpen ? sub.nodes[0]?.querySelector(".ge-pop-search input") : null;
+      if (!field) return;
+      subKeys = true; // its keys now move in it
+      field.focus({ preventScroll: true });
+      field.setRangeText(words, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, "end");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    } });
+    catcher.element.setAttribute("aria-label", wrap.querySelector("input")?.getAttribute("aria-label") ?? t("搜索"));
+    if (catcher.element.parentNode !== wrap) wrap.append(catcher.element);
+    if (!isTypeCatch(now)) catchFrom = now;
+    catcher.focus();
+  }
+
+  // The focus on the menu's own field (catchTyping) as its submenu closes: back where it was (the page's, where that was none).
+  function giveFocusBack() {
+    const was = catchFrom;
+    catchFrom = null;
+    if (!catcher || catcher.composing()) return;
+    const held = document.activeElement === catcher.element;
+    catcher.element.remove();
+    if (!held && document.activeElement !== document.body && document.activeElement !== null) return;
+    if (was?.isConnected && was !== document.body && was.focus) was.focus({ preventScroll: true });
+    else if (held) catcher.element.blur();
   }
 
   function closeSub() {
@@ -653,6 +704,7 @@ export function createMenu() {
      * typing, not prevented). Returns whether it went there.
      */
     type(event) {
+      if (isTypeCatch(event.target) && imeKey(event)) return false; // an input method's, composing in the menu's own field (catchTyping)
       const field = sub?.isOpen ? sub.nodes[0]?.querySelector(".ge-pop-search input") : null;
       if (!field || event.ctrlKey || event.metaKey || event.altKey || (event.key.length !== 1 && event.keyCode !== 229)) return false;
       subKeys = true; // its keys now move in it

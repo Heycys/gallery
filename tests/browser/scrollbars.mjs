@@ -1,4 +1,4 @@
-// Browser scenarios of the scrollbars the kit draws (src/render/kit/scrollbar.js), spread into scenarios.mjs: a
+// Browser scenarios of the scrollbars the kit draws (src/shared/scrollbar/scrollbar.mjs), spread into scenarios.mjs: a
 // table frame's rails and a database's sideways one. Their thumbs follow the scroll on the compositor (a scroll
 // timeline), so what is checked is what the browser draws: every composited frame of a slow scroll recorded
 // (CDP's screencast) and read from its pixels, the content's place by the edges of a row's cells painted red and
@@ -85,7 +85,9 @@ async function slowScroll(t, cdp, decoder, target) {
   };
   const rests = [await rest(start), await rest(start + distance / 2), await rest(start + distance)];
   await setLeft(start);
-  await sleep(300);
+  // Past the scroll's coming to rest (SHOWN, 900 ms: a table frame's thumbs then written where the timeline had them,
+  // for when the frame names none), before what is written as it scrolls is counted.
+  await sleep(1300);
   // The rail's style and its thumb's written as it scrolls (none: the timeline moves the thumb).
   await page.evaluate((rail) => {
     window.__written = 0;
@@ -349,6 +351,79 @@ export const scrollbarScenarios = {
     const printed = await page.evaluate(() => [...document.querySelectorAll(".doc-scrollbar")].map((rail) => rail.getClientRects().length));
     await page.emulateMediaType(null);
     t.check(printed.length > 0 && printed.every((boxes) => boxes === 0), "on paper no rail is drawn", JSON.stringify(printed));
+  },
+
+  // A table frame names its scroll timelines only while its rails can show (styles/table.css: Chrome weighs every
+  // timeline a page names on each read of a style or a box, and a page of 900 wide tables took 7.7 s to lay out
+  // again as the window was resized): none at rest, its own while the pointer is over it and as it scrolls with the
+  // pointer elsewhere (the keys moving the caret, a find), none again once the scroll has come to rest. Its thumbs
+  // drawn where the scroll puts them all the while: scrolled by the keys and by script with nothing over it,
+  // come to rest, the pointer come and gone (the rail fading out, its thumb where it was), the window resized while it
+  // rests scrolled.
+  async scrollbarNamedWhileShown(t) {
+    const { page } = t;
+    await writeDocument(t);
+    await t.open();
+    await ready(page);
+    await page.mouse.move(2, 2);
+    await sleep(1300);
+    const named = () => page.evaluate(() => [...document.querySelectorAll(".doc-table-wrap")].filter((frame) => getComputedStyle(frame).scrollTimelineName !== "none").map((frame) => frame.id || "?").join(","));
+    const frames = [["#wide", "#wide .doc-scrollbar--x", "x"], ["#tall", "#tall .doc-scrollbar--y", "y"]];
+    const offs = async () => {
+      const out = [];
+      for (const [scroller, rail, axis] of frames) {
+        const place = await thumbOf(page, scroller, rail, axis);
+        out.push({ frame: scroller, start: round(place.start), want: round(place.want), off: round(Math.abs(place.start - place.want)) });
+      }
+      return out;
+    };
+    const placed = (seen) => seen.every((each) => each.off < 1);
+    const into = (id) => page.evaluate((id) => document.querySelector(id).scrollIntoView({ block: "center" }), id);
+
+    const atStart = { named: await named(), thumbs: await offs() };
+    t.check(atStart.named === "" && placed(atStart.thumbs), "at rest no table frame names a timeline, each thumb at its track's start", JSON.stringify(atStart));
+
+    // The keys: the caret at the end of the first cell of the wide frame's third row (put there by script, no pointer
+    // over it) and moved right across its cells, the browser scrolling the frame to keep it in sight; then the tall
+    // one scrolled down by script.
+    await into("#wide");
+    await sleep(200);
+    await page.evaluate(() => {
+      const cell = document.querySelector("#wide tr:nth-child(3) > :first-child");
+      cell.closest("[contenteditable]")?.focus({ preventScroll: true });
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    for (let press = 0; press < 160 && (await page.evaluate(() => document.querySelector("#wide").scrollLeft)) < 150; press++) await page.keyboard.press("ArrowRight");
+    await page.evaluate(() => { document.querySelector("#tall").scrollTop = 173; });
+    await sleep(150);
+    const moving = { named: await named(), thumbs: await offs(), scrolled: await page.evaluate(() => [document.querySelector("#wide").scrollLeft, document.querySelector("#tall").scrollTop]) };
+    t.check(moving.named === "wide,tall" && placed(moving.thumbs) && moving.scrolled[0] >= 150 && moving.scrolled[1] === 173,
+      "scrolled with no pointer over them (the caret moved by the keys, a script), both frames name their timelines while they scroll, each thumb where its content is", JSON.stringify(moving));
+    await sleep(1300);
+    const rested = { named: await named(), thumbs: await offs() };
+    t.check(rested.named === "" && placed(rested.thumbs), "come to rest, neither names one, each thumb still where its content is", JSON.stringify(rested));
+
+    // The pointer over the wide frame, then away: named while over it, the thumb where it was as its rail fades out.
+    const box = await page.evaluate(() => { const r = document.querySelector("#wide").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.move(box.x, box.y, { steps: 3 });
+    await sleep(250);
+    const over = { named: await named(), thumbs: await offs() };
+    await page.mouse.move(2, 2);
+    const leaving = { named: await named(), thumbs: await offs(), shown: await page.evaluate(() => Number(getComputedStyle(document.querySelector("#wide .doc-scrollbar--x")).opacity)) };
+    t.check(over.named === "wide" && placed(over.thumbs) && leaving.named === "" && placed(leaving.thumbs),
+      "the pointer over the wide frame names its timelines (its alone); gone, they are named no more and the thumb stays where it was as the rail fades out", JSON.stringify({ over, leaving }));
+
+    // The window narrower while they rest scrolled: each thumb where its content is on the new track.
+    await page.setViewport({ width: 1000, height: 900 });
+    await sleep(800);
+    const resized = { named: await named(), thumbs: await offs() };
+    await page.setViewport({ width: 1280, height: 900 });
+    t.check(resized.named === "" && placed(resized.thumbs), "the window resized while they rest scrolled: neither named, each thumb where its content is on its new track", JSON.stringify(resized));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
   // The pointer at rest on a column's edge, where the page editor's strip to size the column stands (an overlay over

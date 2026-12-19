@@ -13,6 +13,8 @@ const LEVELS = {
   2: '<path d="M12.85 10.7a1.85 1.85 0 0 1 3.6.5c0 1.1-.85 1.8-3.65 4.05h3.85"/>',
   3: '<path d="M12.9 9.75h3.35l-1.85 2.1a1.7 1.7 0 1 1-1.55 2.55"/>',
   4: '<path d="M15.6 15.25V9.6l-3.1 4.15h4.2"/>',
+  5: '<path d="M16.2 9.4h-3.05l-.25 2.65h1.85a1.65 1.65 0 1 1-1.85 2.55"/>',
+  6: '<path d="M15.95 9.25c-1.9.65-3.2 2.1-3.2 4.15a1.85 1.85 0 1 0 .15-.75"/>',
 };
 
 /** A formula (√x): the format bar's button and the "/" menu's 公式, one drawing. */
@@ -53,15 +55,17 @@ export const CODE_ICON = svg('<path d="M6.5 5.5 2.25 10l4.25 4.5M13.5 5.5l4.25 4
 /** "H" with a heading level beside it. */
 export const headingIcon = (level) => svg(`<path d="M3.25 4.75v10.5M10.25 4.75v10.5M3.25 10h7"/>${LEVELS[level]}`);
 
-// A heading's level as the badge right of its fold triangle says it (fold/): "H1"–"H4", the H and the
+// A heading's level as the badge right of its fold triangle says it (fold/): "H1"–"H6", the H and the
 // figure one height (the user's 2026-11-12: not an H with a small figure), drawn on a 22×16 box.
 const LEVEL_FIGURES = {
   1: '<path d="M13 5.4 16 3v10"/>',
   2: '<path d="M12.6 5.6a2.85 2.85 0 0 1 5.6.6c0 1.7-1.5 2.8-5.7 6.8h5.9"/>',
   3: '<path d="M12.8 3h5.3l-2.9 3.6a3.1 3.1 0 1 1-2.8 4.9"/>',
   4: '<path d="M17 13V3l-4.7 6.9h6.4"/>',
+  5: '<path d="M18.1 3h-4.95l-.45 4.45h2.9a2.8 2.8 0 1 1-2.95 4.25"/>',
+  6: '<path d="M17.55 3c-3.1 1.3-5.1 3.8-5.1 7a3 3 0 1 0 .2-1.1"/>',
 };
-/** "H1"–"H4": a heading's level badge. */
+/** "H1"–"H6": a heading's level badge. */
 export const levelIcon = (level) => `<svg viewBox="0 0 22 16" aria-hidden="true"><path d="M2.5 3v10M9.5 3v10M2.5 8h7"/>${LEVEL_FIGURES[level]}</svg>`;
 
 /** A picture (a frame, a sun, a hill): the 图片 type and its placeholder, the icon picker's upload. */

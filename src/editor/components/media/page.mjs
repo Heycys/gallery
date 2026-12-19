@@ -1,6 +1,6 @@
 import { MEDIA_BLOCKS, MEDIA_CLASS, mediaBlockOf } from "../../../shared/components/index.mjs";
 import { caretAt } from "../../page/caret.mjs";
-import { openMediaMenu } from "../../page/media-menu/index.mjs";
+import { mediaMenuFrom, openMediaMenu } from "../../page/media-menu/index.mjs";
 import { keptByComponent } from "../../page/page-objects.mjs";
 import { blobBase64 } from "../../page/post.mjs";
 import { addStyle } from "../../page/ui.mjs";
@@ -50,11 +50,21 @@ export function create({ struct, finishStep, look, say, active, blocks, newParag
   const openMenu = (unit, rect) => blocks()?.openMenu(unit, rect);
   addStyle(STYLE);
 
-  // A click on a placeholder opens its block's menu.
+  // A click on a placeholder opens its block's menu; on the placeholder whose menu is open, it leaves it closed (the press
+  // outside it closed it: the user's of 2026-12-16, a second press closes what the first opened).
+  let pressedOpen = null;
+  document.addEventListener("pointerdown", (event) => {
+    const bar = event.target?.closest?.(BARS);
+    const from = bar && mediaMenuFrom();
+    pressedOpen = from && (from === bar.parentElement || from.contains?.(bar) || bar.parentElement.contains(from)) ? bar : null;
+  }, true);
   document.addEventListener("click", (event) => {
     const bar = event.target?.closest?.(BARS);
+    const again = pressedOpen !== null && pressedOpen === bar;
+    pressedOpen = null;
     if (!bar || !active() || keptByComponent(bar)) return;
     event.preventDefault();
+    if (again) return;
     pages[mediaBlockOf(bar.parentElement)]?.pick(bar.parentElement);
   }, true);
 

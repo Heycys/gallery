@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { extensionDirectory } from '../shared/extension-manifest.mjs';
-import { defaultWorkspace, ensureWorkspace } from '../shared/workspace.mjs';
 import { withOutlineLock } from '../shared/outline.mjs';
 
 // What gallery extension new --ui/--server writes: a program that works as it stands, so that its writer
@@ -62,9 +61,10 @@ Enable in the user's Gallery only when requested: \`gallery extension enable ${i
 
 export async function createProgram(id, name, { ui, server }) {
   const folder = extensionDirectory(id);
-  await ensureWorkspace(defaultWorkspace());
+  // The extensions are ~/.gallery's (extensionDirectory: globalPlaces().extensions), written under the outline's lock (the data
+  // folder's workbench.lock: shared/outline.mjs), as ./extension.mjs create.
   const files = {};
-  await withOutlineLock(defaultWorkspace(), async () => {
+  await withOutlineLock(async () => {
     await fs.mkdir(path.dirname(folder), { recursive: true });
     if ((await fs.lstat(path.dirname(folder))).isSymbolicLink()) throw new Error('Extensions directory cannot be a symlink.');
     await fs.mkdir(folder); // never overwrite an existing extension

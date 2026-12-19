@@ -8,16 +8,22 @@ import { HIGHLIGHT } from "../kit.mjs";
 import { ICON, iconElement, iconKind, iconValueOf } from "./index.mjs";
 import { isStep } from "../flowchart/index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // Icons on the page (index.mjs): the page's, and a highlight block's. The page's:
 //   - with the pointer in the header and no icon, 添加图标 shows above the title, left-aligned with
-//     its text (28 high, 8 each side, 6 round, 14px, the third text color, a filled face 6 before
-//     it; fading in): a click puts a random emoji there (an activity, an object or a place);
+//     its text (28 high, 8 each side, 6 round, 14px, the third text color, a face 6 before it, drawn
+//     18px so that it looks as big as the words: 14px was too small, md-page-top 2026-12-13; fading
+//     in): a click puts a random emoji there (an activity, an object or a place); on a Markdown page
+//     with no property, 添加属性 stands on its right (front-bar/);
 //   - a click on the icon opens the icon picker below it (page/emoji-picker/): an
 //     emoji, an icon of the 图标 tab (MingCute's or Tabler's) in a color, or an image (上传, kept in the report's folder by the server;
 //     a custom emoji of the library copied there first) takes its place, 移除 takes it away, 随机
 //     shows another and leaves the picker open; a second click closes it. Each is one undo step
-//     (struct), and the server writes it into the file and report.json (its commit).
+//     (struct), and the server writes it into the file and report.json (its commit). On a page whose
+//     icon is kept beside its file (a local folder's Markdown page: `ownIcon`, its meta.json, stage P2c)
+//     the same controls, the icon an element of the page's own that no commit reads, kept by `ownIcon`,
+//     one undo step of its own (setOwnIcon).
 // A highlight block's: first in it, left of its blocks (the kit's highlight.css); a click on it opens
 // the same picker (移除 takes it away), and the block menu adds or changes it (rowBeside). A new
 // highlight block comes with 💡 (convert.mjs, iconElement). A flowchart node's, exactly so: first in
@@ -33,7 +39,7 @@ import { t } from "../../../shared/i18n/index.mjs";
 const STEP = "ol.doc-flow > li";
 
 const STYLE = `
-  [data-ge-editing] main :is(.doc-header, ${HIGHLIGHT.match}, ${STEP}) > .${ICON} { border-radius: 6px; cursor: pointer; transition: background .1s ease-in; }
+  [data-ge-editing] main :is(.doc-header, ${HIGHLIGHT.match}, ${STEP}) > .${ICON} { border-radius: 6px; cursor: pointer; }
   [data-ge-editing] main :is(.doc-header, ${HIGHLIGHT.match}, ${STEP}) > .${ICON}:hover { background: light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 8%)); }
   [data-ge-editing] main ${STEP}:not(:has(> .${ICON}))::before { cursor: pointer; }
   /* The node itself while the pointer is on its number (numberAt: the tint below), as the icon's: what
@@ -42,8 +48,8 @@ const STYLE = `
   [data-ge-editing] main ${STEP}[data-ge-number-hover]:not(:has(> .${ICON}))::before { box-shadow: inset 0 0 0 20px light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 8%)); }
   .ge-add-icon { position: fixed; left: 0; top: 0; z-index: ${Z.affordance}; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px;
     color: var(--ge-tx3); font: 14px/1 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    white-space: nowrap; cursor: pointer; user-select: none; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .1s ease-in, background .1s ease-in; }
-  .ge-add-icon svg { display: block; flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    white-space: nowrap; cursor: pointer; user-select: none; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .1s ease-in; }
+  .ge-add-icon svg { display: block; flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
   .ge-add-icon[data-shown] { opacity: 1; visibility: visible; pointer-events: auto; }
   .ge-add-icon:hover { background: var(--ge-hover); }
 `;
@@ -123,7 +129,7 @@ async function show(node, assetUrl) {
  * assetUrl(path): where the server serves an image of the report's folder (assets/<file>).
  * importEmoji(id): a custom emoji of the library copied into the report's folder: its path there.
  */
-export function create({ struct, say, isEditing, openMediaPicker, assetUrl, importEmoji }) {
+export function create({ struct, say, isEditing, openMediaPicker, assetUrl, importEmoji, sideStep = null, ownIcon = null, refreshState = () => {} }) {
   addStyle(STYLE);
   // The page's icons as they come in without their picture (an Agent's write taken in, undo).
   const showAll = () => document.querySelectorAll(SELECTOR).forEach((node) => {
@@ -146,6 +152,7 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
   // below moves meanwhile. The last of several picks in a row wins (随机 clicked again).
   let latest = 0;
   async function setIcon(value, verb, holder = document.querySelector("main .doc-header")) {
+    if (ownIcon && !isPanel(holder)) return setOwnIcon(value, verb, holder);
     const ticket = ++latest;
     const now = iconIn(holder);
     if (now && value && valueOf(now) === value) return false;
@@ -162,6 +169,42 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
     if (result) say(t("{0} · Ctrl+Z 撤销", verb));
     hideAdd();
     return Boolean(result);
+  }
+
+  // A page whose icon is kept beside its file, never in it (a local folder's Markdown page, stage P2c: `ownIcon`, its
+  // meta.json): the header's icon an element of the page's own (data-md-icon, no unit: nothing of a commit's), swapped
+  // in at once and kept by `ownIcon.save(value)` (put back as it was when that fails), one undo step that keeps the old
+  // value again (sideStep). The old icon stays until the new one's picture is ready, as above.
+  async function setOwnIcon(value, verb, holder) {
+    const ticket = ++latest;
+    const now = iconIn(holder);
+    const before = now ? valueOf(now) : null;
+    if (before === value) return false;
+    let node = null;
+    if (value) {
+      node = document.createElement("div");
+      node.className = ICON;
+      node.setAttribute("data-md-icon", "");
+      node.setAttribute("data-ge-icon", value);
+      if (iconKind(value) === "glyph") node.setAttribute("data-icon", value);
+      node.replaceChildren((await picture(value, assetUrl)) ?? value);
+    }
+    if (ticket !== latest || !holder?.isConnected || !titleOf()) return false;
+    const old = iconIn(holder);
+    const put = (next) => {
+      iconIn(holder)?.remove();
+      if (next) titleOf()?.before(next);
+      hideAdd();
+      refreshState(); // the workbench told the page's icon now (its sidebar row, its tab)
+    };
+    put(node);
+    if (!(await ownIcon.save(value))) {
+      if (iconIn(holder) === node) put(old);
+      return false;
+    }
+    sideStep?.({ element: holder, undo: () => { put(old); ownIcon.save(before); }, redo: () => { put(node); ownIcon.save(value); } });
+    say(t("{0} · Ctrl+Z 撤销", verb));
+    return true;
   }
 
   // What the picker gives, as a page's icon: a custom emoji copied into the report's folder first;
@@ -257,10 +300,12 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
     else open(number.step, number.rect);
   }, true);
 
-  // The picker for a holder's icon, below `origin`.
+  // The picker for a holder's icon, below `origin`: a block's emoji alone where the page writes no other (its profile's
+  // blockIconPictures: a Markdown page's highlight block, `> [!highlight] 💡`, md-highlight), as a Sheet tab's.
   function open(holder, origin) {
     const own = iconIn(holder);
-    picker = openMediaPicker({ origin, value: own ? valueOf(own) : null, isCallout: isPanel(holder), onPick: (value) => { pick(value, holder); } });
+    const emojiOnly = isPanel(holder) && !allows("blockIconPictures");
+    picker = openMediaPicker({ origin, value: own ? valueOf(own) : null, isCallout: isPanel(holder), ...(emojiOnly ? { only: ["emoji"], pictures: false } : {}), onPick: (value) => { pick(value, holder); } });
   }
 
   return {
@@ -279,6 +324,7 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
     },
     /** The page's icon as the page shows it, its value (the tab's, the workbench's), or null. */
     pageIcon() {
+      if (!document.getElementsByClassName(ICON)[0]) return null;
       const icon = document.querySelector(`main .doc-header > .${ICON}`);
       return icon ? icon.getAttribute("data-ge-icon") ?? iconValueOf(icon.outerHTML) : null;
     },

@@ -1,71 +1,16 @@
-import { buildReports, exportReports, failureSummary, handInBlockers, offlineReports, printFailures, reportNotes } from "../render/pipeline.mjs";
-import { writeAtomic } from "../shared/files.mjs";
-import { UsageError, documentArguments } from "./arguments.mjs";
-import { noDocuments } from "./check.mjs";
-import { deliverableLine, deliverablePath } from "./deliverable.mjs";
-import { handInReports, previewSettled } from "./hand-in.mjs";
-import { editingNotes, naturalInMemory, previewDeletions, previewRewrites } from "./natural.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { shownSource } from "../editor/source.mjs";
-import { readOutline } from "../shared/outline.mjs";
+import { reportNotes } from "../render/pipeline.mjs";
+import { writeAtomic } from "../shared/files.mjs";
 import { imageSources } from "../shared/export-wrap.mjs";
-import { exportsDirectory, reportsDirectory } from "../shared/paths.mjs";
-import { documentDirectory, documentFiles, layoutOf } from "../shared/workspace.mjs";
 import { PAPERS, closeSharedBrowser, encodePictures, pictureCopies } from "../transfer/browser.mjs";
-import { carriedExport } from "../transfer/carry.mjs";
-import { FORMATS, exportPage, exportSite, subpagesOf, titleReader, validOptions } from "../transfer/export.mjs";
-import { readZip } from "../transfer/zip.mjs";
-import { createActivity } from "../workbench/activity.mjs";
-import { createIndex } from "../workbench/index.mjs";
-import { exportBaselines } from "./qa-baseline.mjs";
+import { RetiredError, UsageError, commandArguments, slugRefusal } from "./arguments.mjs";
+import { previewFileNotes } from "./natural.mjs";
 
-// What an export of a document whose blocks read the workspace embeds of it: the
-// workspace's facts as a server reads them (src/workbench/index.mjs snapshot), each document as its pages see it
-// (shownSource: an Agent's natural HTML the kit's), the record of edits read, nothing written. gallery check's
-// look embeds the same (./check-look.mjs).
-export function workspaceSnapshots(root = reportsDirectory) {
-  const read = async (slug) => {
-    const source = await fs.readFile(documentFiles(documentDirectory(slug, root)).html, "utf8").catch(() => null);
-    return source === null ? null : { source, text: shownSource(source).text };
-  };
-  const index = createIndex({ root, read, activity: createActivity({ file: layoutOf(root).activity }) });
-  return (slug) => index.snapshot(slug);
-}
-
-// gallery export <slug>... | --all (./usage.mjs): hands each named document in: its doc.html
-// (report.html in an older document) written as its preview shows it, natural HTML as the kit's
-// markup and every block given an id (through the shared service’s owner-specific queue while it runs); then
-// checks, builds and writes, under <workspace>/exports/, one standalone offline file per passing
-// document. A document the quick checks fail is not handed in: its file stays as it is. It says
-// first, once, what the preview wrote as the kit's markup when the reader edited a document and the
-// 批注 it deleted because their words are gone; then the failures ("FAIL <slug>: N problems"), the
-// exports made ("Exported <absolute path> (…)"), the notes to act on first ("fix": a path of this
-// machine, a heavy picture) and the others ("note"), what the hand-in wrote by line (the blocks given
-// an id counted, each listed with its line, its start tag and its id when they are ten at most; the
-// title or icon it wrote), and last, for each document exported, its deliverable on a line of its
-// own: "离线文件（用户要文件时再给）：" and the absolute path of its export. Exits 1 when a document fails,
-// unless --allow-failures. The offline file's pictures are copies as light as the page needs, drawn by the user's
-// Chrome or Edge (src/shared/export-pictures.mjs; render/export-pictures.mjs smallerPictures, given encodePictures),
-// what it did said under its "Exported" line (picturesLine); --original-images embeds them as they are, and is for
-// the offline HTML file alone (a PDF and a Markdown export hold the pictures as they are).
-//
-// --format pdf|markdown|html (and --paper, --scale, --no-files, --subpages, --folders, --out): the
-// workbench's 导出 dialog, by the same function (src/transfer/export.mjs exportPage, with the site the
-// dialog's route makes: exportSite), the options as the dialog's (the paper and the scale a PDF's; 所有内容 or
-// 文件和图片除外; 包含子页面 and 为子页面创建文件夹, which the dialog starts off on Windows and on elsewhere:
-// here both start off, the pages flat). The documents go through the same hand-in, checks and notes as the
-// offline file's (the documents under it too, with --subpages), but as the dialog does, a document the checks
-// fail is exported all the same: its failures said as 问题： lines, not as a failed export (an acceptance check of
-// 2026-11-11 exports a document just made, its starter text still there). One file (a page without subpages, as Markdown without
-// pictures or files) is written as it is, named by the document's slug, <workspace>/exports/<slug>.md,
-// .pdf or .html; more (subpages, the pictures and files a Markdown page links, a chart's picture) go in a
-// zip, as the dialog downloads it, <slug>.zip, its pages named by their titles as the dialog names them.
-// --out <folder> writes in that folder (made when it is not there) instead of exports/. Without --format
-// the offline file as before, whatever else is given but --paper and --scale (--format html is the offline
-// file too, unless the options change it: --no-files, --subpages, --out); an html file that leaves the
-// files out is exports/<slug>-no-files.html, never the offline file of the same name (which gallery qa and
-// the hand-in read). The deliverable line names what it is: 交给用户（PDF）：, （Markdown）：, （… 压缩包）：.
+// gallery export <file.html>... (./usage.mjs; exportFiles below): each Gallery document that is one .html exported as the
+// workbench's 导出 makes it, to the data folder's exports/ or --out. A word that names no file (a slug, an old workspace's address)
+// and an export of nothing named (0.5.0: no --all) are refused in one line (./arguments.mjs slugRefusal), exit 1. A Markdown file
+// is exported as a Word file alone (--format docx: ./markdown-word.mjs).
 //
 // For a file another platform publishes (a program such as an extension's backend runs the command, puts the
 // file's pictures on the platform and their web addresses in it, and publishes it), two options of the offline
@@ -74,13 +19,7 @@ export function workspaceSnapshots(root = reportsDirectory) {
 // imageSources reads them strictly: https:, or an origin with a "*." host at most; commas between them, the
 // option given again adds more), which its policy blocks otherwise, so that no program rewrites the policy's
 // meta, whose words are no interface; --embeds-as-links writes each embed block as a link to its page
-// (render/embeds.mjs embedsAsLinks), for a platform that strips frames. Either implies --format html, and goes
-// with no other format. Unlike the dialog's, such a file is held to the checks as the offline file is (a program
-// publishes it unread): a document the checks fail, or one under it with --subpages, is a failure, its file not
-// written, exit 1 unless --allow-failures. In exports/ such a file is <slug>-web.html (<slug>-no-files-web.html
-// with --no-files; its zip with --subpages <slug>-web.zip), never the name of one that reaches nothing:
-// exports/<slug>.html reaches nothing whatever made it (but an embed's page). An "Exported" line of a file whose
-// pictures may load from the network says so, and from which sources, under it.
+// (render/embeds.mjs embedsAsLinks), for a platform that strips frames. Either goes with --format html alone.
 
 // What an export did with its pictures, under its "Exported" line (src/render/export-pictures.mjs smallerPictures):
 // those made lighter, their bytes before and after, and those the browser could not read (each as it is, the
@@ -100,19 +39,92 @@ function picturesLine(pictures) {
   else if (unread) console.log(`  pictures: ${unread}`);
 }
 
-// One folder however it is written (a drive letter's case, a trailing separator): Windows and macOS ignore case.
-const sameFolder = (a, b) => { const [x, y] = [path.resolve(a), path.resolve(b)]; return process.platform === "linux" ? x === y : x.toLowerCase() === y.toLowerCase(); };
+// What a Word file did with its pictures, under its "Exported" line (src/transfer/rich/word.mjs notes): those embedded, and what
+// stands instead of the others (a chart its data's table, a formula Word does not read its TeX, a picture its name); nothing for a
+// file with no picture to put in.
+function wordLine(notes) {
+  if (!notes) return;
+  const instead = [
+    notes.chartsAsTables && `${notes.chartsAsTables} chart${notes.chartsAsTables === 1 ? "" : "s"} as ${notes.chartsAsTables === 1 ? "its" : "their"} data's table`,
+    notes.formulasAsText && `${notes.formulasAsText} formula${notes.formulasAsText === 1 ? "" : "s"} Word does not read as TeX`,
+    notes.picturesAsNames && `${notes.picturesAsNames} picture${notes.picturesAsNames === 1 ? "" : "s"} by ${notes.picturesAsNames === 1 ? "its name" : "their names"}`,
+    notes.overBudget && `${notes.overBudget} not embedded (over 50 MB, or past the time pictures may take)`,
+    notes.remote && `${notes.remote} of the web as a link`,
+  ].filter(Boolean);
+  if (!notes.pictures && !instead.length) return;
+  console.log(`  pictures: ${notes.pictures} embedded${instead.length ? `; ${instead.join("; ")}` : ""}`);
+}
 
-const EXTENSION = FORMATS;
-const LABEL = { pdf: "PDF", markdown: "Markdown", html: "离线文件" };
 // The options of a file for another platform (above).
 const PLATFORM = ["--allow-images", "--embeds-as-links"];
-const IMPLY_HTML = ["--no-files", "--subpages", "--folders", "--out", ...PLATFORM];
 
-// The request the options make, or null for the offline file as before.
-function requestOf(options, values) {
-  const format = values.get("--format") ?? ([...options, ...values.keys()].some((name) => IMPLY_HTML.includes(name)) ? "html" : null);
-  if (format !== null && !Object.hasOwn(FORMATS, format)) throw new UsageError(`--format takes pdf, markdown or html, not ${format}.`);
+// A file of `name` in folder `out` that is not there yet ("名字 2.html" after "名字.html").
+async function freeTarget(out, name) {
+  const dot = name.lastIndexOf(".");
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let count = 1; ; count++) {
+    const target = path.join(out, count === 1 ? name : `${stem} ${count}${extension}`);
+    if (!(await fs.stat(target).catch(() => null))) return target;
+  }
+}
+
+// Where an exported `file` ({ name, data }) is written, and writes it: { target } (the file written, atomically) or { refused } (what to say
+// after 问题：). Into --out's folder, a name not taken yet (`web`: a file for another platform, <name>-web.html), or --out a file (`outFile`:
+// that name, its extension the export's own where it is another: a Markdown export with pictures is a .zip), never over `source`, the
+// document itself, nor over a Gallery document, another file there only with --force.
+async function deliver(file, { source, out, outFile, web = false, force = false }) {
+  await fs.mkdir(outFile ? path.dirname(out) : out, { recursive: true });
+  // In a folder, a file for another platform is <name>-web.html, never the offline file's name (above).
+  const dot = file.name.lastIndexOf(".");
+  const name = web && dot > 0 ? `${file.name.slice(0, dot)}-web${file.name.slice(dot)}` : file.name;
+  // --out a file: that name (its extension the export's own when another: a Markdown export with pictures is a .zip).
+  const target = outFile ? (path.extname(out).toLowerCase() === path.extname(file.name).toLowerCase() ? out : `${out.slice(0, -path.extname(out).length)}${path.extname(file.name)}`) : await freeTarget(out, name);
+  // --out a file never overwrites a Gallery document, the source itself above all (the 3d review's H1: its editable
+  // source replaced by the export, the registry then reading it as a plain page, no version kept); another file
+  // already there (an earlier export) only with --force.
+  if (outFile && (await fs.stat(target).catch(() => null))) {
+    const fold = (file) => (process.platform === "linux" ? file : file.toLowerCase());
+    const same = fold(await fs.realpath(target).catch(() => target)) === fold(await fs.realpath(source).catch(() => source));
+    const handle = await fs.open(target, "r").catch(() => null);
+    const start = handle ? Buffer.alloc(64 * 1024) : null;
+    const read = handle ? (await handle.read(start, 0, start.length, 0).finally(() => handle.close())).bytesRead : 0;
+    const head = start ? start.toString("utf8", 0, read) : "";
+    // An editable source declares gallery:format; an export declares it too but carries doc-export-source.
+    const gallery = /<meta\s[^>]*name\s*=\s*["']?gallery:format\b/i.test(head) && !/<meta\s[^>]*name\s*=\s*["']?doc-export-source\b/i.test(head);
+    if (same || gallery) return { refused: `--out 指向${same ? "这篇文档自己" : "一篇 Gallery 文档"}（${target}）：导出会覆盖可编辑的底稿，换一个名字。` };
+    if (!force) return { refused: `${target} 已经存在：要覆盖就加 --force，或者换一个名字。` };
+  }
+  await writeAtomic(target, file.data);
+  return { target };
+}
+
+/**
+ * gallery export <file.html>... [--format html|pdf|markdown|docx] [--out <folder or file>] [--paper <size>] [--scale <percent>] [--no-files]
+ * [--original-images] [--allow-images <https sources>] [--embeds-as-links] [--subpages] [--force] [--allow-failures] (./usage.mjs; 2b, 3d, 5a-C2):
+ * each Gallery document that is one .html exported as the workbench's 导出 makes it (src/server/gallery-export.mjs exportGalleryFile:
+ * nothing written of the file, its hint line and its comment for Agents off), written to <data folder>/exports/ (its name the file's,
+ * a number after it when taken) or --out's folder (--out ending in .html, .htm, .pdf, .md, .docx or .zip: that file, for one document, never
+ * over a Gallery document, another file there only with --force). Needs no server. Where one of its blocks reads the documents (the
+ * cards' to-dos, recent documents, a table: context.workspace), the file embeds them as of now, of its own folder's documents alone, no
+ * file id (./gallery-file.mjs cardsSnapshot); one that cannot be read is said in a line, the file made without it. The offline file's
+ * pictures made as light as the page needs (--original-images: as they are), said under its "Exported" line (picturesLine above).
+ * A file another platform publishes (5a-C2: the old export's two options, above, by the same code: offlineReports' `images` and
+ * `embedsAsLinks`, shared/export-wrap.mjs exportPolicy reading the sources strictly): its pictures may load from those https sources
+ * too, and each embed block is a link; for the offline HTML file alone (exit 2 with another format, or a source that is none).
+ * Held to the checks as every export of a file is (a document that fails them is not written: exit 1, unless --allow-failures). In a
+ * folder its name has -web before its extension (周报-web.html), never the name of the offline file that reaches nothing; its
+ * "Exported" line is followed by where its pictures may load from. A Markdown file or a data file is itself the file a reader opens:
+ * refused, as a plain page is (a Markdown file's Word file aside: --format docx).
+ * --subpages (the dialog's 包含子页面, docs/folders.md "Subpages"): a page with subpages, a Gallery document or a Markdown file's Word
+ * file, exported with them as one zip as the folder's runtime makes it (src/server/subpages-export.mjs: the running server's, else one
+ * made here); a page with none there alone, as without.
+ */
+export async function exportFiles(argv) {
+  const { positional, options, values } = commandArguments({ options: ["--no-files", "--original-images", "--allow-failures", "--force", "--embeds-as-links", "--subpages"], values: ["--format", "--out", "--paper", "--scale"], repeated: ["--allow-images"], argv });
+  if (!positional.length) throw new UsageError("Name the file (a path ending in .html, or in .md with --format docx).");
+  const format = values.get("--format") ?? "html";
+  if (!["html", "pdf", "markdown", "docx"].includes(format)) throw new UsageError(`--format takes html, pdf, markdown or docx, not ${format}.`);
+  if ((values.has("--paper") || values.has("--scale")) && format !== "pdf") throw new UsageError("--paper and --scale are for --format pdf.");
   const platform = PLATFORM.filter((name) => options.has(name) || values.has(name));
   if (platform.length > 0 && format !== "html") throw new UsageError(`${platform.join(" and ")} ${platform.length > 1 ? "are" : "is"} for the offline HTML file (--format html), not --format ${format}.`);
   let images = [];
@@ -121,162 +133,159 @@ function requestOf(options, values) {
   } catch (error) {
     throw new UsageError(`--allow-images: ${error.message}.`);
   }
-  if ((values.has("--paper") || values.has("--scale")) && format !== "pdf") throw new UsageError("--paper and --scale are for --format pdf.");
-  if (options.has("--original-images") && format !== null && format !== "html") throw new UsageError(`--original-images is for the offline HTML file: a ${format === "pdf" ? "PDF" : "Markdown export"} holds the pictures as they are.`);
-  if (options.has("--folders") && !options.has("--subpages")) throw new UsageError("--folders makes a folder for each page's subpages: it goes with --subpages.");
-  if (format === null) return null;
-  let paper = "A4";
-  if (values.has("--paper")) {
-    paper = PAPERS.find((each) => each.toLowerCase() === values.get("--paper").toLowerCase());
-    if (!paper) throw new UsageError(`--paper takes ${PAPERS.join(", ")}, not ${values.get("--paper")}.`);
-  }
-  let scale = 1;
-  if (values.has("--scale")) {
-    const percent = Number(values.get("--scale"));
-    if (!(percent > 10 && percent < 200)) throw new UsageError(`--scale takes a percentage above 10 and below 200 (100 is the page as it is), not ${values.get("--scale")}.`);
-    scale = percent / 100;
-  }
-  const exporting = { format, content: options.has("--no-files") ? "no_files" : "everything", subpages: options.has("--subpages"), folders: options.has("--folders"), paper, scale };
-  if (!validOptions(exporting)) throw new UsageError("Not an export the workbench makes."); // the dialog's own rule, held to
-  const out = values.get("--out");
-  // The offline file of the document alone, with its files, in exports/: the export as before.
-  if (format === "html" && exporting.content === "everything" && !exporting.subpages && out === undefined && platform.length === 0) return null;
-  // `strict`: a file another platform publishes, held to the checks as the offline file is (above).
-  return { exporting, out, images, embedsAsLinks: options.has("--embeds-as-links"), strict: platform.length > 0 };
-}
-
-// Why a page's export failed, as lines (a check's, each with the page it is of when it is another's).
-const whyFailed = (error, slug) => (error.reason === "check" && error.failures?.length ? error.failures.map((message) => (error.slug === slug ? message : `${error.slug}: ${message}`)) : [error.message]);
-
-// What a zip holds, its names.
-const zipNames = (data) => {
-  try {
-    return readZip(data).map((entry) => entry.name);
-  } catch {
-    return [];
-  }
-};
-
-export async function run(argv) {
-  const { slugs, options, values } = await documentArguments({ options: ["--allow-failures", "--no-files", "--subpages", "--folders", "--embeds-as-links", "--original-images"], values: ["--format", "--paper", "--scale", "--out"], repeated: ["--allow-images"], argv });
-  const request = requestOf(options, values);
-  // The pictures the offline HTML file embeds made as light as the page needs, by the user's Chrome or Edge (src/shared/export-pictures.mjs); --original-images: as they are.
-  const pictures = options.has("--original-images") ? null : encodePictures;
-  if (slugs.length === 0) {
-    console.error(noDocuments());
-    process.exit(1);
-  }
-  // The documents under those named, with --subpages: made and held to the checks with them.
-  const site = request ? exportSite({ reportsDirectory, titleOf: titleReader(reportsDirectory), outline: () => readOutline(reportsDirectory), render: null, format: request.exporting.format }) : null;
-  const under = new Map(); // slug -> the documents under it
-  if (request?.exporting.subpages) for (const slug of slugs) under.set(slug, await subpagesOf(site, slug));
-  const all = [...new Set([...slugs, ...[...under.values()].flat()])];
-  // gallery qa's baseline (src/cli/qa-baseline.mjs): the exports there are now read before any is
-  // replaced; after the export, a document with no baseline gets one of the text its export before was
-  // made from (the document before this round of changes, never the text exported now), and the
-  // text this export was made from is kept for the next. Silent, and never fails the export.
-  const baselines = await exportBaselines(all);
-  // A document whose export would fail anyway is not written: no id goes into a file that is not exported.
-  const blocked = await handInBlockers(all, { prepare: naturalInMemory({ say: false }) });
-  const handed = await handInReports(all.filter((slug) => !blocked.has(slug)));
-  // Those not handed in, their 批注 checked against the file as it is now, as a hand-in has them.
-  await previewSettled(all.filter((slug) => blocked.has(slug) || handed.failures.has(slug)));
-  // Said first: what the preview wrote when the reader edited, and the 批注 it deleted, those of the
-  // Agent's last write too: read after the hand-in, which is done once the 批注 are checked against
-  // what it wrote (testing the skill with Agents, 2026-10-29: read before it, they were said a command late).
-  await previewRewrites(all);
-  await previewDeletions(all);
-  const ready = all.filter((slug) => !blocked.has(slug) && !handed.failures.has(slug));
-  const prepare = naturalInMemory({ say: false });
-
-  let built;
-  let exported = []; // the offline file as before: { slug, bytes, sha256 }
-  let failures;
-  const made = []; // the files --format wrote: { slug, file, bytes, label, names, images }
-  const problems = new Map(); // --format: slug -> what the checks found of a document exported all the same
-  const written = new Set(); // --format: the documents in a file written (those named, with --subpages those under them)
-  const shas = new Map(); // slug -> the sha256 of the doc.html each HTML or PDF file was made from
-  if (!request) {
-    // Read as the preview shows it, quietly: what the hand-in did not write (ids that repeat) is checked as the kit's.
-    ({ built, exported, failures } = ready.length > 0 ? await exportReports(ready, { prepare, workspace: workspaceSnapshots(), pictures, carry: carriedExport }) : { built: [], exported: [], failures: new Map() });
-  } else {
-    ({ built, failures } = ready.length > 0 ? await buildReports(ready, { prepare }) : { built: [], failures: new Map() });
-    // The dialog's export writes the file whatever the checks say of the document (the user asked for it): what
-    // they find is said as 问题： lines (problems, below), and only an export that cannot be made fails. Not a file
-    // another platform publishes (request.strict): a program publishes it unread, so a document the checks fail
-    // (its starter text still there) is a failure, as in the offline file's export: not written, exit 1.
-    for (const [slug, messages] of [...blocked, ...handed.failures]) failures.set(slug, messages);
-    if (!request.strict) {
-      for (const [slug, messages] of failures) problems.set(slug, messages);
-      failures = new Map();
+  const embedsAsLinks = options.has("--embeds-as-links");
+  // --subpages (包含子页面): the page with its subpages, one zip as the workbench's 导出 makes it, its offline files' pictures as
+  // light as their pages need; not for a file for another platform, nor with its pictures as they are.
+  const subpages = options.has("--subpages");
+  const alone = [...platform, ...(options.has("--original-images") ? ["--original-images"] : [])];
+  if (subpages && alone.length) throw new UsageError(`--subpages exports the page with its subpages as the workbench's 导出 makes them: not with ${alone.join(" or ")}.`);
+  const web = images.length > 0 || embedsAsLinks;
+  // A paper by its name in any case (letter, LETTER: Letter).
+  const paper = PAPERS.find((each) => each.toLowerCase() === String(values.get("--paper") ?? "A4").toLowerCase());
+  if (!paper) throw new UsageError(`--paper takes ${PAPERS.join(", ")}, not ${values.get("--paper")}.`);
+  const scale = values.has("--scale") ? Number(values.get("--scale")) / 100 : 1;
+  if (!(scale > 0.1 && scale < 2)) throw new UsageError("--scale takes a percentage above 10 and below 200.");
+  const [{ galleryFileNamed, cardsSnapshot, exportChipsOf, exportTreeOf, fileLabel, fileReport, pathOfWord }, { headOf, verdict }, { sharedFileRegistry }, { exportGalleryFile }, { makePlace }, { effectiveLook, knownLook }, { FOLDER_READ_LIMIT }, { dataDirectory }, { bareFolderId, folderProjectId }, { workspaceLook }] = await Promise.all([
+    import("./gallery-file.mjs"), import("../formats/gallery-html/index.mjs"), import("../server/file-registry.mjs"), import("../server/gallery-export.mjs"), import("../core/documents/place.mjs"),
+    import("../shared/document-look.mjs"), import("../shared/folders.mjs"), import("../shared/gallery-paths.mjs"), import("../shared/project-id.mjs"), import("../shared/workspace-look.mjs"),
+  ]);
+  const [{ textKind }, { formatOf }] = await Promise.all([import("./markdown-docs.mjs"), import("../formats/registry.mjs")]);
+  const out = values.has("--out") ? path.resolve(values.get("--out")) : path.join(dataDirectory(), "exports");
+  // --out naming a file (3d: one ending in .html, .htm, .pdf, .md, .docx or .zip): that file, for one document; else a folder.
+  const outFile = values.has("--out") && /\.(?:html?|pdf|md|docx|zip)$/i.test(out);
+  if (outFile && positional.length > 1) throw new UsageError("--out names one file: export one document with it, or give --out a folder.");
+  const registry = sharedFileRegistry();
+  await registry.load();
+  let failed = false;
+  // --subpages: the page at `file` with its subpages written (true), or none there (null: the page alone, below), or said why not
+  // (false). The zip as the folder's runtime makes it (./gallery-file.mjs exportTreeOf: the running server's, else one made here).
+  const treeExported = async (file) => {
+    try {
+      const made = await exportTreeOf(file, { format, content: options.has("--no-files") ? "no_files" : "everything", paper, scale });
+      if (!made) return null;
+      const placed = await deliver(made, { source: file, out, outFile, force: options.has("--force") });
+      if (placed.refused) { console.error(`问题：${placed.refused}`); return false; }
+      console.log(`Exported ${placed.target} (${made.data.length.toLocaleString("en-US")} bytes)`);
+      const kind = format === "pdf" ? "PDF" : format === "docx" ? "Word 文档" : format === "markdown" ? "Markdown" : "离线文件";
+      console.log(made.type === "application/zip" ? `交给用户（含子页面的压缩包，${kind}）：${placed.target}` : `交给用户（${kind}）：${placed.target}`);
+      return true;
+    } catch (error) {
+      if (error.reason === "check" && error.failures?.length) {
+        console.error(`FAIL ${file}: ${error.failures.length} problem${error.failures.length === 1 ? "" : "s"}`);
+        for (const message of error.failures) console.error(`  - ${message}`);
+      } else console.error(`问题：${file} 没有导出：${error.message}`);
+      return false;
     }
-    const { images, embedsAsLinks } = request;
-    const render = await offlineReports({ directory: reportsDirectory, workspace: workspaceSnapshots(), images, embedsAsLinks, pictures: request.exporting.format === "html" ? pictures : null, carry: carriedExport });
-    const folder = request.out === undefined ? exportsDirectory : path.resolve(request.out);
-    const { format } = request.exporting;
-    for (const slug of slugs) {
-      const pages = [slug, ...(under.get(slug) ?? [])]; // what its file holds
-      if (request.strict) {
-        const failed = pages.filter((page) => failures.has(page));
-        if (failed.length > 0) {
-          if (!failures.has(slug)) failures.set(slug, [`its subpage${failed.length === 1 ? "" : "s"} ${failed.join(", ")} failed the checks (above), and a file for another platform holds no page that fails them`]);
-          continue;
-        }
+  };
+  for (const word of positional) {
+    const asked = await pathOfWord(word);
+    if (asked.refused) { console.error(`问题：${asked.refused}`); failed = true; continue; }
+    // A Markdown file: a Word file alone (--format docx), the file itself otherwise the reader's (no other export of it).
+    if (/\.(?:md|markdown)$/i.test(asked.file) && format === "docx") {
+      if (subpages) {
+        const tree = await treeExported(asked.file);
+        if (tree === false) { failed = true; continue; }
+        if (tree) continue;
       }
       try {
-        const file = await exportPage(slug, request.exporting, exportSite({ reportsDirectory, titleOf: titleReader(reportsDirectory), outline: () => readOutline(reportsDirectory), render, format, made: shas }));
-        const zipped = file.type === "application/zip";
-        const bare = format === "html" && request.exporting.content === "no_files";
-        const web = format === "html" && (images.length > 0 || embedsAsLinks);
-        // In exports/, an html file that is not the offline file as it always is has a name of its own (above);
-        // a zip of pages for another platform too, never the name of the zip whose pages reach nothing.
-        const inExports = sameFolder(folder, exportsDirectory);
-        const kept = !zipped && inExports ? `${bare ? "-no-files" : ""}${web ? "-web" : ""}` : "";
-        const name = zipped ? `${slug}${inExports && web ? "-web" : ""}.zip` : `${slug}${kept}.${EXTENSION[format]}`;
-        await fs.mkdir(folder, { recursive: true });
-        await writeAtomic(path.join(folder, name), file.data); // never half a file where one was
-        const kinds = [bare && "不含文件和图片", images.length > 0 && "可显示网络图片", embedsAsLinks && "嵌入块换成链接"].filter(Boolean);
-        const label = [zipped ? `${LABEL[format]} 压缩包` : LABEL[format], ...kinds].join("，");
-        made.push({ slug, file: path.join(folder, name), bytes: file.data.length, label, names: zipped ? zipNames(file.data) : [], images: format === "html" ? images : [], pictures: render.pictures.get(slug) ?? null });
-        for (const page of pages) written.add(page);
+        const { markdownWord } = await import("./markdown-word.mjs");
+        const made = await markdownWord(asked.file, { files: !options.has("--no-files") });
+        if (made.refused) { console.error(`问题：${made.refused}`); failed = true; continue; }
+        const placed = await deliver(made.file, { source: asked.file, out, outFile, force: options.has("--force") });
+        if (placed.refused) { console.error(`问题：${placed.refused}`); failed = true; continue; }
+        console.log(`Exported ${placed.target} (${made.file.data.length.toLocaleString("en-US")} bytes)`);
+        wordLine(made.file.notes);
+        console.log(`交给用户（Word 文档）：${placed.target}`);
       } catch (error) {
-        failures.set(slug, whyFailed(error, slug));
+        failed = true;
+        console.error(`问题：${asked.file} 没有导出：${error.message}`);
       }
+      continue;
+    }
+    // A Markdown file, a data file, a plain text file (by its path too since MF-16c): no export of its kind, said by its kind's name.
+    // An Excel workbook (X5): Gallery shows it read only; it is itself the file for a reader, nothing to export.
+    if (formatOf(asked.file)?.binary === true) { console.error(`问题：${asked.file} 是 Excel 工作簿：Gallery 只读显示它，不支持导出（它本身就是能交给读者的文件）。`); failed = true; continue; }
+    if (!/\.html?$/i.test(asked.file)) { console.error(`问题：${asked.file} 是${/\.(?:md|markdown)$/i.test(asked.file) ? " Markdown 文件" : textKind(formatOf(asked.file)?.id) ?? "数据文件"}：这种文件没有导出，它本身就是交给读者的文件（导出只给 Gallery 文档${/\.(?:md|markdown)$/i.test(asked.file) ? "；Markdown 文件只能导出成 Word：加 --format docx" : ""}）。`); failed = true; continue; }
+    const named = await galleryFileNamed(asked.file, { exists: true });
+    if (named.refused) { console.error(`问题：${named.refused}`); failed = true; continue; }
+    const text = await fs.readFile(named.file, "utf8").catch(() => null);
+    if (text === null || Buffer.byteLength(text) > FOLDER_READ_LIMIT) { console.error(`问题：${named.file} 读不出来，或者超过 2 MB。`); failed = true; continue; }
+    if (!verdict(text).gallery) { console.error(`问题：${named.file} 不是 Gallery 文档（<head> 里没有 <meta name="gallery:format">，或者没有 <main class="doc-page">）：普通网页本身就是读者打开的文件，不用导出。`); failed = true; continue; }
+    if (subpages) {
+      const tree = await treeExported(named.file);
+      if (tree === false) { failed = true; continue; }
+      if (tree) continue;
+    }
+    // Its place: its folder's root the resource root (a file opened by itself: the assets/ beside it); its file id the
+    // registry's where it has one (read only: a command never writes the registry while a server runs), else a stand-in.
+    const record = named.folder ? registry.at(bareFolderId(named.folder.id), named.folder.relative) : registry.at(null, named.file);
+    // First, once: what the preview wrote of its natural HTML when the reader edited it, the 批注 it deleted (5a-N: by its file id),
+    // its 批注 settled first by the server where one runs (5a-Z: its folder's runtime, or its own for a file opened by itself).
+    await previewFileNotes([{ file: named.file, fileId: record?.fileId ?? null, project: record ? folderProjectId(record.folderId ?? record.fileId) : null }]);
+    const place = makePlace({
+      fileId: record?.fileId ?? `file-${path.basename(named.file).replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`, folderId: named.folder ? bareFolderId(named.folder.id) : null,
+      sourcePath: named.file, baseDir: path.dirname(named.file), resourceRoot: named.folder ? named.folder.root : path.join(path.dirname(named.file), "assets"), locationRevision: String(record?.revision ?? "0"),
+      // Its path from its folder's root: a root's doc.html or report.html goes by the folder's rule (src/core/resources.mjs resourceRule, MF-16d).
+      ...(named.folder ? { relativePath: named.folder.relative } : {}),
+    });
+    const head = headOf(text);
+    const author = knownLook(head.look); // the choices LOOK knows, each as it keeps it (字体大小's size=15 as small)
+    const own = Object.keys(author).length ? author : null;
+    const look = effectiveLook(own, workspaceLook(named.folder?.root ?? path.dirname(named.file)));
+    const title = /<h1\b[^>]*class="[^"]*\bdoc-title\b[^"]*"[^>]*>([\s\S]*?)<\/h1>/i.exec(text)?.[1]?.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() || head.title || "";
+    // What its blocks read of the documents (asked by the render only where one of them does), and why it was not read where it was not.
+    let unread = null;
+    const workspace = () => cardsSnapshot(named.file).catch((error) => {
+      unread = error;
+      throw error;
+    });
+    // Its page blocks' words their targets' titles now (5a-O: as 0.4.3's export of a page alone wrote them), where it has any; one
+    // not read, the words the file gives.
+    const chips = text.includes("doc-link-mention") ? await exportChipsOf(named.file).catch(() => null) : null;
+    try {
+      const file = await exportGalleryFile({
+        chips, place, options: { format, content: options.has("--no-files") ? "no_files" : "everything", paper, scale }, info: { title, description: head.description ?? "" }, workspace,
+        look, directory: dataDirectory(),
+        pictures: format === "html" && !options.has("--original-images") ? encodePictures : null, images, embedsAsLinks,
+      });
+      const placed = await deliver(file, { source: named.file, out, outFile, web, force: options.has("--force") });
+      if (placed.refused) { console.error(`问题：${placed.refused}`); failed = true; continue; }
+      const { target } = placed;
+      console.log(`Exported ${target} (${file.data.length.toLocaleString("en-US")} bytes)`);
+      picturesLine(file.pictures);
+      wordLine(file.notes);
+      // Said whenever a file may reach the network for its pictures (--allow-images), and from where.
+      if (images.length > 0) console.log(`  network: its pictures may load from ${images.join(" ")} (its policy's img-src); nothing else in it reaches the network but an embed's page, as in any export`);
+      if (unread?.reason === "leak") console.log("提示：这篇的卡片要读的文档数据里有只属于这台电脑的编号，导出的文件里没有放卡片数据。");
+      else if (unread) console.log(`提示：这篇的卡片读的文档数据没能读出来，导出的文件里卡片没有数据（${unread.message}）。`);
+      // Its notes, as gallery check says them of the file, by its name there ("fix 周报.html: …"; 5a-Z: none said before), and as the
+      // old layout's export said them: a heavy picture weighed as this export embeds it, as it is where no Chrome or Edge makes its
+      // copy (the same words as the check's: transfer/browser.mjs pictureCopies) or with --original-images.
+      reportNotes([await fileReport(text, { slug: fileLabel(named.file), place, file: named.file, author: own, look })], { copies: options.has("--original-images") ? "--original-images embeds it as it is" : pictureCopies() });
+      const kind = format === "pdf" ? "PDF" : format === "docx" ? "Word 文档" : format === "markdown" ? (file.type === "application/zip" ? "Markdown 压缩包" : "Markdown") : "离线文件";
+      const kinds = format === "html" ? [options.has("--no-files") && "不含文件和图片", images.length > 0 && "可显示网络图片", embedsAsLinks && "嵌入块换成链接"].filter(Boolean) : [];
+      console.log(`交给用户（${[kind, ...kinds].join("，")}）：${target}`);
+    } catch (error) {
+      failed = true;
+      if (error.reason === "check" && error.failures?.length) {
+        console.error(`FAIL ${named.file}: ${error.failures.length} problem${error.failures.length === 1 ? "" : "s"}`);
+        for (const message of error.failures) console.error(`  - ${message}`);
+      } else console.error(`问题：${named.file} 没有导出：${error.message}`);
     }
   }
-  await closeSharedBrowser(); // the PDFs and the chart pictures are made: the browser goes now, not after its idle minute
-  if (!request) for (const [slug, messages] of [...blocked, ...handed.failures]) failures.set(slug, messages);
-  // The failures first, before the notes (they were last, and read past).
-  await printFailures(failures, { exportNote: !request });
-  // What the checks found of a document the dialog's export wrote all the same: for the Agent to mend (gallery check
-  // says it again), the file written as the user's 导出 writes it; or, where its export then failed for what any
-  // export needs (its FAIL above), that nothing was written: nothing more where its FAIL said all of it.
-  for (const [slug, messages] of problems) {
-    if (!written.has(slug) && messages.every((message) => failures.get(slug)?.includes(message))) continue;
-    console.log(`问题：${slug} 没通过检查（${messages.length} 处），${written.has(slug) ? "文件照写了，和界面的「导出」一样" : "也没有导出（见上面的 FAIL）"}；改好后再导出一次：`);
-    for (const message of messages) console.log(`  - ${message}`);
-  }
-  await baselines.keep(request ? [...shas.keys()] : exported.map(({ slug }) => slug), request ? shas : null); // gallery qa's baseline (above)
-  const removedBySlug = new Map(built.map(({ report, removed }) => [report.slug, removed]));
-  for (const { slug, bytes, sha256, pictures } of exported) {
-    const removed = removedBySlug.get(slug);
-    const pruned = removed.length > 0 ? `; shared scripts and styles left out (unused): ${removed.join(", ")}` : "";
-    console.log(`Exported ${deliverablePath(slug)} (${bytes.toLocaleString("en-US")} bytes, sha256 ${sha256})${pruned}`);
-    picturesLine(pictures);
-  }
-  for (const { file, bytes, names, images, pictures } of made) {
-    console.log(`Exported ${file} (${bytes.toLocaleString("en-US")} bytes)`);
-    picturesLine(pictures);
-    if (names.length > 0) console.log(`  holds ${names.length} file${names.length === 1 ? "" : "s"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? ", …" : ""}`);
-    // Said whenever a file may reach the network for its pictures (--allow-images), and from where.
-    if (images.length > 0) console.log(`  network: its pictures may load from ${images.join(" ")} (its policy's img-src); nothing else in it reaches the network but an embed's page, as in any export`);
-  }
-  // A heavy picture weighed as this export embeds it: as it is without a browser or with --original-images.
-  reportNotes(built.map(({ report }) => report), { copies: options.has("--original-images") ? "--original-images embeds it as it is" : pictureCopies() });
-  editingNotes(built.map(({ report }) => report));
-  for (const line of handed.lines) console.log(line);
-  // Last, what goes to the user, as its absolute path (src/cli/deliverable.mjs; gallery qa's verdict repeats it).
-  for (const { slug } of exported) console.log(deliverableLine(slug));
-  for (const { file, label } of made) console.log(`交给用户（${label}）：${file}`);
-  failureSummary(failures, { above: true, allow: options.has("--allow-failures") });
+  await closeSharedBrowser();
+  if (failed && !options.has("--allow-failures")) process.exitCode = 1;
+}
+
+export async function run(argv) {
+  // Gallery documents that are one .html each, named by their paths (2b; exportFiles above), written to the data folder's exports/.
+  // 3d: any file Gallery shows by its path; those it does not export (a Markdown file, a data file, a plain page, a plain text file
+  // since MF-16c: each is itself the
+  // file a reader opens) said so.
+  const { namesFile } = await import("./markdown-docs.mjs");
+  const words = argv.filter((word, at) => !word.startsWith("-") && !["--format", "--out", "--paper", "--scale", "--allow-images"].includes(argv[at - 1]));
+  if (words.length === 0) throw new RetiredError(slugRefusal("", { none: true }));
+  const other = words.find((word) => !namesFile(word));
+  if (other !== undefined) throw new RetiredError(slugRefusal(other));
+  return exportFiles(argv);
 }

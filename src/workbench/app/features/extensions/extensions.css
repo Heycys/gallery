@@ -3,10 +3,6 @@
    点卡片进入 .comp-pack-view（‹ 返回、头部、说明），「安装」是网格里的 .comp-pack-add，展开 .comp-import。
    这里只加扩展独有的部分。 */
 
-/* 高度随内容，顶部对齐（和 .modal 一样），展开「安装」或进入详情时对话框不会上下跳。 */
-.pref-overlay.ext-overlay { align-items: flex-start; padding-top: 12vh; }
-.pref-dialog.ext-dialog { height: auto; max-height: min(720px, 100%); }
-
 /* 未安装时是居中的空状态，它唯一的动作「安装扩展」是主按钮（淡蓝底、蓝字，和别的主按钮一样）；已有扩展时安装入口是网格里的灰卡片（.comp-pack-add）。 */
 .ext-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 24px 28px; text-align: center; }
 .ext-empty .ext-icon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--bacIntTra); color: var(--icoSec); font-size: 18px; line-height: 1; }

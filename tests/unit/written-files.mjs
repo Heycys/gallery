@@ -11,6 +11,7 @@ import { fileStamp, servedStamps, servedUrl } from "../../src/render/media-ref.m
 import { mentionOf } from "../../src/editor/page/core.mjs";
 import { createAssetNews, lookAt, wholePicture } from "../../src/server/asset-news.mjs";
 import { serveMedia } from "../../src/server/media-route.mjs";
+import { placed } from "./fixtures/placed.mjs";
 
 // A file of a document's folder written again under its name (feedback of 2026-11-17: an Agent's picture
 // copied over assets/shot.png went on showing the old one in the open page): the preview names each file by its
@@ -50,9 +51,10 @@ const first = fileStamp(at("shot.png"));
 assert.match(first, /^[0-9a-f]{12}$/);
 assert.equal(fileStamp(at("shot.png")), first, "the same file, the same stamp");
 assert.equal(fileStamp(at("missing.png")), null);
-assert.equal(servedUrl("asset", "alpha", "assets/shot.png", folder), `/__gallery/edit/asset/alpha/assets/shot.png?v=${first}`);
-assert.equal(servedUrl("asset", "alpha", "assets/missing.png", folder), "/__gallery/edit/asset/alpha/assets/missing.png", "no file: no stamp");
-assert.equal(servedUrl("asset", "alpha", "assets/shot.png", null), "/__gallery/edit/asset/alpha/assets/shot.png", "no folder: no stamp");
+const alpha = placed("alpha", root).place;
+assert.equal(servedUrl("asset", alpha, "assets/shot.png"), `/__gallery/edit/asset/alpha/assets/shot.png?v=${first}`);
+assert.equal(servedUrl("asset", alpha, "assets/missing.png"), "/__gallery/edit/asset/alpha/assets/missing.png", "no file: no stamp");
+assert.equal(servedUrl("asset", alpha, "assets/../alpha/assets/shot.png"), null, "a reference it may not name (resolveResource): no address at all (src/core/resources.mjs: a refused reference's url is null; no caller asks of one)");
 // Written again with other bytes of the same size, and by a copy that keeps the time of the file it copies.
 await pause(20);
 await fs.writeFile(at("shot.png"), png(4, 4, [0, 0, 200]));
@@ -68,11 +70,11 @@ assert.equal((await fs.stat(at("shot.png"))).size, (await fs.stat(at("other.png"
 assert.notEqual(fileStamp(at("shot.png")), touched, "a copy of the same size and modification time over it: a new stamp all the same");
 // The preview names a picture by it; an export holds the bytes.
 const figure = '<figure class="doc-image"><img src="assets/shot.png" alt=""><figcaption></figcaption></figure>';
-assert.ok(embedImages(figure, { slug: "alpha", mode: "preview", reportsDirectory: root }).includes(`src="/__gallery/edit/asset/alpha/assets/shot.png?v=${fileStamp(at("shot.png"))}" data-ge-src="assets/shot.png"`));
-assert.ok(embedImages(figure, { slug: "alpha", mode: "export", reportsDirectory: root }).includes(`data:image/png;base64,${(await fs.readFile(at("other.png"))).toString("base64")}`), "an export embeds the bytes the file has now");
+assert.ok(embedImages(figure, { ...placed("alpha", root), mode: "preview" }).includes(`src="/__gallery/edit/asset/alpha/assets/shot.png?v=${fileStamp(at("shot.png"))}" data-ge-src="assets/shot.png"`));
+assert.ok(embedImages(figure, { ...placed("alpha", root), mode: "export" }).includes(`data:image/png;base64,${(await fs.readFile(at("other.png"))).toString("base64")}`), "an export embeds the bytes the file has now");
 // The stamps a page as rendered names its files by, read off it: every route's, the last of a file's, none of another
 // document's, of no stamp, of a longer stamp or of a name the preview serves none by.
-const rendered = `${embedImages(figure, { slug: "alpha", mode: "preview", reportsDirectory: root })}
+const rendered = `${embedImages(figure, { ...placed("alpha", root), mode: "preview" })}
   <a href="/__gallery/edit/file/alpha/assets/report.pdf?v=aaaaaaaaaaaa">pdf</a>
   <iframe src="/__gallery/edit/embed/alpha/assets/page.html?v=bbbbbbbbbbbb#x"></iframe>
   <img src="/__gallery/edit/asset/beta/assets/shot.png?v=cccccccccccc">
@@ -85,7 +87,7 @@ assert.deepEqual(servedStamps("<main></main>", "alpha"), {});
 // ---------- what the route answers ----------
 const answer = async (pathname, headers = {}) => {
   const sent = { headers: {}, statusCode: 0, body: null };
-  await serveMedia(pathname, { setHeader: (name, value) => { sent.headers[name] = value; }, set statusCode(code) { sent.statusCode = code; }, end: (body) => { sent.body = body ?? null; } }, { reportsDirectory: root, request: { headers } });
+  await serveMedia(pathname, { setHeader: (name, value) => { sent.headers[name] = value; }, set statusCode(code) { sent.statusCode = code; }, end: (body) => { sent.body = body ?? null; } }, { places: placed("alpha", root).places, request: { headers } });
   return sent;
 };
 const sent = await answer("/__gallery/edit/asset/alpha/assets/shot.png");
@@ -177,7 +179,7 @@ const shown = (doc, id) => {
     <img id="other" src="/__gallery/edit/asset/demo/assets/b.png?v=222222222222" alt="">
     <img id="bare" src="/__gallery/edit/asset/demo/assets/a.png" alt="">
     <img id="set" srcset="/__gallery/edit/asset/demo/assets/a.png?v=111111111111 1x, /__gallery/edit/asset/demo/assets/b.png?v=222222222222 2x" alt="">
-    <a id="link" href="/~ws-abcdef/__gallery/edit/file/demo/assets/a.png?v=111111111111" download="a.png">a</a>
+    <a id="link" href="/~fp-abcdefghijklmnopqrstuvwxyz/__gallery/edit/file/demo/assets/a.png?v=111111111111" download="a.png">a</a>
     <iframe id="frame" src="http://127.0.0.1:4999/__gallery/edit/embed/demo/assets/a.png?v=111111111111#page=2"></iframe>
     <svg><image id="vector" xlink:href="/__gallery/edit/asset/demo/assets/a.png?v=111111111111"/></svg>
     <div id="styled" style="background-image: url('/__gallery/edit/asset/demo/assets/a.png?v=111111111111')"></div>
@@ -193,7 +195,7 @@ const shown = (doc, id) => {
   assert.equal(doc.getElementById("block").getAttribute("data-ge-src"), "assets/a.png", "what the file says stays");
   assert.equal(shown(doc, "bare"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333", "an address of no stamp (one the editor made) too");
   assert.equal(shown(doc, "set"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333 1x, /__gallery/edit/asset/demo/assets/b.png?v=222222222222 2x");
-  assert.equal(shown(doc, "link"), "/~ws-abcdef/__gallery/edit/file/demo/assets/a.png?v=333333333333", "under another workspace's base");
+  assert.equal(shown(doc, "link"), "/~fp-abcdefghijklmnopqrstuvwxyz/__gallery/edit/file/demo/assets/a.png?v=333333333333", "under a folder's base");
   assert.equal(shown(doc, "frame"), "http://127.0.0.1:4999/__gallery/edit/embed/demo/assets/a.png?v=333333333333#page=2", "its origin and fragment kept");
   assert.equal(shown(doc, "vector"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333");
   assert.equal(shown(doc, "styled"), "background-image: url('/__gallery/edit/asset/demo/assets/a.png?v=333333333333')");
@@ -206,7 +208,7 @@ const shown = (doc, id) => {
   // A picture that does not load (still being written): the one shown kept; a link, a frame take the address at once.
   assert.equal(await swapFiles(doc, { "assets/a.png": "444444444444" }, { slug: "demo", load: () => false }), 2);
   assert.equal(shown(doc, "block"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333", "the picture kept");
-  assert.equal(shown(doc, "link"), "/~ws-abcdef/__gallery/edit/file/demo/assets/a.png?v=444444444444");
+  assert.equal(shown(doc, "link"), "/~fp-abcdefghijklmnopqrstuvwxyz/__gallery/edit/file/demo/assets/a.png?v=444444444444");
   // A picture changed meanwhile (the editor showing it anew): what changed it says.
   const racing = swapFiles(doc, { "assets/b.png": "555555555555" }, { slug: "demo", load: async () => { await pause(10); return true; } });
   doc.getElementById("other").setAttribute("src", "/__gallery/edit/asset/demo/assets/c.png");
@@ -215,7 +217,7 @@ const shown = (doc, id) => {
   assert.equal(shown(doc, "set"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333 1x, /__gallery/edit/asset/demo/assets/b.png?v=555555555555 2x");
 }
 // The page follows: what its live script heard of before the editor ran, then each event; the count on its root.
-// `hear(files)` does what the live script does with "asset new" (src/server/routes.mjs liveReloadScript).
+// `hear(files)` does what the live script does with "asset new" (src/server/page-scripts.mjs liveReloadScript).
 const live = (body, stamps = {}) => {
   const dom = page(body);
   const win = dom.window;

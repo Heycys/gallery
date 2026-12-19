@@ -2,11 +2,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { release, reportsDirectory, skillDirectory } from "../shared/paths.mjs";
-import { copyOldDocuments, ensureWorkspace, layoutOf, oldStateOf } from "../shared/workspace.mjs";
+import { release, skillDirectory } from "../shared/paths.mjs";
+import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
-import { notOurs, unwritable } from "./gallery.mjs";
-import { copiedLines } from "./init.mjs";
 import { AGENTS } from "./skill-record.mjs";
 import { kindOf, rememberSkillFolders, rename, writeSkill } from "./skill-write.mjs";
 import { skillListFile } from "./updates.mjs";
@@ -21,16 +19,15 @@ import { skillListFile } from "./updates.mjs";
 // holds decides what is done (kindOf): nothing → the skill copied in; a Gallery skill (SKILL.md named
 // gallery, no tools) → replaced, swapped in by renames (nothing when it holds the same files); an
 // older Gallery's skill, the whole tools (SKILL.md named gallery or html-report-studio, package.json
-// and src/ or reports/) → its documents copied into the workspace (copyOldDocuments, as gallery init
-// --from does), its exports into <workspace>/exports/ where the name is free, then the folder moved
-// to <workspace>/.gallery/old-skill-<date>/, never deleted; anything else → refused. In an agent's
+// and src/ or reports/) → the folder moved whole, its documents (reports/) and exports with it, into Gallery's data folder
+// (old-skills/old-skill-<date>/), never deleted, its documents left to gallery migrate (5a: no workspace to copy them into);
+// anything else → refused. In an agent's
 // skills folder every other such old skill (any folder name) is moved out too, so the Agent sees one
 // Gallery skill; --dir looks at its own folder alone (its neighbours are not a skills folder: a
 // checkout of Gallery itself could stand there). Everything is looked at before anything is done: a
 // refusal changes nothing. Exits 1 on a refusal (a target holding something else, an old skill whose
 // server runs, a move that could not be made), 2 for a wrong command line. Each folder written goes on
-// the list of skill folders in the user's data folder (./skill-record.mjs SKILL_LIST, beside the registry
-// of workspaces), so that gallery --version finds a skill written anywhere (--dir, for another agent) and
+// the list of skill folders in the user's data folder (./skill-record.mjs SKILL_LIST), so that gallery --version finds a skill written anywhere (--dir, for another agent) and
 // keeps it up to date as it does the agents' own (./updates.mjs).
 
 /** The agents a skill is written for (./skill-record.mjs, which gallery --version reads too), and what a folder holds (./skill-write.mjs, which writes the skill for both). */
@@ -61,6 +58,9 @@ function oldSkillsIn(skills) {
     .map((entry) => path.join(skills, entry.name))
     .filter((folder) => kindOf(folder).kind === "fat");
 }
+
+// Where an older skill (Gallery 0.0, the editor's old name) kept its edit state: <folder>/node_modules/.cache/report-edit.
+const oldStateOf = (folder) => path.join(folder, "node_modules", ".cache", "report-edit");
 
 /** An older skill's preview servers still running: [{ pid, port }] from its announcements whose process runs. */
 function serversOf(folder) {
@@ -97,12 +97,12 @@ async function sizeOf(folder) {
 }
 
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** The folder an old skill moves to: <workspace>/.gallery/old-skill-<YYYY-MM-DD>, -2, -3… when that is taken. */
-function movedFolder(root, now = new Date()) {
+/** The folder an old skill moves to: <data folder>/old-skills/old-skill-<YYYY-MM-DD>, -2, -3… when that is taken. */
+function movedFolder(now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const base = path.join(layoutOf(root).gallery, `old-skill-${day}`);
+  // 5a: into Gallery's data folder (old-skills/), no workspace's .gallery/ (none is made: gallery.mjs).
+  const base = path.join(dataDirectory(), "old-skills", `old-skill-${day}`);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
     if (!existsSync(candidate)) return candidate;
@@ -157,56 +157,19 @@ export async function run(argv, { version }) {
     process.exit(1);
   }
 
-  // The older skills: their documents and exports copied into the workspace, then each moved out of the skills folder.
-  if (old.length) {
-    const root = reportsDirectory;
-    try {
-      const { ours, reads } = await ensureWorkspace(root);
-      if (!ours) {
-        console.error(notOurs(root, reads));
-        process.exit(1);
-      }
-    } catch (error) {
-      if (!error.code) throw error;
-      console.error(unwritable(root, error.code));
+  // The older skills (5a: no workspace to copy them into): each moved out of the skills folder into Gallery's data folder whole,
+  // its documents (reports/, Gallery 0.0's layout) and exports with it; gallery migrate makes the documents files.
+  for (const folder of old) {
+    const { bytes } = await sizeOf(folder);
+    const modules = await sizeOf(path.join(folder, "node_modules"));
+    const destination = movedFolder();
+    const failed = await moveFolder(folder, destination);
+    if (failed) {
+      console.error(`Could not move ${folder} to ${destination} (${failed}): move the folder out of the skills folder yourself (it is never needed in it again), then run gallery skill install again.`);
       process.exit(1);
     }
-    console.log(`工作区：${root}`);
-    for (const folder of old) {
-      console.log(`An older Gallery skill (the whole tools) is in ${folder}: its documents go into the workspace, then it moves out of the skills folder.`);
-      const reports = path.join(folder, "reports");
-      if (isFolder(reports)) {
-        const copied = await copyOldDocuments({ from: reports, to: root, state: oldStateOf(folder) });
-        for (const line of copiedLines(copied, reports, root)) console.log(`  ${line}`);
-      } else console.log("  It holds no documents (no reports/ folder).");
-      const exportsFrom = path.join(folder, "exports");
-      if (isFolder(exportsFrom)) {
-        const exportsTo = layoutOf(root).exports;
-        await fs.mkdir(exportsTo, { recursive: true });
-        const copied = [];
-        const kept = [];
-        for (const name of (await fs.readdir(exportsFrom)).filter((file) => file.endsWith(".html")).sort()) {
-          try {
-            await fs.copyFile(path.join(exportsFrom, name), path.join(exportsTo, name), fs.constants.COPYFILE_EXCL);
-            copied.push(name);
-          } catch (error) {
-            if (error.code !== "EEXIST") throw error;
-            kept.push(name);
-          }
-        }
-        if (copied.length) console.log(`  Exports: copied ${plural(copied.length, "file")} into ${exportsTo}: ${copied.join(", ")}`);
-        if (kept.length) console.log(`  Exports not copied (the name is taken in ${exportsTo}; they stay in the moved folder's exports/): ${kept.join(", ")}`);
-      }
-      const { bytes } = await sizeOf(folder);
-      const modules = await sizeOf(path.join(folder, "node_modules"));
-      const destination = movedFolder(root);
-      const failed = await moveFolder(folder, destination);
-      if (failed) {
-        console.error(`Could not move ${folder} to ${destination} (${failed}). Its documents are copied; move the folder out of the skills folder yourself (it is never needed in it again), then run gallery skill install again.`);
-        process.exit(1);
-      }
-      console.log(`  Moved the old skill to ${destination} (${megabytes(bytes)}${modules.files ? `; its node_modules/, ${megabytes(modules.bytes)}, may be deleted: nothing reads it any more` : ""}).`);
-    }
+    console.log(`An older Gallery skill (the whole tools) was in ${folder}: moved to ${destination} (${megabytes(bytes)}${modules.files ? `; its node_modules/, ${megabytes(modules.bytes)}, may be deleted: nothing reads it any more` : ""}).`);
+    if (isFolder(path.join(destination, "reports"))) console.log(`  Its documents are in ${path.join(destination, "reports")}, of an old layout: gallery migrate "${path.join(destination, "reports")}" makes them Gallery documents of one .html each.`);
   }
 
   // The skill, from the package (the release's skill/), or made now from this checkout.
@@ -224,6 +187,10 @@ export async function run(argv, { version }) {
       const kind = kindOf(target).kind; // the old skill there moved out: absent now
       const done = await writeSkill(source, target, kind);
       const whose = key ? ` for ${AGENTS[key].name}` : "";
+      if (done.kept) {
+        console.log(`Kept the newer Gallery skill ${done.kept}${whose}: ${target}. This CLI is ${version}. Use Gallery ${done.kept} or newer.`);
+        continue;
+      }
       if (done === "same") console.log(`The Gallery skill ${version}${whose} is installed already, unchanged: ${target}`);
       else console.log(`${done === "updated" ? "Updated" : "Installed"} the Gallery skill ${version}${whose}: ${target}`);
       changed ||= done !== "same";

@@ -34,8 +34,8 @@ const MAX_BYTES = UPLOAD_LIMITS.embed;
 // Its placeholder's look (every empty block's) is served with the page: ../placeholder.mjs.
 const STYLE = `
   html[data-ge-drag] .doc-embed-frame, html[data-ge-embed-resize] .doc-embed-frame { pointer-events: none; }
-  ${gestureLock("data-ge-embed-resize=\"right\"", { cursor: "nwse-resize" })}
-  ${gestureLock("data-ge-embed-resize=\"left\"", { cursor: "nesw-resize" })}
+  ${gestureLock("data-ge-embed-resize=\"right\"", { cursor: "nwse-resize", holder: ".ge-embed-corner" })}
+  ${gestureLock("data-ge-embed-resize=\"left\"", { cursor: "nesw-resize", holder: ".ge-embed-corner" })}
   .ge-layer > .ge-embed-corner { pointer-events: auto; }
   /* A corner handle: a plain gray bar bent round the frame's corner, no border. */
   .ge-embed-corner { width: 20px; height: 20px; cursor: nwse-resize; }

@@ -27,7 +27,7 @@ interface Request {
   owner: string;
   /** 现在的图标，没有时 null */
   value: string | null;
-  /** 能不能用图片：这个工作区自己的文档（上传、自定义表情放进它的文件夹）；自定义页、网页链接、别处的底稿不能 */
+  /** 能不能用图片（上传、自定义表情放进它的文件夹）；自定义页不能 */
   pictures: boolean;
   /** 能用图片时，那份文档的 slug */
   slug?: string;

@@ -184,8 +184,13 @@ export async function session(ops, { trace = null, start = START, expect = null 
   const listed = () => markers(readLost(local, "demo").map((item) => item.text ?? item.html ?? "").join(" "));
   const undrafted = () => readLost(local, "demo").filter((item) => item.why !== "draft"); // listed, but for blocks not finished
   // Held for the reader: what each conflict says, and what its block holds now (flagged on the
-  // page), with the blocks split off it now (written with it); what someone else's write put back.
-  const held = () => markers([...t.reverts.map((entry) => entry.mine ?? ""), ...[...t.commits.issues.entries()].map(([key, issue]) => {
+  // page), with the blocks split off it now (written with it); what someone else's write put back,
+  // and, of a block this load made that it took out (`gone`, its card standing: not lapsed), what the
+  // page shows in it now: words typed there since wait with that card (commit.mjs offFileText,
+  // d6382ebdb held-rematch), written by 恢复我的, listed by 接受外部的.
+  const standingGone = () => t.reverts.filter((entry) => entry.gone && entry.unit !== undefined && !t.lapsed.includes(entry.key))
+    .flatMap((entry) => [entry.unit, ...(entry.within ?? [])]).map((unit) => t.commits.unitText(unit));
+  const held = () => markers([...t.reverts.map((entry) => entry.mine ?? ""), ...standingGone(), ...[...t.commits.issues.entries()].map(([key, issue]) => {
     const node = key.startsWith("b") ? t.document.querySelector(`[data-ge-block="${key.slice(1)}"]`)
       : key.startsWith("u") ? t.document.querySelector(`[data-ge-unit="${key.slice(1)}"]`) : issue.element;
     const parts = node?.parentElement ? [...node.parentElement.children].filter((other) => partOwner(other)?.owner === node) : [];

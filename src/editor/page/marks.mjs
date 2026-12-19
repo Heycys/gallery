@@ -6,6 +6,7 @@
 import { COLOR_NAMES } from "../../shared/colors.mjs";
 import { HELD_TAGS } from "../../shared/components/list.mjs";
 import { ZWSP, blank } from "../../shared/inline-spacing.mjs";
+import { allows } from "./profile.mjs";
 
 // The kit's nine colors (styles/base.css, src/shared/colors.mjs), in the order the toolbar's panel shows them.
 export const TEXT_COLORS = COLOR_NAMES;
@@ -116,12 +117,24 @@ export function formatRange(host, range, name, value) {
   dropPads(host, range);
   const selection = fit(host, range);
   if (selection.collapsed) return selection;
+  // Inline code stays one piece: another mark goes around it or inside it, never through it (keepingCode).
+  const rejoin = name === "code" ? null : keepingCode(host, selection);
+  if (selection.collapsed) { // (no words of it were selected: its ends at a code's edges, inside and outside it)
+    rejoin?.();
+    return selection;
+  }
   const start = doc.createComment("");
   const end = doc.createComment("");
   const tail = selection.cloneRange();
   tail.collapse(false);
+  // The start's point taken before the end goes in, then put in a range of its own: jsdom moves a live range's start out
+  // of its text into the parent when a node goes into the parent after it (an end outside a code, as keepingCode leaves
+  // it, with a start in a text: the start marker went in at the line's end). The end coming after it, the point holds.
+  const from = [selection.startContainer, selection.startOffset];
   tail.insertNode(end);
-  selection.insertNode(start);
+  const head = doc.createRange();
+  head.setStart(...from);
+  head.insertNode(start);
 
   // No element of the family may straddle a boundary: split it there.
   for (const marker of [start, end]) {
@@ -153,14 +166,107 @@ export function formatRange(host, range, name, value) {
   const offsets = [offsetAt(host, start.parentNode, indexOf(start)), offsetAt(host, end.parentNode, indexOf(end))];
   start.remove();
   end.remove();
+  rejoin?.();
   tidy(host, family);
   return rangeAt(host, offsets);
+}
+
+// The code a node stands in (itself, when it is one), within `host`, and not in a chip; or null.
+function codeOf(host, node) {
+  for (let at = node?.nodeType === 1 ? node : node?.parentNode; at && at !== host; at = at.parentNode) {
+    if (at.nodeType === 1 && at.tagName === "CODE" && !at.parentElement?.closest(ATOM)) return at;
+  }
+  return null;
+}
+
+// Whether `code` holds no words on the near side of a boundary point inside it (`before`: between its start and the
+// point; else between the point and its end), its pads aside.
+function noWordsBeside(code, container, offset, before) {
+  const side = code.ownerDocument.createRange();
+  side.selectNodeContents(code);
+  if (before) side.setEnd(container, offset);
+  else side.setStart(container, offset);
+  return side.toString().replaceAll(ZWSP, "") === "" && !side.cloneContents().querySelector?.(`${ATOM}, br`);
+}
+
+const PIECE = "data-ge-code-piece";
+
+/**
+ * A change of the marks over `range` (in `host`; not inline code's own: that one is split and made at will) that
+ * keeps every piece of inline code whole (Notion's rule: code is one format of its words beside the others, and
+ * two of its pieces side by side read as one; a Gallery document writes that as one <code>
+ * with the other marks inside it). `range` is moved first: an end of it inside a code where the code's words on that
+ * side are none of it goes out of the code, so that a mark over all of a code's words goes around the code
+ * (<strong><code>x</code></strong>, as Markdown writes it too); on a page whose profile has no marks inside code
+ * (a Markdown document's: its code span holds words alone, `codeMarks`) every end inside a code goes out of it, the
+ * mark taking the whole code, never a part (out on the side its selected words are: an end with none of the code's words
+ * on its inner side leaves the code out). The codes the range still cuts are marked; the returned function, called
+ * after the change, makes each of them one again: from its first piece's start to its last piece's end, the pieces'
+ * words and the marks around each in one <code> of the first piece's attributes (Notion exports the marks of
+ * code's words inside it so too). Returns that function.
+ */
+export function keepingCode(host, range) {
+  const whole = !allows("codeMarks");
+  // (On a Markdown page an end goes out on its own side of the code, where none of the code's words are selected: a start
+  // inside a code at its end, where the browser keeps a caret after a code (typing/code-edges.mjs), goes after it, the
+  // code left out; an end inside one at its start before it.)
+  for (let code = codeOf(host, range.startContainer); code; code = codeOf(host, code.parentNode)) {
+    if (whole && noWordsBeside(code, range.startContainer, range.startOffset, false)) range.setStartAfter(code);
+    else if (whole || noWordsBeside(code, range.startContainer, range.startOffset, true)) range.setStartBefore(code);
+    else break;
+  }
+  for (let code = codeOf(host, range.endContainer); code; code = codeOf(host, code.parentNode)) {
+    if (whole && noWordsBeside(code, range.endContainer, range.endOffset, true)) range.setEndBefore(code);
+    else if (whole || noWordsBeside(code, range.endContainer, range.endOffset, false)) range.setEndAfter(code);
+    else break;
+  }
+  let count = 0;
+  for (const container of [range.startContainer, range.endContainer]) {
+    for (let code = codeOf(host, container); code; code = codeOf(host, code.parentNode)) {
+      if (!code.hasAttribute(PIECE)) code.setAttribute(PIECE, String(count++));
+    }
+  }
+  return () => rejoinCode(host);
+}
+
+// The pieces of each code keepingCode marked made one again (see there), the marks taken off.
+function rejoinCode(host) {
+  const groups = new Map();
+  for (const piece of host.querySelectorAll(`code[${PIECE}]`)) {
+    const key = piece.getAttribute(PIECE);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(piece);
+  }
+  for (const pieces of groups.values()) {
+    if (pieces.length < 2) continue;
+    const span = host.ownerDocument.createRange();
+    span.setStartBefore(pieces[0]);
+    span.setEndAfter(pieces.at(-1));
+    const content = span.extractContents();
+    for (const piece of content.querySelectorAll(`code[${PIECE}]`)) piece.replaceWith(...piece.childNodes);
+    const code = pieces[0].cloneNode(false);
+    code.append(content);
+    span.insertNode(code);
+  }
+  for (const piece of host.querySelectorAll(`[${PIECE}]`)) piece.removeAttribute(PIECE);
 }
 
 /** A range as character offsets in the block (a formula counts as one), e.g. to restore it after undo. */
 export function rangeOffsets(host, range) {
   const fitted = fit(host, range);
   return [offsetAt(host, fitted.startContainer, fitted.startOffset), offsetAt(host, fitted.endContainer, fitted.endOffset)];
+}
+
+/**
+ * Characters (a formula counts as one, the editor's pads none) between the block start and a boundary point: the offset
+ * the point has again once formatRange has dropped the pads (rangeAt finds it), e.g. the caret after text just typed, which
+ * the range a mark returns may hold more than (a Markdown page's mark takes a whole code: keepingCode).
+ */
+export function offsetWithoutPads(host, container, offset) {
+  const before = host.ownerDocument.createRange();
+  before.setStart(host, 0);
+  before.setEnd(container, offset);
+  return leavesIn(host, before).reduce((sum, leaf) => sum + (leaf.node.nodeType === 3 && leaf.node.data === ZWSP ? 0 : leaf.size), 0);
 }
 
 export function rangeAt(host, [from, to]) {

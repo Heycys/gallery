@@ -4,11 +4,12 @@ import { bareAddress } from "../clipboard/import/read.mjs";
 import { can, ownHTML } from "../core.mjs";
 import { FOLLOW, task } from "../frames.mjs";
 import { addressOf, typedHref } from "../links/address.mjs";
-import { findPages, pageRows, placeIn, readPages } from "../links/pages.mjs";
+import { findPages, pageRows, placeIn, readPages, slowRows } from "../links/pages.mjs";
 import { pageChip } from "../links/views.mjs";
 import { rangeAt, rangeOffsets } from "../marks.mjs";
 import { createMenu } from "../menu.mjs";
 import { createTypedField, nothingAfter } from "../typed-field.mjs";
+import { allows } from "../profile.mjs";
 
 // The "@" menu (docs/editor.md, "Links"), a mention of a page: "@" or
 // "＠" typed at the block's start, after a space, ( ) [ ], a character no Latin word or address has
@@ -46,6 +47,9 @@ const mayBeAddress = (text) => text.startsWith("#") || ADDRESSES.some((start) =>
 
 // The list when it cannot be read: nothing to find.
 const NO_LIST = { pages: [], links: new Map() };
+// How long "@" waits to read its list again while a folder is still being read (its "还在读" row, ms), and how many times at most.
+const SLOW_AGAIN = 1200;
+const SLOW_TRIES = 10;
 
 /** The page `text` is an address of in `list` (pages.mjs placeIn), as a link card reads what is typed. */
 const placeOf = (list, text) => placeIn(list, text.startsWith("#") ? text : typedHref(text) ?? text);
@@ -177,7 +181,8 @@ export function createAtMenu({ composing, page, recordText, recordStep, over = (
     }
     const rects = paint();
     if (!state.list || !rects?.length) return;
-    const items = pageRows(rows, (chosen) => choose(state, chosen));
+    // A folder still being read (4b: the server answers without it) said under the rows, grey; the list read again meanwhile (typed()).
+    const items = [...pageRows(rows, (chosen) => choose(state, chosen)), ...slowRows(state.list)];
     if (menu.isOpen) menu.update(items, anchorOf(rects), { first: Boolean(query) });
     else menu.open(items, anchorOf(rects), { label: t("链接到页面"), empty: t("没有结果"), width: 240, gap: 8, highlight: Boolean(query), onClose: finish });
   }
@@ -185,7 +190,8 @@ export function createAtMenu({ composing, page, recordText, recordStep, over = (
   return {
     /** `data` typed in `host`, `before` the caret: the menu opens when it ends with an "@" that may start one. Returns whether it opened. */
     typed(host, before, data) {
-      if (opened || !AT.has(data?.at(-1)) || !AT.has(before.at(-1)) || !can(host, "links")) return false;
+      // None on a page with no page blocks (its profile: a Markdown document's, until stage P4 makes "@" a relative link).
+      if (opened || !allows("mentions") || !AT.has(data?.at(-1)) || !AT.has(before.at(-1)) || !can(host, "links")) return false;
       const caret = caretOffset(host);
       if (caret === null || !startsHere(host, caret - 1)) return false;
       const { anchorNode } = getSelection();
@@ -198,6 +204,20 @@ export function createAtMenu({ composing, page, recordText, recordStep, over = (
       readPages(page()).then((list) => {
         state.list = list ?? NO_LIST;
         if (opened === state) refresh(true);
+        // A folder the server did not wait for (its "还在读" row): the list read again while the menu stands, a few times at most.
+        const again = (tries) => {
+          if (opened !== state || !state.list?.slow?.length || tries <= 0) return;
+          setTimeout(() => {
+            if (opened !== state) return;
+            readPages(page()).then((next) => {
+              if (opened !== state || !next) return;
+              state.list = next;
+              refresh(false);
+              again(tries - 1);
+            });
+          }, SLOW_AGAIN);
+        };
+        again(SLOW_TRIES);
       });
       return true;
     },

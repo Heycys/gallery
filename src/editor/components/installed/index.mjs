@@ -74,7 +74,7 @@ function readInstance(node, view) {
   const found = tools.packageOf(id);
   const name = typeof found?.name === "object" && found.name ? found.name.zh ?? found.name.en : found?.name ?? found?.title ?? null;
   const rows = [];
-  if (!found) rows.push(plainRow("提示：这个工作区没有这个自定义块（页面上只能看，不能用）"));
+  if (!found) rows.push(plainRow("提示：Gallery 里没有这个自定义块（页面上只能看，不能用）"));
   const said = ownWords(node.el);
   if (said.length) rows.push(plainRow(`文字：${said.join(" · ")}`));
   for (const data of ownData(node.el)) rows.push(plainRow(`数据${data.id ? ` #${data.id}` : ""}：`), ...dataRows(data));

@@ -50,7 +50,7 @@ const NAME_ERRORS = { chars: t("名字只能用小写字母、汉字、数字、
 
 const T = {
   title: t("添加自定义表情"),
-  description: t("存进表情库后，这个工作区的文档都能用"),
+  description: t("存进表情库后，所有文档都能用"),
   upload: t("上传图片"),
   replace: t("替换"),
   preview: t("预览"),

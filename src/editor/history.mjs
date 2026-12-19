@@ -1,11 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
+import { withLock } from "../shared/file-lock.mjs";
 import { hashOf } from "./source.mjs";
 
 // A document's recent versions (docs/editor.md "Recent versions"; 历史版本 in the workbench, gallery
 // history): its file as it was, kept by the edit service (service.mjs keepVersion, on its disk chain, one
-// at a time) in the state directory's history/<slug>/, a file <time>-<version>.html each (the time it was
+// at a time) in the state directory's history/<slug>/, a file <time>-<version>.html each (.md for a local folder's
+// Markdown document, its file's own text: the format's extension, editor/formats.mjs; the time it was
 // kept, to the millisecond, later than the one before it; the version the hash of the text, hashOf), with
 // <time>-<version>.json beside it, who made that version: { by, kind, from? }. `by` is "reader" (the
 // reader's edit: a commit of the page, 撤回, a restore of the workbench's), "agent" (an Agent: a write
@@ -13,22 +15,35 @@ import { hashOf } from "./source.mjs";
 // history --restore, an export's hand-in) or null (not known: the first version kept of a document, and
 // every version kept before Gallery said who, which has no .json); `kind` what made it: commit, write
 // (a write of anyone's outside the service), revert, undo (of a revert or a restore), restore (`from`:
-// the version restored), hand-in, rename. The same text twice in a row is kept once (the later
+// the version restored), hand-in, rename, links (a local folder's links written again as a file they name was renamed). The same text twice in a row is kept once (the later
 // write's own word on who wins: the service knows who it wrote for). Kept: the last KEEP_ALL, and of
 // those before them the last of each hour, KEEP_HOURS more at most (the oldest go first); the rest
 // deleted, with their .json. Beside them summaries.json: what each changed of the one before it, as 历史版本 and
-// gallery history list it (readSummariesIn). Node's built-ins, shared/files.mjs and the hash alone.
+// gallery history list it (readSummariesIn). A version is kept, and those it pushes out deleted, under the folder's
+// cross-process lock (versions.lock in it: shared/file-lock.mjs withLock, the kind the DocumentService holds a
+// file by): two processes keeping a version of one document at once (commands with no server; gallery history taking
+// the file as another command writes it: the 5a-I review's R8) each keep theirs, never one's .json swept as one whose
+// version is gone by the other, nor two versions given one time. Node's built-ins, shared/files.mjs, that lock and the
+// hash alone.
 
-/** A recent version's file name: <time>-<version>.html, the time to the second (before 2026-11-11) or the millisecond. */
-export const VERSION_NAME = /^(\d{8}T\d{6}(?:\d{3})?Z)-([a-f0-9]{16})\.html$/;
+/** A recent version's file name: <time>-<version>.html (or .md; .csv or .jsonl, a local folder's data file: stage P7), the time to the second (before 2026-11-11) or the millisecond. */
+export const VERSION_NAME = /^(\d{8}T\d{6}(?:\d{3})?Z)-([a-f0-9]{16})\.(?:html|md|csv|jsonl)$/;
+// The extensions a version's file may have, and its name without it (its id).
+const EXTENSIONS = [".html", ".md", ".csv", ".jsonl"];
+const idOf = (name) => name.replace(/\.(?:html|md|csv|jsonl)$/, "");
 /** The recent versions kept of each document, all of them. */
 export const KEEP_ALL = 30;
 /** And of those before them, the last of each hour, this many more at most. */
 export const KEEP_HOURS = 50;
 /** Who a version is by, as kept. */
 export const WRITERS = ["reader", "agent"];
-/** What made it. */
-export const KINDS = ["commit", "write", "revert", "undo", "restore", "hand-in", "rename", "page-icon"];
+/**
+ * What made it. A local folder's Gallery document's description and author's look written (gallery set, 保存为文档版式:
+ * "info", "look") and its markup tidied ("tidy": 整理格式, taken out of the menus before 0.5.0, so no new one is made; the versions already kept say so still) are kinds of their own (5a-I): kept as "write" before, which
+ * gallery history said as 外部改了文件 of the reader's. A file 转换为 › made (MF-18a) begins with what it was made as: "convert". A Markdown's
+ * source view's write (B3, the reader's words typed in its source): "source".
+ */
+export const KINDS = ["commit", "write", "revert", "undo", "restore", "hand-in", "rename", "page-icon", "links", "info", "look", "tidy", "convert", "source"];
 
 /** The folder of document `slug`'s recent versions in state directory `stateDirectory`. */
 export const historyDirectory = (stateDirectory, slug) => path.join(stateDirectory, "history", slug);
@@ -47,7 +62,7 @@ async function namesIn(directory) {
   return names.map((name) => ({ name, time: timeOf(VERSION_NAME.exec(name)[1]) })).sort((a, b) => a.time - b.time || (a.name < b.name ? -1 : 1));
 }
 
-const sidecarOf = (name) => name.replace(/\.html$/, ".json");
+const sidecarOf = (name) => `${idOf(name)}.json`;
 
 // Who made the version `name` says, as kept beside it ({ by, kind, from } or null: none, or one that does not read).
 async function readSidecar(directory, name) {
@@ -63,6 +78,15 @@ async function readSidecar(directory, name) {
     return null;
   }
 }
+
+/**
+ * Of `count` versions listed (listVersionsIn's, oldest first), the first from which they are every one kept since (none thinned
+ * away between them): the last KEEP_ALL are always the last KEEP_ALL kept (thinned); before them a version kept may be gone
+ * between two listed. What a reader's own edits and an Agent's are told apart by (W7b's review: ./annotations.mjs editsSince and
+ * review, ../server/web-notes.mjs): a stretch reaching before it may have lost an Agent's version. 0 while no more than KEEP_ALL
+ * are listed (none thinned).
+ */
+export const wholeFrom = (count) => Math.max(0, count - KEEP_ALL);
 
 /**
  * Which of `kept` (namesIn's, oldest first) stay: the last KEEP_ALL, and before them the last of each
@@ -82,22 +106,48 @@ export function thinned(kept) {
  * out: not known, the version of a write outside the service, "agent" when versions were kept before
  * it, else null: the first one known), kind, from? }. The same text as the last one kept is not kept
  * again; when `meta` says who made it, what is kept beside that one says so. Resolves to the id
- * (<time>-<version>) of the version that holds it. `now`: the clock (ms).
+ * (<time>-<version>) of the version that holds it. `now`: the clock (ms); `extension`: its file's (".html", ".md").
+ * Under the folder's cross-process lock (above).
  */
-export async function keepVersionIn(directory, source, meta = {}, { now = Date.now() } = {}) {
-  const version = hashOf(source);
+/**
+ * The note a write's answer carries when its history could not be kept (Astra's review of 2026-12-12, Medium 1: the file was
+ * written, the version it wrote over not kept, and the answer said nothing): `when` "before" (the version it wrote over) or
+ * "after" (the one it wrote), `error` why (keepVersionIn's). In the reader's words, a fixed sentence for each reason (the page
+ * says it in the UI's language: src/shared/i18n/en.mjs); the page and the commands show it. The write itself is never held back
+ * by it: a reader's save held back would put what they typed at greater risk than a version not kept (the main session's call
+ * for the user, 2026-12-12). The DocumentService (src/server/document-service.mjs), a plain page's and a data file's history
+ * (src/server/folder-web.mjs) and the edit engine (./service.mjs) say it alike.
+ */
+export function historyNote(error, when = "before") {
+  const code = error?.code;
+  const full = code === "ENOSPC" || code === "EDQUOT";
+  const shut = ["EACCES", "EPERM", "EROFS", "ENOTDIR", "EEXIST", "EISDIR"].includes(code);
+  if (when === "after") return full ? "这次保存的新版没有存进历史：磁盘空间不够" : shut ? "这次保存的新版没有存进历史：历史文件夹不能写入" : "这次保存的新版没有存进历史：读写历史文件夹时出错";
+  return full ? "这次的旧版没有存进历史：磁盘空间不够" : shut ? "这次的旧版没有存进历史：历史文件夹不能写入" : "这次的旧版没有存进历史：读写历史文件夹时出错";
+}
+/** keepVersionIn's answer as { id } (the version that holds `source`) or { error } (not kept): what a write's note is made of (historyNote). */
+export const keepVersionTold = (directory, source, meta = {}, options = {}) => keepVersionIn(directory, source, meta, options).then((id) => ({ id }), (error) => ({ id: null, error }));
+/** The notes of a write whose history `before` and `after` (keepVersionTold's, or null: none asked) were kept or not: one at most, the version it wrote over said first. */
+export const historyNotes = (before, after) => (before?.error ? [historyNote(before.error, "before")] : after?.error ? [historyNote(after.error, "after")] : []);
+
+export async function keepVersionIn(directory, source, meta = {}, options = {}) {
   await fs.mkdir(directory, { recursive: true });
+  return withLock(path.join(directory, "versions"), () => keepNow(directory, source, meta, options));
+}
+
+async function keepNow(directory, source, meta, { now = Date.now(), extension = ".html" } = {}) {
+  const version = hashOf(source);
   const kept = await namesIn(directory);
   const last = kept.at(-1);
   const by = meta.by !== undefined ? (WRITERS.includes(meta.by) ? meta.by : null) : kept.length ? "agent" : null;
   const sidecar = { by, kind: KINDS.includes(meta.kind) ? meta.kind : "write", ...(typeof meta.from === "string" ? { from: meta.from } : {}) };
-  if (last && last.name.endsWith(`-${version}.html`)) {
+  if (last && idOf(last.name).endsWith(`-${version}`)) {
     if (meta.by !== undefined) await writeAtomic(path.join(directory, sidecarOf(last.name)), `${JSON.stringify(sidecar)}\n`);
-    return last.name.replace(/\.html$/, "");
+    return idOf(last.name);
   }
   // Later than the last one kept, whatever the clock says (two in one millisecond, a clock set back).
   const time = Math.max(now, (last?.time ?? 0) + 1);
-  const name = `${stampOf(time)}-${version}.html`;
+  const name = `${stampOf(time)}-${version}${EXTENSIONS.includes(extension) ? extension : ".html"}`;
   await writeAtomic(path.join(directory, sidecarOf(name)), `${JSON.stringify(sidecar)}\n`);
   await writeAtomic(path.join(directory, name), source);
   const all = [...kept, { name, time }];
@@ -107,10 +157,11 @@ export async function keepVersionIn(directory, source, meta = {}, { now = Date.n
     fs.rm(path.join(directory, sidecarOf(each)), { force: true }),
   ]));
   // A .json whose version is gone (kept when its .html failed to be written, or left by hand).
+  const staying = new Set([...stay].map(idOf));
   for (const name of await fs.readdir(directory).catch(() => [])) {
-    if (name.endsWith(".json") && VERSION_NAME.test(name.replace(/\.json$/, ".html")) && !stay.has(name.replace(/\.json$/, ".html"))) await fs.rm(path.join(directory, name), { force: true });
+    if (name.endsWith(".json") && VERSION_NAME.test(name.replace(/\.json$/, ".html")) && !staying.has(name.replace(/\.json$/, ""))) await fs.rm(path.join(directory, name), { force: true });
   }
-  return name.replace(/\.html$/, "");
+  return idOf(name);
 }
 
 /**
@@ -123,7 +174,7 @@ export async function listVersionsIn(directory, { text = false } = {}) {
   for (const { name, time } of await namesIn(directory)) {
     const [, , version] = VERSION_NAME.exec(name);
     const meta = await readSidecar(directory, name);
-    const entry = { id: name.replace(/\.html$/, ""), time: new Date(time).toISOString(), version, by: meta?.by ?? null, kind: meta?.kind ?? null, ...(meta?.from ? { from: meta.from } : {}) };
+    const entry = { id: idOf(name), time: new Date(time).toISOString(), version, by: meta?.by ?? null, kind: meta?.kind ?? null, ...(meta?.from ? { from: meta.from } : {}) };
     if (text) {
       const source = await fs.readFile(path.join(directory, name), "utf8").catch(() => null);
       if (source === null || hashOf(source) !== version) continue;
@@ -139,10 +190,13 @@ export async function listVersionsIn(directory, { text = false } = {}) {
  * no version (nothing but VERSION_NAME's characters: no path), none kept, or a text not of its version.
  */
 export async function readVersionIn(directory, id) {
-  const name = `${id}.html`;
-  if (typeof id !== "string" || !VERSION_NAME.test(name)) return null;
-  const source = await fs.readFile(path.join(directory, name), "utf8").catch(() => null);
-  return source !== null && hashOf(source) === VERSION_NAME.exec(name)[2] ? source : null;
+  if (typeof id !== "string" || !VERSION_NAME.test(`${id}.html`)) return null;
+  for (const extension of EXTENSIONS) {
+    const name = `${id}${extension}`;
+    const source = await fs.readFile(path.join(directory, name), "utf8").catch(() => null);
+    if (source !== null) return hashOf(source) === VERSION_NAME.exec(name)[2] ? source : null;
+  }
+  return null;
 }
 
 // What each version changed of the one before it, as the list says it (service.mjs listHistory), kept so that

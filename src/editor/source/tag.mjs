@@ -2,6 +2,7 @@
 // stays. The one writer of attribute changes: a unit's sizes and attributes (apply.mjs sizeUnit,
 // attributeUnit) and a table cell's tag, class, style, scope and spans (table.mjs) go through it.
 
+import { escapeAttribute } from "../../shared/escape.mjs";
 import { attributeSpan, tagEnd } from "./text.mjs";
 
 // An attribute as the file writes it: { value: its text, entities as written (a decoded value would
@@ -32,7 +33,9 @@ export function attributeSplices(source, startTag, changes) {
     const old = range ? written(source, range) : null;
     const value = typeof change === "function" ? change(old) : change;
     const quote = old && typeof change === "function" ? old.quote : '"';
-    const text = value === null ? "" : value === "" && typeof change !== "function" ? name : `${name}=${quote}${value}${quote}`;
+    // A value given as it is (an item's status of Obsidian's, `"` or `&`: shared/components/markdown.mjs TASK_STATUS) escaped; one a
+    // change works out of what the file writes (a style's declarations, a class) as written already.
+    const text = value === null ? "" : value === "" && typeof change !== "function" ? name : `${name}=${quote}${typeof change === "function" ? value : escapeAttribute(value)}${quote}`;
     if (range && value === null) {
       splices.push({ ...attributeSpan(source, range.startOffset, range.endOffset), text });
     } else if (range) splices.push({ start: range.startOffset, end: range.endOffset, text });

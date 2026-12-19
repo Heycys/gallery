@@ -1,0 +1,164 @@
+/* 入门引导（WelcomeTour.tsx、WelcomeArt.tsx；docs/workbench.md「The welcome tour」）：确认对话框那一层的卡片（.dialog 的底、圆角 16、
+   阴影，后面一层暗色，一起淡入淡出），560 宽；上面一张图（一扇照 Gallery 画的小窗口，没有字），下面标题和两句话，底下 ‹、页码点、›。
+   扁平：按钮不带边框，图标按钮平时没有底；主按钮淡蓝底（.dialog-btn.primary）。图里的颜色都是主题的变量，浅色深色各自对 */
+.wt-overlay { align-items: center; }
+.wt-card {
+  --wtStage: color-mix(in srgb, var(--texPri) 4%, var(--bacEle));
+  --wtWin: var(--bacPri);
+  --wtSide: var(--sidBac);
+  --wtBar: color-mix(in srgb, var(--texPri) 12%, transparent);
+  --wtBarStrong: color-mix(in srgb, var(--texPri) 24%, transparent);
+  --wtBarFaint: color-mix(in srgb, var(--texPri) 8%, transparent);
+  --wtIco: var(--sidIco);
+  position: relative; display: flex; flex-direction: column; width: min(560px, 100%); padding: 0; outline: none;
+}
+.wt-close { position: absolute; top: 10px; right: 10px; z-index: 1; }
+.wt-close:hover { background: var(--fill); }
+
+/* 图：560 × 264 画好，窄的卡片里整张缩小（WelcomeTour.tsx 给 scale 和高）；翻页时新的一张从翻来的那边淡入 14px */
+.wt-stage { position: relative; flex: none; overflow: hidden; background: var(--wtStage); }
+.wt-art { position: absolute; left: 0; top: 0; width: 560px; height: 264px; transform-origin: 0 0; animation: wt-in 280ms var(--easeOut) both; }
+.wt-art.from-next, .wt-text.from-next { --wtFrom: 14px; }
+.wt-art.from-prev, .wt-text.from-prev { --wtFrom: -14px; }
+@keyframes wt-in { from { opacity: 0; translate: var(--wtFrom, 0) 0; } }
+
+/* 字：几页叠在同一格里，卡片按最长的那页高，翻页不跳 */
+.wt-texts { display: grid; padding: 20px 28px 0; }
+.wt-text { grid-area: 1 / 1; visibility: hidden; }
+.wt-text.on { visibility: visible; animation: wt-in 280ms var(--easeOut) both; }
+.wt-text.on:not(.from-next, .from-prev) { animation: none; }
+.wt-text.from-next { --wtFrom: 8px; }
+.wt-text.from-prev { --wtFrom: -8px; }
+.wt-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.4; color: var(--texPri); }
+.wt-body { margin: 6px 0 0; font-size: 14px; line-height: 1.65; color: var(--wb-muted); text-wrap: pretty; overflow-wrap: anywhere; }
+/* 一句一行：中文在句号处换行，不在词的中间（宽够时每句一行） */
+.wt-line { display: block; }
+
+/* 底下三格，左右两格一样宽：‹ 在左下角、页码点在正中、› 在右下角；最后一页的「开始使用」右边对齐 › 的右边。翻页时谁都不挪地方 */
+.wt-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; min-height: 32px; padding: 18px; }
+.wt-prev { justify-self: start; }
+.wt-go { justify-self: end; display: flex; }
+.wt-dots { display: flex; align-items: center; }
+.wt-dot { display: grid; place-items: center; width: 18px; height: 24px; border-radius: var(--r-small); }
+.wt-dot span { width: 6px; height: 6px; border-radius: 50%; background: var(--wtBar); transition: background-color 160ms var(--easeOut); }
+.wt-dot:hover span { background: var(--wtBarStrong); }
+.wt-dot[aria-current] span { background: var(--icoPri); }
+.wt-foot .icon-btn { width: 32px; height: 32px; }
+.wt-prev:disabled { opacity: var(--off); background: none; cursor: default; }
+.wt-start { min-width: 96px; text-align: center; }
+@media (pointer: coarse) { .wt-foot .icon-btn { width: 44px; height: 44px; } .wt-start { min-height: 44px; } }
+
+/* ---------- 图里的东西：一扇窗口，侧栏和页面 ---------- */
+.wt-scene { position: absolute; inset: 0; color: var(--texPri); }
+.wt-win { position: absolute; left: 44px; top: 28px; width: 472px; height: 262px; display: flex; overflow: hidden; border-radius: 10px; background: var(--wtWin); box-shadow: 0 0 0 1px var(--floatOutline), 0 10px 30px rgba(0, 0, 0, .07); }
+.wt-side { position: relative; flex: none; display: flex; flex-direction: column; gap: 1px; width: 136px; padding: 8px 6px; background: var(--wtSide); }
+.wt-main { position: relative; flex: 1; min-width: 0; }
+.wt-top { display: flex; align-items: center; gap: 3px; height: 24px; margin-bottom: 6px; padding: 0 1px 0 4px; }
+.wt-brand { width: 32px; height: 7px; margin-left: 4px; border-radius: 4px; background: var(--wtBarStrong); }
+.wt-sp { flex: 1; }
+.wt-i { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--wtIco); }
+.wt-i svg { width: 14px; height: 14px; stroke-width: 1.5; }
+.wt-i svg.lu { width: 13px; height: 13px; stroke-width: 1.9; }
+.wt-ib { width: 20px; height: 20px; border-radius: 5px; }
+.wt-press { background: var(--fillStrong); color: var(--icoPri); }
+.wt-sec { display: flex; align-items: center; gap: 4px; height: 20px; margin-top: 4px; padding: 0 5px; }
+.wt-chev, .wt-chev svg { width: 10px; height: 10px; }
+.wt-row { display: flex; align-items: center; gap: 7px; height: 22px; padding: 0 6px; border-radius: 6px; }
+.wt-bar { display: block; flex: none; height: 6px; border-radius: 3px; background: var(--wtBar); }
+.wt-strong { background: var(--wtBarStrong); }
+.wt-faint { background: var(--wtBarFaint); }
+.wt-current { background: var(--bacSelTra); }
+.wt-current .wt-i { color: var(--icoPri); }
+.wt-page { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 34px 0 0 34px; }
+.wt-h1 { height: 11px; margin-bottom: 8px; border-radius: 5px; }
+/* 浮出来的菜单：菜单卡片的底和影子，行的悬停灰 */
+.wt-menu { position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 4px; border-radius: 10px; background: var(--popBac); box-shadow: var(--shaOutLg); transform-origin: 0 0; }
+.wt-menu .wt-row { gap: 8px; height: 24px; padding: 0 8px; }
+.wt-menu .wt-i { color: var(--icoPri); }
+.wt-sep { height: 1px; margin: 3px 6px; background: var(--borSec); }
+.wt-pick { background: var(--fill); }
+
+/* 1. 添加本地文件夹：新建按钮按下，菜单开着，「添加文件夹…」亮着；菜单关上以后侧栏里多出一栏 */
+.wt-add-menu { left: 108px; top: 36px; width: 158px; }
+.wt-added { display: flex; flex-direction: column; gap: 1px; opacity: 0; }
+[data-art="1"] .wt-press { animation: wt1-press 7.2s ease-in-out infinite both; }
+[data-art="1"] .wt-add-menu { animation: wt1-menu 7.2s var(--easeOut) infinite both; }
+[data-art="1"] .wt-pick { animation: wt1-pick 7.2s ease-in-out infinite both; }
+[data-art="1"] .wt-added { animation: wt1-added 7.2s var(--easeOut) infinite both; }
+@keyframes wt1-press { 0%, 4% { background-color: transparent; } 7%, 58% { background-color: var(--fillStrong); } 62%, 100% { background-color: transparent; } }
+@keyframes wt1-menu { 0%, 6% { opacity: 0; transform: scale(.96); } 10%, 56% { opacity: 1; transform: none; } 60%, 100% { opacity: 0; transform: none; } }
+@keyframes wt1-pick { 0%, 22% { background-color: transparent; } 27%, 100% { background-color: var(--fill); } }
+@keyframes wt1-added { 0%, 60% { opacity: 0; transform: translateY(-4px); } 66%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+
+/* 2. 查看各种文件：侧栏里选着的一行往下走，右边跟着换：一篇 Markdown（一行加了批注）、一张图、一张表 */
+.wt-view { position: absolute; inset: 0; }
+.wt-v2, .wt-v3 { opacity: 0; }
+.wt-r1 { background: var(--bacSelTra); }
+.wt-mark { display: block; margin: -2px -4px; padding: 2px 4px; border-radius: 3px; background: var(--yel-bg); }
+/* 深色下，标了的那一行只是一条平的琥珀色（视觉检查：灰条压在暗黄上像两层），浅色照旧是淡黄底上一条灰 */
+.wt-mark .wt-bar { background: var(--wtMarkBar, var(--wtBar)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .wt-mark { --wtMarkBar: transparent; } }
+:root[data-theme="dark"] .wt-mark { --wtMarkBar: transparent; }
+.wt-note { position: absolute; top: 72px; right: 16px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--popBac); box-shadow: var(--shaOutMd); }
+.wt-note .wt-i { color: var(--yel-tx); }
+.wt-note .wt-i svg { stroke-width: 1.7; }
+.wt-picture { position: absolute; left: 34px; top: 30px; width: 252px; height: 168px; overflow: hidden; border-radius: 8px; background: var(--blu-sw); }
+.wt-sun { position: absolute; top: 28px; right: 46px; width: 26px; height: 26px; border-radius: 50%; background: color-mix(in srgb, var(--yel-tx) 58%, transparent); }
+.wt-hill { position: absolute; left: -40px; bottom: -70px; width: 220px; height: 130px; border-radius: 50%; background: color-mix(in srgb, var(--gre-tx) 30%, transparent); }
+.wt-hill2 { left: 90px; bottom: -84px; width: 240px; height: 140px; background: color-mix(in srgb, var(--gre-tx) 46%, transparent); }
+.wt-grid { position: absolute; left: 30px; top: 30px; display: grid; grid-template-columns: repeat(4, 66px); overflow: hidden; border-radius: 6px; box-shadow: 0 0 0 1px var(--borPri); }
+.wt-cell { display: flex; align-items: center; height: 27px; padding: 0 9px; box-shadow: inset -1px -1px 0 var(--borSec); }
+.wt-head { background: var(--fillQuiet); }
+[data-art="2"] .wt-v1 { animation: wt2-v1 10.5s ease-in-out infinite both; }
+[data-art="2"] .wt-v2 { animation: wt2-v2 10.5s ease-in-out infinite both; }
+[data-art="2"] .wt-v3 { animation: wt2-v3 10.5s ease-in-out infinite both; }
+[data-art="2"] .wt-r1 { animation: wt2-r1 10.5s ease-in-out infinite both; }
+[data-art="2"] .wt-r2 { animation: wt2-r2 10.5s ease-in-out infinite both; }
+[data-art="2"] .wt-r3 { animation: wt2-r3 10.5s ease-in-out infinite both; }
+@keyframes wt2-v1 { 0%, 30% { opacity: 1; } 34%, 96% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes wt2-v2 { 0%, 30% { opacity: 0; } 34%, 63% { opacity: 1; } 67%, 100% { opacity: 0; } }
+@keyframes wt2-v3 { 0%, 63% { opacity: 0; } 67%, 96% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes wt2-r1 { 0%, 30% { background-color: var(--bacSelTra); } 33%, 96% { background-color: transparent; } 99%, 100% { background-color: var(--bacSelTra); } }
+@keyframes wt2-r2 { 0%, 30% { background-color: transparent; } 33%, 63% { background-color: var(--bacSelTra); } 66%, 100% { background-color: transparent; } }
+@keyframes wt2-r3 { 0%, 63% { background-color: transparent; } 66%, 96% { background-color: var(--bacSelTra); } 99%, 100% { background-color: transparent; } }
+
+/* 3. 新建 Gallery 文档：新的一篇选着，输入 /，块的菜单；顶栏右边已保存的绿点 */
+.wt-saved { position: absolute; top: 12px; right: 14px; display: flex; align-items: center; gap: 5px; }
+.wt-ok { width: 6px; height: 6px; border-radius: 50%; background: var(--okDot); }
+.wt-type { display: flex; align-items: center; gap: 3px; height: 14px; }
+.wt-slash { width: 1.6px; height: 11px; border-radius: 1px; background: var(--texSec); transform: skewX(-20deg); }
+.wt-caret { width: 1.5px; height: 14px; background: var(--texPri); animation: wt-blink 1.1s steps(1) infinite; }
+@keyframes wt-blink { 50% { opacity: 0; } }
+.wt-block-menu { left: 30px; top: 100px; width: 150px; }
+[data-art="3"] .wt-block-menu { animation: wt3-menu 6s var(--easeOut) infinite both; }
+@keyframes wt3-menu { 0%, 8% { opacity: 0; transform: scale(.96); } 13%, 88% { opacity: 1; transform: none; } 94%, 100% { opacity: 0; transform: none; } }
+
+/* 4. 让 Agent 来写：设置开在工作台上（后面压暗），「安装 Skill」选着，复制提示词：复制的图标按过以后变成绿勾 */
+.wt-dim { position: absolute; inset: 0; background: color-mix(in srgb, var(--overlay) 30%, transparent); }
+.wt-settings { position: absolute; left: 52px; top: 26px; display: flex; width: 368px; height: 210px; overflow: hidden; border-radius: 10px; background: var(--bacEle); box-shadow: var(--shaOutLg); }
+.wt-rail { flex: none; display: flex; flex-direction: column; gap: 1px; width: 112px; padding: 10px 6px; background: var(--wtSide); }
+.wt-rail .wt-row { height: 16px; }
+.wt-rail-head { height: 7px; margin: 2px 0 10px 6px; }
+.wt-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 18px 18px 0; }
+.wt-pane-head { height: 9px; margin-bottom: 4px; border-radius: 4px; }
+.wt-say { align-self: stretch; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding: 12px 10px 8px 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--borPriTra); }
+.wt-copy { align-self: flex-end; display: grid; grid-template-columns: 14px auto; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 5px; }
+.wt-copy .wt-i { grid-area: 1 / 1; color: var(--icoSec); }
+.wt-copy .wt-bar { grid-area: 1 / 2; }
+.wt-done-i { opacity: 0; }
+.wt-copy .wt-done-i { color: var(--gre-tx); }
+[data-art="4"] .wt-copy { animation: wt4-press 5.4s ease-in-out infinite both; }
+[data-art="4"] .wt-copy-i { animation: wt4-copy 5.4s ease-in-out infinite both; }
+[data-art="4"] .wt-done-i { animation: wt4-done 5.4s ease-in-out infinite both; }
+@keyframes wt4-press { 0%, 34% { background-color: transparent; } 38%, 44% { background-color: var(--fillStrong); } 50%, 100% { background-color: transparent; } }
+@keyframes wt4-copy { 0%, 40% { opacity: 1; } 44%, 90% { opacity: 0; } 95%, 100% { opacity: 1; } }
+@keyframes wt4-done { 0%, 40% { opacity: 0; } 44%, 90% { opacity: 1; } 95%, 100% { opacity: 0; } }
+
+/* 减少动态效果（系统的，或 设置 › 外观 的）：图不动，停在每一页最要紧的那一刻（上面不带动画的样子）；翻页只淡入 */
+@keyframes wt-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .wt-scene * { animation: none !important; }
+  .wt-art.from-next, .wt-art.from-prev, .wt-text.on:is(.from-next, .from-prev) { animation: wt-fade 200ms var(--easeOut) both !important; }
+}
+:root[data-reduce-motion] .wt-scene * { animation: none !important; }
+:root[data-reduce-motion] :is(.wt-art, .wt-text.on):is(.from-next, .from-prev) { animation: wt-fade 200ms var(--easeOut) both !important; }

@@ -1,4 +1,6 @@
-import "./workspace-env.mjs";
+// The tests' environment is its importer's, imported before this file: ./workspace-env.mjs, or ./folder-env.mjs for a test on a
+// local folder with the unified folders' switch on. Never imported here (5a-F2): ./workspace-env.mjs pins the switch off where it
+// is unset, at its first import, so that a test of the folders' run alone (./folder-env.mjs, then this file) would run with it off.
 import { JSDOM } from "jsdom";
 import { captureLayout, newContainer, newHost, prepareBlock, removalTarget, takeOut } from "../../src/editor/page/core.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
@@ -153,7 +155,7 @@ export function storage() {
  * the editor reports it (`now`: a discrete one). `pull(t)`: the pull the page takes someone else's writes in
  * with (autosave.mjs `pull`; none: each shown by a reload), made once `t` is.
  */
-export function open(net, local = storage(), { holding = () => false, session = null, tab = "tab", pull = null } = {}) {
+export function open(net, local = storage(), { holding = () => false, session = null, tab = "tab", pull = null, makeRoom = undefined } = {}) {
   browser.route = net;
   const source = net.file;
   net.served.set(hashOf(source), source);
@@ -170,6 +172,7 @@ export function open(net, local = storage(), { holding = () => false, session = 
     applied: (result) => t.conflicts.push(...result.conflicts),
     failed: (reason) => t.failures.push(reason),
     warn: (kind) => t.warnings.push(kind),
+    ...(makeRoom ? { makeRoom } : {}), // room made when the browser refuses the crash buffer (text-view/kept.mjs createKeptRoom)
     reverted: (entries) => t.reverts.push(...entries), // what someone else's write put back, as the editor is told
     lapsed: (keys) => t.lapsed.push(...keys), // and of that, what a later write no longer puts back
     listed: () => { t.listed += 1; }, // words added to what the page could not put back

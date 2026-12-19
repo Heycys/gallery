@@ -16,3 +16,9 @@
   border-left: 3px solid var(--doc-fill-deep, light-dark(#387dc9, #5e87c9));
   background: color-mix(in srgb, var(--doc-fill, light-dark(#e5f2fc, #233850)) 70%, var(--doc-bg));
 }
+
+/* Its text blocks stand compact (--doc-quote-gap: about a paragraph's own line spacing), as a quote's do: its paragraphs,
+   lists and headings (of no weight: its first and last keep no margin outside them, highlight.css); a framed block in it
+   (a code block, a table, a card) keeps its own room, as in a highlight block. */
+:where(.doc-callout) > :where(p) { margin-bottom: var(--doc-quote-gap); }
+:where(.doc-callout) > :where(ul, ol, h1, h2, h3, h4) { margin-block: var(--doc-quote-gap); }

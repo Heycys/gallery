@@ -5,7 +5,6 @@ import { toast } from '../../components/Toast';
 
 type StartupStatus = { enabled: boolean; available: boolean };
 export const startupStore = createStore<StartupStatus & { ready: boolean; busy: boolean }>({ enabled: false, available: false, ready: false, busy: true });
-export const startupEnabled = () => startupStore.get().enabled;
 let generation = 0;
 let reading: Promise<void> | null = null;
 let writing = false;

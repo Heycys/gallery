@@ -1,7 +1,7 @@
 import path from "node:path";
 import vm from "node:vm";
 import { buildSync } from "esbuild";
-import { projectRoot } from "../shared/paths.mjs";
+import { packageRoot, projectRoot } from "../shared/paths.mjs";
 
 // What the kit's runtime reads of the components' descriptions (runtimeDescriptions(), and the
 // flows, FLOWS and FLOW_BLOCKS: src/shared/components/), as the files hold it now. The server and
@@ -15,7 +15,8 @@ const index = path.join(projectRoot, "src", "shared", "components", "index.mjs")
 function view(entry) {
   const { outputFiles } = buildSync({
     stdin: { contents: `import { FLOWS, FLOW_BLOCKS, runtimeDescriptions } from ${JSON.stringify(entry)}; module.exports = { descriptions: runtimeDescriptions(), flows: FLOWS, blockFlows: FLOW_BLOCKS };`, resolveDir: path.dirname(entry), loader: "js" },
-    bundle: true, write: false, format: "cjs", platform: "node", logLevel: "silent",
+    // absWorkingDir: as the kit's builds (kit-build.mjs): not the process's current folder, which esbuild reads, and the folders above it.
+    absWorkingDir: packageRoot, bundle: true, write: false, format: "cjs", platform: "node", logLevel: "silent",
   });
   const sandbox = { module: { exports: null } };
   vm.runInNewContext(outputFiles[0].text, sandbox);

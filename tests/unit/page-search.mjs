@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { findPages, heldList, holdPages, placeIn, readPages, titleIn, webLinkIn } from "../../src/editor/page/links/pages.mjs";
+import { copiedPage, findPages, heldList, holdPages, pastedPage, placeIn, readPages, titleIn, webLinkIn } from "../../src/editor/page/links/pages.mjs";
 import { pageId, pageLink, pageLinks } from "../../src/shared/page-links.mjs";
+import { fullAddress, hashAddress } from "../../src/shared/page-address.mjs";
 
 // The one search of a link's card, a page block's box and "@" (src/editor/page/links/pages.mjs).
 
@@ -21,7 +22,9 @@ const many = pages("甲", "乙", "丙", "丁", "戊", "己", "庚", "辛");
 assert.deepEqual(titles(findPages(many, "")), ["甲", "乙", "丙", "丁", "戊", "己"], "no words: the sidebar's order, six rows");
 assert.equal(findPages(pages(...Array(9).fill("周报")), "周").length, 6, "six rows of a search");
 
-// The list as the server gives it, on a server of its own.
+// The list as the server gives it, on a server of its own. (The process's location put back at the end, as fetch is: kit:check's
+// one process runs database.mjs next, whose preview reads it. 5a-F2: left a local folder's page, its icons came out at ~fp-.)
+const realLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
 globalThis.location = new URL("http://127.0.0.1:4173/generated/below.html");
 const real = globalThis.fetch;
 const answer = (body) => { globalThis.fetch = async () => ({ json: async () => body }); };
@@ -121,4 +124,72 @@ assert.equal(await readPages(), null, "an answer that is no list");
 assert.equal(heldList().links.get("top"), pageLink({ slug: "top", title: "父页面" }), "and the list held stays");
 globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
 assert.equal(await readPages(), null, "no answer: no list, and no error");
+
+// A page block pasted (links/index.mjs drawPasted, 5a-K): the page of the list it leads to, which it is shown as at once (its
+// title now, its icon). A workspace's by its ../<slug>/doc.html read beside its file, as ever.
+answer(workspace);
+const again = await readPages({ slug: "below", title: "子页面" });
+assert.equal(pastedPage(again, "../other/doc.html", null, "below")?.slug, "other", "a workspace's page block: by its address");
+assert.equal(pastedPage(again, "../other/doc.html#b1", null, "below")?.block, "b1", "with its block");
+assert.equal(pastedPage(again, "../nowhere/doc.html", null, "below"), null, "one the list does not hold");
+// A local folder's Gallery document (3e): its list (GET /__gallery/folder/mentions) holds each page with the reference this
+// document writes to it (href, a path from its folder) and its Native ID (target): a page block found as the server draws it.
+const FOLDER = `fp-${"a".repeat(26)}`;
+const own = "f".repeat(26);
+globalThis.location = new URL(`http://127.0.0.1:4173/~${FOLDER}/generated/${own}.html`);
+const id = (n) => `5b0a7c1e-3d2f-4a6b-9c8d-1e2f3a4b5c${String(n).padStart(2, "0")}`;
+answer({
+  ok: true,
+  folderIds: [FOLDER, FOLDER.slice(0, -1) + "b"], // same prefix, no visible pages in the second folder
+  pageConflicts: {}, // registry confirms the page id is unique even across unlisted files
+  pages: [
+    { slug: own, title: "样例", icon: null, parent: "sample", href: "sample.html", target: id(0), folder: FOLDER },
+    { slug: "t".repeat(26), title: "新名字", icon: "🎯", parent: "target", href: "../target/target.html", target: id(1), folder: FOLDER },
+    { slug: "m".repeat(26), title: "笔记", icon: null, parent: null, href: "../%E7%AC%94%E8%AE%B0.md", folder: FOLDER },
+    { slug: "u".repeat(26), title: "没盖章", icon: null, parent: null, href: "../hand.html", folder: FOLDER },
+    { slug: "c".repeat(26), title: "副本一", icon: null, parent: null, href: "../c1.html", target: id(2), folder: FOLDER },
+    { slug: "d".repeat(26), title: "副本二", icon: null, parent: null, href: "../c2.html", target: id(2), folder: FOLDER },
+    { slug: "x".repeat(26), title: "叫 doc.html 的", icon: null, parent: "x", href: "../x/doc.html", folder: FOLDER },
+  ],
+});
+const folder = await readPages({ slug: own, title: "样例" });
+const found = (href, target = null) => pastedPage(folder, href, target, own);
+for (const links of [folder.links, heldList().links, heldList().named]) {
+  const long = links.get(own);
+  assert.equal(fullAddress(location.origin, { slug: own, block: "blockaaa" }, links), location.origin + "/#sample-" + pageId(own) + "/blockaaa", "a confirmed unique page id stays short");
+  const unverified = Object.assign(new Map(links), { folderIds: links.folderIds });
+  assert.equal(fullAddress(location.origin, { slug: own, block: "blockaaa" }, unverified), location.origin + "/#" + long + "/blockaaa", "without the registry, an empty folder may share this one's prefix");
+  assert.equal(hashAddress("sample-aaaaaaaa" + pageId(own), links), null, "never choose a folder by an ambiguous short link");
+  assert.deepEqual(hashAddress(long + "/blockaaa", links), { slug: own, block: "blockaaa" });
+}
+assert.equal(found("../target/target.html", id(1))?.title, "新名字", "by its path and its target: the title it has now");
+assert.equal(found("../target/target.html", id(1).toUpperCase())?.title, "新名字", "a Native ID in another case is the same");
+assert.equal(found("../target/target.html#b1", id(1))?.block, "b1", "with its block");
+assert.equal(found("./../target/./x/../target.html", id(1))?.title, "新名字", "its path's . and .. parts settled");
+assert.equal(found("../old-place/target.html", id(1))?.title, "新名字", "copied from a document of another folder (its path not this one's): by its target");
+assert.equal(found("../target/target.html")?.title, "新名字", "no target written: its path alone");
+assert.equal(found("../笔记.md")?.title, "笔记", "a Markdown document by its path, its escapes read");
+assert.equal(found("../hand.html", id(9))?.title, "没盖章", "its target in no page: the page at its path that has none (not stamped yet)");
+assert.equal(found("../target/target.html", id(9)), null, "its target in no page and the page at its path another's: none (not sure)");
+assert.equal(found("../c1.html", id(2))?.title, "副本一", "two copies of one file: the one at its path");
+assert.equal(found("../elsewhere.html", id(2)), null, "neither at its path: none (no guess)");
+assert.equal(found("#b2")?.title, "样例", "a block of this document");
+assert.equal(found("../x/doc.html")?.title, "叫 doc.html 的", "a file named doc.html (an old workspace's address in shape): by its path all the same");
+assert.equal(found("https://example.com/"), null, "a web page is no page block's");
+assert.equal(found("../nowhere.html"), null, "nothing at its path");
+// Copied from another document of the folders (5a-N: copiedPage, the clipboard's page blocks pasted here): its path read from that
+// document's folder (the list's path to it), then chosen as pastedPage chooses; a block of that document a page block of its block.
+const target = "t".repeat(26), hand = "u".repeat(26);
+assert.equal(copiedPage(folder, "target/target.html", null, hand, own)?.slug, target, "target/target.html copied from ../hand.html (the folder's root): from there, ../target/target.html here");
+assert.equal(copiedPage(folder, "target/target.html", null, hand, own)?.href, "../target/target.html", "its path from this document");
+assert.equal(copiedPage(folder, "../target/target.html", null, "x".repeat(26), own)?.slug, target, "copied from ../x/doc.html: ../x/../target/target.html, the target's path from here");
+assert.equal(copiedPage(folder, "../target/target.html", null, "x".repeat(26), own)?.target, id(1), "with its Native ID, which the block copied had not");
+assert.equal(copiedPage(folder, "nowhere.html", null, target, own), null, "a path from that document's folder that leads to no page here: none (pasted as it came)");
+assert.equal(copiedPage(folder, "../target/target.html", id(1), "c".repeat(26), own)?.slug, target, "its own target: chosen by it as ever");
+assert.deepEqual((({ slug, block, href, target }) => ({ slug, block, href, target }))(copiedPage(folder, "#fromhere", null, target, own)), { slug: target, block: "fromhere", href: "../target/target.html", target: id(1) }, "a block of the document copied from: that page's block, its path and Native ID");
+assert.equal(copiedPage(folder, "#fromhere", null, "z".repeat(26), own), null, "copied from a document the list holds not: none");
+assert.equal(copiedPage(folder, "#b1", null, own, own), null, "copied from this document itself: none (pasted as the page's own)");
+assert.equal(copiedPage(folder, "https://example.com/", null, target, own), null, "a web page: none");
 globalThis.fetch = real;
+if (realLocation) Object.defineProperty(globalThis, "location", realLocation);
+else delete globalThis.location;

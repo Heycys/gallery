@@ -1,6 +1,7 @@
 import { t } from "../../../shared/i18n/index.mjs";
 import { Z } from "../../../shared/layers.mjs";
 import { PANEL_STYLE, barPlace, onPanels, panelGone, panelMoved, panelShown, roomAtRight } from "../panel.mjs";
+import { said } from "../outside.mjs";
 import { tooltip } from "../tooltip.mjs";
 import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "../ui.mjs";
 
@@ -17,6 +18,17 @@ import { addStyle, element, fadeIn, fadeOut, mount, textButton } from "../ui.mjs
 // (the primary one: the pale blue), in the editor's one button look (look.mjs BUTTONS: no line, no fill
 // until the pointer is on it). Reverted, it says so and offers
 // 撤销 for UNDO_SHOWN.
+//
+// On a local folder's document (outside.mjs: someone else's write is 外部修改, whoever wrote it) its words say 外部修改
+// where a Gallery document's say the Agent; and what changed of the file that shows nowhere on the page (the review's
+// `hidden`: its front matter, a comment, a link's definition, its line endings) adds 「文件里还有页面上看不到的改动 · 查看」
+// after the numbers (or in their place, when no block changed), 查看 opening the file's lines compared (lines.mjs).
+//
+// Where what it deleted holds blocks the reader had just written and saved, taken out with no card raised (an Agent's write
+// from an old copy that looks like a replacement, or one that saw them: the review's `mine`, the service's, docs/editor.md
+// "Agent's changes"), the same gray words after the numbers say how many: 「删掉的里有 N 块是你刚写的 · 查看」, 查看 marking
+// what was deleted (the red switch on) and bringing the first of them into sight (`viewMine`). Only said, nothing raised:
+// it goes with the bar (确认, 撤回, the review over).
 //
 // Where it stands: on the bottom line, 16px up like the panels, in the middle of the page. A conflict
 // card at the left or the lost texts at the right that would reach under it (closer than 8px to it
@@ -63,6 +75,9 @@ const STYLE = `
   .ge-changes .ge-changes-minus[aria-pressed="true"] { background: var(--ge-diff-del-btn); }
   .ge-changes .ge-changes-minus[aria-pressed="true"]:is(:hover, :focus-visible) { background: var(--ge-diff-del-btn-hover); }
   .ge-changes .ge-changes-minus[aria-pressed="true"]:active { background: var(--ge-diff-del-btn-press); }
+  /* What changed of the file that shows nowhere on the page: words in the secondary ink, 查看 a small button of the bar's. */
+  .ge-changes-hidden { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; color: var(--ge-tx2); }
+  .ge-changes .ge-changes-hidden > .ge-btn { height: 26px; padding: 0 8px; }
   @media print { .ge-changes { display: none; } }
 `;
 
@@ -73,11 +88,12 @@ const BOTTOM = 16;
 export { barPlace }; // (panel.mjs: the notice stands by the same rule)
 
 /**
- * The bar: { counts(counts), reverted(left, undo), sync(), hide(), node }. revert(), accept(): what its
+ * The bar: { counts(counts, { hidden, untaken, mine }), reverted(left, undo), sync(), hide(), node }. revert(), accept(): what its
  * buttons do; shown(name): whether the switch of preference `name` (showChangesAdded, showChangesRemoved) is
- * on; toggle(name): what a press on it does (sync() then shows the new state).
+ * on; toggle(name): what a press on it does (sync() then shows the new state); view(): 查看 of what changed of the file
+ * that shows nowhere on the page (`hidden`); viewMine(): 查看 of the deleted blocks the reader had just written (`mine`: how many).
  */
-export function createBar({ revert, accept, shown, toggle }) {
+export function createBar({ revert, accept, shown, toggle, view = () => {}, viewMine = () => {} }) {
   addStyle(PANEL_STYLE);
   addStyle(STYLE);
   let bar = null;
@@ -111,7 +127,7 @@ export function createBar({ revert, accept, shown, toggle }) {
   if (typeof MutationObserver === "function") new MutationObserver(place).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   addEventListener("doc-side-room", place);
   const made = () => {
-    if (!bar) bar = mount(element("div", { class: "ge-changes", role: "region", "aria-label": t("Agent 的修改"), "aria-live": "polite", hidden: "" }), { beside: true });
+    if (!bar) bar = mount(element("div", { class: "ge-changes", role: "region", "aria-label": said(t("Agent 的修改"), t("外部修改")), "aria-live": "polite", hidden: "" }), { beside: true });
     return bar;
   };
   // A switch: the number, on or off as the reader keeps it (aria-pressed), with what it does now and what a press does in its
@@ -154,21 +170,27 @@ export function createBar({ revert, accept, shown, toggle }) {
     if (node.hidden) {
       fadeIn(node);
       panelShown(node);
-    }
+    } else if (node.getAnimations?.().length) fadeIn(node); // hide()'s fade-out under way (撤销 a moment ago, a review read at once): kept, not hidden as it ends
     place();
   };
   return {
     get node() { return bar; },
-    counts({ added = 0, changed = 0, removed = 0 }) {
+    counts({ added = 0, changed = 0, removed = 0 }, { hidden = false, untaken = false, mine = 0 } = {}) {
       const plus = added + changed;
       const minus = removed + changed;
       numbers = { added, changed, removed };
       show(
-        element("span", { class: "ge-changes-what", text: t("Agent 已修改") }),
+        element("span", { class: "ge-changes-what", text: said(t("Agent 已修改"), t("外部修改")) }),
         element("span", { class: "ge-changes-count" },
           ...(plus ? [switchOf("showChangesAdded", plus)] : []),
-          ...(minus ? [switchOf("showChangesRemoved", minus)] : [])),
-        explained(textButton(t("撤回"), revert, { "data-action": "revert" }), t("撤回 Agent 的这些修改，你自己的修改会保留")),
+          ...(minus ? [switchOf("showChangesRemoved", minus)] : []),
+          ...(mine > 0 ? [element("span", { class: "ge-changes-hidden", "data-mine": String(mine) }, t("删掉的里有 {0} 块是你刚写的", mine), " · ", explained(textButton(t("查看"), viewMine, { "data-action": "view-mine" }), t("标出被删掉的、你刚写的内容")))] : []),
+          ...(hidden ? [element("span", { class: "ge-changes-hidden", "data-hidden": "" }, t("文件里还有页面上看不到的改动"), " · ", explained(textButton(t("查看"), view, { "data-action": "view-lines" }), t("看文件原文里改了哪几行")))] : [])),
+        // A reader's edit the review's baseline did not take (changes.mjs `untaken`, the recheck's low 7): said at once, the marks
+        // the reader's too, and no 撤回 offered (the server refuses it: it would take the reader's edit out too).
+        ...(untaken
+          ? [element("span", { class: "ge-changes-hidden", "data-untaken": "" }, said(t("你在这期间的修改没能和 Agent 的修改分开：标出的也含你自己的修改，没法只撤回 Agent 的"), t("你在这期间的修改没能和外部修改分开：标出的也含你自己的修改，没法只撤回外部修改")))]
+          : [explained(textButton(t("撤回"), revert, { "data-action": "revert" }), said(t("撤回 Agent 的这些修改，你自己的修改会保留"), t("撤回这些外部修改，你自己的修改会保留")))]),
         explained(textButton(t("确认"), accept, { primary: true, "data-action": "accept" }), t("保留这些修改，不再标出")),
       );
     },
@@ -183,7 +205,7 @@ export function createBar({ revert, accept, shown, toggle }) {
     // Reverted `left` ms ago at most: 撤销 offered until UNDO_SHOWN is over.
     reverted(left, undo) {
       show(
-        element("span", { class: "ge-changes-what", text: t("已撤回 Agent 的修改") }),
+        element("span", { class: "ge-changes-what", text: said(t("已撤回 Agent 的修改"), t("已撤回外部修改")) }),
         textButton(t("撤销"), undo, { "data-action": "undo" }),
       );
       timer = setTimeout(() => this.hide(), Math.max(0, left));

@@ -1,0 +1,4 @@
+{
+  // compiler options
+  "compilerOptions": { "strict": true, /* on */ "target": "es2022", },
+}

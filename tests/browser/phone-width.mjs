@@ -10,6 +10,7 @@
 // preview) but the words, which broke already. A formula block made of one with a bare < or > edits as any: its TeX in
 // the formula editor as written, written back as the editor writes one (&lt; and &gt;).
 import fs from "node:fs/promises";
+import { STARTER_AREA } from "./scenarios/sidebar-places.mjs";
 import path from "node:path";
 
 // A picture 900px wide.
@@ -103,9 +104,10 @@ const frames = (t) => t.page.evaluate(() => {
 
 async function writeCases(t, slug) {
   t.newReport(slug, "窄屏");
-  await fs.mkdir(path.join(t.root, "reports", slug, "assets"), { recursive: true });
-  await fs.writeFile(path.join(t.root, "reports", slug, "assets", "wide.svg"), WIDE_SVG);
-  await t.agentEdit((html) => html.replace(/<section class="doc-section"[^>]*data-doc-placeholder[\s\S]*?<\/section>/, CASES), slug);
+  // (Beside the document: <studio>/<slug>/assets/.)
+  await fs.mkdir(path.join(t.dir(slug), "assets"), { recursive: true });
+  await fs.writeFile(path.join(t.dir(slug), "assets", "wide.svg"), WIDE_SVG);
+  await t.agentEdit((html) => html.replace(STARTER_AREA, CASES), slug);
 }
 
 export const phoneWidthScenarios = {
@@ -126,6 +128,7 @@ export const phoneWidthScenarios = {
     t.check(await page.evaluate(() => [...document.querySelectorAll("main .doc-math-block")].some((node) => node.getAttribute("data-ge-kind") === "tex" && node.textContent.includes("A20"))),
       "the paragraph of one display formula with a bare > is a formula block of the page");
 
+    const before = await t.read("narrow");
     const url = t.exportReport("narrow");
     await page.goto(url, { waitUntil: "load" });
     await page.waitForSelector("[data-doc-drawn]", { timeout: 15000 });
@@ -136,7 +139,9 @@ export const phoneWidthScenarios = {
     t.check(exportedFrames.display?.scrolls && exportedFrames.display.inside > exportedFrames.display.room && exportedFrames.piece?.scrolls && exportedFrames.piece.inside > exportedFrames.piece.room && exportedFrames.picture && exportedFrames.mark,
       "the export: a display formula in an item and a formula's wide piece scroll in their room, the picture fits, a tie's mark on the line", JSON.stringify(exportedFrames));
     const file = await t.read("narrow");
-    t.check(/<div class="doc-math-block"[^>]*>\\\[ \\text\{A20 这一对排对\} \\iff \\lvert \\bar Y_A - \\bar Y_B \\rvert &gt; 1\.96/.test(file), "the export wrote it a formula block, its > as &gt;", file.match(/[^\n]*A20[^\n]*/)?.[0]);
+    // An export writes nothing back into the file (2a: written back in place, by an edit alone); the old check (the export wrote
+    // it a formula block) is no more.
+    t.check(file === before, "the export wrote nothing back into the file (2a)", file.match(/[^\n]*A20[^\n]*/)?.[0]);
 
     await page.setViewport({ width: 1024, height: 800 });
     await t.sleep(300);
@@ -151,7 +156,7 @@ export const phoneWidthScenarios = {
   async angledFormula(t) {
     const { page } = t;
     t.newReport("angled", "尖括号");
-    await t.agentEdit((html) => html.replace(/<section class="doc-section"[^>]*data-doc-placeholder[\s\S]*?<\/section>/, String.raw`<section class="doc-section">
+    await t.agentEdit((html) => html.replace(STARTER_AREA, String.raw`<section class="doc-section">
       <h2>判定</h2>
       <p>前面的话。</p>
       <p>\[ \text{排对} \iff \lvert \bar Y_A - \bar Y_B \rvert > 1.96\,\sqrt{\sigma_A^2 + \sigma_B^2} \]</p>
@@ -174,8 +179,10 @@ export const phoneWidthScenarios = {
     await t.type("新");
     await t.settle();
     let file = await t.read("angled");
-    t.check(file.includes(String.raw`<div class="doc-math-block">\[ \text{排对} \iff \lvert \bar Y_A - \bar Y_B \rvert &gt; 1.96\,\sqrt{\sigma_A^2 + \sigma_B^2} \]</div>`) && file.includes(String.raw`<div class="doc-math-block">\[ p &lt; 0.05 \]</div>`) && file.includes("前面的话。新"),
-      "the first edit writes them formula blocks, < and > as &lt; and &gt;", file.match(/<main[\s\S]*<\/main>/)?.[0]);
+    // Written back in place (2a): the typing alone, the two paragraphs of a formula as the Agent wrote them (the preview reads them
+    // as formula blocks each time). The first edit used to write the whole page anew, the formulas as blocks.
+    const formulas = written.split("\n").filter((line) => line.includes("<p>\\[")).map((line) => line.trim());
+    t.check(formulas.length === 2 && formulas.every((line) => file.includes(line)) && /<p[^>]*>前面的话。新<\/p>/.test(file), "the first edit writes the typing alone, the formulas as written (2a)", file.match(/<main[\s\S]*<\/main>/)?.[0]);
     const [, second] = await blocks();
     await page.mouse.click(second.x, second.y);
     await t.sleep(300);

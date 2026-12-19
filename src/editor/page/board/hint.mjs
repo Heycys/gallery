@@ -146,7 +146,7 @@ export function showHint(map, { hosted = false } = {}) {
     window.focus();
     navigator.clipboard?.writeText(ask).then(() => {
       copy.textContent = t("已复制");
-      say(t("已复制这句话，发给 Agent 就行"));
+      say(t("已复制，交给 Agent 就行"));
     }, () => say(t("没能复制：浏览器不允许写剪贴板。"), "error"));
   });
   close.addEventListener("click", async () => {
@@ -181,7 +181,7 @@ export function showBlank(map) {
     window.focus(); // as the first-open note's 复制: Chrome writes no clipboard of a document without the focus
     navigator.clipboard?.writeText(ask).then(() => {
       copy.textContent = t("已复制");
-      say(t("已复制这句话，发给 Agent 就行"));
+      say(t("已复制，交给 Agent 就行"));
     }, () => say(t("没能复制：浏览器不允许写剪贴板。"), "error"));
   });
   main.append(note);

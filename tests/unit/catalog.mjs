@@ -1,4 +1,5 @@
 import "./workspace-env.mjs";
+import { openFolder } from "./folder-env.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -6,7 +7,6 @@ import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { createEditService } from "../../src/editor/service.mjs";
 import { findBlocks } from "../../src/editor/source.mjs";
 import { ASSETS } from "../../src/render/assets.mjs";
 import { componentFailures, componentNotes } from "../../src/render/component-checks.mjs";
@@ -14,6 +14,7 @@ import { renderReportHtml } from "../../src/render/report-html.mjs";
 import { parseReport } from "../../src/render/report-tree.mjs";
 import { API_VERSION, KIT_ASSETS, catalogStamp, componentSettings, currentCatalog, descriptionOf, descriptionsOf, forgetCatalog, keepCatalog, menuOf, packageStates, packageTags, problemIn, readCatalog, settingsLine, settingsProblem, templateProblem, writeComponentSettings } from "../../src/shared/component-catalog.mjs";
 import { createCatalogWatch } from "../../src/server/catalog-watch.mjs";
+import { holdMapApart } from "../../src/server/page-pipeline.mjs";
 import { createComponentSettings } from "../../src/server/component-settings.mjs";
 import { BLOCK_ICON, CODE_ICON, SECTION_ICON } from "../../src/editor/components/icons.mjs";
 import { followSettings } from "../../src/editor/components/installed/served.mjs";
@@ -21,12 +22,17 @@ import { COMPONENTS } from "../../src/shared/components/index.mjs";
 import { inDocumentMenus, unlistedBy } from "../../src/shared/components/installed.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { runJob } from "../../src/transfer/jobs.mjs";
+import { globalPlaces, internalWorkspace } from "../../src/shared/gallery-paths.mjs";
+import { SETTINGS_MARK } from "../../src/shared/places.mjs";
+import { placed } from "./fixtures/placed.mjs";
 
 // The catalog of a workspace's component packages (src/shared/component-catalog.mjs): every field
 // of a manifest read and held, a package with a problem left out with
-// why, and nothing else touched by it; a package's stamps; what gallery.json says of the components;
+// why, and nothing else touched by it; a package's stamps; what settings.json says of the components;
 // the catalog a process keeps and how the server takes a new one (src/server/catalog-watch.mjs), each
 // case with times of its own.
+// The custom blocks in the asset folder (GALLERY_ASSETS_DIR, ~/.gallery's place: components/ of the test's own folder), their
+// settings in settings.json of a data folder of the test's own (GALLERY_DATA_DIR), Gallery's by where it is: no mark asked of it.
 
 const page = (body) => `<!doctype html>
 <html lang="zh-CN">
@@ -43,8 +49,17 @@ const page = (body) => `<!doctype html>
 `;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-catalog-"));
-const workspace = process.env.GALLERY_DEFAULT_WORKSPACE;
+const workspace = process.env.GALLERY_DEFAULT_WORKSPACE, assets = process.env.GALLERY_ASSETS_DIR, dataBefore = process.env.GALLERY_DATA_DIR;
 process.env.GALLERY_DEFAULT_WORKSPACE = root;
+process.env.GALLERY_ASSETS_DIR = root;
+process.env.GALLERY_DATA_DIR = path.join(root, "data");
+fs.mkdirSync(process.env.GALLERY_DATA_DIR);
+// The components' settings: settings.json of the data folder.
+const settingsFile = globalPlaces().settings;
+// What the catalog in use is kept by: the app host's own key (<data>/workspace, a server's internalWorkspace(), which is never
+// made: a key alone), the test root no more.
+const home = internalWorkspace();
+const settingsTemps = () => fs.readdirSync(path.dirname(settingsFile)).filter((name) => name.includes("settings.json") && name !== "settings.json");
 const folderOf = (id) => path.join(root, "components", ...id.split("/"));
 const put = (id, file, text) => {
   fs.mkdirSync(path.dirname(path.join(folderOf(id), file)), { recursive: true });
@@ -84,7 +99,9 @@ try {
     assert.equal(brief.parts.title.at, ":scope > h3", "its other parts as written");
     const manifestText = fs.readFileSync(path.join(root, "components", "local", "brief", "component.json"), "utf8");
     assert.equal(brief.definition, createHash("sha256").update(manifestText).digest("hex").slice(0, 16), "its definition the manifest's text, the `at` it was given no part of it");
+    process.env.GALLERY_ASSETS_DIR = path.join(root, "nowhere"); // an asset folder with no components/ (the switch on: the root asked is not where they are)
     assert.deepEqual(readCatalog(path.join(root, "nowhere")), { packages: new Map(), problems: new Map(), settings: { hidden: [], disabled: [], shown: [], unlisted: [], listed: [], net: {}, packs: {}, packsOff: [] }, packs: new Map(), stamp: catalogStamp({ packages: new Map(), problems: new Map() }) }, "no folder, no packages");
+    process.env.GALLERY_ASSETS_DIR = root;
 
     write("local/full", {
       runtime: { generated: [".board", ":scope > .made, .other"], attrs: { table: ["hidden"], ":scope": ["data-ready"] } },
@@ -113,7 +130,7 @@ try {
     // A block of the kit's own may have files of its own that a page holding one loads (its description's
     // `assets`: the database's, a React drawing no package has a use for).
     const blocksOwn = new Set(COMPONENTS.flatMap((component) => component.assets ?? []));
-    assert.deepEqual(ASSETS.filter((asset) => !KIT_ASSETS.has(asset.id) && !asset.always && !asset.added && !asset.page && !blocksOwn.has(asset.id)).map(({ id }) => id), [], "every file of the kit's a page does not have anyway can be asked for (a custom page's own, the board's, on every custom page and asked for by none), or is a block's of the kit's own");
+    assert.deepEqual(ASSETS.filter((asset) => !KIT_ASSETS.has(asset.id) && !asset.always && !asset.added && !asset.page && !asset.trusted && !asset.frame && !blocksOwn.has(asset.id)).map(({ id }) => id), [], "every file of the kit's a page does not have anyway can be asked for (a custom page's own, the board's, on every custom page and asked for by none), or is a block's of the kit's own, or the trusted page's (in place of another: chart-frames.js) or the chart sandbox's (chart-frame.js)");
     assert.deepEqual([...blocksOwn].filter((id) => !KIT_ASSETS.has(id)).sort(), ["database", "database-styles"], "the files only a block of the kit's own loads");
   }
 
@@ -350,12 +367,12 @@ try {
     assert.deepEqual(Object.keys(broken), ["id", "problem"]);
     assert.match(broken.problem.zh, /apiVersion 2/);
     assert.match(broken.problem.en, /needs apiVersion 2/);
-    const { html } = renderReportHtml(page("<p>词</p>"), { slug: "t", mode: "preview" });
+    const { html } = renderReportHtml(page("<p>词</p>"), { ...placed("t", root), mode: "preview" });
     assert.ok(html.includes('DocKit.describe({"id":"local/strip"') && html.includes('DocKit.describe({"id":"local/later","problem"'), "written in a preview, an instance of it there or not");
-    assert.ok(!renderReportHtml(page("<p>词</p>"), { slug: "t" }).html.includes("DocKit.describe"), "and in no export");
+    assert.ok(!renderReportHtml(page("<p>词</p>"), { ...placed("t", root) }).html.includes("DocKit.describe"), "and in no export");
     put("local/case", "component.json", '{ "id": "</script><script>alert(1)</script>" }');
     forgetCatalog();
-    assert.ok(!renderReportHtml(page("<p>词</p>"), { slug: "t", mode: "preview" }).html.includes("<script>alert"), "what a manifest says stays in its string");
+    assert.ok(!renderReportHtml(page("<p>词</p>"), { ...placed("t", root), mode: "preview" }).html.includes("<script>alert"), "what a manifest says stays in its string");
     fs.rmSync(folderOf("local/case"), { recursive: true });
   }
 
@@ -499,9 +516,15 @@ try {
     put("local/optional", "template.html", '<div data-doc-component="local/optional"><script type="application/json">{}</script></div>');
     put("local/broken", "component.json", "{ id: ");
     forgetCatalog();
-    const { snippet } = createEditService({ reportsDirectory: root }).preview("t", page("<p>词</p>"), { kitTags: (ids) => ids.map((id) => `<script data-doc-kit="${id}"></script>`) });
+    // The preview's map: an edit engine of a folder of its own (the catalog it reads is the asset folder's, above, not this
+    // folder's: an engine's preview reads no file of its mount).
+    const previewFolder = await openFolder({});
+    const { snippet } = previewFolder.runtime.galleryEdits().preview("t", page("<p>词</p>"), { kitTags: (ids) => ids.map((id) => `<script data-doc-kit="${id}"></script>`) });
     const written = /<script type="application\/json" id="doc-edit-map" data-doc-dev>(.*)<\/script>/.exec(snippet)[1];
     assert.ok(!written.includes("<"), "a template's markup stays in the map's text");
+    // The real snippet is one whose map the page's pipeline holds apart while it makes the page (md-s11): a map whose start tag
+    // changed would be read whole again, every page slower, with no other test to tell (page-pipeline.mjs MAP_START).
+    assert.ok(holdMapApart(snippet), "the editor's own snippet has its map held apart while its page is made");
     const map = JSON.parse(written);
     const odd = [...Object.keys(shapes), "too-many", "loose", "optional"].map((name) => `local/${name}`);
     assert.deepEqual(map.components.map(({ id }) => id), ["local/alpha", "local/asks", "local/brief", "local/kanban", "local/menu", "local/other", "local/rows", "local/scorecard", "local/spoken", "local/strip", "local/stamped", "local/tally", "local/two", ...odd].sort(), "each package that loads, by id");
@@ -512,12 +535,12 @@ try {
       template: '<div data-doc-component="local/menu"><h3>题</h3></div>', picture: { light: `/__gallery/components/local/menu/preview-light.webp?v=${stamp}`, dark: `/__gallery/components/local/menu/preview-dark.webp?v=${stamp}`, en: { light: `/__gallery/components/local/menu/preview-light.en.webp?v=${stamp}`, dark: `/__gallery/components/local/menu/preview-dark.en.webp?v=${stamp}` } }, state: "normal", places: ["document"], listed: true, needs: [], settings: [], markdown: "parts",
       tags: packageTags(currentCatalog().packages.get("local/menu")), kit: [], pack: { id: "local", name: { zh: "默认块包", en: "Default pack" } },
     }, "what the menu shows and what it puts in, and what loads it in a page served without it");
-    fs.writeFileSync(path.join(root, "gallery.json"), JSON.stringify({ gallery: "workspace", version: 1, components: { hidden: ["quote", "local/menu", "code"] } }));
+    fs.writeFileSync(settingsFile, JSON.stringify({ ...SETTINGS_MARK, components: { hidden: ["quote", "local/menu", "code"] } }));
     forgetCatalog();
-    const heldBack = JSON.parse(/<script type="application\/json" id="doc-edit-map" data-doc-dev>(.*)<\/script>/.exec(createEditService({ reportsDirectory: root }).preview("t", page("<p>词</p>")).snippet)[1]);
-    assert.deepEqual(heldBack.hidden, ["quote", "local/menu", "code"], "a page's `hidden` is gallery.json's, as the event stream says it");
+    const heldBack = JSON.parse(/<script type="application\/json" id="doc-edit-map" data-doc-dev>(.*)<\/script>/.exec(previewFolder.runtime.galleryEdits().preview("t", page("<p>词</p>")).snippet)[1]);
+    assert.deepEqual(heldBack.hidden, ["quote", "local/menu", "code"], "a page's `hidden` is settings.json's, as the event stream says it");
     assert.equal(heldBack.components.find(({ id }) => id === "local/menu").state, "hidden");
-    fs.rmSync(path.join(root, "gallery.json"));
+    fs.rmSync(settingsFile);
     forgetCatalog();
     assert.ok(map.components.find(({ id }) => id === "local/brief").template.includes('data-doc-slot="body"'), "a package with a slot has its template in the map, as any");
     const alpha = map.components.find(({ id }) => id === "local/alpha");
@@ -527,6 +550,11 @@ try {
     assert.equal(template("local/other"), null, "and so does another package's");
     assert.equal(template("local/spoken"), '<section data-doc-component="local/spoken"><h3>题</h3></section>', "one element, a comment beside it left out");
     assert.deepEqual(map.components.find((entry) => entry.id === "local/asks").kit, ['<script data-doc-kit="dialogs"></script>'], "the tags of the kit's files it asks for, as the render writes them");
+    // 5a-Y: and those of each of the kit's own components that asks for files, by its id (service.mjs blockKit): what a block
+    // made on the page brings where it uses one (page/kit.mjs).
+    assert.deepEqual(Object.keys(map.kit).sort(), COMPONENTS.filter((component) => (component.assets ?? []).length > 0).map(({ id }) => id).sort(), "the map's `kit`: each of the kit's components that asks for files");
+    assert.deepEqual([map.kit.table, map.kit.math], [['<script data-doc-kit="tables"></script>'], ["katex-styles", "katex", "katex-auto-render", "math"].map((id) => `<script data-doc-kit="${id}"></script>`)], "its tags, as kitTags gives them for its assets");
+    assert.deepEqual(heldBack.kit, {}, "none where the server gives no tags");
     for (const name of [...Object.keys(shapes), "too-many"]) assert.equal(template(`local/${name}`), null, `no menu offers ${shapes[name] ?? name}`);
     assert.equal(template("local/loose"), '<div data-doc-component="local/loose"><h3>题<br></h3><p>段<b>词</b></p></div>', "what the parser put right is right in what is written, what it dropped stays out");
     assert.equal(template("local/optional"), '<div data-doc-component="local/optional"><script type="application/json">{}</script></div>', "an optional part left out, and data, which is no code");
@@ -540,14 +568,15 @@ try {
     assert.deepEqual([why("local/alpha"), why("local/menu"), why("local/strip"), why("local/tally")], [null, null, null, null], "none, or one of a package with no template");
     for (const id of ["local/menu", "local/alpha", "local/two", "local/other", "local/spoken", "local/asks", "local/broken", ...odd]) fs.rmSync(folderOf(id), { recursive: true });
     forgetCatalog();
+    await previewFolder.close();
   }
 
-  // ---------- what gallery.json says of the components ----------
+  // ---------- what settings.json says of the components ----------
   {
-    const file = path.join(root, "gallery.json");
+    const file = settingsFile;
     const NONE = { hidden: [], disabled: [], shown: [], unlisted: [], listed: [], net: {}, packs: {}, packsOff: [] };
     const say = (value) => fs.writeFileSync(file, typeof value === "string" ? value : `${JSON.stringify(value)}\n`);
-    const ours = (components) => ({ gallery: "workspace", version: 1, components });
+    const ours = (components) => ({ ...SETTINGS_MARK, components });
     assert.deepEqual(componentSettings(), NONE, "no file: nothing is hidden");
 
     // A file edited by hand holds what it holds, and the catalog is read whatever that is. One that
@@ -561,15 +590,15 @@ try {
       assert.equal(Boolean(problem), typeof junk === "string", "why, where it is not the mark's");
     }
     say("{ half");
-    assert.deepEqual(settingsProblem(readCatalog()), { zh: "gallery.json 读不出来：改好这个文件后再试", en: "gallery.json can't be read: fix the file and try again" }, "in both languages");
+    assert.deepEqual(settingsProblem(readCatalog()), { zh: `${file} 读不出来：改好这个文件后再试`, en: `${file} can't be read: fix the file and try again` }, "in both languages, with the file's path (settings.json's, since the switch is always on)");
     say({ name: "another program" });
-    assert.deepEqual(settingsProblem(readCatalog()), { zh: "gallery.json 不是 Gallery 的文件", en: "gallery.json isn't Gallery's file" });
+    assert.equal(settingsProblem(readCatalog()), null, "settings.json is Gallery's by where it is: no mark asked of it (places.mjs settingsTextOf)");
     say(ours({}));
     assert.equal(settingsProblem(readCatalog()), null, "one that reads has none");
     assert.deepEqual(readCatalog().settings, NONE, "nor a word of it");
     // While it does not read, what held it goes on by what it said last: nothing turns on by a slip.
     const lastGood = { hidden: ["code"], disabled: ["local/tally"], shown: [] };
-    say(`{ "gallery": "workspace", "version": 1, "components": { "disabled": ["local/tally"], } }`);
+    say(`{ "gallery": "settings", "version": 1, "components": { "disabled": ["local/tally"], } }`);
     const slipped = readCatalog(root, lastGood);
     assert.ok(!slipped.packages.has("local/tally") && slipped.problems.get("local/tally").off, "held, the package stays off");
     assert.deepEqual([slipped.settings.hidden, slipped.settings.disabled], [lastGood.hidden, lastGood.disabled], "and what is hidden stays");
@@ -585,11 +614,11 @@ try {
     say(`\uFEFF${JSON.stringify(ours({ hidden: ["code"] }))}`);
     assert.deepEqual(componentSettings().hidden, ["code"], "an editor's byte-order mark");
     say({ name: "another program", components: { hidden: ["code"] } });
-    assert.deepEqual(componentSettings(), NONE, "another program's file of that name says nothing of Gallery's");
+    assert.deepEqual(componentSettings().hidden, ["code"], "whatever else it says: Gallery's file by where it is");
 
     // Normal, hidden and disabled, and what each is to what reads a catalog.
     const uses = page('<div data-doc-component="local/tally" class="tally"><h3>题</h3></div>');
-    const shown = (mode) => renderReportHtml(uses, { slug: "t", mode, reportsDirectory: root }).html;
+    const shown = (mode) => renderReportHtml(uses, { ...placed("t", root), mode }).html;
     say(ours({}));
     forgetCatalog();
     const normal = readCatalog();
@@ -664,12 +693,12 @@ try {
       // Written as the switch writes it: shown only where it holds something or was there.
       say(ours({ hidden: [], disabled: [] }));
       await writeComponentSettings(root, { id: "local/board", shown: true });
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "gallery.json"), "utf8")).components, { hidden: [], disabled: [], shown: ["local/board"] }, "a page's block turned on");
+      assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")).components, { hidden: [], disabled: [], shown: ["local/board"] }, "a page's block turned on");
       await writeComponentSettings(root, { id: "local/board", shown: false });
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "gallery.json"), "utf8")).components, { hidden: [], disabled: [], shown: [] }, "and off again, the list kept");
+      assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")).components, { hidden: [], disabled: [], shown: [] }, "and off again, the list kept");
       say(ours({}));
       await writeComponentSettings(root, { id: "local/strip", hidden: true });
-      assert.ok(!("shown" in JSON.parse(fs.readFileSync(path.join(root, "gallery.json"), "utf8")).components), "a file that never had it gets none");
+      assert.ok(!("shown" in JSON.parse(fs.readFileSync(settingsFile, "utf8")).components), "a file that never had it gets none");
       fs.rmSync(folderOf("local/board"), { recursive: true });
       say(ours({}));
     }
@@ -708,7 +737,7 @@ try {
     }
 
     // A manifest's `listed: false` (2026-11-20, Gallery's card and chart card): the master switch off until the
-    // user turns it on, which gallery.json's `listed` says (unlistedBy); an entry of `unlisted` of before says
+    // user turns it on, which settings.json's `listed` says (unlistedBy); an entry of `unlisted` of before says
     // nothing of it then. The same rule on the server, in a row, on the page's line and in its own list.
     {
       write("local/quiet", { listed: false });
@@ -733,18 +762,18 @@ try {
       assert.equal(entries[0].state, "hidden", "and a line without it: off again");
       // The dialog's switch writes `listed` for it, and takes it out of `unlisted` as it turns on.
       say(ours({ unlisted: ["local/quiet"] }));
-      forgetCatalog(root);
-      const panel = createComponentSettings({ root, taken: () => forgetCatalog(root) });
+      forgetCatalog(home);
+      const panel = createComponentSettings({ root: home, taken: () => forgetCatalog(home) });
       let answer = await panel.write({ id: "local/quiet", unlisted: false });
       assert.deepEqual([JSON.parse(fs.readFileSync(file, "utf8")).components.listed, JSON.parse(fs.readFileSync(file, "utf8")).components.unlisted, answer.packages.find(({ id }) => id === "local/quiet").unlisted], [["local/quiet"], [], false], "on: in listed, out of unlisted");
       answer = await panel.write({ id: "local/quiet", unlisted: true });
       assert.deepEqual([JSON.parse(fs.readFileSync(file, "utf8")).components.listed, answer.packages.find(({ id }) => id === "local/quiet").unlisted, answer.packages.find(({ id }) => id === "local/quiet").state], [[], true, "hidden"], "off: out of listed");
       write("local/quiet", { listed: "no" });
-      forgetCatalog(root);
+      forgetCatalog(home);
       assert.ok(readCatalog().problems.has("local/quiet"), "a listed that is no boolean keeps it from loading");
       fs.rmSync(folderOf("local/quiet"), { recursive: true });
       say(ours({}));
-      forgetCatalog(root);
+      forgetCatalog(home);
     }
 
     // The reader's consents to the net (components.net): of a package, the hosts its needs
@@ -770,10 +799,10 @@ try {
       await writeComponentSettings(root, { id: "local/rates", hidden: true });
       assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).components.net, { "local/other": ["x.example.com"] }, "another switch leaves the consents as they are");
       // The switch of 设置 › 组件列表: all of a block's hosts at once, or none; refused for a block that names none, or a built-in.
-      keepCatalog(root, readCatalog());
-      const switches = createComponentSettings({ root, taken: () => keepCatalog(root, readCatalog()) });
+      keepCatalog(home, readCatalog());
+      const switches = createComponentSettings({ root: home, taken: () => keepCatalog(home, readCatalog()) });
       let said = await switches.write({ id: "local/rates", net: true });
-      assert.deepEqual([said.packages.find(({ id }) => id === "local/rates").allowed, currentCatalog(root).settings.net["local/rates"]], [["api.example.com", "*.cdn.example.com"], ["api.example.com", "*.cdn.example.com"]], "allowed: every host its needs name, in use as it answers");
+      assert.deepEqual([said.packages.find(({ id }) => id === "local/rates").allowed, currentCatalog(home).settings.net["local/rates"]], [["api.example.com", "*.cdn.example.com"], ["api.example.com", "*.cdn.example.com"]], "allowed: every host its needs name, in use as it answers");
       said = await switches.write({ id: "local/rates", net: false });
       assert.deepEqual(said.packages.find(({ id }) => id === "local/rates").allowed, [], "taken back");
       for (const [change, says] of [[{ id: "local/strip", net: true }, /这个块不联网/], [{ id: "code", net: true }, /内置块只能隐藏/], [{ id: "local/rates", net: "yes" }, /开关的值不对/]]) await assert.rejects(switches.write(change), says, JSON.stringify(change));
@@ -781,7 +810,7 @@ try {
       assert.ok(!("needs" in descriptionsOf(readCatalog()).find(({ id }) => id === "local/strip")), "and of a block that names none, nothing");
       fs.rmSync(folderOf("local/rates"), { recursive: true });
       say(ours({}));
-      keepCatalog(root, readCatalog());
+      keepCatalog(home, readCatalog());
     }
 
     // Of the packages that do not load of themselves, what a list says, and that the settings change nothing of it.
@@ -804,23 +833,22 @@ try {
     for (const id of ["local/future", "local/broken"]) fs.rmSync(folderOf(id), { recursive: true });
 
     // The server's write: all else the file holds kept, nothing but the list changed, and no trace.
-    say({ gallery: "workspace", version: 1, name: "我的", components: { later: 1, hidden: ["keep", "keep", 3] } });
+    say({ ...SETTINGS_MARK, name: "我的", components: { later: 1, hidden: ["keep", "keep", 3] } });
     await writeComponentSettings(root, { id: "local/strip", hidden: true });
     await writeComponentSettings(root, { id: "local/tally", disabled: true });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { gallery: "workspace", version: 1, name: "我的", components: { later: 1, hidden: ["keep", "local/strip"], disabled: ["local/tally"] } }, "written with what it held");
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ...SETTINGS_MARK, name: "我的", components: { later: 1, hidden: ["keep", "local/strip"], disabled: ["local/tally"] } }, "written with what it held");
     assert.ok(fs.readFileSync(file, "utf8").endsWith("}\n"), "as a person reads it");
     await writeComponentSettings(root, { id: "local/strip", hidden: true });
     assert.deepEqual(componentSettings().hidden, ["keep", "local/strip"], "once");
     await writeComponentSettings(root, { id: "local/strip", hidden: false, disabled: true });
     assert.deepEqual(componentSettings(), { hidden: ["keep"], disabled: ["local/tally", "local/strip"], shown: [], unlisted: [], listed: [], net: {}, packs: {}, packsOff: [] }, "each list as it is told");
-    assert.deepEqual(fs.readdirSync(root).filter((name) => name.includes("gallery.json") && name !== "gallery.json"), [], "no temp file left");
+    assert.deepEqual(settingsTemps(), [], "no temp file left");
     const refused = async (text, expected) => {
       say(text);
       await assert.rejects(writeComponentSettings(root, { id: "local/strip", hidden: true }), expected);
       assert.equal(fs.readFileSync(file, "utf8").trimEnd(), typeof text === "string" ? text : JSON.stringify(text), "the file left as it was");
     };
-    await refused("{ half", /gallery\.json 读不出来/);
-    await refused({ name: "another program" }, /^Error: gallery\.json 不是 Gallery 的文件$/);
+    await refused("{ half", (error) => error.message.includes(`${file} 读不出来`));
     // A byte-order mark is no slip: it reads, and goes with the write.
     say(`\uFEFF${JSON.stringify(ours({ hidden: ["code"], later: 1 }))}`);
     await writeComponentSettings(root, { id: "quote", hidden: true });
@@ -834,10 +862,10 @@ try {
       fs.writeFileSync(file, "the hand's");
       return read;
     };
-    await assert.rejects(writeComponentSettings(root, { id: "quote", hidden: true }), /gallery\.json 刚刚被改过/);
+    await assert.rejects(writeComponentSettings(root, { id: "quote", hidden: true }), (error) => error.message.includes(`${file} 刚刚被改过`));
     fsp.readFile = handy;
     assert.equal(fs.readFileSync(file, "utf8"), "the hand's", "what was written under it is left");
-    assert.deepEqual(fs.readdirSync(root).filter((name) => name.includes("gallery.json") && name !== "gallery.json"), [], "and no temp file");
+    assert.deepEqual(settingsTemps(), [], "and no temp file");
     // A file the system will not let be written (read-only, held by another program): said as that,
     // after writeAtomic's tries, with no path and no system's words in what a toast shows.
     say(ours({}));
@@ -845,8 +873,8 @@ try {
     const later = globalThis.setTimeout;
     globalThis.setTimeout = (run) => later(run, 0); // writeAtomic's tries, with no time between them
     for (const code of ["EPERM", "EACCES", "EBUSY", "EROFS"]) {
-      fsp.rename = async () => { throw Object.assign(new Error(`${code}: operation not permitted, rename 'C:\\temp' -> 'C:\\gallery.json'`), { code }); };
-      await assert.rejects(writeComponentSettings(root, { id: "quote", hidden: true }), /^Error: gallery\.json 写不进去：可能是只读的，或被别的程序占着$/, code);
+      fsp.rename = async () => { throw Object.assign(new Error(`${code}: operation not permitted, rename 'C:\\temp' -> '${file}'`), { code }); };
+      await assert.rejects(writeComponentSettings(root, { id: "quote", hidden: true }), (error) => error.message === `${file} 写不进去：可能是只读的，或被别的程序占着`, code);
     }
     fsp.rename = async () => { throw Object.assign(new Error("no room"), { code: "ENOSPC" }); };
     await assert.rejects(writeComponentSettings(root, { id: "quote", hidden: true }), /no room/, "any other failure is no such thing");
@@ -855,14 +883,14 @@ try {
     assert.deepEqual(componentSettings(), NONE, "nothing written");
     fs.rmSync(file);
     await writeComponentSettings(root, { id: "code", hidden: true });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { gallery: "workspace", version: 1, components: { hidden: ["code"], disabled: [] } }, "no file: one is made, with the mark that makes it ours");
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ...SETTINGS_MARK, components: { hidden: ["code"], disabled: [] } }, "no file: one is made, with the settings' mark");
     assert.equal(settingsLine(componentSettings()), "settings code      ", "what a page hears of it");
     fs.rmSync(file);
     forgetCatalog();
 
     // 设置 › 组件列表: what it lists, and the one change it makes, in use as it answers.
     let takes = 0;
-    const panel = createComponentSettings({ root, taken: () => { takes += 1; keepCatalog(root, readCatalog()); } });
+    const panel = createComponentSettings({ root: home, taken: () => { takes += 1; keepCatalog(home, readCatalog()); } });
     const listed = panel.read();
     assert.ok(listed.packages.some(({ id, state }) => id === "local/strip" && state === "normal"), "a package with its state");
     const block = (id, from = listed) => from.blocks.find((entry) => entry.id === id);
@@ -906,16 +934,16 @@ try {
     assert.equal(fs.readFileSync(file, "utf8"), before, "what is refused writes nothing");
     // What a hand wrote of what cannot be hidden is not hidden, whatever the file says.
     say(ours({ hidden: ["paragraph", "section", "code"] }));
-    keepCatalog(root, readCatalog());
+    keepCatalog(home, readCatalog());
     assert.deepEqual(["paragraph", "section", "code"].map((id) => block(id, panel.read()).hidden), [false, false, true], "a hand's `paragraph` shows as what it is");
     // A file that does not read: the page says so, and nothing it holds moves.
     say("{ half");
     const { settings: heldSettings } = currentCatalog();
-    keepCatalog(root, readCatalog(root, heldSettings));
+    keepCatalog(home, readCatalog(home, heldSettings));
     const unread = panel.read();
-    assert.equal(unread.problem.zh, "gallery.json 读不出来：改好这个文件后再试", "why it cannot be changed");
+    assert.equal(unread.problem.zh, `${file} 读不出来：改好这个文件后再试`, "why it cannot be changed");
     assert.ok(block("code", unread).hidden, "its switches as it said last");
-    await assert.rejects(panel.write({ id: "code", hidden: false }), /gallery\.json 读不出来/);
+    await assert.rejects(panel.write({ id: "code", hidden: false }), (error) => error.message.includes(`${file} 读不出来`));
     fs.rmSync(file);
     forgetCatalog();
   }
@@ -925,11 +953,11 @@ try {
     forgetCatalog();
     const first = currentCatalog();
     assert.equal(currentCatalog(), first, "read once, whoever asks");
-    assert.equal(currentCatalog(root), first, "by the workspace's folder, however it is named");
+    assert.equal(currentCatalog(home), first, "by the workspace's folder, however it is named");
     write("local/late");
     assert.equal(currentCatalog(), first, "a disk changed since is not read");
     assert.ok(readCatalog().packages.has("local/late"), "readCatalog is the disk");
-    keepCatalog(root, readCatalog());
+    keepCatalog(home, readCatalog());
     assert.ok(currentCatalog().packages.has("local/late"), "the server puts a new one in its place");
     fs.rmSync(folderOf("local/late"), { recursive: true });
     forgetCatalog();
@@ -960,7 +988,7 @@ try {
     const told = [];
     const changes = []; // the ids told with each catalog
     forgetCatalog();
-    const watch = createCatalogWatch({ root, tell: (catalog, ids) => { told.push(catalog); changes.push(ids); }, delay: 5, quiet: QUIET, hold: HOLD, limit: 6000 });
+    const watch = createCatalogWatch({ root: home, tell: (catalog, ids) => { told.push(catalog); changes.push(ids); }, delay: 5, quiet: QUIET, hold: HOLD, limit: 6000 });
     const heard = (run) => {
       run();
       watch.changed();
@@ -1107,7 +1135,7 @@ try {
         clock = end;
       };
       const limited = [];
-      const short = createCatalogWatch({ root, tell: (catalog) => limited.push({ catalog, at: clock }), delay: 5, quiet: 10, hold: 200, limit: 120, now: () => clock, timers });
+      const short = createCatalogWatch({ root: home, tell: (catalog) => limited.push({ catalog, at: clock }), delay: 5, quiet: 10, hold: 200, limit: 120, now: () => clock, timers });
       for (let count = 0; limited.length === 0; count++) {
         assert.ok(clock < 1000, "held no longer than its limit");
         put("local/noisy", "component.json", `{ "half": ${count}`);
@@ -1125,13 +1153,13 @@ try {
     await wait(QUIET);
     assert.equal(told.length, before + 1, "closed, nothing more is looked at");
 
-    // gallery.json edited by hand: heard as a package is, once the disk has stood still. Hidden, no
+    // settings.json edited by hand: heard as a package is, once the disk has stood still. Hidden, no
     // package changed, so no page hears of one, and what is told says so. Disabled, the package does.
-    const settings = (components) => fs.writeFileSync(path.join(root, "gallery.json"), JSON.stringify({ gallery: "workspace", version: 1, components }));
+    const settings = (components) => fs.writeFileSync(settingsFile, JSON.stringify({ ...SETTINGS_MARK, components }));
     const heardOf = [];
     write("local/set");
     forgetCatalog();
-    const set = createCatalogWatch({ root, tell: (catalog, ids) => heardOf.push({ catalog, ids }), delay: 5, quiet: QUIET, hold: HOLD, limit: 6000 });
+    const set = createCatalogWatch({ root: home, tell: (catalog, ids) => heardOf.push({ catalog, ids }), delay: 5, quiet: QUIET, hold: HOLD, limit: 6000 });
     const hiddenAt = Date.now();
     settings({ hidden: ["local/set", "code"] });
     set.changed();
@@ -1167,7 +1195,7 @@ try {
     settings({ disabled: ["local/set"], hidden: ["code"] });
     set.taken();
     const heardBefore = heardOf.length;
-    fs.writeFileSync(path.join(root, "gallery.json"), '{ "gallery": "workspace", "version": 1, "components": { "disabled": ["local/set"], } }');
+    fs.writeFileSync(settingsFile, '{ "gallery": "settings", "version": 1, "components": { "disabled": ["local/set"], } }');
     set.changed();
     await until(() => heardOf.length === heardBefore + 1, "the slip");
     assert.ok(!currentCatalog().packages.has("local/set"), "a package off stays off");
@@ -1182,11 +1210,13 @@ try {
     assert.equal(settingsProblem(currentCatalog()), null, "said no more");
     assert.deepEqual(heardOf.at(-1).ids, [], "and no page goes for it");
     set.close();
-    fs.rmSync(path.join(root, "gallery.json"));
+    fs.rmSync(settingsFile);
     forgetCatalog();
   }
 } finally {
   process.env.GALLERY_DEFAULT_WORKSPACE = workspace;
+  process.env.GALLERY_ASSETS_DIR = assets;
+  process.env.GALLERY_DATA_DIR = dataBefore;
   fs.rmSync(root, { recursive: true, force: true });
 }
 
@@ -1212,4 +1242,4 @@ try {
   assert.deepEqual(words({ zh: "倒计时", en: "Countdown" }, "local/djs", "daojishi countdown").slice(0, 4), ["倒计时", "countdown", "local/djs", "daojishi"], "the names, the id and the manifest's words come first, as they were");
 }
 
-console.log("Checked the catalog of component packages: every field of a manifest read, the instance the root of what it leaves; a template in one piece and whole as it is written, and one no new block can be in no menu, with why; bad JSON, a wrong id, a device's name, missing fields, the engines' words, a part of a bad selector, one no instance can meet or that holds no text, closed names in any case, what would take the whole instance from a copy, a manifest or a template too long for every page, assets out of the folder and a future apiVersion each keeping its package alone from loading, with why, in either language, to the fallback's note and gallery check, a folder in another case found by the id an instance names; a package's stamp and its definition kept apart, the catalog's, and a problem's holding its reason, no file read again that has not changed; what gallery.json says of the components, read whatever it holds and written with what else it holds, a write refused in the reader's words for a file that does not read, is another program's, changed under it or cannot be written, a package hidden running as it was and one disabled no package to anything that loads one; places, card, settings and needs read with their defaults and each check that keeps a block from loading; shown, and the one rule of the document's menus (inDocumentMenus) the server and the page both go by; the catalog a process keeps, and the server taking a new one from what the disk says once it stands still, told with the packages that changed: a package added or deleted, a manifest half written or taken away held then finished or left, a setting by hand or at once, a gallery.json that does not read held as it last said, nothing told of what changes no stamp, whatever the watcher fires.");
+console.log("Checked the catalog of component packages: every field of a manifest read, the instance the root of what it leaves; a template in one piece and whole as it is written, and one no new block can be in no menu, with why; bad JSON, a wrong id, a device's name, missing fields, the engines' words, a part of a bad selector, one no instance can meet or that holds no text, closed names in any case, what would take the whole instance from a copy, a manifest or a template too long for every page, assets out of the folder and a future apiVersion each keeping its package alone from loading, with why, in either language, to the fallback's note and gallery check, a folder in another case found by the id an instance names; a package's stamp and its definition kept apart, the catalog's, and a problem's holding its reason, no file read again that has not changed; what settings.json says of the components, read whatever it holds and written with what else it holds, a write refused in the reader's words for a file that does not read, is another program's, changed under it or cannot be written, a package hidden running as it was and one disabled no package to anything that loads one; places, card, settings and needs read with their defaults and each check that keeps a block from loading; shown, and the one rule of the document's menus (inDocumentMenus) the server and the page both go by; the catalog a process keeps, and the server taking a new one from what the disk says once it stands still, told with the packages that changed: a package added or deleted, a manifest half written or taken away held then finished or left, a setting by hand or at once, a settings.json that does not read held as it last said, nothing told of what changes no stamp, whatever the watcher fires.");

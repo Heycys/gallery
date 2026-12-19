@@ -7,10 +7,11 @@ import { ASSETS, assetProblems, assetTags, earlyScriptFailures, kitTags, pruneUn
 import { kitFileNames } from "../../src/render/kit-build.mjs";
 import { checkReports } from "../../src/render/pipeline.mjs";
 import { renderReportHtml } from "../../src/render/report-html.mjs";
-import { createReportFromStarter, loadReports } from "../../src/render/reports.mjs";
+import { loadReports, starterPage } from "../../src/render/reports.mjs";
 import { COMPONENTS } from "../../src/shared/components/index.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { newNames } from "../../src/shared/new-names.mjs";
+import { documentsOf, placed } from "./fixtures/placed.mjs";
 
 // The shared assets a report loads, listed once (src/render/assets.mjs): the list holds together,
 // everything else follows from it: the tags the render puts in a page, and what the checks ask of
@@ -21,6 +22,9 @@ assert.deepEqual(assetTags(["dialogs"]), ['<script src="/kit/dialogs.js" data-do
 assert.deepEqual(assetTags(["state"]), [], "what every page loads, none");
 assert.deepEqual(assetTags(["katex-auto-render", "dialogs"], (asset) => `/${asset.id}`).map((tag) => /data-doc-(?:kit|vendor)="([^"]+)"/.exec(tag)[1]), ["dialogs", "katex", "katex-auto-render"], "with what they load after, in load order");
 assert.deepEqual(kitFileNames, ASSETS.filter((asset) => asset.file).map((asset) => asset.file), "kit-build.mjs makes the kit files of the list");
+
+// A folder of this test's, where the documents of the renders below (named x) have their place; the pages are given in memory.
+const here = fs.mkdtempSync(path.join(os.tmpdir(), "report-assets-"));
 
 // The list catches what it should, before anything is built from it.
 {
@@ -83,6 +87,16 @@ for (const { id, tag, element, attribute } of kitTags) {
   // No script of its own: the scripts at the body's end; no style of its own: the stylesheets at the head's end.
   assert.equal(withKitTags(page()), page({ head: tags(["styles"]), after: tags(base) }));
   assert.equal(withKitTags(page({ id: "" })), page({ head: tags(["styles"]), after: tags(["runtime", "state", "tokens"]), id: "" }), "no data-doc-id: no ui.js");
+  // A Gallery document with no Native ID yet (5a-K: an Agent's file of none, which its first real edit stamps) is a document's page
+  // all the same: its head declares Gallery HTML, or its main has the file id a local folder's page gets from the server.
+  const declared = '  <meta name="gallery:format" content="1">\n';
+  assert.equal(withKitTags(page({ head: declared, id: "" })), page({ head: declared + tags(["styles"]), after: tags(base), id: "" }), "a Gallery document's head, no data-doc-id: ui.js");
+  assert.equal(withKitTags(page({ id: ' data-doc-file="abc"' })), page({ head: tags(["styles"]), after: tags(base), id: ' data-doc-file="abc"' }), "a local folder's page's file id on its main: ui.js");
+  assert.equal(withKitTags(page({ main: '    <meta name="gallery:format" content="1">\n', id: "" })).includes(tag("ui")), false, "a meta in the body declares nothing");
+  // The page's main is its first HTML one (5a-Q), where the server writes the file id: an <svg>'s or a <math>'s <main> before it
+  // is theirs.
+  const foreignFirst = page({ id: ' data-doc-file="abc"' }).replace("<body>\n", '<body>\n  <svg width="0" height="0"><main></main></svg><math><main></main></math>\n');
+  assert.equal(withKitTags(foreignFirst).includes(tag("ui")), true, "an <svg>'s and a <math>'s main before the page's: its file id read on the page's, ui.js");
   // A script in the main leaves the kit's scripts after the main, even one that names a global of the kit
   // (the checks tell it to move, earlyScriptFailures): charts.js starts each card as the parser reaches
   // it, so a card below the kit's scripts could start half read.
@@ -128,16 +142,16 @@ for (const { id, tag, element, attribute } of kitTags) {
   const tag = (id) => kitTags.find((each) => each.id === id).tag;
   const page = `<html><head>\n  ${tag("runtime")}\n  ${tag("d3")}\n</head><body><main class="doc-page" data-doc-id="x"><header class="doc-header"><div class="doc-icon">🎯</div><h1 class="doc-title">T</h1></header></main></body></html>`;
   for (const mode of ["preview", "export"]) {
-    const { html, removed } = renderReportHtml(page, { slug: "x", mode });
+    const { html, removed } = renderReportHtml(page, { ...placed("x", here), mode });
     assert.deepEqual(removed, ["d3"], mode);
     assert.ok(!html.includes(tag("d3")) && html.includes('data-doc-kit="ui"'), `${mode}: the unused tag gone, the display settings added`);
     assert.match(html, /<div class="doc-icon"[^>]*><img alt="🎯" src="data:image\/svg\+xml;base64,/, `${mode}: the icon a picture`);
   }
-  assert.ok(renderReportHtml(page, { slug: "x", mode: "preview" }).html.includes('data-ge-icon="🎯"'), "the preview says the value");
-  assert.ok(!renderReportHtml(page, { slug: "x" }).html.includes("data-ge-icon"), "an export does not");
+  assert.ok(renderReportHtml(page, { ...placed("x", here), mode: "preview" }).html.includes('data-ge-icon="🎯"'), "the preview says the value");
+  assert.ok(!renderReportHtml(page, { ...placed("x", here) }).html.includes("data-ge-icon"), "an export does not");
   const bare = '<html><head><title>T</title></head><body><main class="doc-page" data-doc-id="x"><div data-doc-chart="dots"></div></main></body></html>';
   for (const mode of ["preview", "export"]) {
-    const { html, removed } = renderReportHtml(bare, { slug: "x", mode });
+    const { html, removed } = renderReportHtml(bare, { ...placed("x", here), mode });
     assert.ok(removed.length === 0 && ["styles", "runtime", "state", "tokens", "ui", "charts"].every((id) => html.includes(tag(id))) && !html.includes(tag("tables")) && !html.includes(tag("d3")), `${mode}: a page that writes no tag is shown with those it needs (no D3 its script does not name)`);
   }
 }
@@ -284,7 +298,7 @@ for (const { id, tag, element, attribute } of kitTags) {
   const tag = (id) => kitTags.find((each) => each.id === id).tag;
   const source = `<!doctype html>\n<html>\n<head>\n<title>t</title>\n</head>\n<body>\n<!-- ${tag("code")} -->\n<main class="doc-page" data-doc-id="x"><div class="doc-code"><div class="doc-code-title"></div><pre><code>x</code></pre></div></main>\n<script></script>\n</body>\n</html>\n`;
   const copy = ({ id, element, attribute }) => `<${element} ${attribute}="${id}-inline">/* ${id} */</${element}>`;
-  const exported = withKitCopies(renderReportHtml(source, { slug: "x" }).html, copy);
+  const exported = withKitCopies(renderReportHtml(source, { ...placed("x", here) }).html, copy);
   const inlined = ["styles", "runtime", "code", "state", "tokens", "ui"];
   assert.ok(exported.includes(`<!-- ${tag("code")} -->`) && inlined.every((id) => exported.includes(`data-doc-kit="${id}-inline"`)), exported);
   assert.ok(!kitTags.some((entry) => exported.replace(`<!-- ${tag("code")} -->`, "").includes(entry.tag)), `no tag left linked\n${exported}`);
@@ -298,13 +312,13 @@ for (const { id, tag, element, attribute } of kitTags) {
 
 // In a whole report.
 {
-  const [gallery] = (await loadReports(["component-catalog"], { directory: path.join(projectRoot, "tests", "fixtures") })).reports;
+  const [gallery] = (await loadReports(["component-catalog"], documentsOf(path.join(projectRoot, "tests", "fixtures")))).reports;
   gallery.html = newNames(gallery.html); // as the tools read it: the Component Catalog is the user's, written in the kit's old names
   const failuresOf = (html) => checkReports([{ ...gallery, html }]).get("component-catalog") ?? [];
   assert.deepEqual(failuresOf(gallery.html), [], "the Component Catalog passes");
   assert.ok(!/data-doc-(?:kit|vendor)=/.test(gallery.html), "the Component Catalog writes no kit tag");
   const dialogs = '<script src="/kit/dialogs.js" data-doc-kit="dialogs"></script>';
-  assert.ok(renderReportHtml(gallery.html, { slug: gallery.slug }).html.includes(dialogs), "the render puts in the tags it needs");
+  assert.ok(renderReportHtml(gallery.html, { place: gallery.place, places: gallery.places, looks: gallery.looks }).html.includes(dialogs), "the render puts in the tags it needs");
   // As an older source writes it, its tags and all, it passes too; misordered, it is told where.
   const written = withKitTags(gallery.html);
   assert.deepEqual(failuresOf(written), [], "with the tags written");
@@ -319,21 +333,22 @@ for (const { id, tag, element, attribute } of kitTags) {
   for (const call of ["DocTables.enhanceAll", "DocDialogs.enhanceAll"]) assert.ok(scripted.some((failure) => failure.startsWith(`${call} is gone: `)), `${call}\n${scripted.join("\n")}`);
 }
 
-// report.json asks for a title, a description and a type, and nothing else: a report made from the
+// doc.json asks for a title, a description and a type, and nothing else: a document made from the
 // starter has the type "report" and no language (the page's own <html lang> says it), one that
 // carries a language loads too.
 {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "report-json-"));
   try {
-    const { metadata } = await createReportFromStarter("made", "标题", "说明", { directory });
-    const { created, ...starter } = metadata;
-    assert.deepEqual(starter, { title: "标题", description: "说明", type: "report" }, "the starter's report.json: a neutral type, the Agent's to change");
-    assert.ok(Math.abs(Date.now() - Date.parse(created)) < 60_000, "and when it was made (created), which a block reads");
+    const { html, metadata } = await starterPage("made", "标题", "说明");
+    assert.deepEqual(metadata, { title: "标题", description: "说明", type: "report" }, "the starter's doc.json: a neutral type, the Agent's to change");
+    fs.mkdirSync(path.join(directory, "made"));
+    fs.writeFileSync(path.join(directory, "made", "doc.html"), html);
+    fs.writeFileSync(path.join(directory, "made", "doc.json"), JSON.stringify(metadata));
     fs.cpSync(path.join(directory, "made"), path.join(directory, "kept"), { recursive: true });
     fs.writeFileSync(path.join(directory, "kept", "doc.json"), JSON.stringify({ ...metadata, language: "zh-CN" }));
     fs.cpSync(path.join(directory, "made"), path.join(directory, "bare"), { recursive: true });
     fs.writeFileSync(path.join(directory, "bare", "doc.json"), JSON.stringify({ title: "标题", description: "说明" }));
-    const loaded = await loadReports([], { directory });
+    const loaded = await loadReports([], documentsOf(directory));
     assert.deepEqual([...loaded.reports.map((report) => report.slug)].sort(), ["kept", "made"], "reports with and without a language load");
     assert.deepEqual([...loaded.failures], [["bare", ["doc.json is missing a non-empty type."]]], "a missing type still fails");
   } finally {
@@ -341,4 +356,5 @@ for (const { id, tag, element, attribute } of kitTags) {
   }
 }
 
+fs.rmSync(here, { recursive: true, force: true });
 console.log(`Checked shared assets: the list of ${ASSETS.length} (its checks, the kit files made from it, a starter with no tag and the contract's tags), which a report uses, the tags the render puts in (where, in what order, among an older source's; never in the main nor in an <svg>; loaded from where the preview names them, its own and the source's alike), what the checks ask of the tags a source writes (the kit's own, once, in order, no export's copy) and of a script naming the kit's globals (after the kit's scripts), and an export's copies made on the tree.`);

@@ -1,4 +1,4 @@
-import { LOOK, LOOK_ATTRIBUTES, SERIF_FONT, SIZE_FACTOR, SPACING, WIDTH } from "../shared/document-look.mjs";
+import { BODY_PX, LOOK, LOOK_ATTRIBUTES, SERIF_FONT, SPACING, WIDTH, sizeFactorOf } from "../shared/document-look.mjs";
 
 // The kit's rules of a document's look (src/shared/document-look.mjs), written where styles/tokens.css
 // says @kit-look; (src/render/kit-build.mjs): each a rule of <html>'s look attributes giving the
@@ -10,9 +10,10 @@ import { LOOK, LOOK_ATTRIBUTES, SERIF_FONT, SIZE_FACTOR, SPACING, WIDTH } from "
 //            the kit's own controls keep; 混合体: --doc-heading-font the serif, which the title and
 //            every heading take (tokens.css's rules after @kit-look;, which name the elements)
 //   字体大小  the type alone: every font size of the text (body, small text, notes, the title, the four
-//            headings, a card's title, a table's) and its line height times the size's factor (a
-//            line's height is its text's, kept in proportion); not the gaps between blocks, the
-//            margins a stylesheet writes in pixels, nor the reading width
+//            headings, a card's title, a table's) and its line height times the size's factor (its body
+//            text's px over the kit's 16px: 13px to 31px a pixel a step, a rule for each; a line's height
+//            is its text's, kept in proportion); not the gaps between blocks, the margins a stylesheet
+//            writes in pixels, nor the reading width
 //   正文间距  each line height's leading (its height less its font size) and the gaps between blocks
 //            taken at the spacing's factors
 //   正文宽度  the reading width (WIDTH), whatever the size
@@ -54,7 +55,8 @@ export function lookTokens(values, { size = "default", spacing = "default", widt
     if (!found) throw new Error(`src/render/kit/styles/tokens.css: ${name} is no length in px (src/render/look-css.mjs reads it)`);
     return Number(found[1]);
   };
-  const factor = SIZE_FACTOR[size];
+  if (size !== "default" && number("--doc-body-font-size") !== BODY_PX) throw new Error(`src/render/kit/styles/tokens.css: --doc-body-font-size is not the ${BODY_PX}px 字体大小's sizes are of (src/shared/document-look.mjs BODY_PX)`);
+  const factor = sizeFactorOf(size);
   const { leading, gaps } = SPACING[spacing];
   const tokens = {};
   // 字体大小 and 正文间距 both: the line heights (a line's leading the size's and the spacing's).

@@ -1,0 +1,33 @@
+.doc-start { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 24px; }
+.doc-start-inner { width: min(480px, 100%); min-width: 0; margin: auto; font-size: 14px; padding-bottom: min(9vh, 80px); }
+.doc-start-title, .doc-start button { display: flex; align-items: center; gap: 9px; }
+.doc-start-title { justify-content: space-between; margin: 0 0 20px; flex-wrap: wrap; }
+.doc-start h2 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 600; }
+.doc-start h3 { margin: 24px 0 7px; color: var(--wb-muted); font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
+.doc-start button { min-width: 0; border-radius: var(--r-ctl); }
+.doc-start-title button { padding-inline: 8px; gap: 6px; }
+.doc-start button svg { width: 17px; height: 17px; flex: none; color: var(--icoPri); }
+.doc-start .doc-start-search {
+  width: 100%; min-height: 46px; padding: 0 13px; gap: 10px; color: var(--wb-muted);
+  background: var(--fieldBac);
+}
+.doc-start-search kbd { margin-left: auto; }
+.doc-start .doc-start-file { min-height: 41px; margin: 0 -10px; padding: 0 10px; width: calc(100% + 20px); }
+.doc-start-file span:not(.pg-icon), .doc-start-file small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.doc-start-file small { margin-left: auto; color: var(--wb-muted); max-width: 39%; font-size: 12px; }
+.doc-start-file .pg-icon { width: 19px; height: 19px; }
+.doc-start-file .pg-icon img, .doc-start-file .pg-icon .glyph-icon { width: 18px; height: 18px; }
+@media (hover: hover) {
+  .doc-start button:not(.dialog-btn):hover { background: var(--fillQuiet); }
+}
+.doc-start button:not(.dialog-btn):focus-visible { background: var(--fill); }
+.doc-start button:not(.dialog-btn):active { background: var(--fillStrong); }
+@media (max-width: 540px) {
+  .doc-start-inner { padding-bottom: 0; }
+  .doc-start .doc-start-file, .doc-start-title button { min-height: 44px; }
+  .doc-start-search kbd { display: none; }
+  .doc-start-file:has(small) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 9px; text-align: left; padding-block: 6px; }
+  .doc-start-file:has(small) .pg-icon { grid-row: span 2; }
+  .doc-start-file small { max-width: 100%; margin: 0; }
+  .doc-start h2 { font-size: 19px; }
+}

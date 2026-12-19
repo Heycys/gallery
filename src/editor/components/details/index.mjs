@@ -2,6 +2,8 @@ import { svg } from "../icons.mjs";
 import { DETAILS, classOf, stepOf } from "../kit.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { boxed, flowRows } from "../read-rows.mjs";
+import { CALLOUT, CALLOUT_FOLD, CALLOUT_META } from "../../../shared/components/markdown.mjs";
+import { oldCalloutFields } from "../../../shared/old-callouts.mjs";
 
 // 折叠列表: the kit's disclosure (details.doc-details). Its title (the summary's label) is a
 // text block that only changes its text; its content region (.doc-details-content) is a box
@@ -16,7 +18,7 @@ import { boxed, flowRows } from "../read-rows.mjs";
 // its title: the summary label).
 // Its look: the kit's styles/details.css (src/render/kit/). Its title and content region are its
 // description's parts, the label among them (required by the description: src/shared/components/details.mjs,
-// through ../kit.mjs).
+// through ../kit.mjs). An Obsidian callout is none of it: a quote of its type (components/quote/, since 2026-12-17).
 export default {
   name: "details",
   listed: () => t("折叠列表"),
@@ -54,8 +56,8 @@ export default {
       takesAsIs: true, holder: 1,
       // Copied with its title and its blocks. Its page.mjs makes it again.
       clipboard: {
-        kind: "toggle",
-        read: (unit) => ({ title: detailsTitle(unit), content: detailsContent(unit) }),
+        kind: "disclosure",
+        read: (unit) => ({ title: detailsTitle(unit), content: detailsContent(unit), open: unit.hasAttribute("open") }),
         describe(node, { holding, serializeInner }) {
           if (!node.matches("details.doc-details")) return undefined;
           const title = detailsTitle(node);
@@ -66,7 +68,9 @@ export default {
           const title = detailsTitle(unit);
           return title ? [{ type: "details", html: serializeInner(title), blocks: blocksIn([detailsContent(unit)].filter(Boolean)) }] : undefined;
         },
-        check: (block, { container, string }) => container(block) && string(block.html),
+        // (An Obsidian callout a page of before 2026-12-17 copied as a disclosure marked with its type: its type, metadata and
+        // fold sign as a callout's are checked, page.mjs `build` making it the callout it is.)
+        check: (block, { container, string }) => container(block) && string(block.html) && (block.callout === undefined || oldCalloutFields(block)),
         text: (block, lines) => [block.html, ...lines(block.blocks)],
       },
       // What the save engines need of it (core.mjs nodeOf, sync-state.mjs): its title (a text block
@@ -74,12 +78,21 @@ export default {
       // no blocks: an empty one stays).
       title: (element) => detailsTitle(element), content: (element) => detailsContent(element), part: "summary",
       written: () => true,
+      // A disclosure marked with an Obsidian type, made by a page of before 2026-12-17 (its DOM taken up from a crash buffer): the
+      // callout it is, its type, metadata and fold sign with it (file.mjs writes it as one).
+      extras: (element) => oldCalloutOf(element),
       label: t("折叠列表"),
       icon: svg('<path d="M3.75 4.25 6.75 6l-3 1.75z" fill="currentColor" stroke="none"/><path d="M3.75 12.25l3 1.75-3 1.75z" fill="currentColor" stroke="none"/><path d="M8.75 6h7.75M8.75 14h7.75"/>'),
       words: "折叠列表 折叠块 折叠 展开 zhedie zhankai zdlb zd toggle details disclosure",
       glance: { row: 6, name: "折叠列表", write: "`<details><summary>`, never the kit's classes on it", after: "`details.doc-details`", rule: "Text and lists" },
     },
   },
+};
+
+// The type, metadata and fold sign of a disclosure marked with an Obsidian type (as components/quote/ reads a callout's).
+const oldCalloutOf = (element) => {
+  const [callout, meta, fold] = [CALLOUT, CALLOUT_META, CALLOUT_FOLD].map((name) => element.getAttribute(name));
+  return callout !== null ? { callout, ...(meta !== null ? { meta } : {}), ...(fold === "-" || fold === "+" ? { fold } : {}) } : {};
 };
 
 /** A disclosure's title and content region. */

@@ -1,7 +1,9 @@
-import "./workspace-env.mjs";
+// ./folder-env.mjs first: the environment of a test on a local folder, set before any module of Gallery's reads it; then
+// ./page-harness.mjs, which imports none of its own.
+import { asGallery, documentsWith, openFolder, openedDoc, TOKEN } from "./folder-env.mjs";
+import "./page-harness.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
@@ -18,24 +20,25 @@ import { DATA_MOST } from "../../src/shared/components/installed.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { jsonIn, laidOut } from "../../src/shared/json-layout.mjs";
 import { editJSONWrote } from "../../src/cli/component-look.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
 import { createTodoWrites } from "../../src/editor/page/todo-writes.mjs";
-import { createIndex, readOf } from "../../src/workbench/index.mjs";
-import { createWorkspaceService } from "../../src/workbench/service.mjs";
 import { TODO_CODES, TODO_MOST, TODO_ROUTE } from "../../src/shared/workspace-query.mjs";
 
 // A component writing back to the file (docs/editor.md, "A component writes back"): the operation
-// { source, hash, definition } of a unit, as a table's { table, hash } is, in a workspace of the test's own
-// holding the fixtures' packages. Its server's side, then the page's commits against it (in jsdom, the page
+// { source, hash, definition } of a unit, as a table's { table, hash } is, the fixtures' packages in an asset folder of the
+// test's own (GALLERY_ASSETS_DIR, ~/.gallery's place: its components/, where a user's blocks are since 3a). Its server's side, then the page's commits against it (in jsdom, the page
 // object being what the test says of the part); what goes on in a browser is in the scenarios named in
 // docs/testing.md.
 
+// A user's blocks are its asset folder's (the catalog of any root reads layoutOf's components: shared/places.mjs), the to-dos'
+// documents a registered folder's.
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-write-back-"));
-const previous = process.env.GALLERY_DEFAULT_WORKSPACE;
-process.env.GALLERY_DEFAULT_WORKSPACE = root;
+const previous = process.env.GALLERY_ASSETS_DIR;
+process.env.GALLERY_ASSETS_DIR = root;
 fs.cpSync(path.join(projectRoot, "tests", "fixtures", "components"), path.join(root, "components"), { recursive: true });
-fs.writeFileSync(path.join(root, "gallery.json"), JSON.stringify({ gallery: "workspace", version: 1 }));
-forgetCatalog(root);
+// The catalog in use (currentCatalog) reads the same components as every root's: forgotten with root's whenever the test writes a package, and at the end, so that nothing after reads the test's.
+const forgetCatalogs = () => { forgetCatalog(root); forgetCatalog(); };
+forgetCatalogs();
 
 try {
   const rows = readCatalog(root).packages.get("local/rows");
@@ -266,7 +269,7 @@ try {
       data: { at: ":scope > div.data", edit: "data" },
       deep: { at: ":scope > div.around > div", edit: "data", optional: true },
     } }));
-    forgetCatalog(root);
+    forgetCatalogs();
     const source = `<!doctype html><html lang="zh"><head><title>t</title></head><body><main class="doc-page" data-doc-id="t"><header class="doc-header"><h1 class="doc-title">t</h1></header>
 <div data-doc-component="local/nest" data-block-id="n"><h3>题</h3><div class="data"><p class="inner">里面</p></div><div class="around"><div>深</div></div></div>
 </main></body></html>`;
@@ -293,7 +296,7 @@ try {
       again: { at: "div.around", edit: "data", optional: true },
       far: { at: "p.far", edit: "data", optional: true },
     } }));
-    forgetCatalog(root);
+    forgetCatalogs();
     const source = `<!doctype html><html lang="zh"><head><title>t</title></head><body><main class="doc-page" data-doc-id="t"><header class="doc-header"><h1 class="doc-title">t</h1></header>
 <div data-doc-component="local/odd" data-block-id="o"><textarea>字</textarea><template><p>模</p></template><title>名</title><svg viewBox="0 0 1 1"><g></g></svg><div class="around"><p>里</p></div><div data-doc-component="local/odd" data-block-id="i"><p class="far">别的块</p></div></div>
 </main></body></html>`;
@@ -1067,9 +1070,9 @@ ${body}
     }
   }
 } finally {
-  forgetCatalog(root);
-  if (previous === undefined) delete process.env.GALLERY_DEFAULT_WORKSPACE;
-  else process.env.GALLERY_DEFAULT_WORKSPACE = previous;
+  forgetCatalogs();
+  if (previous === undefined) delete process.env.GALLERY_ASSETS_DIR;
+  else process.env.GALLERY_ASSETS_DIR = previous;
   fs.rmSync(root, { recursive: true, force: true });
 }
 // JSON as a component's write keeps it laid out (src/shared/json-layout.mjs, the one copy the kit's
@@ -1099,11 +1102,11 @@ ${body}
 // item of its words under its headings (several refused, ambiguous); its words changed or gone refused
 // (changed); written as one commit of the reader's, an attribute op each, giving the item an id; the same
 // item asked twice in one write the last winning; nothing written where nothing changes. Then the route
-// (the token's, a document at the root) and the page's writer (todo-writes.mjs: a document's checks asked
-// while one write of it is out going together in the next).
+// (the token's, a document of the folder) and the page's writer (todo-writes.mjs: a document's checks asked
+// while one write of it is out going together in the next). A registered folder's Gallery documents: their to-dos as the folder's cards read them (GET /__gallery/workspace/query), checked by the folder runtime's
+// setTodos (its engine's, one commit of the reader's), the ids it gives the test's (tests/unit/folder-env.mjs documentsWith).
 {
-  const space = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-todos-"));
-  const page = (body) => `<!doctype html>
+  const page = (body, nativeId) => asGallery(`<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>计划</title></head>
 <body>
@@ -1113,37 +1116,42 @@ ${body}
 </main>
 </body>
 </html>
-`;
-  const write = (slug, body) => {
-    fs.mkdirSync(path.join(space, slug), { recursive: true });
-    fs.writeFileSync(path.join(space, slug, "doc.html"), page(body));
-    fs.writeFileSync(path.join(space, slug, "doc.json"), JSON.stringify({ title: "计划" }));
-  };
-  const file = path.join(space, "plan", "doc.html");
-  const items = () => [...fs.readFileSync(file, "utf8").matchAll(/<li([^>]*)>([^<]*)</g)].map(([, attrs, words]) => `${words}${/data-checked/.test(attrs) ? " ✓" : ""}${/data-block-id/.test(attrs) ? " #" : ""}`);
+`, { nativeId });
   let next = 0;
-  const edits = createEditService({ reportsDirectory: space, ids: () => `id${++next}` });
-  const index = createIndex({ root: space, read: readOf(edits) });
+  const folder = await openFolder({ documents: await documentsWith({ engine: { ids: () => `id${++next}` } }) });
+  // A Gallery document `name`.html of the folder (each its own Native ID), detected as one.
+  const write = async (name, body, nativeId) => {
+    await folder.write(`${name}.html`, page(body, nativeId));
+    return openedDoc(folder, `${name}.html`);
+  };
+  const file = path.join(folder.root, "plan.html");
+  const items = () => [...fs.readFileSync(file, "utf8").matchAll(/<li([^>]*)>([^<]*)</g)].map(([, attrs, words]) => `${words}${/data-checked/.test(attrs) ? " ✓" : ""}${/data-block-id/.test(attrs) ? " #" : ""}`);
+  // What the folder's cards read of its documents' to-dos.
+  const query = async (options = {}) => {
+    const response = await fetch(`${folder.origin}/__gallery/workspace/query?kind=todos&options=${encodeURIComponent(JSON.stringify(options))}`);
+    return [response.status, await response.json()];
+  };
+  let plan = null;
   const set = async (asked) => {
-    const [status, answer] = await edits.setTodos("plan", asked);
+    const [status, answer] = await folder.runtime.setTodos(plan.id, asked);
     assert.equal(status, 200, JSON.stringify(answer));
     return answer;
   };
-  let server = null;
   try {
-    write("plan", `  <h2>本周</h2>
+    plan = await write("plan", `  <h2>本周</h2>
   <ul class="doc-todo">
     <li>写周报</li>
     <li data-block-id="milk0001">买牛奶</li>
     <li>读书</li>
     <li>读书</li>
-  </ul>`);
-    const refs = (await index.query("todos", {}))[1].data.map((todo) => todo.ref);
+  </ul>`, "0d6c3a3e-4b1f-4c55-9d7a-6e1f2a3b4c01");
+    const refs = (await query())[1].data.map((todo) => todo.ref);
+    assert.ok(refs.length === 4 && refs.every((ref) => ref.slug === plan.id), "the document's to-dos, named by its file id");
     let answer = await set([{ ref: refs[0], done: true }, { ref: refs[1], done: true }, { ref: refs[3], done: true }]);
     assert.deepEqual(answer.results, [{ ok: true, changed: true, block: "id1" }, { ok: true, changed: true, block: "milk0001" }, { ok: true, changed: true, block: "id2" }], "each checked, an item without an id given one (the second 读书 by its place: the file is the version its ref was read from)");
     assert.equal(answer.wrote, true);
     assert.deepEqual(items(), ["写周报 ✓ #", "买牛奶 ✓ #", "读书", "读书 ✓ #"], "one write: the three checked, the first 读书 as it was");
-    assert.equal(edits.writerOf("plan", fs.readFileSync(file, "utf8")), "reader", "the reader's edit");
+    assert.equal(plan.engine.writerOf(plan.id, fs.readFileSync(file, "utf8")), "reader", "the reader's edit");
     const written = fs.readFileSync(file, "utf8");
     answer = await set([{ ref: refs[2], done: true }]);
     assert.deepEqual(answer.results, [{ ok: false, reason: "ambiguous" }], "the first 读书 by a ref of the version before: two of its words under its headings now, refused");
@@ -1163,35 +1171,31 @@ ${body}
     assert.deepEqual(items(), ["写周报 ✓ #", "买豆浆 #", "读书", "读书 ✓ #"]);
     // An item the facts list that no block of the editor holds (a list in a table cell, in a block of the
     // document's own): refused as locked, not as changed (which the block would read again after, for good).
-    write("locks", `  <div class="doc-table-wrap"><table class="doc-table"><thead><tr><th>A</th></tr></thead><tbody><tr><td><ul class="doc-todo"><li>格子里</li></ul></td></tr></tbody></table></div>
+    const locks = await write("locks", `  <div class="doc-table-wrap"><table class="doc-table"><thead><tr><th>A</th></tr></thead><tbody><tr><td><ul class="doc-todo"><li>格子里</li></ul></td></tr></tbody></table></div>
   <div class="mine" data-x="1">
     <ul class="doc-todo"><li>自有块里</li></ul>
   </div>
-  <ul class="doc-todo"><li>正常的</li></ul>`);
-    const locks = (await index.query("todos", { slugs: ["locks"] }))[1].data;
-    assert.deepEqual(locks.map((todo) => todo.text), ["格子里", "自有块里", "正常的"], "the facts list all three");
-    const lockText = fs.readFileSync(path.join(space, "locks", "doc.html"), "utf8");
-    const [, locked] = await edits.setTodos("locks", locks.map((todo) => ({ ref: todo.ref, done: true })));
-    assert.deepEqual(locked.results.map((result) => result.reason ?? "ok"), ["locked", "locked", "ok"], "the cell's item and the own block's: locked; the ordinary one written");
-    assert.equal(fs.readFileSync(path.join(space, "locks", "doc.html"), "utf8").replace(/ data-block-id="[^"]+" data-checked/, ""), lockText, "only the ordinary item written");
+  <ul class="doc-todo"><li>正常的</li></ul>`, "0d6c3a3e-4b1f-4c55-9d7a-6e1f2a3b4c02");
+    const locked = (await query({ slugs: [locks.id] }))[1].data;
+    assert.deepEqual(locked.map((todo) => todo.text), ["格子里", "自有块里", "正常的"], "the facts list all three");
+    const lockText = fs.readFileSync(locks.file, "utf8");
+    const [, lockAnswer] = await folder.runtime.setTodos(locks.id, locked.map((todo) => ({ ref: todo.ref, done: true })));
+    assert.deepEqual(lockAnswer.results.map((result) => result.reason ?? "ok"), ["locked", "locked", "ok"], "the cell's item and the own block's: locked; the ordinary one written");
+    assert.equal(fs.readFileSync(locks.file, "utf8").replace(/ data-block-id="[^"]+" data-checked/, ""), lockText, "only the ordinary item written");
     assert.ok(TODO_CODES.includes("locked"), "a code a block may be told");
-    assert.deepEqual((await edits.setTodos("nobody", [{ ref: refs[0], done: true }]))[0], 404, "no such document");
-    assert.deepEqual((await edits.setTodos("plan", Array.from({ length: TODO_MOST + 1 }, () => ({ ref: refs[0], done: true }))))[0], 400, "more than one write carries");
+    assert.deepEqual((await folder.runtime.setTodos("nobody", [{ ref: refs[0], done: true }]))[0], 404, "no such document");
+    assert.deepEqual((await folder.runtime.setTodos(plan.id, Array.from({ length: TODO_MOST + 1 }, () => ({ ref: refs[0], done: true }))))[0], 400, "more than one write carries");
 
-    // The route: the token's, a document at the root, its answer the service's.
-    const workspace = createWorkspaceService({ edits, reportsDirectory: space, reports: { create: async () => {}, words: (html) => html, export: async () => ({ problems: [] }) } });
-    server = http.createServer((request, response) => workspace.handle(request, response, request.url.match(/^\/__gallery\/workspace\/([a-z]+)/)?.[1]));
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const host = `127.0.0.1:${server.address().port}`;
-    const post = async (body, token = edits.token) => {
-      const response = await fetch(`http://${host}${TODO_ROUTE}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": token }, body: JSON.stringify(body) });
+    // The route: the token's, a document of the folder (a file id), its answer the runtime's.
+    const post = async (body, token = TOKEN) => {
+      const response = await fetch(`${folder.origin}${TODO_ROUTE}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: folder.origin, "X-Gallery-Token": token }, body: JSON.stringify(body) });
       return [response.status, await response.json()];
     };
-    const now = (await index.query("todos", { slugs: ["plan"] }))[1].data.map((todo) => todo.ref);
-    assert.equal((await post({ slug: "plan", items: [{ ref: now[1], done: true }] }, "wrong"))[0], 403, "without the token: refused");
-    assert.deepEqual((await post({ slug: "nobody", items: [{ ref: now[1], done: true }] }))[0], 404, "no document at the root");
-    assert.deepEqual((await post({ slug: "plan", items: "x" }))[0], 400);
-    const [status, routed] = await post({ slug: "plan", items: [{ ref: now[1], done: true }] });
+    const now = (await query({ slugs: [plan.id] }))[1].data.map((todo) => todo.ref);
+    assert.equal((await post({ slug: plan.id, items: [{ ref: now[1], done: true }] }, "wrong"))[0], 403, "without the token: refused");
+    assert.deepEqual((await post({ slug: "a".repeat(26), items: [{ ref: now[1], done: true }] }))[0], 404, "no document of the folder");
+    assert.deepEqual((await post({ slug: plan.id, items: "x" }))[0], 400);
+    const [status, routed] = await post({ slug: plan.id, items: [{ ref: now[1], done: true }] });
     assert.deepEqual([status, routed.results], [200, [{ ok: true, changed: true, block: "milk0001" }]], "written through the route");
 
     // The page's writer: a document's checks asked while one write of it is out go together in the next.
@@ -1220,10 +1224,9 @@ ${body}
       globalThis.fetch = realFetch;
     }
   } finally {
-    await new Promise((resolve) => (server ? server.close(resolve) : resolve()));
-    await edits.stored();
-    fs.rmSync(space, { recursive: true, force: true });
+    await plan?.engine.stored();
+    await folder.close();
   }
 }
 
-console.log("Checked a component's write-back on the server: the part alone, its hash, its definition, what is refused (and left out of the review's baseline, 仍然调整 going over the baseline's part); JSON written back as it was laid out (json-layout.mjs), and the check telling context.editJSON's write from a layout of a component's own; a to-do checked from another page (found by its id, its place while the file is as read, else its words and headings, refused when changed or ambiguous, one commit of the reader's giving ids, the last of an item winning, the route the token's, the page's writer merging a document's checks).");
+console.log("Checked a component's write-back on the server: the part alone, its hash, its definition, what is refused (and left out of the review's baseline, 仍然调整 going over the baseline's part); JSON written back as it was laid out (json-layout.mjs), and the check telling context.editJSON's write from a layout of a component's own; a to-do checked from another page (found by its id, its place while the file is as read, else its words and headings, refused when changed or ambiguous, one commit of the reader's giving ids, the last of an item winning, the route the token's, the page's writer merging a document's checks; a registered folder's Gallery documents, their to-dos as its cards read them).");

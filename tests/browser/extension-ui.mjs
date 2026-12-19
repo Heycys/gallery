@@ -1,7 +1,12 @@
+import { openSettingsSection } from "./settings-window.mjs";
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { createZip } from '../../src/transfer/zip.mjs';
+
+// Where the extensions, their switches and settings, and the sidebar's file are: the asset folder (assets/extensions) and Gallery's
+// data folder (settings.json, workbench.json).
+const placesOf = (t) => ({ extensions: path.join(t.root, 'assets', 'extensions'), settings: path.join(t.root, 'data', 'settings.json'), outline: path.join(t.root, 'data', 'workbench.json') });
 
 export async function extensionWorkbench(t, { openHome, waitFor }) {
   t.page.on('response', async response => { if (response.status() >= 400 && response.url().includes('/__gallery/extensions')) console.log('  extension response:', response.status(), response.url(), await response.text().catch(() => '')); });
@@ -30,14 +35,13 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   const bad = path.join(t.root, 'extension-bad'); await fs.mkdir(bad, { recursive: true });
   await fs.writeFile(path.join(bad, 'extension.json'), JSON.stringify({ id: 'broken-addon', name: '损坏拓展' }));
   t.gallery('extension', 'install', bad, '--enable');
-  await fs.writeFile(path.join(t.root, 'reports', 'extensions', 'broken-addon', 'extension.json'), '{invalid');
-  const column = path.join(t.root, 'reports', 'extensions', 'static-column'); await fs.mkdir(column, { recursive: true });
+  const places = placesOf(t);
+  await fs.writeFile(path.join(places.extensions, 'broken-addon', 'extension.json'), '{invalid');
+  const column = path.join(places.extensions, 'static-column'); await fs.mkdir(column, { recursive: true });
   await fs.writeFile(path.join(column, 'sidebar.json'), JSON.stringify({ title: '示例栏目', icon: '📚', entries: [{ id: 'one', title: '文档', url: 'https://example.com' }] }));
   await openHome(t);
   t.check(await t.page.evaluate(() => !window.addonStarts && !window.legacyStarts), 'installed scripts stay disabled until enabled');
-  await t.page.evaluate(() => document.querySelector('.sb-foot .ws-btn').click());
-  await waitFor(t, () => t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].some(item => item.textContent.trim() === '拓展列表')));
-  await t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].find(item => item.textContent.trim() === '拓展列表').click());
+  await openSettingsSection(t, "extensions");
   const card = '.ext-card[data-id="test-addon"]'; await t.page.waitForSelector(card);
   const broken = '.ext-card[data-id="broken-addon"]'; await t.page.waitForSelector(`${broken} [role="alert"]`);
   t.check(await t.page.$eval(`${broken} [role="switch"]`, el => el.getAttribute('aria-checked') === 'true'), 'broken previously enabled extension can still be disabled');
@@ -71,7 +75,8 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   t.check(await t.page.evaluate(() => document.querySelectorAll('#addon-button').length === 1), 're-enabling activates once without duplicate UI');
   const second = await t.page.browser().newPage();
   try {
-    await second.goto(t.home(), { waitUntil: 'load' }); await second.waitForSelector('#addon-button');
+    // The folder studio's workbench opens no document by itself (openHome opens the sample by its link): the sample's, its top bar.
+    await second.goto(`${t.home()}#${t.link()}`, { waitUntil: 'load' }); await second.waitForSelector('#addon-button');
     await t.page.click(`${card} [role="switch"]`);
     await second.waitForFunction(() => !document.querySelector('#addon-button') && window.addonStops === 1);
     await t.page.waitForFunction(() => document.querySelector('.ext-card[data-id="test-addon"] [role="switch"]')?.getAttribute('aria-disabled') === 'false');
@@ -84,7 +89,7 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   t.gallery('extension', 'install', source);
   await t.page.waitForFunction(() => window.addonSourceVersion === 2 && window.addonStarts === 4 && window.addonStops === 3);
   t.check(await t.page.evaluate(() => document.querySelectorAll('#addon-button').length === 1), 'updating an enabled extension disposes the old version and activates the new one');
-  const installed = path.join(t.root, 'reports', 'extensions', 'test-addon');
+  const installed = path.join(places.extensions, 'test-addon');
   await fs.mkdir(path.join(installed, 'lib'));
   await fs.writeFile(path.join(installed, 'lib', 'label.js'), "export const label = 'dependency one';");
   const dependent = `import {label} from './lib/label.js'; export function activate(api) { const b=document.createElement('button'); b.id='addon-button'; b.textContent=label; api.slot('topbar-end').append(b); }`;
@@ -129,13 +134,13 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   await t.page.reload({ waitUntil: 'load' }); await t.page.waitForSelector('#addon-button');
   t.check(await t.page.evaluate(() => !window.legacyStarts), 'a disabled script does not run after a reload');
   await t.page.goto(new URL('/#settings/extensions', t.page.url()).href, { waitUntil: 'load' });
-  await t.page.waitForSelector('[role="dialog"][aria-label="拓展列表"]').catch(async error => { console.log('  deep link debug:', await t.page.evaluate(() => ({ href: location.href, state: history.state, dialogs: [...document.querySelectorAll('[role=dialog]')].map(el => el.getAttribute('aria-label')) }))); throw error; });
+  await t.page.waitForSelector('[role="tabpanel"][aria-label="扩展列表"]').catch(async error => { console.log('  deep link debug:', await t.page.evaluate(() => ({ href: location.href, state: history.state, dialogs: [...document.querySelectorAll('[role=dialog]')].map(el => el.getAttribute('aria-label')) }))); throw error; });
   t.check(await t.page.evaluate(() => location.hash !== '#settings/extensions'), 'settings deep link is consumed');
-  await t.page.click('[role="dialog"][aria-label="拓展列表"] button[aria-label="关闭"]');
+  await t.page.click('[role="tabpanel"][aria-label="扩展列表"] button[aria-label="关闭"]');
   // A hash navigation reports popstate before hashchange; the route must act on the first event.
   await t.page.evaluate(() => { history.pushState(null, '', '#settings/extensions'); window.dispatchEvent(new PopStateEvent('popstate')); });
-  const openedFromPop = await t.page.waitForSelector('[role="dialog"][aria-label="拓展列表"]', { timeout: 3000 }).then(() => true, () => false);
-  const popState = await t.page.evaluate(() => ({ hash: location.hash, open: !!document.querySelector('[role="dialog"][aria-label="拓展列表"]') }));
+  const openedFromPop = await t.page.waitForSelector('[role="tabpanel"][aria-label="扩展列表"]', { timeout: 3000 }).then(() => true, () => false);
+  const popState = await t.page.evaluate(() => ({ hash: location.hash, open: !!document.querySelector('[role="tabpanel"][aria-label="扩展列表"]') }));
   t.check(openedFromPop, 'settings deep link is handled at popstate before hashchange', popState);
   await t.page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
   if (!openedFromPop) throw new Error('settings link was missed before hashchange');
@@ -162,7 +167,7 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   const pathEarly = await t.page.$eval('.ext-card[data-id="path-addon"] [role="switch"]', el => el.getAttribute('aria-checked'));
   await t.page.waitForFunction(() => !document.querySelector('.ext-import'));
   const pathAfter = await t.page.$eval('.ext-card[data-id="path-addon"] [role="switch"]', el => el.getAttribute('aria-checked'));
-  const pathSaved = JSON.parse(await fs.readFile(path.join(t.root, 'reports', 'gallery.json'), 'utf8')).extensions?.['path-addon']?.enabled;
+  const pathSaved = JSON.parse(await fs.readFile(places.settings, 'utf8')).extensions?.['path-addon']?.enabled;
   console.log('  path install early/final/persisted:', pathEarly, pathAfter, pathSaved);
   t.check(pathAfter === 'true' && pathSaved === true, 'install from a folder enables it', { pathEarly, pathAfter, pathSaved });
   const zip = path.join(t.root, 'zip-addon.zip'); await fs.writeFile(zip, createZip([{ name: 'extension.json', data: JSON.stringify({ name: '压缩拓展' }) }]));
@@ -171,11 +176,11 @@ export async function extensionWorkbench(t, { openHome, waitFor }) {
   const zipEarly = await t.page.$eval('.ext-card[data-id="zip-addon"] [role="switch"]', el => el.getAttribute('aria-checked'));
   await t.page.waitForFunction(() => !document.querySelector('.ext-import'));
   const zipAfter = await t.page.$eval('.ext-card[data-id="zip-addon"] [role="switch"]', el => el.getAttribute('aria-checked'));
-  const zipSaved = JSON.parse(await fs.readFile(path.join(t.root, 'reports', 'gallery.json'), 'utf8')).extensions?.['zip-addon']?.enabled;
+  const zipSaved = JSON.parse(await fs.readFile(places.settings, 'utf8')).extensions?.['zip-addon']?.enabled;
   console.log('  zip install early/final/persisted:', zipEarly, zipAfter, zipSaved);
   t.check(zipAfter === 'true' && zipSaved === true, 'selected zip uses its filename as id and is enabled', { zipEarly, zipAfter, zipSaved });
-  await t.page.click('[role="dialog"][aria-label="拓展列表"] button[aria-label="关闭"]');
-  t.check(await t.page.evaluate(() => !document.querySelector('[role="dialog"][aria-label="拓展列表"]')), 'closing deep link does not immediately reopen');
+  await t.page.click('[role="tabpanel"][aria-label="扩展列表"] button[aria-label="关闭"]');
+  t.check(await t.page.evaluate(() => !document.querySelector('[role="tabpanel"][aria-label="扩展列表"]')), 'closing deep link does not immediately reopen');
 }
 
 
@@ -194,55 +199,83 @@ export async function extensionSettings(t, { openHome, waitFor }) {
   await fs.writeFile(path.join(source, 'server.mjs'), "import http from 'node:http'; import fs from 'node:fs'; http.createServer((req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ pid: process.pid, settings: JSON.parse(fs.readFileSync(process.env.GALLERY_EXTENSION_SETTINGS, 'utf8')) })); }).listen(Number(process.env.GALLERY_EXTENSION_PORT), '127.0.0.1');");
   t.gallery('extension', 'install', source, '--enable');
   // An old sidebar-only extension whose column's place the outline file keeps (as 0.2.4 wrote it).
-  const reports = path.join(t.root, 'reports'), outlineFile = path.join(reports, '.gallery', 'outline.json');
-  const old = path.join(reports, 'extensions', 'yuque');
+  const places = placesOf(t), outlineFile = places.outline;
+  const old = path.join(places.extensions, 'yuque');
   await fs.mkdir(old, { recursive: true });
   await fs.writeFile(path.join(old, 'sidebar.json'), JSON.stringify({ title: '旧语雀', entries: [{ id: 'a', title: '甲', url: 'https://example.com/' }] }));
   await openHome(t);
   const oldSection = '.section[data-extension="yuque"]';
   t.check(await waitFor(t, () => t.page.evaluate(section => document.querySelector(`${section} .sec-label`)?.textContent === '旧语雀', oldSection), 8000), 'the old extension\'s column shows');
   const stored = JSON.parse(await fs.readFile(outlineFile, 'utf8').catch(() => '{"version":2,"children":{"":[]},"groups":[{"id":"docs"}]}'));
-  stored.groups = [...stored.groups.filter(group => group.id !== 'ext-yuque'), { id: 'ext-yuque', extension: 'yuque' }];
+  stored.groups = [...(stored.groups ?? []).filter(group => group.id !== 'ext-yuque'), { id: 'ext-yuque', extension: 'yuque' }];
   await fs.writeFile(outlineFile + '.tmp', JSON.stringify(stored, null, 2)); await fs.rename(outlineFile + '.tmp', outlineFile);
 
   // ---------- the settings ----------
   await t.page.waitForFunction(() => window.setStarts === 1);
   const first = await t.page.evaluate(async () => ({ settings: window.setFirst, heard: window.setHeard, backend: await (await window.setApi.fetch('settings')).json() }));
   t.check(first.settings?.uniformLook === true && JSON.stringify(first.heard) === '[{"uniformLook":true}]' && first.backend.settings?.uniformLook === true, 'api.settings, api.onSettings and the backend\'s file start with the default', JSON.stringify(first));
-  await t.page.evaluate(() => document.querySelector('.sb-foot .ws-btn').click());
-  await waitFor(t, () => t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].some(item => item.textContent.trim() === '拓展列表')));
-  await t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].find(item => item.textContent.trim() === '拓展列表').click());
+  await openSettingsSection(t, "extensions");
   const card = '.ext-card[data-id="set-addon"]'; await t.page.waitForSelector(card);
   await t.page.click(card + ' .comp-pack-open'); await t.page.waitForSelector('.ext-view');
-  const control = '.ext-view .ext-setting[data-key="uniformLook"]';
+  // The setting row holds the label and help. Only its switch can change the value.
+  const row = '.ext-view .ext-setting[data-key="uniformLook"]';
+  const control = row + ' button[role="switch"]';
   await t.page.waitForSelector(control);
-  const drawn = await t.page.$eval(control, el => ({ role: el.getAttribute('role'), checked: el.getAttribute('aria-checked'), disabled: el.getAttribute('aria-disabled'), text: el.textContent, border: getComputedStyle(el).borderTopWidth, select: !!document.querySelector('.ext-view select') }));
-  t.check(drawn.role === 'switch' && drawn.checked === 'true' && drawn.disabled === 'false' && drawn.text.includes('统一排版') && drawn.text.includes('发布时统一标题') && drawn.border === '0px' && !drawn.select, 'its setting is a switch on the detail, its label and help, on (the default), no border, no native select', JSON.stringify(drawn));
+  const drawn = await t.page.$eval(control, el => {
+    const row = el.closest('.ext-setting');
+    return {
+      name: el.getAttribute('aria-label'), checked: el.getAttribute('aria-checked'), disabled: el.getAttribute('aria-disabled'),
+      label: row.querySelector('.comp-toggle-name')?.textContent, help: row.querySelector('.comp-opt-hint')?.textContent,
+      borders: [row, el].map(node => getComputedStyle(node).borderTopWidth), select: !!document.querySelector('.ext-view select'),
+    };
+  });
+  t.check(drawn.name === '统一排版' && drawn.label === drawn.name && drawn.help === '发布时统一标题、正文和表格的样式' &&
+    drawn.checked === 'true' && drawn.disabled === 'false' && drawn.borders.every(width => width === '0px') && !drawn.select,
+    'its setting is a switch on the detail, its label and help, on (the default), no border, no native select', JSON.stringify(drawn));
   if (process.env.GALLERY_EXTENSION_SCREENSHOT) {
     await fs.mkdir(process.env.GALLERY_EXTENSION_SCREENSHOT, { recursive: true });
     await t.page.screenshot({ path: path.join(process.env.GALLERY_EXTENSION_SCREENSHOT, 'extension-settings.png') });
   }
-  await t.page.click(control);
-  t.check(await waitFor(t, () => t.page.$eval(control, el => el.getAttribute('aria-checked') === 'false'), 5000), 'switched off');
+  let writes = 0;
+  const countWrite = request => { if (request.method() === 'POST' && request.url().endsWith('/__gallery/extensions/settings')) writes++; };
+  t.page.on('request', countWrite);
+  const hold = async selector => {
+    await t.page.hover(selector);
+    await t.page.mouse.down();
+    try {
+      return await t.page.$eval(control, async el => {
+        const thumb = el.querySelector('.mi-switch > span');
+        await Promise.all(thumb.getAnimations().map(a => a.finished));
+        return thumb.offsetWidth;
+      });
+    } finally { await t.page.mouse.up(); }
+  };
+  t.check(await hold(row + ' .comp-opt-hint') === 14, 'holding the description does not stretch the switch');
+  t.check(await t.page.$eval(control, el => el.getAttribute('aria-checked') === 'true' && el.getAttribute('aria-disabled') === 'false') && !writes, 'clicking the help leaves the switch alone');
+  t.check(await hold(control) === 17, 'the thumb stretches only when the switch itself is pressed');
+  t.check(await waitFor(t, () => t.page.$eval(control, el => el.getAttribute('aria-checked') === 'false' && el.getAttribute('aria-disabled') === 'false'), 5000) && writes === 1, 'switched off with a single write');
   const after = await t.page.evaluate(async () => ({ settings: window.setApi.settings, heard: window.setHeard, starts: window.setStarts, backend: await (await window.setApi.fetch('settings')).json() }));
   t.check(after.backend.settings?.uniformLook === false && after.backend.pid === first.backend.pid, 'the backend\'s next read of its file says false, with no restart', JSON.stringify({ after: after.backend, before: first.backend.pid }));
   t.check(after.settings?.uniformLook === false && JSON.stringify(after.heard.at(-1)) === '{"uniformLook":false}' && after.starts === 1, 'its script hears it (api.settings, api.onSettings) with no reload', JSON.stringify(after));
-  const kept = JSON.parse(await fs.readFile(path.join(reports, 'gallery.json'), 'utf8')).extensions?.['set-addon'];
+  const kept = JSON.parse(await fs.readFile(places.settings, 'utf8')).extensions?.['set-addon'];
   t.check(JSON.stringify(kept) === '{"enabled":true,"settings":{"uniformLook":false}}', 'kept beside its switch in gallery.json', JSON.stringify(kept));
   const said = JSON.parse(t.gallery('extension', 'settings', 'set-addon', '--json'));
   t.check(said.settings[0]?.value === false && said.settings[0]?.default === true, 'gallery extension settings says it', JSON.stringify(said));
 
   // Disabled: the control greyed, a click changes nothing.
   await t.page.click('.ext-view .comp-pack-head [role="switch"]');
-  t.check(await waitFor(t, () => t.page.$eval(control, el => el.getAttribute('aria-disabled') === 'true' && Boolean(el.dataset.tip)), 5000), 'greyed while the extension is disabled, saying why');
+  t.check(await waitFor(t, () => t.page.$eval(control, el => el.getAttribute('aria-disabled') === 'true' &&
+    el.closest('.ext-setting').getAttribute('aria-disabled') === 'true' && el.dataset.tip === '启用扩展之后才能改它的设置'), 5000), 'greyed while the extension is disabled, saying why');
   await t.page.click(control); await t.sleep(400);
-  t.check(await t.page.$eval(control, el => el.getAttribute('aria-checked') === 'false') && JSON.parse(await fs.readFile(path.join(reports, 'gallery.json'), 'utf8')).extensions['set-addon'].settings.uniformLook === false, 'a click on it does nothing');
-  await t.page.click('[role="dialog"][aria-label="拓展列表"] button[aria-label="关闭"]');
+  t.page.off('request', countWrite);
+  const disabled = JSON.parse(await fs.readFile(places.settings, 'utf8')).extensions['set-addon'];
+  t.check(await t.page.$eval(control, el => el.getAttribute('aria-checked') === 'false') && writes === 1 && disabled.enabled === false && disabled.settings?.uniformLook === false, 'a click while disabled sends nothing and preserves the saved value', JSON.stringify({ writes, disabled }));
+  await t.page.click('[role="tabpanel"][aria-label="扩展列表"] button[aria-label="关闭"]');
 
   // ---------- the old column's place, its folder deleted by hand ----------
   await fs.rm(old, { recursive: true, force: true });
   const groups = async () => JSON.parse(await fs.readFile(outlineFile, 'utf8')).groups.map(group => group.id);
-  t.check(await waitFor(t, async () => !(await groups()).includes('ext-yuque'), 8000), 'its folder gone, its place leaves outline.json', JSON.stringify(await groups()));
+  t.check(await waitFor(t, async () => !(await groups()).includes('ext-yuque'), 8000), 'its folder gone, its place leaves workbench.json', JSON.stringify(await groups()));
   t.check(await waitFor(t, () => t.page.evaluate(section => !document.querySelector(section) && ![...document.querySelectorAll('.sec-label')].some(label => label.textContent === '旧语雀'), oldSection), 5000), 'and the sidebar shows no column for it, empty or not');
 }
 
@@ -259,7 +292,7 @@ export async function extensionColumns(t, { openHome, waitFor }) {
     await fs.writeFile(path.join(source, 'extension.json'), JSON.stringify({ id: 'col-addon', name: '栏目拓展', workbench: { script: 'workbench.js' } }));
     await fs.writeFile(path.join(source, 'workbench.js'), 'export function activate() { window.colStarts = (window.colStarts || 0) + 1; return () => { window.colStops = (window.colStops || 0) + 1; }; }');
     t.gallery('extension', 'install', source, '--enable');
-    const columns = path.join(t.root, 'reports', 'extensions', 'col-addon', 'columns'), file = path.join(columns, 'docs.json');
+    const columns = path.join(placesOf(t).extensions, 'col-addon', 'columns'), file = path.join(columns, 'docs.json');
     const writeColumn = async (value) => {
       await fs.mkdir(columns, { recursive: true });
       const temporary = path.join(columns, '.docs.json.tmp');
@@ -278,9 +311,7 @@ export async function extensionColumns(t, { openHome, waitFor }) {
     const before = await revision();
 
     // A row of the extension's detail, no card of its own.
-    await t.page.evaluate(() => document.querySelector('.sb-foot .ws-btn').click());
-    await waitFor(t, () => t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].some(item => item.textContent.trim() === '拓展列表')));
-    await t.page.evaluate(() => [...document.querySelectorAll('.menu-item')].find(item => item.textContent.trim() === '拓展列表').click());
+    await openSettingsSection(t, "extensions");
     const card = '.ext-card[data-id="col-addon"]'; await t.page.waitForSelector(card);
     t.check(await t.page.evaluate(() => [...document.querySelectorAll('.ext-card')].every(node => !node.textContent.includes('语雀文档'))), 'no card of its own in the extension list');
     await t.page.click(card + ' .comp-pack-open'); await t.page.waitForSelector('.ext-view');
@@ -301,7 +332,7 @@ export async function extensionColumns(t, { openHome, waitFor }) {
     await waitFor(t, () => t.page.$eval(`${card} [role="switch"]`, el => el.getAttribute('aria-disabled') === 'false'));
     await t.page.click(`${card} [role="switch"]`);
     t.check(await waitFor(t, async () => (await heading()) === '语雀文档', 8000), 'enabling it again shows it again');
-    await t.page.click('[role="dialog"][aria-label="拓展列表"] button[aria-label="关闭"]');
+    await t.page.click('[role="tabpanel"][aria-label="扩展列表"] button[aria-label="关闭"]');
 
     // Renamed from its menu: written to its own file.
     await t.page.evaluate(() => document.querySelector('.sec-head[data-extension="col-addon:docs"] .row-act[aria-label="这一栏的操作"]').click());

@@ -1,13 +1,10 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseFragment } from "parse5";
-import { inStepLines } from "../../src/cli/hand-in.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
-import { changeLines, findBlocks, findUnits, handedInSource, inStep, instrument, naturalize, readOnlyTexts, shownSource, writingNotes } from "../../src/editor/source.mjs";
+import { changeLines, findBlocks, findUnits, handedInSource, headerChanged, inStep, instrument, naturalize, readOnlyTexts, shownSource, writingNotes } from "../../src/editor/source.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
 import { texParts } from "../../src/editor/components/math/index.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
@@ -1322,6 +1319,13 @@ ${main}`);
   assert.ok(kept(naturalize(page(list).replace("</style>", " .task-list-item { list-style: none }</style>")).text), "styled");
   assert.ok(kept(naturalize(page(list).replace("</body>", '<script>document.querySelectorAll("input[type=checkbox]").forEach((box) => box.onchange = save);</script>\n</body>')).text), "scripted");
   assert.ok(!kept(naturalize(page(list).replace("</style>", " .task-list { margin: 0 } input { accent-color: red }</style>").replace("</body>", '<script src="app.js"></script>\n</body>')).text), "another class, an input's look, a script from a file: taken in");
+  // A block of data is no script: a database's columns and views (a checkbox column, "type": "checkbox") left the
+  // document's task lists as written, read-only, before 2026-12-12 (a record template's to-do list was no copy then).
+  const database = '    <div class="doc-database"><script type="application/json">{"columns":[{"id":"ok","name":"已验收","type":"checkbox"}],"views":[{"id":"v","name":"表","type":"table"}]}</script><table><thead><tr><th data-column="ok">已验收</th></tr></thead><tbody><tr><td></td></tr></tbody></table></div>\n';
+  assert.ok(!kept(naturalize(page(database + list)).text), "a database's checkbox column: taken in");
+  assert.ok(!kept(naturalize(page(list).replace("</body>", '<script type="text/template">input[type=checkbox]</script>\n</body>')).text), "a template of text: taken in");
+  assert.ok(kept(naturalize(page(list).replace("</body>", '<script type="module">document.querySelectorAll("input[type=checkbox]")</script>\n</body>')).text), "a module reading them: kept");
+  assert.ok(kept(naturalize(page(list).replace("</body>", '<script type="text/javascript">document.querySelectorAll("input[type=checkbox]")</script>\n</body>')).text), "JavaScript's type reading them: kept");
 }
 
 // A callout is a box of blocks, as a highlight block is (2026-11-07): one written with its blocks stays
@@ -1717,46 +1721,6 @@ ${main}`);
   assert.deepEqual(handedInSource(handed.text, { metadata: { title: "新" } }), { text: handed.text, changes: [], added: 0, given: [], repeated: [], title: null, icon: null }, "a second hand-in changes nothing");
 }
 
-// The hand-in (the edit service's) writes report.json's title and icon as the page has them, and the
-// export says what it wrote of them (inStepLines); a second hand-in writes nothing.
-{
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "report-in-step-"));
-  const directory = path.join(root, "demo");
-  await fsp.mkdir(directory);
-  const html = `<!doctype html>\n<html lang="zh-CN">\n<head><title>旧标题</title></head>\n<body>\n  <main class="doc-page" data-doc-id="demo">\n    <header class="doc-header"><div class="doc-icon">🎯</div><h1 class="doc-title">新标题</h1></header>\n    <p>x</p>\n  </main>\n</body>\n</html>\n`;
-  await fsp.writeFile(path.join(directory, "report.html"), html);
-  await fsp.writeFile(path.join(directory, "report.json"), `{\n  "title": "旧标题",\n  "description": "d"\n}\n`);
-  try {
-    const service = createEditService({ reportsDirectory: root });
-    const result = await service.handIn("demo");
-    assert.ok(result.ok && result.written && result.title?.page && result.icon?.to === "🎯", JSON.stringify(result));
-    assert.ok((await fsp.readFile(path.join(directory, "report.html"), "utf8")).includes("<title>新标题</title>"));
-    assert.deepEqual(JSON.parse(await fsp.readFile(path.join(directory, "report.json"), "utf8")), { title: "新标题", description: "d", icon: "🎯" });
-    const again = await service.handIn("demo");
-    assert.ok(again.ok && !again.written && again.title === null && again.icon === null, JSON.stringify(again));
-    const where = path.resolve(directory); // as the system writes it
-    assert.deepEqual(inStepLines(path.join(directory, "report.html"), result), [
-      `title ${where}: <title> and report.json's title written as its h1 says it: "新标题"`,
-      `icon ${where}: report.json's icon written as its header has it: "🎯"`,
-    ]);
-    // gallery check, which writes nothing and runs before no export: where report.json differs from the page, with the
-    // gallery set that writes both (a <title> not the h1's is not said).
-    assert.deepEqual(inStepLines(path.join(directory, "report.html"), { title: { from: "新标题", to: "新标题", page: true }, icon: { from: "🎯", to: null } }, { pending: true }), [
-      `icon ${where}: report.json's icon is not the page's header's (none): the page holds the icon and report.json follows it: gallery set ${path.basename(directory)} --icon … writes both`,
-    ]);
-    // The Agent's page with no icon in its header: report.json's stays, and the export says so.
-    await fsp.writeFile(path.join(directory, "report.html"), html.replace('<div class="doc-icon">🎯</div>', "").replace("<title>旧标题", "<title>新标题"));
-    const missing = await service.handIn("demo");
-    assert.ok(missing.ok && missing.icon?.missing, JSON.stringify(missing));
-    assert.equal(JSON.parse(await fsp.readFile(path.join(directory, "report.json"), "utf8")).icon, "🎯", "report.json's icon left as it is");
-    const said = [`icon ${where}: report.json has the icon "🎯" and the page's header none: write it there (<div class="doc-icon">…</div> before the h1) or take "icon" out of report.json (the export leaves report.json's as it is)`];
-    assert.deepEqual(inStepLines(path.join(directory, "report.html"), missing), said);
-    assert.deepEqual(inStepLines(path.join(directory, "report.html"), missing, { pending: true }), [said[0].replace(" (the export leaves report.json's as it is)", "")]);
-  } finally {
-    await fsp.rm(root, { recursive: true, force: true });
-  }
-}
-
 // A list item of no text over the blocks it holds, as an Agent writes one (a paragraph under it, an
 // instance of a package, a list): left as written and noted nowhere, each such item a text block of
 // the page holding its blocks, none read-only.
@@ -1805,4 +1769,18 @@ ${main}`);
   assert.deepEqual(readOnlyTexts(text), [], "none of them read-only");
 }
 
-console.log("Checked natural HTML: bare formulas (inline in the kit's span, a paragraph of one display formula a formula block), disclosures, code blocks, tables and pictures made the kit's (a picture's width its figure's span), inline tags made the kit's colors and formats or their words, and nothing changed inside code, scripts, a chart's host, the kit's parts or a whole block of the document's own; what it makes leaves no text read-only; what stays read-only after it, each with its line and why (not a whole block's inside); nothing lost silently: a span with a style the kit has no format for (a hidden or transparent text among them) stays as written and is named, a pre is a code block keeping its id on the block and what else it carries on its pre and code, noted (a figure of a pre and its caption one titled by the caption's words on one line, a pre's data-title too, and its first line's number, its line numbers and its folds on the block, every other one left out and noted, a figure left saying why), a table its id on its wrapper, a color written as the nearest kit color and a dropped title or date are noted, a note a thing, as printed; every change at a line, and once is enough for every input; a report as its pages see it (in memory) and as an export hands it in (every block an id, once; repeated ids left as they are); what the kit takes in: a bare table its header look, thead and tbody (not a table of the kit's), its caption of words a line of small text above it, an aside a highlight panel (not when the report styles asides), a fill written on a disclosure, an aside or a pre the block's it becomes, a dialog of an id and nothing else with a plain h2 first a detail card and a plain link to it its trigger, loose words paragraphs (a formula alone a formula block, a class-less div of one too), a GFM task list a to-do list, a list marked as a flowchart the kit's flowchart (what it holds besides its steps noted), a step written the short way a node (its own words its title, a bold first paragraph, after its icon; noted once a flowchart; a step beginning with no paragraph noted), a table written with data-doc-chart a chart card right after it (its caption the card's title, taken out of a table of the kit's too, its host holding no JSON, data-doc-chart-options left as written) linked by a key of their own (a caption at a line's start), a bare table's total row left in its body, each the block the editor takes it for, with nothing read-only; a line or paragraph separator in the text noted; what it leaves named (a caption, a partial task list, loose words it cannot wrap); every other figure standing where a block does a card (the kit's class added, a bare one's inside taken in, one of classes of its own as written, never a whole block; one in a card's drawing or a cell as written); Sheet tabs written the short way the kit's (each section a tab, the heading it starts with its name, its key ASCII, a name made for an area of none, the file's lines kept) and a bookmark written the short way the kit's card (its words its title, its title attribute its description), what is in neither form failed by the checks saying what to write; a whole block noted once, column widths noted; a kit element with a class of its own the kit's on both sides; the fixtures untouched; the title and icon kept in step at the hand-in (<title>, report.json); a paragraph's or a heading's text-align (center, right) in its style the kit's class, the other declarations as written (left, justify and an h5 left alone); a list item of no text over the blocks it holds left as written, an editable block holding them.");
+// gallery set --icon on a page with no icon (headerChanged): its line made as the file's lines end, a CRLF file's "\r\n" (the
+// 3d review's low: a bare LF written into a CRLF file), an LF file's "\n".
+{
+  const lf = '<!doctype html>\n<html><head><title>标题</title></head><body>\n<main class="doc-page">\n  <header class="doc-header">\n    <h1 class="doc-title">标题</h1>\n  </header>\n  <p>字。</p>\n</main>\n</body></html>\n';
+  for (const eol of ["\r\n", "\n"]) {
+    const source = lf.replace(/\n/g, eol);
+    const { text } = headerChanged(source, { icon: "🙂" });
+    assert.ok(text.includes("🙂"), text);
+    if (eol === "\r\n") assert.equal((text.match(/(?<!\r)\n/g) ?? []).length, 0, `no bare LF written: ${JSON.stringify(text)}`);
+    else assert.ok(!text.includes("\r"), "no CR written into an LF file");
+    assert.equal(text.split(eol).length, source.split(eol).length + 1, "its own line, one line added");
+  }
+}
+
+console.log("Checked natural HTML: bare formulas (inline in the kit's span, a paragraph of one display formula a formula block), disclosures, code blocks, tables and pictures made the kit's (a picture's width its figure's span), inline tags made the kit's colors and formats or their words, and nothing changed inside code, scripts, a chart's host, the kit's parts or a whole block of the document's own; what it makes leaves no text read-only; what stays read-only after it, each with its line and why (not a whole block's inside); nothing lost silently: a span with a style the kit has no format for (a hidden or transparent text among them) stays as written and is named, a pre is a code block keeping its id on the block and what else it carries on its pre and code, noted (a figure of a pre and its caption one titled by the caption's words on one line, a pre's data-title too, and its first line's number, its line numbers and its folds on the block, every other one left out and noted, a figure left saying why), a table its id on its wrapper, a color written as the nearest kit color and a dropped title or date are noted, a note a thing, as printed; every change at a line, and once is enough for every input; a report as its pages see it (in memory) and as an export hands it in (every block an id, once; repeated ids left as they are); what the kit takes in: a bare table its header look, thead and tbody (not a table of the kit's), its caption of words a line of small text above it, an aside a highlight panel (not when the report styles asides), a fill written on a disclosure, an aside or a pre the block's it becomes, a dialog of an id and nothing else with a plain h2 first a detail card and a plain link to it its trigger, loose words paragraphs (a formula alone a formula block, a class-less div of one too), a GFM task list a to-do list, a list marked as a flowchart the kit's flowchart (what it holds besides its steps noted), a step written the short way a node (its own words its title, a bold first paragraph, after its icon; noted once a flowchart; a step beginning with no paragraph noted), a table written with data-doc-chart a chart card right after it (its caption the card's title, taken out of a table of the kit's too, its host holding no JSON, data-doc-chart-options left as written) linked by a key of their own (a caption at a line's start), a bare table's total row left in its body, each the block the editor takes it for, with nothing read-only; a line or paragraph separator in the text noted; what it leaves named (a caption, a partial task list, loose words it cannot wrap); every other figure standing where a block does a card (the kit's class added, a bare one's inside taken in, one of classes of its own as written, never a whole block; one in a card's drawing or a cell as written); Sheet tabs written the short way the kit's (each section a tab, the heading it starts with its name, its key ASCII, a name made for an area of none, the file's lines kept) and a bookmark written the short way the kit's card (its words its title, its title attribute its description), what is in neither form failed by the checks saying what to write; a whole block noted once, column widths noted; a kit element with a class of its own the kit's on both sides; the fixtures untouched; the title and icon kept in step in what an export is made of (<title>); a paragraph's or a heading's text-align (center, right) in its style the kit's class, the other declarations as written (left, justify and an h5 left alone); a list item of no text over the blocks it holds left as written, an editable block holding them.");

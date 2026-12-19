@@ -21,7 +21,7 @@ import { t } from "../../../shared/i18n/index.mjs";
 const STYLE = `
   .ge-flow-add { z-index: ${IN_LAYER.button}; box-sizing: border-box; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
     background: var(--doc-surface, #fff); color: var(--ge-ico2); cursor: pointer; pointer-events: auto; box-shadow: 0 1px 3px light-dark(rgb(25 25 25 / 18%), rgb(0 0 0 / 45%));
-    opacity: 0; transition: opacity .12s, background-color .12s, color .12s; }
+    opacity: 0; transition: opacity .12s; }
   .ge-flow-add[data-shown] { opacity: 1; }
   .ge-flow-add > svg { display: block; width: 14px; height: 14px; margin: 3px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
   .ge-flow-add:hover { color: var(--ge-ico); }

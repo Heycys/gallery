@@ -1,3 +1,4 @@
+import { openSettingsSection } from "./settings-window.mjs";
 import assert from 'node:assert/strict';
 
 // Network-order regression: no OS startup request reaches the server in this test.
@@ -20,17 +21,14 @@ export async function startupSettings(t) {
     if (holdWrite) { holdWrite = false; heldPost = request; return; }
     void respond(request, enabled);
   });
-  const open = async () => {
-    await page.evaluate(() => [...document.querySelectorAll('.ws-btn')].find(node => node.textContent === '设置').click());
-    await page.waitForSelector('[role="menuitemcheckbox"]');
-  };
+  const open = () => openSettingsSection(t, 'general');
   const state = () => page.evaluate(() => {
-    const row = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(node => node.textContent === '开机自启动');
+    const row = document.querySelector('[data-setting="startup"] [role="switch"]');
     return { enabled: row?.getAttribute('aria-checked'), busy: row?.getAttribute('aria-disabled') };
   });
-  const click = () => page.evaluate(() => [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(node => node.textContent === '开机自启动').click());
+  const click = () => page.evaluate(() => document.querySelector('[data-setting="startup"] [role="switch"]').click());
   const shown = (value) => page.waitForFunction(value => {
-    const row = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(node => node.textContent === '开机自启动');
+    const row = document.querySelector('[data-setting="startup"] [role="switch"]');
     return row?.getAttribute('aria-checked') === String(value) && row.getAttribute('aria-disabled') === 'false';
   }, {}, value);
   const waitHeld = async get => {
@@ -46,7 +44,7 @@ export async function startupSettings(t) {
   await waitHeld(() => heldGet);
   await respond(heldGet.request, true); heldGet = null;
   await shown(true);
-  t.check(true, 'an open menu follows the delayed initial GET');
+  t.check(true, 'an open window follows the delayed initial GET');
 
   holdNext = true;
   await refresh(); await waitHeld(() => heldGet);

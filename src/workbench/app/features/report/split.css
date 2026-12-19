@@ -1,0 +1,45 @@
+/* 报告区的栏（ReportView.tsx ReportPanes、PaneView；分屏 SV3，docs/workbench.md「Split view」）：.report-panes 横排，撑满主区；
+   单栏时里面只有一栏，撑满，和分屏之前的报告区一样。栏竖排：这一栏的顶栏（每栏一条，用户 2026-12-18 第 88 条；单栏时也在这里，样子不变）、
+   首页的迁移小卡片、说明行或信息页、报告区（.report-view）、网页（.link-view）。
+   这两层都不建层叠上下文（不给 z-index、transform）：卡片开着时报告区（report.css body.card-open .report-view[data-card]）照旧抬到遮罩上面 */
+.report-panes { flex: 1; min-height: 0; display: flex; position: relative; }
+.report-pane { flex: 1 1 0%; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* 折叠时（报告区放不下两栏，state/split.ts foldsAt）另一栏藏着、保持折叠前的宽：伸出去的不出报告区。藏着的那一栏的顶栏不显示（看得见的只有焦点栏那一条；
+   桌面版里它叠在看得见的那一条上，不能让它的拖窗口、不拖窗口的地方算进去） */
+.report-panes.folded { overflow: hidden; }
+.report-panes.folded > .report-pane[aria-hidden] > .topbar { display: none; }
+
+/* 两栏之间的分隔线：平时一条 1px 的 --borPri 细线，左右各 3px 可拖（::before）；指针移上、拖着（.on）时线是 2px 的 --borStrTra，
+   和侧栏的拉宽条（sidebar.css .sb-resizer）一样，.15s 显出来；在两栏的页面上面、卡片的遮罩（900）下面。从窗口顶上到底：两条顶栏（z-index 5）中间那一段
+   也是它，所以比顶栏高一层（6），两边各 3px 的可拖范围在顶栏上也拖得到 */
+.split-divider { order: 1; flex: none; width: 1px; position: relative; z-index: 6; background: var(--borPri); cursor: col-resize; touch-action: none; }
+.split-divider::before { content: ""; position: absolute; top: 0; bottom: 0; left: -3px; right: -3px; }
+.split-divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background .15s; pointer-events: none; }
+.split-divider:hover::after, .split-divider.on::after { background: var(--borStrTra); }
+body.card-open .split-divider { pointer-events: none; }
+
+/* 焦点栏不另画记号（用户 2026-12-16：“和别的标签并排的时候……顶部会有一个什么粗一点的灰色线条，这中的视觉区别不用”；2026-12-18 第 88 条起每栏一条顶栏，
+   照样不给焦点栏加强调）：.focused 还在，给 PdfView 的 Ctrl+F 这类认焦点栏的用 */
+
+/* 分隔线中间的手柄（ReportView.tsx SplitDivider，分屏 SV5）：六个点（--texTer），一条 14×28 的透明按钮，竖在线的正中（线从两列点中间穿过）；
+   平时看不见，指针移上分隔线、拖着、键盘走到它、菜单开着时才显出来（.15s）。点它开分隔线的菜单；按钮没有边框和底，只在按下时短暂变灰、菜单开着时是浅灰（和别的图标按钮一样） */
+.split-handle { position: absolute; top: 50%; left: 50%; z-index: 1; width: 14px; height: 28px; margin: -14px 0 0 -7px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: var(--r-small); background: transparent; color: var(--texTer); cursor: pointer; opacity: 0; transition: opacity .15s; touch-action: none; }
+.split-handle svg { width: 8px; height: 14px; display: block; fill: currentColor; pointer-events: none; }
+.split-divider:hover .split-handle, .split-divider.on .split-handle, .split-handle:focus-visible, .split-handle.menu-open { opacity: 1; }
+.split-handle:hover { color: var(--texSec); }
+.split-handle.menu-open { background: var(--fill); }
+body:not(.dragging) .split-handle:active { background: var(--fillStrong); }
+body.card-open .split-handle { pointer-events: none; }
+
+/* 侧栏的一页拖到报告区上时的落点框（features/sidebar/splitDrop.ts，用户 2026-12-17 第 71 条；docs/workbench.md「Dragging a page into the document」）：
+   盖住松手后它会占的那一块（没分屏时左边或右边那一半，分屏时指针下的那一栏，顶部那一条），离边 4px。用户 2026-12-18 第 85 条（“不要有边框线条，然后是圆角矩形，
+   然后填充颜色和gallery经常用的淡蓝色差不多，然后左右移动的时候，不需要做那个左右蓝色区域的移动动画”）：没有边框，只有一块淡蓝（--btnPriBg，主按钮的淡蓝底：
+   浅色和侧栏「放进」那一行的 --blueBg 同一个值，深色亮一档、看得出来），圆角和浮出的卡片一样（--r-card）；顶部那一条矮，圆角用控件的（--r-ctl），不成胶囊。
+   四边由脚本放在整物理像素上（用 left、top 放：transform 到半个 CSS 像素时 200% 下右边多画一个物理像素）。浮在报告区、顶栏上面，拖着的影子（.drag-ghost，3000）
+   下面，不接指针。进了热区就在（不等、不淡入：第 71 条的 0 秒等待），离开就收起；在两个热区之间换时直接换到那一边，不滑过去（原来的 .glide 拿掉了） */
+.split-drop {
+  position: fixed; left: 0; top: 0; z-index: 2990; pointer-events: none; box-sizing: border-box;
+  border-radius: var(--r-card); background: var(--btnPriBg);
+}
+.split-drop[data-zone="tab"] { border-radius: var(--r-ctl); }
+.split-drop[hidden] { display: none; }

@@ -2,9 +2,9 @@ import { PIECE_BREAKS, WORD_BREAKS, allocateColumnWidths, columnKind, createText
 import { columnCells, columnWidths, slotsOf } from "../../../shared/table-slots.mjs";
 import { LOOK_ATTRIBUTES } from "../../../shared/document-look.mjs";
 import { CODE_RUN, cellText, codeRuns, footRows, tableRows, wrapperOf } from "./cells.js";
-import { drawScrollbars, placeScrollbars, setStyle } from "./scrollbars.js";
+import { drawScrollbars, measureScrollbars, placeScrollbars, setStyle } from "./scrollbars.js";
 import { WHOLE_ROWS, shownWhole } from "./whole.js";
-import { ACROSS, acrossRoom, clearAcross, placeAcross, wideTable } from "./across.js";
+import { ACROSS, acrossPlace, acrossRoom, clearAcross, placeAcross, wideTable, writeAcross } from "./across.js";
 
 // Column widths (docs/render.md, "Table layout internals"): each cell's text measured in its own
 // font, the widths allocated over the frame's inner width (auto-column-widths.ts), written as one
@@ -52,10 +52,19 @@ export const layoutObservers = new WeakMap();
 export const pendingLayouts = new Set();
 let layoutFrame = 0;
 
-// The font an element's text is measured in, as Canvas takes it, from its computed style.
-const fontOf = style => `${style.fontStyle || 'normal'} ${style.fontWeight || '400'} ${style.fontSize || '15px'} ${style.fontFamily || 'system-ui'}`;
+// The font an element's text is measured in, as Canvas takes it, from its computed style (`read`: a property's value).
+const fontOf = read => `${read('fontStyle') || 'normal'} ${read('fontWeight') || '400'} ${read('fontSize') || '15px'} ${read('fontFamily') || 'system-ui'}`;
 function fontFor(element) {
-  return fontOf(getComputedStyle(element));
+  return fontOf(readerOf(getComputedStyle(element)));
+}
+// A computed style's properties read from it, each once: a read of a computed style is not free (a few microseconds
+// each, a long font list serialized again every time), and a layout asks each cell for a dozen.
+function readerOf(computed) {
+  const values = new Map();
+  return name => {
+    if (!values.has(name)) values.set(name, computed[name]);
+    return values.get(name);
+  };
 }
 
 // The families a font-family list names, each as a loaded face says it (FontFace.family): without
@@ -121,10 +130,10 @@ export function fontsChange(table, faces) {
 }
 
 // What a cell takes of its column besides its text: its padding and its own lines (styles/table.css),
-// from its computed style.
-function cellPaddingFor(style) {
-  return (parseFloat(style.paddingLeft || '12px') || 0) + (parseFloat(style.paddingRight || '12px') || 0)
-    + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+// from its computed style (`read`, readerOf).
+function cellPaddingFor(read) {
+  return (parseFloat(read('paddingLeft') || '12px') || 0) + (parseFloat(read('paddingRight') || '12px') || 0)
+    + (parseFloat(read('borderLeftWidth')) || 0) + (parseFloat(read('borderRightWidth')) || 0);
 }
 
 // A numeric column's digits are tabular (styles/table.css), which Canvas cannot set: each is as wide as
@@ -143,10 +152,10 @@ function tabularDigitWidth(font) {
 }
 
 // What inline code takes of a line besides its text: its padding and its border, at both its ends,
-// from its computed style.
-function codeEdges(style) {
-  return (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
-    + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+// from its computed style (`read`, readerOf).
+function codeEdges(read) {
+  return (parseFloat(read('paddingLeft')) || 0) + (parseFloat(read('paddingRight')) || 0)
+    + (parseFloat(read('borderLeftWidth')) || 0) + (parseFloat(read('borderRightWidth')) || 0);
 }
 
 // What a table's cells are measured in besides their own looks and computed styles: the table's and
@@ -176,11 +185,12 @@ function contextOf(table) {
 // measure.prose(cell) that of its words outside inline code (whose runs break where they break:
 // cells.js), a Latin word whole. Each cell is measured once a layout: its content does
 // not change within one; and not again in the next while its key (cellKey) stays the same
-// (cellMeasures). Each element's style is read once a layout (styleOf), not for each word of its
-// text. measure.done() keeps what this layout measured for the next one.
+// (cellMeasures). Each element's style is read once a layout (styleOf), each property of it once, not for each word
+// of its text; measure.style(element) gives it (its font and its `read`). measure.done() keeps what this layout
+// measured for the next one.
 function createCellMeasurer(table) {
   sameZoom();
-  const styles = new Map(); // element -> { computed, font, family, spacing, tabular }
+  const styles = new Map(); // element -> { read (readerOf), font, family, spacing, tabular }
   const kept = cellMeasures.get(table);
   const measured = new Map(); // cell -> { key, result: { width, least, run, word, piece, held, prose }, families }
   const families = new Set();
@@ -189,8 +199,8 @@ function createCellMeasurer(table) {
   const styleOf = element => {
     let style = styles.get(element);
     if (!style) {
-      const computed = getComputedStyle(element);
-      style = {computed, font: fontOf(computed), family: computed.fontFamily || 'system-ui', spacing: parseFloat(computed.letterSpacing) || 0, tabular: /tabular-nums/.test(computed.fontVariantNumeric || '')};
+      const read = readerOf(getComputedStyle(element));
+      style = {read, font: fontOf(read), family: read('fontFamily') || 'system-ui', spacing: parseFloat(read('letterSpacing')) || 0, tabular: /tabular-nums/.test(read('fontVariantNumeric') || '')};
       styles.set(element, style);
     }
     return style;
@@ -207,8 +217,8 @@ function createCellMeasurer(table) {
   // those its table, its frame and the page give it); null for a cell measured every time.
   const cellKey = cell => {
     if (cell.querySelector('.katex')) return null;
-    const {computed, font} = styleOf(cell);
-    return `${context}\u0001${cell.className}\u0001${cell.getAttribute('style') ?? ''}\u0001${font}|${computed.letterSpacing}|${computed.fontVariantNumeric}|${computed.paddingLeft}|${computed.paddingRight}|${computed.borderLeftWidth}|${computed.borderRightWidth}\u0001${cell.innerHTML}`;
+    const {read, font} = styleOf(cell);
+    return `${context}\u0001${cell.className}\u0001${cell.getAttribute('style') ?? ''}\u0001${font}|${read('letterSpacing')}|${read('fontVariantNumeric')}|${read('paddingLeft')}|${read('paddingRight')}|${read('borderLeftWidth')}|${read('borderRightWidth')}\u0001${cell.innerHTML}`;
   };
   const measureCell = cell => {
     let entry = measured.get(cell);
@@ -233,6 +243,7 @@ function createCellMeasurer(table) {
   measure.piece = cell => measureCell(cell).piece;
   measure.held = cell => measureCell(cell).held;
   measure.prose = cell => measureCell(cell).prose;
+  measure.style = styleOf;
   // A layout that measured no cell (the browser's, or one of a frame with no room: nothing shown)
   // leaves what the last one measured, and a table whose fonts are not known.
   measure.done = () => {
@@ -291,8 +302,8 @@ function createCellMeasurer(table) {
       }
       // A link's icon (图标视图, 页面块) as wide as it is drawn: no words, and part of the line.
       if (node.classList.contains('doc-link-mention-icon')) {
-        const {computed} = styleOf(node);
-        const drawn = (parseFloat(computed.width) || 0) + (parseFloat(computed.marginInlineEnd) || 0);
+        const {read} = styleOf(node);
+        const drawn = (parseFloat(read('width')) || 0) + (parseFloat(read('marginInlineEnd')) || 0);
         line += drawn;
         along(word, drawn, false);
         along(piece, drawn, false);
@@ -303,7 +314,7 @@ function createCellMeasurer(table) {
       // A list in the cell: each item a line of its own, as far in as the list's indent.
       if (node.tagName === 'UL' || node.tagName === 'OL') {
         widest = Math.max(widest, line);
-        const indent = parseFloat(styleOf(node).computed.paddingInlineStart) || 0;
+        const indent = parseFloat(styleOf(node).read('paddingInlineStart')) || 0;
         for (const item of node.children) {
           line = word.now = piece.now = held.now = prose.now = indent;
           lastSpace = true;
@@ -317,7 +328,7 @@ function createCellMeasurer(table) {
       // Inline code: each run of it whole on a line, with the code's padding: its runs where it is
       // drawn in them (cells.js), else where Chrome breaks it (in a cell the page editor edits).
       if (node.tagName === 'CODE') {
-        const edges = codeEdges(styleOf(node).computed);
+        const edges = codeEdges(styleOf(node).read);
         const runs = node.querySelector(`.${CODE_RUN}`) ? codeRuns(node.textContent) : node.textContent.split(/\s+/).flatMap(part => part.split(NATIVE_BREAKS));
         for (const part of runs) if (part.trim()) run = Math.max(run, widthOf(part, node) + edges);
       }
@@ -325,16 +336,16 @@ function createCellMeasurer(table) {
       // slash), so a path's longest word is its longest run, not the whole path.
       if (node.classList.contains(CODE_RUN)) word.now = piece.now = held.now = 0;
       if (node !== content) {
-        const style = styleOf(node).computed;
+        const {read} = styleOf(node);
         // Inline code has its own font and padding; both consume column space.
-        line += (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+        line += (parseFloat(read('paddingLeft')) || 0) + (parseFloat(read('paddingRight')) || 0);
       }
       node.childNodes.forEach(walk);
     };
     walk(content);
     // Rounded up: a column exactly as wide as its text can still wrap it by a fraction of a
     // pixel. A header's sort arrow hangs in the cell's right padding, which styles/table.css makes wider for it (15px, not 9): read here from the cell.
-    const padding = cellPaddingFor(styleOf(cell).computed);
+    const padding = cellPaddingFor(styleOf(cell).read);
     return {
       width: Math.ceil(Math.max(widest, line) + padding),
       least: run > 0 ? Math.ceil(Math.min(run, CODE_RUN_MAX) + padding) : 0,
@@ -564,21 +575,30 @@ export function refreshLayout(table, {observed = false} = {}) {
   if (wrapper) placeScrollbars(wrapper, {renote: true});
 }
 
-// The table laid out by the rule its columns take; returns the room it measured (px), or null.
-function layOut(table, measure) {
+// The table laid out by the rule its columns take (its plan, planOf); returns the room it measured (px), or null.
+function layOut(table, measure, plan = planOf(table)) {
+  const {frame, manual, headers, rows, count, allocated} = plan;
+  if (manual) return manualLayout(table, frame, manual, measure);
+  if (!allocated) return nativeLayout(table, frame);
+  return allocatedLayout(table, frame, headers, rows, count, measure);
+}
+
+// Which rule a table's columns take, and what it reads for it: { frame (frameOf), manual: the reader's widths
+// (manualWidths) or null, headers, rows, count, allocated: whether its columns are allocated from its cells (else the
+// browser lays it out) }.
+function planOf(table) {
   const headers = [...(table.tHead?.rows[0]?.cells || [])];
   // The body's rows and its footer's (a total): each column as wide as the cells it holds need.
   const rows = [...tableRows(table), ...footRows(table)];
-  const spanned = [...table.rows].some(row => [...row.cells].some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1));
   const frame = frameOf(table);
   // Columns the reader sized are laid out at those widths, merged cells or not.
   const manual = manualWidths(table);
-  if (manual) return manualLayout(table, frame, manual, measure);
   // Its columns: the header row's cells, or a table without one the first row's.
   const count = headers.length || rows[0]?.cells.length || 0;
   // Spanning/multilevel tables retain native layout; there is no unambiguous column input.
-  if (!count || (table.tHead && table.tHead.rows.length !== 1) || spanned) return nativeLayout(table, frame);
-  return allocatedLayout(table, frame, headers, rows, count, measure);
+  const spanned = !manual && [...table.rows].some(row => [...row.cells].some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1));
+  const allocated = !manual && Boolean(count) && !(table.tHead && table.tHead.rows.length !== 1) && !spanned;
+  return {frame, manual, headers, rows, count, allocated};
 }
 
 // What the elements a table's observer watches (the element its frame stands in, and the frame)
@@ -629,13 +649,20 @@ function held(table) {
 // resize too). A frame that has just taken the kit's height keeps the caret in sight.
 const wholeTexts = new WeakMap(); // table -> { text, whole }: its text when last read, and what it said
 function markWhole(table) {
+  wholeOf(table)?.();
+}
+// markWhole in two halves: what the table says read (its text, no layout), and the frame marked by it, the function
+// returned (null for a table without a frame).
+function wholeOf(table) {
   const wrapper = wrapperOf(table);
-  if (!wrapper) return;
+  if (!wrapper) return null;
   const rows = bodyRows(table);
   const whole = rows.length <= WHOLE_ROWS || mostlyWords(table, rows);
-  const was = wrapper.hasAttribute('data-doc-whole');
-  wrapper.toggleAttribute('data-doc-whole', whole);
-  if (was && !whole) keepCaret(wrapper);
+  return () => {
+    const was = wrapper.hasAttribute('data-doc-whole');
+    wrapper.toggleAttribute('data-doc-whole', whole);
+    if (was && !whole) keepCaret(wrapper);
+  };
 }
 
 // The rows of a table's body that count as its rows: a table without a thead whose body begins with
@@ -755,11 +782,15 @@ function allocatedLayout(table, frame, headers, rows, count, measureCell) {
   // (across.js) is measured as the text holds it (its max-width the stylesheet's while it is read).
   const held = sized && wrapper.hasAttribute(ACROSS) ? wrapper.style.maxWidth : '';
   if (held) wrapper.style.maxWidth = '';
-  const available = roomOf(parent, wrapper && !sized ? '100%' : null);
+  // (A table of a batch, refreshLayouts, has its room read with the batch's: batchRooms.)
+  const available = batchRooms.has(table) ? batchRooms.get(table) : roomOf(parent, wrapper && !sized ? '100%' : null);
   if (held) wrapper.style.maxWidth = held;
   if (!(available > 0)) return null;
-  const font = fontFor(rows[0]?.cells[0] || table);
-  const cellPadding = cellPaddingFor(getComputedStyle(rows[0]?.cells[0] || headers[0]));
+  // (Read as the measurer reads the cell: once a layout. The allocator measures the cells' texts in that font with the
+  // page's measurer of it, which keeps them from one layout to the next: measurerFor.)
+  const {font, family} = measureCell.style(rows[0]?.cells[0] || table);
+  const measureText = measurerFor(font, family);
+  const cellPadding = cellPaddingFor(measureCell.style(rows[0]?.cells[0] || headers[0]).read);
   const measuredCells = new Map();
   for (const cell of [...headers, ...rows.flatMap(row => [...row.cells])]) measuredCells.set(cell, measureCell(cell));
   // On a narrow screen a third of the room: the most a column of text needs for its words; for a run
@@ -796,7 +827,7 @@ function allocatedLayout(table, frame, headers, rows, count, measureCell) {
   });
   const target = available * wider;
   const options = {font, cellPadding, ...(share < Infinity ? {maxReadableFloor: share} : {})};
-  let result = allocateColumnWidths(columns, {totalWidth:target, ...options});
+  let result = allocateColumnWidths(columns, {totalWidth:target, ...options}, measureText);
   let sum = result.reduce((value, column) => value + column.width, 0);
   // Wider than the text (its columns at their readable floors still past it), in the body, where the look lets
   // it (宽表格, across.js): the columns allocated again over the room past the text, the page's area at
@@ -805,11 +836,11 @@ function allocatedLayout(table, frame, headers, rows, count, measureCell) {
   // breaking a dataset's or a hash's name goes past the text, where the name may stay whole.
   const mayCross = !sized && wrapper && wideTable(wrapper);
   const crossing = mayCross && sum <= available + 0.5
-    ? allocateColumnWidths(columns, {totalWidth:target, ...options, keepLongWords:true}).reduce((value, column) => value + column.width, 0)
+    ? allocateColumnWidths(columns, {totalWidth:target, ...options, keepLongWords:true}, measureText).reduce((value, column) => value + column.width, 0)
     : sum;
   const across = mayCross && crossing > available + 0.5 ? acrossRoom(wrapper, available, border + padding) : null;
   if (across !== null) {
-    result = allocateColumnWidths(columns, {totalWidth:across, ...options});
+    result = allocateColumnWidths(columns, {totalWidth:across, ...options}, measureText);
     sum = result.reduce((value, column) => value + column.width, 0);
   }
   // A table is as wide as its columns need, whatever their number. While it fits the reading
@@ -824,36 +855,44 @@ function allocatedLayout(table, frame, headers, rows, count, measureCell) {
     result.forEach(column => { column.ratio = column.width / sum; });
   }
   const tableWidth = sized ? Math.max(target, sum) : sum;
-  table.classList.add('doc-table--auto');
-  // A wrapper with a width of its own is rarely a whole number of pixels, and the reader may set
-  // it right at the columns' floors: a table that fills it, or would overhang it by a few pixels,
-  // takes 100% (its columns give up those pixels) rather than scrolling by a hair.
-  table.style.width = sized && tableWidth <= available + 4 ? '100%' : `${tableWidth}px`;
-  // The narrowest the wrapper may get before the table scrolls (the columns' readable floors, with what
-  // it gives up to fit given: leastWidths), for the preview's resize handle.
-  if (wrapper) setAttribute(wrapper, 'data-doc-min-width', String(Math.ceil(result.reduce((value, column) => value + (leastWidths.get(column) ?? column.softMinWidth), 0) + border + padding)));
-  if (across !== null) placeAcross(wrapper, Math.min(tableWidth, across) + border + padding);
-  else if (wrapper && sized) placeFrame(wrapper, tableWidth, available);
-  else if (wrapper) {
-    clearAcross(wrapper);
-    setStyle(wrapper, 'width', tableWidth >= available - 0.01
-      ? '100%'
-      : `${tableWidth + border + padding}px`);
-  }
-  writeColgroup(table, result.map(column => ({width: `${column.ratio * 100}%`, key: column.key})));
-  result.forEach((column, index) => {
-    for (const cell of [headers[index], ...rows.map(row => row.cells[index])].filter(Boolean)) {
-      setAttribute(cell, 'data-column-kind', column.kind);
-      // P90 deliberately ignores extremes: wrap outliers instead of clipping or overlapping. A
-      // header or a short field that wraps keeps its words whole where its column holds its longest
-      // one ("words", styles/table.css), else breaks between characters (never before a closing mark).
-      const width = column.ratio * tableWidth;
-      if (measuredCells.get(cell) > width + 0.5) setAttribute(cell, 'data-column-wrap', keepsWords(cell, column.kind, width, measureCell) ? 'words' : '');
-      else cell.removeAttribute('data-column-wrap');
-      markRunWrap(cell, width, measureCell);
+  // What it writes, below: at once, or, in a batch (refreshLayouts: heldWrites), once every table of it is read; a
+  // frame placed past the text then read for where it goes before anything is written (acrossPlace).
+  const place = heldWrites && across !== null ? acrossPlace(wrapper, Math.min(tableWidth, across) + border + padding) : null;
+  const write = () => {
+    table.classList.add('doc-table--auto');
+    // A wrapper with a width of its own is rarely a whole number of pixels, and the reader may set
+    // it right at the columns' floors: a table that fills it, or would overhang it by a few pixels,
+    // takes 100% (its columns give up those pixels) rather than scrolling by a hair.
+    table.style.width = sized && tableWidth <= available + 4 ? '100%' : `${tableWidth}px`;
+    // The narrowest the wrapper may get before the table scrolls (the columns' readable floors, with what
+    // it gives up to fit given: leastWidths), for the preview's resize handle.
+    if (wrapper) setAttribute(wrapper, 'data-doc-min-width', String(Math.ceil(result.reduce((value, column) => value + (leastWidths.get(column) ?? column.softMinWidth), 0) + border + padding)));
+    if (place) writeAcross(wrapper, place);
+    else if (across !== null) placeAcross(wrapper, Math.min(tableWidth, across) + border + padding);
+    else if (wrapper && sized) placeFrame(wrapper, tableWidth, available);
+    else if (wrapper) {
+      clearAcross(wrapper);
+      setStyle(wrapper, 'width', tableWidth >= available - 0.01
+        ? '100%'
+        : `${tableWidth + border + padding}px`);
     }
-  });
-  layouts.set(table, result.map(column => ({...column, width:column.ratio * tableWidth})));
+    writeColgroup(table, result.map(column => ({width: `${column.ratio * 100}%`, key: column.key})));
+    result.forEach((column, index) => {
+      for (const cell of [headers[index], ...rows.map(row => row.cells[index])].filter(Boolean)) {
+        setAttribute(cell, 'data-column-kind', column.kind);
+        // P90 deliberately ignores extremes: wrap outliers instead of clipping or overlapping. A
+        // header or a short field that wraps keeps its words whole where its column holds its longest
+        // one ("words", styles/table.css), else breaks between characters (never before a closing mark).
+        const width = column.ratio * tableWidth;
+        if (measuredCells.get(cell) > width + 0.5) setAttribute(cell, 'data-column-wrap', keepsWords(cell, column.kind, width, measureCell) ? 'words' : '');
+        else cell.removeAttribute('data-column-wrap');
+        markRunWrap(cell, width, measureCell);
+      }
+    });
+    layouts.set(table, result.map(column => ({...column, width:column.ratio * tableWidth})));
+  };
+  if (heldWrites) heldWrites.push(write);
+  else write();
   return available;
 }
 
@@ -869,17 +908,114 @@ export function queueLayout(table, {observed = false} = {}) {
     layoutFrame = 0;
     const tables = [...pendingLayouts];
     pendingLayouts.clear();
+    const list = [];
     for (const table of tables) {
       const observed = observedOnly.has(table);
       observedOnly.delete(table);
-      if (table.isConnected) refreshLayout(table, {observed});
+      if (table.isConnected) list.push({table, observed});
     }
+    refreshLayouts(list);
   });
 }
+
+// The tables of one frame (`list`: { table, observed } each) laid out, each as refreshLayout lays it out, but those
+// whose room no other table's layout can change (inBatch) together: what they read of the page's layout read for all
+// of them before any is written (their rooms, then what each layout reads; then every write; then the widths their
+// observers watch, their scrollbars read, and written), so that the browser lays the page out a few times for the
+// frame, not three times for each table (on a page of 9,500 blocks each layout walks the page's flow, ~10 ms: 477
+// tables of a 704 KB Markdown file took 14 s). The others after them, one by one, as refreshLayout lays one out: a
+// table in a container (a column, a disclosure, a cell, a section), one the reader sized, one of merged cells.
+function refreshLayouts(list) {
+  const plans = new Map();
+  const batch = list.length < 2 ? [] : list.filter(({table}) => {
+    const plan = inBatch(table);
+    if (plan) plans.set(table, plan);
+    return Boolean(plan);
+  });
+  if (batch.length < 2) {
+    for (const {table, observed} of list) refreshLayout(table, {observed});
+    return;
+  }
+  // The rooms (roomOf for each: its frame as wide as it may be, measured, put back at once), every frame at 100% at
+  // once, and what the elements each observer watches measured with them (watchedAt): the widths its room was read
+  // at, so that a change of them by the batch's own writes (the page's scrollbar come or gone) lays it out again.
+  const frames = batch.map(({table}) => ({table, wrapper: plans.get(table).frame.wrapper}));
+  const watchedAt = new Map(); // element -> px
+  for (const each of frames) {
+    each.width = each.wrapper.style.width;
+    if (each.width !== '100%') each.wrapper.style.width = '100%';
+  }
+  try {
+    for (const each of frames) {
+      batchRooms.set(each.table, innerWidth(each.wrapper));
+      for (const element of observedOf.get(each.table) ?? []) if (element !== each.wrapper && !watchedAt.has(element)) watchedAt.set(element, innerWidth(element));
+    }
+  } finally {
+    for (const each of frames) if (each.wrapper.style.width !== each.width) each.wrapper.style.width = each.width;
+  }
+  // Each laid out with its writes held (allocatedLayout), and what it says of its height (markWhole) read; a layout
+  // that fails leaves the others to be written, and is thrown once they are.
+  const writes = [];
+  const done = [];
+  let failed = null;
+  heldWrites = writes;
+  try {
+    for (const {table, observed} of batch) {
+      try {
+        idleLayouts.delete(table);
+        const measure = createCellMeasurer(table);
+        const room = layOut(table, measure, plans.get(table));
+        measure.done();
+        const whole = wholeOf(table);
+        writes.push(() => {
+          whole?.();
+          followChain(table, room, observed);
+        });
+        done.push(table);
+      } catch (error) {
+        failed ??= error;
+      } finally {
+        batchRooms.delete(table);
+      }
+    }
+  } finally {
+    heldWrites = null;
+  }
+  for (const write of writes) write();
+  for (const table of done) {
+    const watched = observedOf.get(table);
+    if (watched) leftAt.set(table, new Map(watched.map(element => [element, watchedAt.get(element) ?? innerWidth(element)])));
+  }
+  const placed = done.map(table => measureScrollbars(wrapperOf(table), {renote: true}));
+  for (const place of placed) place?.();
+  const rest = list.filter(({table}) => !plans.has(table));
+  for (const {table, observed} of rest) refreshLayout(table, {observed});
+  if (failed) throw failed;
+}
+
+// A table of the batch (refreshLayouts), its plan (planOf), or null: one whose columns are allocated (allocatedLayout:
+// none the reader sized, no merged cell) in a frame of no width of its own straight in the page (main.doc-page: a
+// block as wide as the page whatever it holds, container-type inline-size, styles/page.css), so that its room, the
+// page's width less the frame's edges, is no other table's to change.
+function inBatch(table) {
+  const plan = planOf(table);
+  const {wrapper, sized} = plan.frame;
+  const page = wrapper?.parentElement;
+  return plan.allocated && !sized && page?.tagName === 'MAIN' && page.classList.contains('doc-page') ? plan : null;
+}
+// While a batch is read: the room each of its tables was measured at (allocatedLayout takes it instead of measuring),
+// and the writes held (allocatedLayout's own, pushed here instead of done).
+const batchRooms = new WeakMap(); // table -> px
+let heldWrites = null;
 
 // Tables laid out once the page is idle (a second at most): content rebuilt to look as it did (the
 // page editor starting, DocKit.quietly), which seldom changes a width, is measured again then,
 // not in the frame the editor starts in. A table laid out meanwhile is not laid out again for it.
+// IDLE_CELLS cells' tables a frame, in the order they were rebuilt, the rest once the page is idle
+// again: a page of 1,463 tables (77,540 cells) laid them out in one task of 2.5 s, which held
+// whatever the reader did then; a slice is ~0.1 s.
+const IDLE_CELLS = 4000;
+const later = run => (globalThis.requestIdleCallback ? requestIdleCallback(run, {timeout: 1000}) : setTimeout(run, 50));
 const idleLayouts = new Set();
 let idleQueued = false;
 export function idleLayout(table) {
@@ -888,12 +1024,19 @@ export function idleLayout(table) {
   idleQueued = true;
   const run = () => {
     idleQueued = false;
-    const tables = [...idleLayouts];
-    idleLayouts.clear();
-    tables.forEach(table => queueLayout(table));
+    let cells = 0;
+    for (const table of idleLayouts) {
+      if (cells >= IDLE_CELLS) break;
+      idleLayouts.delete(table);
+      if (!table.isConnected) continue;
+      cells += table.rows.length * (table.rows[0]?.cells.length || 1);
+      queueLayout(table);
+    }
+    if (idleLayouts.size === 0) return;
+    idleQueued = true;
+    later(run);
   };
-  if (globalThis.requestIdleCallback) requestIdleCallback(run, {timeout: 1000});
-  else setTimeout(run, 50);
+  later(run);
 }
 
 // The table watched: laid out again when the element its frame stands in, or the frame (one with a

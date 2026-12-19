@@ -35,7 +35,7 @@ import { foldable, headingOf, hiddenAfter, keyOf, levelOf, stepOver, takenWith }
 // now) opens it, unless the block came onto the page with its heading in that same change (undo
 // putting a folded section back, a folded section dragged).
 //
-// Right of the triangle stands the heading's level badge (the user's 2026-11-12): H1–H4, the H and the
+// Right of the triangle stands the heading's level badge (the user's 2026-11-12): H1–H6, the H and the
 // figure one height (components/icons.mjs levelIcon; until the next day the type grid's mark, an H with
 // a small figure, which the user found too small) in the triangle's grey, shown and hidden with the
 // triangle (down while the heading is open, right while folded, as a code block's and a disclosure's), so a heading's
@@ -51,7 +51,7 @@ const STORE = "gallery-edit:heading-folds";
 // pointer: the user's, 2026-11-07), its triangle's middle 14px past the words as before.
 const SIZE = 16;
 const GAP = 6; // from the end of the heading's last line to the button
-// The level badge: a button 26px wide and 22 high, its H1–H4 10px high on a 22 × 16 drawing, 2px into
+// The level badge: a button 26px wide and 22 high, its H1–H6 10px high on a 22 × 16 drawing, 2px into
 // the triangle's button (whose triangle ends 5px before its edge), on the same middle.
 const LEVEL = { width: 26, height: 22 };
 const LEVEL_INTO = 2;

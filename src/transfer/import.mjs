@@ -12,17 +12,18 @@ import { escapeAttribute, escapeMarkup, escapeText } from "../shared/escape.mjs"
 import { iconKind } from "../shared/emoji/icon-value.mjs";
 import { LOOK_ATTRIBUTES, lookOf } from "../shared/document-look.mjs";
 import { attr, elementsOf, hasClass, walk } from "../shared/html-tree.mjs";
-import { extOf, kindOf } from "../shared/import-types.mjs";
+import { extOf, kindOf, setPathOf } from "../shared/import-types.mjs";
 import { UPLOAD_LIMITS, assetFile, formatSize, referencedFile } from "../shared/media.mjs";
 import { pdfjsDirectory } from "../shared/paths.mjs";
-import { DEVICE_NAMES } from "../shared/workspace.mjs";
+import { DEVICE_NAMES } from "../shared/places.mjs";
 import { carriedOf } from "./carry.mjs";
+import { diskPictures, noteOf, pictureSource } from "./disk-pictures.mjs";
 import { editorCore, openDocument } from "./dom.mjs";
 import { attributeRemoval, croppedPictures, dataBytes, dataFileName, fileKindOf, fileReferences, inertPage, ownReportMain, ownReportTitle, undoExport } from "./own-report.mjs";
 import { openZip, readZip } from "./zip.mjs";
 
 // Importing files as pages (导入, the dialog's 基于文件导入), in the worker (worker.mjs): the
-// files uploaded (src/transfer/service.mjs keeps them in a folder of its own) made pages, each a
+// files uploaded (src/transfer/service.mjs keeps them in a folder of its own, ./uploads.mjs) made pages, each a
 // new report (the service writes them: fillReport, then its files into the report's folder).
 //   .md .markdown .mdx .txt .text  Markdown, read as a whole document is (clipboard/import/markdown.mjs
 //                                  readMarkdownDocument: the paste's reader, as a Markdown viewer shows a
@@ -56,7 +57,10 @@ import { openZip, readZip } from "./zip.mjs";
 // folder, so a Markdown file and its pictures come in together.
 // What a page could not bring is noted, with its line in the file where it has one: page.notes
 // [{ line, kind, text, name? }] (a picture not found: kind "picture-missing", its address the name;
-// the reader's own notes, markdown.mjs). gallery import (src/cli/import.mjs) imports
+// the reader's own notes, markdown.mjs). Its own notes are in Chinese, as gallery import's lines around them are (5a-G: the
+// old workspaces' import, which printed them in English, went with them; the Markdown reading's, a module of the page's
+// that the paste shares, stay in English and are said in Chinese by ./folder-import.mjs noteInChinese). gallery import
+// (src/cli/import.mjs) imports
 // one Markdown file of the disk so (importMarkdown), the pictures it links to found beside it.
 
 const TEXT_KINDS = ["markdown", "html", "csv", "docx", "pdf", "epub"];
@@ -195,6 +199,21 @@ function context(files /* Map: path -> source */) {
       const joined = parts.join("/");
       if (files.has(joined)) return joined;
       return loose && files.has(parts.at(-1)) ? parts.at(-1) : null;
+    },
+    /** Why a picture's address from a page in folder `dir` found none (resolve gave null): "outside" for one up out of the folder the
+     * files came in (a folder dropped or chosen: its paths, every one under it, so its own name is their first part; else the set's
+     * top: a zip's), else "missing". */
+    why(dir, href) {
+      if (loose || !href || href.startsWith(BASE) || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return "missing";
+      const floor = [...files.keys()].every((name) => name.includes("/")) ? 1 : 0;
+      let depth = 0;
+      for (const part of [dir, decoded(href.split("#")[0].split("?")[0])].filter(Boolean).join("/").replace(/\\/g, "/").split("/")) {
+        if (part === "..") {
+          if (depth <= floor) return "outside";
+          depth -= 1;
+        } else if (part && part !== ".") depth += 1;
+      }
+      return "missing";
     },
   };
 }
@@ -342,7 +361,7 @@ function markdownPage(text, name, M) {
   if (ones.length) {
     const heading = cleanTitle(plainTitle(ones[0].title));
     const leaves = !title || heading === title || (ones.length === 1 && headings[0] === ones[0]);
-    if (title && heading !== title && leaves) notes.push({ line: ones[0].props.line ?? null, kind: "title", text: `the # heading "${heading}" is left out: the front matter's title, "${title}", is the document's` });
+    if (title && heading !== title && leaves) notes.push({ line: ones[0].props.line ?? null, kind: "title", text: `一级标题「${heading}」没有带过来：文档的标题用开头属性里的 title「${title}」` });
     if (leaves) {
       title ||= heading;
       specs.splice(specs.indexOf(ones[0]), 1);
@@ -350,7 +369,7 @@ function markdownPage(text, name, M) {
   }
   for (const { tex, line, display } of formulas) {
     const { error } = M.renderTex(tex, display);
-    if (error) notes.push({ line, kind: "math", text: `KaTeX cannot draw the formula ${tex.length > 60 ? `${tex.slice(0, 57)}…` : tex}: ${error.replace(/ at position \d+[\s\S]*$/, "")}` });
+    if (error) notes.push({ line, kind: "math", text: `KaTeX 画不出公式 ${tex.length > 60 ? `${tex.slice(0, 57)}…` : tex}：${error.replace(/ at position \d+[\s\S]*$/, "")}` });
   }
   const chinese = /[\u3400-\u9fff]/.test(front.body);
   const body = sectioned(specs);
@@ -367,11 +386,11 @@ function markdownPage(text, name, M) {
 function linkNotes(page) {
   const places = page.links.filter(({ href }) => href.startsWith("#"));
   for (const { href, line, entry } of page.links) {
-    if (!href.startsWith("#") && !page.brought.has(entry)) page.notes.push({ line, kind: "link", name: href, text: `the link to ${href} is kept as its words: a document links to web addresses` });
+    if (!href.startsWith("#") && !page.brought.has(entry)) page.notes.push({ line, kind: "link", name: href, text: `指向 ${href} 的链接只留下了文字：文档里的链接指向网址` });
   }
   if (places.length) {
     const named = [...new Set(places.map(({ href }) => href))];
-    page.notes.push({ line: places[0].line, kind: "link", text: `${places.length === 1 ? "a link" : `${places.length} links`} to places in the document (${named.slice(0, 3).join(", ")}${named.length > 3 ? ", …" : ""}) lead${places.length === 1 ? "s" : ""} nowhere: a document's headings have no anchors` });
+    page.notes.push({ line: places[0].line, kind: "link", text: `${places.length} 处指向文档里位置的链接（${named.slice(0, 3).join(", ")}${named.length > 3 ? ", …" : ""}）跳不到那里：文档的标题没有锚点` });
   }
 }
 
@@ -397,7 +416,7 @@ function rawPictures(page, name, ctx, use) {
       if (target) {
         raw.pictures.push({ src, source: ctx.source(target), name: baseName(target) });
         use(ctx.source(target).name);
-      } else page.notes.push({ line: raw.line, kind: "picture-missing", name: src, text: `the picture ${src} was not found: kept as written` });
+      } else page.notes.push({ line: raw.line, kind: "picture-missing", name: src, text: `找不到图片 ${src}：照原样留着` });
       return src;
     });
   }
@@ -637,7 +656,7 @@ async function carriedPage(carried, html, name, ctx, scratch) {
   };
   const edits = addressEdits(references.filter((reference) => reference.how !== "srcset"), (reference) => {
     const now = fileOf(reference.value);
-    if (now === null && reference.how === "src" && IMAGE_EXT.has(extOf(nameOf(reference.value) ?? ""))) notes.push({ line: reference.line, kind: "picture-missing", text: reference.value, name: reference.value });
+    if (now === null && reference.how === "src" && IMAGE_EXT.has(extOf(nameOf(reference.value) ?? ""))) notes.push({ line: reference.line, kind: "picture-missing", text: `找不到图片 ${reference.value}`, name: reference.value });
     return typeof now === "string" && now !== nameOf(reference.value) ? renamed(reference.value, now) : null;
   });
   const srcsets = new Map(); // a srcset's place -> its node, key and candidates
@@ -664,7 +683,7 @@ async function carriedPage(carried, html, name, ctx, scratch) {
 
 // What an own report's doc.json takes of its export besides its title and icon: the description and type
 // the export carries (carry.mjs `doc`), and the look it shows (the carried one, else what the export wrote on
-// its <html>: render/report-html.mjs withLook), { description?, type?, look }.
+// its <html>: render/page-root.mjs withLook), { description?, type?, look }.
 function docFields(carried, tree) {
   const fields = {};
   for (const key of ["description", "type"]) if (typeof carried?.[key] === "string" && carried[key].trim()) fields[key] = carried[key];
@@ -745,7 +764,7 @@ async function htmlPage(html, name, ctx, M, { chapter = false } = {}) {
     const target = ctx?.resolve(dir, icon.picture);
     icon = target ? { source: ctx.source(target), name: baseName(target) } : undefined;
   }
-  return { title: title || titleFromName(name), icon, specs, marks, extra };
+  return { title: title || titleFromName(name), icon, specs, marks, extra, notes: [] };
 }
 
 /** CSV (RFC 4180: quoted cells may hold commas and line breaks, "" is a quote) as rows of cells. */
@@ -1052,19 +1071,25 @@ function fixSpecs(specs, name, ctx, page, marks = page.marks) {
           : /^data:image\//i.test(source) || /^https?:/i.test(source) ? mark({ kind: "image", url: source, name: "", line: s.props.line ?? null })
             : -1;
       if (index < 0) {
-        page.notes?.push({ line: s.props.line ?? null, kind: "picture-missing", name: source, text: `the picture ${source} was not found: left out` });
-        specs.splice(i, 1);
-        // One in a paragraph's words (they came apart around it: markdown.mjs paragraphBlocks): the
-        // words one paragraph again.
-        const [before, after] = [specs[i - 1], specs[i]];
-        if (s.props.line != null && before?.type === "text" && after?.type === "text" && before.props?.line === s.props.line && after.props?.line === s.props.line) {
-          const wide = /[\u3000-\u9fff\uff00-\uffef]/;
-          const apart = !(wide.test(plainOf(before.title).at(-1) ?? "") && wide.test(plainOf(after.title)[0] ?? ""));
-          after.title = [...before.title, ...(apart ? [[" "]] : []), ...after.title];
-          specs.splice(i - 1, 1);
-          i--;
+        // Not brought in, said with why (out of the folder the files came in, or not there). A picture of its own: an empty picture
+        // block in its place (the placeholder a reader fills in later; the import's one rule, the Markdown page's reading's too:
+        // convert/markdown-import.mjs). One in a paragraph's words (they came apart around it: markdown.mjs paragraphBlocks): left
+        // out, the words one paragraph again (no block can stand amid them).
+        const reason = ctx?.why?.(dir, source) ?? "missing";
+        const [before, after] = [specs[i - 1], specs[i + 1]];
+        const inWords = s.props.line != null && before?.type === "text" && after?.type === "text" && before.props?.line === s.props.line && after.props?.line === s.props.line;
+        page.notes ??= [];
+        page.notes.push({ line: s.props.line ?? null, kind: "picture-missing", name: source, reason, text: noteOf(source, reason, { dropped: inWords }) });
+        if (!inWords) {
+          specs[i] = markSpec(mark({ kind: "missing", name: source }), "image");
+          continue;
         }
-        i--;
+        specs.splice(i, 1);
+        const wide = /[　-鿿＀-￯]/;
+        const apart = !(wide.test(plainOf(before.title).at(-1) ?? "") && wide.test(plainOf(after.title)[0] ?? ""));
+        after.title = [...before.title, ...(apart ? [[" "]] : []), ...after.title];
+        specs.splice(i - 1, 1);
+        i -= 2;
         continue;
       }
       marks[index] = { ...marks[index], caption };
@@ -1136,7 +1161,7 @@ function tablePictures(table, dir, ctx, page, mark, own) {
             : /^data:image\//i.test(source) || /^https?:/i.test(source) ? mark({ kind: "image", url: source, name: "", line: row.props?.line ?? null })
               : -1;
         if (index >= 0) return [[piece[0], piece[1].map((annotation) => (annotation === picture ? ["img", MARK + index, ...picture.slice(2)] : annotation))]];
-        page.notes?.push({ line: row.props?.line ?? null, kind: "picture-missing", name: source, text: `the picture ${source} in a table's cell was not found: its words kept` });
+        page.notes?.push({ line: row.props?.line ?? null, kind: "picture-missing", name: source, text: `找不到表格里的图片 ${source}：留下了它的文字` });
         const words = picture[2] || decoded(baseName(source.split(/[?#]/)[0]));
         const others = piece[1].filter((annotation) => annotation !== picture);
         return words ? [others.length ? [words, others] : [words]] : [];
@@ -1209,7 +1234,7 @@ async function pageNodes(page, scratch, M) {
       const node = M.nodeOf(element);
       if (node) nodes.push(node);
     } catch (error) {
-      notes.push({ line: null, kind: "left-out", text: `a block the page cannot make is left out (${block.type}): ${error.message}` });
+      notes.push({ line: null, kind: "left-out", text: `页面做不出的一块没有带过来（${block.type}）：${error.message}` });
     }
   }
   const files = new Map(); // name -> from
@@ -1229,6 +1254,7 @@ async function pageNodes(page, scratch, M) {
         const { href, title, description } = mark.bookmark;
         return { type: "bookmark", href, title: title.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 300), description: description.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 600), icon: null, cover: null, caption: "" };
       }
+      if (mark.kind === "missing") return { type: "image", src: "", caption: "" }; // a picture not brought in: its empty block
       if (mark.kind === "image") {
         let source = mark.source;
         if (!source && /^data:/i.test(mark.url)) source = memorySource(Buffer.from(mark.url.slice(mark.url.indexOf(",") + 1), "base64"), "image");
@@ -1239,7 +1265,7 @@ async function pageNodes(page, scratch, M) {
             if (!bytes) throw new Error("download");
             source = memorySource(bytes, baseName(new URL(mark.url).pathname) || "image");
           } catch {
-            notes.push({ line: mark.line ?? null, kind: "picture-web", name: mark.url, text: `the picture ${mark.url} could not be downloaded: kept as a link to it` });
+            notes.push({ line: mark.line ?? null, kind: "picture-web", name: mark.url, text: `图片 ${mark.url} 下载不下来：留成指向它的链接` });
             return linkParagraph(mark.url);
           }
         }
@@ -1304,7 +1330,7 @@ async function pageNodes(page, scratch, M) {
       try {
         kept.set(picture.src, (await keep(picture.source, "image", picture.name)).src);
       } catch {
-        notes.push({ line: raw.line, kind: "picture-missing", name: picture.src, text: `the picture ${picture.src} is no picture: kept as written` });
+        notes.push({ line: raw.line, kind: "picture-missing", name: picture.src, text: `${picture.src} 不是图片：照原样留着` });
       }
     }
     raws.push(withPictureAddresses(raw.html, (src) => kept.get(src) ?? src));
@@ -1332,14 +1358,17 @@ export async function importFiles(uploads, scratch) {
   const pages = [];
   const skipped = [];
   const loose = uploads.filter((upload) => kindOf(upload.name) !== "zip");
-  // Files chosen together: one set, so a page finds its pictures among them.
+  // Files chosen together: one set, so a page finds its pictures among them. Each by its path in the folder it came in (a folder
+  // dropped on the import dialog, or chosen by 选择文件夹: setPathOf, so that a page finds its pictures by their paths and its
+  // subpages by their folders, as in a zip), a file chosen alone by its name (`loose`: context).
   if (loose.length) {
-    const ctx = context(new Map(loose.map((upload) => [baseName(upload.name), diskSource(upload.file, baseName(upload.name))])));
+    const keyOf = (upload) => setPathOf(upload.name) || baseName(upload.name);
+    const ctx = context(new Map(loose.map((upload) => [keyOf(upload), diskSource(upload.file, keyOf(upload))])));
     const used = new Set();
     const made = await convertSet(ctx, M, scratch, (name) => used.add(name), skipped);
     pages.push(...made);
     for (const upload of loose) {
-      const name = baseName(upload.name);
+      const name = keyOf(upload);
       if (!ctx.isPage(name) && !used.has(name)) skipped.push(upload.name);
     }
   }
@@ -1370,47 +1399,88 @@ export async function importFiles(uploads, scratch) {
   return { pages, skipped };
 }
 
-// A Markdown file of the disk as a set of its own: its one page (named as the file, as Markdown
-// whatever its extension), and the pictures it links to by relative addresses found on disk as they
-// say (from the file's folder; one starting "/" from it too), each a file of the set once linked.
-// Other files it links to are none of the set: a link to one stays its words, as an import's.
-function diskContext(file) {
+// A Markdown or HTML file of the disk as a set of its own: its one page (a Markdown file of another extension named as Markdown, as
+// the import reads it whatever its extension), and the pictures it links to by relative addresses found on disk as they say, in its
+// folder and the folders in it and nowhere else (./disk-pictures.mjs diskPictures: from the file's folder, one starting "/" from it
+// too; out of it, by a "..", a link or a junction, not a picture by its name and its bytes, over the import's limits: none), each a
+// file of the set once linked. Other files it links to are none of the set: a link to one stays its words, as an import's. A
+// picture refused is said (`notes`: picture-missing, its reason in its words). `bounded` false: 转换为's in place (its document
+// stays where the Markdown file is, naming each picture where it is: convert/documents.mjs markdownToGallery), a picture found by
+// its path from the file's folder wherever it is, as the import found one before import-pictures. `given`: the pictures dropped or
+// chosen with it ([{ file, name }], uploads: the desktop app's 导入 of a file by its path), one the disk does not give (not there, out
+// of its folder) found among them by its name.
+function diskContext(file, { bounded = true, given = null } = {}) {
   const folder = path.dirname(file);
   const own = path.basename(file);
-  const name = kindOf(own) === "markdown" ? own : `${own}.md`;
+  const name = kindOf(own) === "html" ? own : kindOf(own) === "markdown" ? own : `${own}.md`;
   const files = new Map([[name, diskSource(file, own)]]);
+  const find = bounded ? diskPictures(file) : null;
+  const refused = new Map(); // an address -> its reason
+  const byName = new Map((given ?? []).map((each) => [baseName(String(each.name).replace(/\\/g, "/")), each.file]));
+  const besideIt = (href) => {
+    const target = path.resolve(folder, `./${decoded(href.split("#")[0].split("?")[0])}`);
+    if (!IMAGE_EXT.has(extOf(target))) return null;
+    try {
+      if (!fs.statSync(target).isFile()) return null;
+    } catch {
+      return null;
+    }
+    const key = path.relative(folder, target).split(path.sep).join("/");
+    if (!files.has(key)) files.set(key, diskSource(target, path.basename(target)));
+    return key;
+  };
   return {
     files,
+    refused,
     isPage: (each) => each === name,
     pageFile: () => false,
     source: (each) => files.get(each),
+    why: (_dir, href) => refused.get(href) ?? "missing",
     resolve(_dir, href) {
       if (!href || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return null;
-      const target = path.resolve(folder, `./${decoded(href.split("#")[0].split("?")[0])}`);
-      if (!IMAGE_EXT.has(extOf(target))) return null;
-      try {
-        if (!fs.statSync(target).isFile()) return null;
-      } catch {
+      if (!find) return besideIt(href);
+      // A picture's address alone (a link to another file, a page, stays its words, as before: nothing to say of it here).
+      if (!IMAGE_EXT.has(extOf(decoded(href.split("#")[0].split("?")[0])))) return null;
+      const found = find(href);
+      const other = found.refused && ["missing", "outside"].includes(found.refused) ? byName.get(baseName(decoded(href.split("#")[0].split("?")[0]).replace(/\\/g, "/"))) : null;
+      if (other) { // one dropped or chosen with it, of that name (a key no path of the disk is)
+        const key = `\u0000/${baseName(decoded(href.split("#")[0].split("?")[0]).replace(/\\/g, "/"))}`;
+        if (!files.has(key)) files.set(key, diskSource(other, baseName(key)));
+        return key;
+      }
+      if (found.refused) {
+        refused.set(href, found.refused);
         return null;
       }
-      const key = path.relative(folder, target).split(path.sep).join("/");
-      if (!files.has(key)) files.set(key, diskSource(target, path.basename(target)));
+      const key = found.target;
+      if (key === name) return null; // the page itself
+      if (!files.has(key)) files.set(key, pictureSource(found));
       return key;
     },
   };
 }
 
 /**
- * One Markdown file of the disk as a page (gallery import): read as the import reads one
- * (markdownPage), the pictures it links to found beside it (diskContext) and kept as the page's own.
- * Returns the page: { title, icon, nodes, raws, notes, files, from } (fillReport writes it).
- * `scratch`: a folder of the import's own.
+ * One Markdown or HTML file of the disk as a page (gallery import, the desktop app's 导入 by the file's path): read as the import
+ * reads one (markdownPage, htmlPage), the pictures it links to found beside it (diskContext) and kept as the page's own. Returns the
+ * page: { title, icon, nodes, raws, notes, files, from } (fillReport writes it). `scratch`: a folder of the import's own;
+ * `bounded`: false for 转换为's in place; `given`: the pictures dropped or chosen with it (diskContext).
  */
-export async function importMarkdown(file, scratch) {
+export async function importMarkdown(file, scratch, { bounded = true, given = null } = {}) {
   const M = await modules();
   const skipped = [];
-  const [page] = await convertSet(diskContext(file), M, scratch, () => {}, skipped);
-  if (!page) throw new Error(`${path.basename(file)} could not be read as Markdown`);
+  const ctx = diskContext(file, { bounded, given });
+  const [page] = await convertSet(ctx, M, scratch, () => {}, skipped);
+  if (!page) throw new Error(`${path.basename(file)} could not be read`);
+  // A picture the boundary refused for another reason than not being there: said in its words (the page's own note says the
+  // address was not found; this one says why).
+  const said = new Set((page.notes ?? []).filter((note) => note.kind === "picture-missing").map((note) => note.name));
+  for (const [address, reason] of ctx.refused) {
+    if (reason === "missing") continue;
+    const known = (page.notes ?? []).find((note) => note.kind === "picture-missing" && note.name === address);
+    if (known) Object.assign(known, { reason, ...(known.reason === reason ? {} : { text: noteOf(address, reason, { kept: /照原样留着$/.test(known.text), dropped: /没有带进来$/.test(known.text) }) }) });
+    else if (!said.has(address)) (page.notes ??= []).push({ line: null, kind: "picture-missing", name: address, reason, text: noteOf(address, reason, { kept: true }) });
+  }
   return page;
 }
 

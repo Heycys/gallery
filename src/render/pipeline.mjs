@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { assetReferenceFailures } from "./asset-references.mjs";
@@ -7,22 +7,24 @@ import { keptGrammars, pageGrammars } from "../shared/code-grammars.mjs";
 import { smallerPictures } from "./export-pictures.mjs";
 import { lookAttributes } from "../shared/document-look.mjs";
 import { pictureCeiling } from "../shared/export-pictures.mjs";
-import { documentLook } from "../shared/workspace-look.mjs";
 import { glyphNames, glyphSvg, iconsOf } from "./emoji.mjs";
 import { embedFailures, embedsAsLinks } from "./embeds.mjs";
 import { fileFailures } from "./files.mjs";
 import { imageFailures } from "./images.mjs";
 import { BODY, componentOf, matchesNode } from "../shared/components/index.mjs";
+import PAGE from "../shared/components/page.mjs";
 import { FLOW } from "../shared/components/list.mjs";
-import { attr, elementsOf, walk } from "../shared/html-tree.mjs";
+import { attr, elementsOf, hasClass, walk } from "../shared/html-tree.mjs";
 import { GLYPH_SETS, ICON_COLORS, glyphOf, glyphValue, iconKind, iconMarkup, iconValueOf } from "../shared/emoji/icon-value.mjs";
 import { componentFailures, componentNotes, databaseFixes, databaseReadings } from "./component-checks.mjs";
+import { footnoteFixes } from "./footnotes.mjs";
 import { loadKitFile } from "./kit-build.mjs";
+import { writeSurface } from "./surface-build.mjs";
+import { writeEmbedScript } from "./embed-build.mjs";
 import { layoutNotes } from "./layout-notes.mjs";
 import { localPathNotes } from "./local-paths.mjs";
 import { packageExportFailures, packagesOf, withPackageCopies } from "./package-files.mjs";
 import { readsWorkspace, withNetSnapshot } from "./net-snapshot.mjs";
-import { exportLinks } from "./page-link-rewrite.mjs";
 import { largePictureNotes } from "./picture-sizes.mjs";
 import { renderReportHtml, withShownTags } from "./report-html.mjs";
 import { parseReport, sourceOf } from "./report-tree.mjs";
@@ -31,19 +33,18 @@ import {
   ASSETS, allowedScripts, allowedStyles, earlyScriptFailures, katexFontsSourceDirectory, loadVendorFile, publicPathOf, tagFailures, withKitCopies,
 } from "./assets.mjs";
 import { currentCatalog } from "../shared/component-catalog.mjs";
-import { exportsDirectory, generatedDirectory, kitPublicDirectory, release, reportsDirectory, vendorDirectory } from "../shared/paths.mjs";
-import { referencedFile } from "../shared/media.mjs";
-import { decoded, fromFile, hashAddress, hosted, pageAddress, workbenchHash } from "../shared/page-address.mjs";
-import { pageLinks } from "../shared/page-links.mjs";
-import { layoutOf } from "../shared/workspace.mjs";
-import { documentLinks, listReportSlugs } from "../shared/reports.mjs";
-import { documentDirectory, documentFiles } from "../shared/workspace.mjs";
-import { loadReports } from "./reports.mjs";
+import { kitPublicDirectory, release, vendorDirectory } from "../shared/paths.mjs";
+import { decoded, hosted } from "../shared/page-address.mjs";
+import { DATABASE_CLASS, RECORD_ATTRIBUTE, databaseParts } from "../shared/database.mjs";
+import { recordPlace, recordPlaceOf } from "../shared/record-place.mjs";
+import { needPlace, needResolver } from "../core/documents/place.mjs";
+import { resourcesIn } from "../core/resources.mjs";
+import { needDocuments } from "./reports.mjs";
 import { sha256 } from "../shared/files.mjs";
 import { EXPORT_CSP, GENERATOR, exportPolicy, isolateUmd, packagesMeta, sourceMeta } from "../shared/export-wrap.mjs";
 
-// Every report is checked, built and exported on its own. A failing report is reported and
-// skipped; it never prevents the other selected reports from building or exporting.
+// Every document is checked and exported on its own. A failing one is reported and skipped; it never prevents the
+// others a command checks from being checked or exported.
 
 const placeholder = /__REPORT_[A-Z_]+__/;
 const SIZE_LIMIT = 1_000_000;
@@ -54,8 +55,8 @@ const joined = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} 
 /**
  * What a check says of the block ids a report repeats ([{ id, lines, columns }]: each element
  * carrying one where it is, its line, and its column too when two of them share a line, "12:40"):
- * a failure each. Which one is the copy is its author's to say. gallery export and the workbench's
- * 导出 say it so too when they leave such a report as it is (src/cli/hand-in.mjs, the transfer service).
+ * a failure each. Which one is the copy is its author's to say. gallery export says it so too when it leaves such a
+ * document as it is (src/cli/hand-in.mjs).
  */
 export function repeatedIdFailures(repeated) {
   return repeated.map(({ id, lines, columns }) => {
@@ -65,10 +66,10 @@ export function repeatedIdFailures(repeated) {
   });
 }
 
-// A document's two file names as its messages say them: doc.html and doc.json, or an old one's
-// report.html and report.json (shared/workspace.mjs documentFiles).
-const fileNamesOf = ({ slug, htmlPath, metadataPath }) => {
-  const files = htmlPath ? { html: htmlPath, json: metadataPath ?? htmlPath.replace(/\.html$/, ".json") } : documentFiles(documentDirectory(slug, reportsDirectory));
+// A document's two file names as its messages say them: its file's (`htmlPath`, and the doc.json beside it, `metadataPath`),
+// doc.html and doc.json for one given by its text alone (a scratch folder's page: <name>/doc.html, src/cli/scratch-documents.mjs).
+const fileNamesOf = ({ htmlPath, metadataPath }) => {
+  const files = htmlPath ? { html: htmlPath, json: metadataPath ?? htmlPath.replace(/\.html$/, ".json") } : { html: "doc.html", json: "doc.json" };
   return { htmlName: path.basename(files.html), jsonName: path.basename(files.json) };
 };
 
@@ -76,19 +77,34 @@ const fileNamesOf = ({ slug, htmlPath, metadataPath }) => {
 // blocks' ids and its main's id.
 function structureFailures({ slug, html, metadata, htmlPath, metadataPath, tree = parseReport(html) }) {
   const failures = [];
-  const { htmlName, jsonName } = fileNamesOf({ slug, htmlPath, metadataPath });
-  // An untitled document (its h1.doc-title empty, as the workbench's 新建 makes it: docs/editor.md
-  // "Title") has an empty <title> too, the page naming it 未命名文档 (report-html.mjs untitledTitle).
-  const untitled = /<h1\b[^>]*\bclass="[^"]*\bdoc-title\b[^"]*"[^>]*>\s*<\/h1>/i.test(html);
-  const checks = [
-    [/<meta\s+name=["']viewport["']/i, "missing viewport metadata"],
-    [untitled ? /<title>\s*<\/title>|<title>[^<]+<\/title>/i : /<title>[^<]+<\/title>/i, "missing document title"],
-    [/<main(?:\s|>)/i, "missing semantic main element"],
-    [/aria-label|aria-labelledby|<title>/i, "missing accessible labels"],
-  ];
-  for (const [pattern, message] of checks) {
-    if (!pattern.test(html)) failures.push(message);
-  }
+  const { htmlName, jsonName } = fileNamesOf({ htmlPath, metadataPath });
+  // Check the same head elements that a metadata repair can find. A commented title,
+  // a template's metadata and an SVG's title don't name the document.
+  let main = null;
+  let native = false;
+  let viewport = false;
+  let title = null;
+  let heading = null;
+  let labelled = false;
+  walk(tree, (node) => {
+    if (!main && node.tagName === "main") main = node;
+    if (node.parentNode?.tagName === "head") {
+      if (node.tagName === "meta") {
+        const name = attr(node, "name")?.toLowerCase();
+        if (name === "gallery:id") native = true;
+        if (name === "viewport") viewport = true;
+      }
+      if (node.tagName === "title" && !title) title = node;
+    }
+    if (!heading && main && matchesNode(node, PAGE.title)) heading = node;
+    if (!title && !labelled && (attr(node, "aria-label") !== undefined || attr(node, "aria-labelledby") !== undefined)) labelled = true;
+  }, { inTemplates: false });
+  // 新建 leaves the heading and title empty together (report-html.mjs untitledTitle).
+  const untitled = heading?.childNodes.every(child => child.nodeName === "#text" && !child.value.trim());
+  if (!viewport) failures.push("missing viewport metadata");
+  if (!title || (!untitled && !title.childNodes.some(child => child.value?.trim()))) failures.push("missing document title");
+  if (!main) failures.push("missing semantic main element");
+  if (!title && !labelled) failures.push("missing accessible labels");
 
   const bytes = Buffer.byteLength(html);
   if (bytes > SIZE_LIMIT) {
@@ -117,11 +133,9 @@ function structureFailures({ slug, html, metadata, htmlPath, metadataPath, tree 
   // A report keeps its reading state under its main's id (DocState, the shared UI): the report's
   // slug, which the workspace changes along with it. Its main is the page's first (none a <template>
   // holds, which is no part of the page).
-  let main = null;
-  walk(tree, (node) => {
-    if (!main && node.tagName === "main") main = node;
-  }, { inTemplates: false });
-  if (main) {
+  // A Gallery document of its own Native ID (its head's <meta name="gallery:id">, 9.5's 6): its main's id is that one, which
+  // gallery check holds it to (src/cli/check.mjs, src/formats/gallery-html identityProblem), never its slug.
+  if (main && !native) {
     const id = attr(main, "data-doc-id");
     if (id === undefined) failures.push(`main.doc-page needs data-doc-id="${slug}"`);
     else if (id !== slug) failures.push(`main[data-doc-id] is "${id}": it must be the document's slug "${slug}"`);
@@ -157,9 +171,11 @@ function linkedTags(tree) {
  * cannot hold (packageExportFailures: `catalog`, the workspace's packages). Fast, and none of the
  * authoring checks. Each is read from the page's elements and code (`tree`; `uses`: its code's uses of
  * the network's globals, or of more, codeUses in typecheck.mjs), never from text that merely spells a
- * tag or a call.
+ * tag or a call. `directory`: the document's folder, where its files are (an error without one).
  */
-export function exportFailures({ slug, html, directory = documentDirectory(slug, reportsDirectory), tree = parseReport(html), uses = codeUses(html, NETWORK, { tree }), catalog }) {
+export function exportFailures({ html, directory, place = null, tree = parseReport(html), uses = codeUses(html, NETWORK, { tree }), catalog }) {
+  if (typeof directory !== "string") throw new Error("exportFailures needs the document's folder (its report's directory): none was given");
+  const resources = place ?? resourcesIn(directory); // the document's rule (src/core/resources.mjs): a folder alone is the old layout's
   const failures = [];
   if (headEnd(tree) === undefined) failures.push("the page writes no <head> start tag, which an export puts its Content-Security-Policy right after: write <head> … </head> before <body>");
   const externalResources = [];
@@ -181,7 +197,7 @@ export function exportFailures({ slug, html, directory = documentDirectory(slug,
   const { scripts, styles } = linkedTags(tree);
   for (const source of scripts) if (!allowedScripts.has(source)) failures.push(`unsupported script dependency ${source}`);
   for (const source of styles) if (!allowedStyles.has(source)) failures.push(`unsupported stylesheet dependency ${source}`);
-  failures.push(...imageFailures({ html, directory, tree }), ...fileFailures({ html, directory, tree }), ...embedFailures({ html, directory, tree }), ...assetReferenceFailures({ html, directory, tree }));
+  failures.push(...imageFailures({ html, place: resources, tree }), ...fileFailures({ html, place: resources, tree }), ...embedFailures({ html, place: resources, tree }), ...assetReferenceFailures({ html, place: resources, tree }));
   failures.push(...packageExportFailures(packagesOf(html, catalog, tree)));
   return [...new Set(failures)];
 }
@@ -310,37 +326,16 @@ export function checkReports(reports) {
 }
 
 /**
- * The reports an export would fail before it writes them (gallery export's hand-in gives every block
- * an id in the file: one whose export then failed kept ids it was never exported with, a <details>
- * the check refused among them): the quick checks and the chart declaration checks of each report as
- * `prepare` reads it (its preview's text). Returns slug -> messages for those that fail, and for
- * those that do not load; TypeScript, which is slow, runs once, after the hand-in, as the export's.
- */
-export async function handInBlockers(slugs = [], { prepare = null } = {}) {
-  const { reports, failures } = await loadReports(slugs, { prepare });
-  for (const report of reports) {
-    const messages = [...quickFailures(report), ...chartDeclarationFailures(report.html)];
-    if (messages.length) failures.set(report.slug, messages);
-  }
-  return failures;
-}
-
-/** `prepare`: what each report's text is read as (loadReports), the file left as it is. */
-export async function checkSelectedReports(slugs = [], { prepare = null, directory = reportsDirectory } = {}) {
-  const { reports, failures } = await loadReports(slugs, { prepare, directory });
-  for (const [slug, messages] of checkReports(reports)) failures.set(slug, messages);
-  return { reports, failures };
-}
-
-/**
  * Write the shared preview assets under public/kit and public/vendor (`kit`, `vendor`: other folders,
  * the release build's). Files are overwritten in place (never deleted first) so a running preview server
  * never serves a missing asset. `fresh` rebuilds the esbuild bundles instead of reusing this process's
  * cache. Nothing in the release, whose kit and vendor files are built into the package (kit/, vendor/),
- * never written as it runs.
+ * never written as it runs. The text surface (kit/surface/, ./surface-build.mjs: CodeMirror 6, MF-3) is built beside them, none
+ * of the ASSETS (`surfaceFresh`, `fresh` unless given: built whatever its folder holds, else by its stamp). Resolves
+ * { surface: { packages } } (the npm packages the surface bundles: the release's notices name them).
  */
-export async function writeSharedAssets({ fresh = false, kit = kitPublicDirectory, vendor = vendorDirectory } = {}) {
-  if (release) return;
+export async function writeSharedAssets({ fresh = false, surfaceFresh = fresh, kit = kitPublicDirectory, vendor = vendorDirectory } = {}) {
+  if (release) return { surface: { packages: [] } };
   const sources = ASSETS.map((asset) => [asset, asset.file ? loadKitFile(asset.file, { fresh }) : loadVendorFile(asset)]);
   await fs.mkdir(kit, { recursive: true });
   const katexFontsDirectory = path.join(vendor, "katex", "fonts");
@@ -353,65 +348,12 @@ export async function writeSharedAssets({ fresh = false, kit = kitPublicDirector
   await Promise.all(sources.map(async ([asset, source]) =>
     fs.writeFile(asset.file ? path.join(kit, asset.file) : path.join(vendor, ...asset.vendor.path.split("/").slice(2)), await source),
   ));
-}
-
-/** Remove generated `<slug>.html` files whose report source no longer exists. */
-// Only the built previews (.gallery/built/): never the exports, which are the user's (a deliverable of
-// a document trashed or renamed since, a file the user saved there).
-async function removeOrphans(directory, slugs) {
-  const entries = await fs.readdir(directory).catch(() => []);
-  await Promise.all(entries
-    .filter((fileName) => fileName.endsWith(".html") && !slugs.has(fileName.slice(0, -5)))
-    .map((fileName) => fs.rm(path.join(directory, fileName), { force: true })));
-}
-
-async function writePreviewManifest(built, generatedDirectory) {
-  const manifestPath = path.join(generatedDirectory, "reports.json");
-  const previous = await fs.readFile(manifestPath, "utf8").then(JSON.parse, () => []);
-  const entries = new Map(Array.isArray(previous) ? previous.map((entry) => [entry.slug, entry]) : []);
-  for (const { entry } of built) entries.set(entry.slug, entry);
-  const manifest = [];
-  for (const [slug, entry] of [...entries].sort(([a], [b]) => a.localeCompare(b))) {
-    const preview = path.join(generatedDirectory, `${slug}.html`);
-    if (await fs.stat(preview).then(() => true, () => false)) manifest.push(entry);
-  }
-  await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-}
-
-/** Check the selected reports, then write shared preview assets and one preview per passing report (`prepare`: checkSelectedReports). */
-export async function buildReports(slugs = [], { prepare = null, directory = reportsDirectory } = {}) {
-  const generatedDirectory = layoutOf(directory).built;
-  const { reports, failures } = await checkSelectedReports(slugs, { prepare, directory });
-  await writeSharedAssets();
-  await fs.mkdir(generatedDirectory, { recursive: true });
-  await removeOrphans(generatedDirectory, new Set(await listReportSlugs(directory)));
-
-  const built = [];
-  for (const report of reports) {
-    const outputName = `${report.slug}.html`;
-    const outputPath = path.join(generatedDirectory, outputName);
-    if (failures.has(report.slug)) {
-      // Previews are disposable; do not leave one that no longer matches its failing source.
-      await fs.rm(outputPath, { force: true });
-      continue;
-    }
-    const { html, removed } = renderReportHtml(report.html, { slug: report.slug, reportsDirectory: directory }); // a built preview and an export alike
-    await fs.writeFile(outputPath, html);
-    built.push({
-      report,
-      html,
-      removed,
-      entry: {
-        slug: report.slug,
-        ...report.metadata,
-        preview: `/generated/${outputName}`,
-        sourceSha256: sha256(report.html),
-        outputSha256: sha256(html),
-      },
-    });
-  }
-  await writePreviewManifest(built, generatedDirectory);
-  return { built, failures };
+  // The text surface by its own stamp unless `surfaceFresh` (the dev server's kit watcher: a kit file saved builds the kit, the
+  // surface only when its own inputs changed; its sources have a watch of their own, ../server/app-routes.mjs).
+  const surface = await writeSurface(kit, { fresh: surfaceFresh });
+  // The embed page's script (kit/embed.js, ./embed-build.mjs): what the embed source serves a snapshot's page.
+  await writeEmbedScript(kit);
+  return { surface: { packages: surface.packages } };
 }
 
 const escapeScript = (source) => source.replace(/<\/script/gi, "<\\/script");
@@ -419,7 +361,8 @@ const escapeScript = (source) => source.replace(/<\/script/gi, "<\\/script");
 // Each asset's text as an export embeds it: scripts unable to end their element early, UMD bundles
 // isolated, KaTeX's fonts inlined.
 async function loadInlineSources() {
-  return new Map(await Promise.all(ASSETS.map(async (asset) => {
+  // (The chart sandbox's frames' own files are no page's.)
+  return new Map(await Promise.all(ASSETS.filter((asset) => !asset.frame).map(async (asset) => {
     let source = await (asset.file ? loadKitFile(asset.file) : loadVendorFile(asset, { inline: true }));
     if (!publicPathOf(asset).endsWith(".css")) source = escapeScript(source);
     return [asset.id, asset.umd ? isolateUmd(source) : source];
@@ -454,7 +397,8 @@ export function withExportPolicy(slug, html, source = null, packages = [], polic
  * Of code.js (the asset whose `build` carries `grammars`), the grammars its code uses (shared/code-grammars.mjs
  * pageGrammars, read with its packages' scripts in; keptGrammars).
  */
-function inlineReport(slug, html, sources, source = null, catalog = currentCatalog(), root = reportsDirectory, workspace = null, policy = EXPORT_CSP) {
+function inlineReport(slug, html, sources, source = null, catalog = currentCatalog(), root, workspace = null, policy = EXPORT_CSP) {
+  if (typeof root !== "string") throw new Error(`${slug}: the export needs its workspace (root): none was given`);
   const packages = packagesOf(html, catalog);
   html = withPackageCopies(withNetSnapshot(withExportPolicy(slug, html, source, packages, policy), { slug, packages, root, workspace }), catalog);
   const page = html;
@@ -494,42 +438,50 @@ export async function offlineCustomPage(html, { catalog }) {
  * makes it (its pictures and files embedded, the kit's scripts and styles and its packages' inlined, the
  * export's policy), but nothing written: it says no sha256 of a doc.html (it is no export), its pictures stay as
  * they are, and it carries nothing. `workspace(slug)`: what one whose blocks read the workspace embeds of it,
- * offlineReports'.
+ * offlineReports'. `directory`, `places`, `looks`: the workspace and its runtime's resolver and look service, given always.
  */
-export async function lookPage(slug, html, { directory = reportsDirectory, workspace = null } = {}) {
-  const rendered = renderReportHtml(html, { slug, reportsDirectory: directory }).html;
+export async function lookPage(slug, html, { directory, places, looks, workspace = null } = {}) {
+  needDocuments({ directory, places, looks }, "lookPage");
+  const rendered = renderReportHtml(html, { place: places.placeOf(slug), places, looks }).html;
   return inlineReport(slug, rendered, await loadInlineSources(), null, null, directory, await workspaceOf(workspace, slug, rendered, null));
 }
 
-// A saved report's source held to what makes a component valid (componentFailures, as gallery check
-// holds it) and what any export needs (exportFailures; not TypeScript, nor the other authoring
-// checks): { html, sha256: of the file's bytes }; one that fails is an error, `reason` "check", with
-// the report's `slug` and its `failures`, and `component`, the id of the package the first of them
+// A saved report's source (of the document at `place`, src/core/documents/place.mjs; `slug` its workspace's name, which
+// its messages say: never the place's file id) held to what makes a component
+// valid (componentFailures, as gallery check holds it) and what any export needs (exportFailures; not TypeScript,
+// nor the other authoring checks): { html, sha256: of the file's bytes }; one that fails is an error, `reason`
+// "check", with the report's `slug` and its `failures`, and `component`, the id of the package the first of them
 // says, for the words a reader is told. `components` false: for what holds nothing of a component
 // but its words, what any export needs of the page alone.
-async function checkedSource(slug, directory = reportsDirectory, { components = true, catalog = currentCatalog() } = {}) {
-  const folder = documentDirectory(slug, directory);
-  const bytes = await fs.readFile(documentFiles(folder).html);
-  const source = bytes.toString("utf8");
+// `prepare` (offlineReports'): what its text is read as, the file left as it is (an export's: what it is made of in memory,
+// editor/source/natural.mjs exportedSource, given by the caller; none: the file's text).
+async function checkedSource(place, { slug, components = true, catalog = currentCatalog(), prepare = null, checked = true, sourceOf = null } = {}) {
+  // Markdown's rendered document goes through the same checks, assets and offline wrapper
+  // as a saved HTML page. Keep its actual directory for resource resolution.
+  const sourceText = sourceOf?.(slug);
+  const bytes = sourceText == null ? await fs.readFile(place.sourcePath) : Buffer.from(sourceText, "utf8");
+  const source = prepare ? prepare({ slug, html: bytes.toString("utf8"), place }) : bytes.toString("utf8");
   const tree = parseReport(source);
   if (!components) catalog = { packages: new Map() };
-  const failures = [...(components ? componentFailures(source, tree, catalog) : []), ...exportFailures({ slug, html: source, directory: folder, tree, catalog })];
+  const failures = !checked ? [] : [...(components ? componentFailures(source, tree, catalog) : []), ...exportFailures({ html: source, directory: place.baseDir, place, tree, catalog })];
   if (failures.length > 0) {
     const component = packagesOf(source, catalog, tree).find(({ id }) => failures[0].startsWith(`${id}:`) || failures[0].startsWith(`${id} (`))?.id;
     throw Object.assign(new Error(`${slug}: ${failures[0]}`), { reason: "check", slug, failures, ...(component ? { component } : {}) });
   }
-  return { html: source, sha256: sha256(bytes) };
+  return { html: source, raw: bytes.toString("utf8"), sha256: sha256(bytes) };
 }
 
 /**
  * Offline files of saved reports (the workbench's 导出, src/transfer/): a function of a slug and
- * { files } (false: its pictures and files left out, their links kept) giving the file an export
+ * { files } (false: its pictures and files left out, their links kept; "cards": those of its cards and its styles alone, a page
+ * only its charts are pictured on: report-html.mjs showCardFiles) giving the file an export
  * writes, the shared scripts and styles read once. Each report is held first to what makes its
  * components valid and to what any export needs: one that fails makes no file but an error,
  * `reason` "check", with its `slug` and `failures`.
  * Its `check(slug)` is for an export made of the source instead (Markdown), which holds no script or
  * style of a package: what any export needs of the page, and of its components nothing.
- * `directory`: the workspace the reports are in (the tests' fixtures), the workspace's by default.
+ * `directory`: the workspace the reports are in (the tests' fixtures), `places` and `looks` its runtime's resolver and
+ * look service, given always (needDocuments): none falls back to the default workspace.
  * `workspace(slug)`: what a document whose blocks read the workspace embeds of it (its facts'
  * snapshot, src/workbench/index.mjs), asked only of such a one; none, and such a block reads nothing there.
  * For a file another platform publishes (gallery export's options alone: never the workbench's 导出, whose
@@ -543,18 +495,24 @@ async function checkedSource(slug, directory = reportsDirectory, { components = 
  * (a Markdown export's pictures of its charts); what it did for each slug in `render.pictures` (a Map).
  * `carry`: what writes into the file what it carries besides the page (src/transfer/carry.mjs carriedExport: the
  * document's words for the display menu's copies, and its source for an import to give it back as written), given
- * { slug, source (the doc.html's text the file was made of), output (the file), copies (smallerPictures'), directory,
- * files, embedsAsLinks } and resolving to the file; passed in by what exports an offline file a reader keeps (the command, the
+ * { slug, place, places and looks (the document's, its folder's resolver and its runtime's look service: src/core/documents/place.mjs), source (the doc.html's text the file was made of), output
+ * (the file), copies (smallerPictures'), directory, files, embedsAsLinks } and resolving to the file; passed in by what exports an offline file a reader keeps (the command, the
  * workbench), none for a picture's page. A render's `carry: false` writes none (a PDF, a chart's picture), and its
  * `rewrite(html)` changes the file before its pictures and what it carries (the links between the pages of an
  * export: src/transfer/export.mjs), so that what it carries says the file as it is written.
+ * A render's `checked: false` holds the report to none of it (a page only the offline browser is given, for its charts'
+ * pictures: ../server/gallery-export.mjs galleryChartsPage): what an export cannot hold stays as written, and nothing loads it.
+ * `prepare`: what each document's text is read as ({ slug, html, place } -> text): an export's, what it is made of in
+ * memory (editor/source/natural.mjs exportedSource: since 2a no export writes the file it is made of); none: the file's.
  */
-export async function offlineReports({ directory = reportsDirectory, workspace = null, catalog = currentCatalog(), images = [], embedsAsLinks: links = false, pictures = null, carry = null } = {}) {
+export async function offlineReports({ directory, places, looks, workspace = null, catalog = currentCatalog(), images = [], embedsAsLinks: links = false, pictures = null, carry = null, prepare = null, sourceOf = null } = {}) {
+  needDocuments({ directory, places, looks }, "offlineReports");
   const policy = exportPolicy({ images });
   const sources = await loadInlineSources();
-  const render = async (slug, { files = true, pictures: lighter = true, carry: carried = true, rewrite = null } = {}) => {
-    const source = await checkedSource(slug, directory, { catalog });
-    const html = renderReportHtml(links ? embedsAsLinks(source.html) : source.html, { slug, files, reportsDirectory: directory, catalog }).html;
+  const render = async (slug, { files = true, pictures: lighter = true, carry: carried = true, rewrite = null, checked = true } = {}) => {
+    const place = placeOfSlug(places, slug);
+    const source = await checkedSource(place, { slug, catalog, prepare, checked, sourceOf });
+    const html = renderReportHtml(links ? embedsAsLinks(source.html, place) : source.html, { place, places, looks, files, catalog }).html;
     let output = inlineReport(slug, html, sources, source.sha256, catalog, directory, await workspaceOf(workspace, slug, html, catalog), policy);
     if (rewrite) output = rewrite(output);
     let copies = [];
@@ -564,18 +522,18 @@ export async function offlineReports({ directory = reportsDirectory, workspace =
       ({ html: output } = made);
       copies = made.pictures.copies ?? [];
     }
-    return carry && carried ? carry({ slug, source: source.html, output, copies, directory, files, embedsAsLinks: links }) : output;
+    return carry && carried ? carry({ slug, place, places, looks, source: source.raw, output, copies, directory, files, embedsAsLinks: links }) : output;
   };
-  render.check = async (slug) => void await checkedSource(slug, directory, { components: false });
+  render.check = async (slug) => void await checkedSource(placeOfSlug(places, slug), { slug, components: false, prepare, sourceOf });
   render.pictures = new Map();
   return render;
 }
 
-// The text of document `slug`'s doc.html that a build read (its bytes' sha256 `sha`): an export carries it as written.
-async function sourceAt(slug, directory, sha) {
-  const bytes = await fs.readFile(documentFiles(documentDirectory(slug, directory)).html);
-  if (sha && sha256(bytes) !== sha) throw new Error(`${slug}: its doc.html changed while it was exported`);
-  return bytes.toString("utf8");
+// The place of document `slug` of the workspace's `places`, an error for a slug no document has (as reading its folder was).
+function placeOfSlug(places, slug) {
+  const place = places.placeOf(slug);
+  if (!place) throw new Error(`A document's folder name must be lowercase kebab-case: ${slug}`);
+  return place;
 }
 
 // What a document's export embeds of the workspace: `workspace(slug)`'s, where its blocks read it; null where none does.
@@ -584,115 +542,91 @@ async function workspaceOf(workspace, slug, html, catalog) {
   return (await workspace(slug).catch(() => null)) ?? null;
 }
 
-/**
- * Build the selected reports, then write one standalone offline file per passing report (`prepare`:
- * checkSelectedReports; `workspace(slug)`: what one whose blocks read the workspace embeds of it, offlineReports';
- * `pictures`, offlineReports' too: what it did is each exported entry's `pictures`; `carry`, offlineReports' too).
- */
-export async function exportReports(slugs = [], { prepare = null, workspace = null, directory = reportsDirectory, pictures = null, carry = null } = {}) {
-  const exportsDirectory = layoutOf(directory).exports;
-  const catalog = null; // the catalog in use, read where a document has an instance (packagesOf)
-  const { built, failures } = await buildReports(slugs, { prepare, directory });
-  const sources = await loadInlineSources();
-  await fs.mkdir(exportsDirectory, { recursive: true }); // nothing in it removed: its files are the user's
-
-  // The documents of this export link to each other's files, side by side; a link to any other keeps its words.
-  const exporting = new Set(built.map(({ report }) => report.slug));
-  const { links } = await documentLinks(directory);
-  const exported = [];
-  for (const { report, html } of built) {
-    try {
-      const linked = exportLinks(html, report.slug, (slug) => (exporting.has(slug) ? `${slug}.html` : null), { links });
-      const inlined = inlineReport(report.slug, linked, sources, report.fileSha256, catalog, directory, await workspaceOf(workspace, report.slug, linked, catalog));
-      const made = pictures ? await smallerPictures(inlined, pictures) : { html: inlined, pictures: null };
-      const output = carry ? await carry({ slug: report.slug, source: await sourceAt(report.slug, directory, report.fileSha256), output: made.html, copies: made.pictures?.copies ?? [], directory }) : made.html;
-      await fs.writeFile(path.join(exportsDirectory, `${report.slug}.html`), output);
-      exported.push({ slug: report.slug, bytes: Buffer.byteLength(output), sha256: sha256(output), pictures: made.pictures });
-    } catch (error) {
-      failures.set(report.slug, [error.message]);
-    }
-  }
-  return { built, exported, failures };
-}
-
-// What names a place in a page's tree: every element's id and block id.
+// What names a place in a page's tree: every element's id and block id, and every record of a database that says its id
+// (<block id>/<record id>: a row of the database's own table with data-record, shared/record-place.mjs); `databases` the
+// block ids of its databases.
 function placesIn(tree) {
   const places = new Set();
+  const databases = new Set();
   walk(tree, (node) => {
     for (const name of ["id", "data-block-id"]) if (attr(node, name) !== undefined) places.add(attr(node, name));
+    const block = hasClass(node, DATABASE_CLASS) ? attr(node, "data-block-id") : undefined;
+    if (!block) return;
+    databases.add(block);
+    // Its own table's rows as the format reads them (shared/database.mjs databaseParts), each that says its record's id.
+    for (const attrs of databaseParts(node).rowAttrs ?? []) {
+      const record = attrs.find(({ name }) => name === RECORD_ATTRIBUTE)?.value;
+      if (record) places.add(recordPlaceOf(block, record));
+    }
   });
-  return places;
+  return { places, databases };
 }
 
-// A relative link that reads like one to a document and leads to none (`address`, what it is read as,
-// is no document's): it leaves the folder of document `slug`, or names a page in it that is no file of
-// its assets/. ../目标页/doc.html, a title for a folder, is the mistake it is here for.
-function strayLink(href, address, slug) {
-  if (hosted(href) || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(href) || referencedFile(href)) return false;
-  const { pathname } = new URL(address);
-  return !pathname.startsWith(`/${slug}/`) || pathname.endsWith(".html");
+// What a link names that `known` (placesIn's) does not hold, said: a record of a database it holds, by that; else `otherwise`.
+function missingPlace(known, place, link, otherwise) {
+  const named = recordPlace(place);
+  if (named && known.databases.has(named.block)) return `${link} names record ${named.record}, which database ${named.block} has no row for (a record a link names says its id on its row: ${RECORD_ATTRIBUTE})`;
+  return otherwise;
 }
 
-// The links of a page (its tree, in its folder `directory`, `slug` its document) to what is not there,
-// each read as a click reads it: a document no folder beside it holds (../<slug>/doc.html, any other
-// form of the address that needs no list, and a workbench's address, by the folders beside it, a page
-// id being a folder name's), a block that document does not hold (…#<block id>), what reads like a link
-// to a document and leads to none (strayLink), and within the page a #<id> no element has. A link to
-// a document in its old file names reads the same (documentFiles). An address with a host may be
-// another program's: nothing is said of a document that is not there, only of a block one does not
-// hold. Each other document is read once.
-function pageLinkNotes({ slug: self, tree, directory }) {
+// The links of a page (its tree, `place` its document's and `places` its folder's resolver: src/core/documents/place.mjs,
+// whose resolveLink reads each as a click reads it, by the folder's rule) to what is not there: a document its folder does
+// not hold (by the resolver's reading of the address, a workbench's address too), a block that document does not hold
+// (…#<block id>), what reads like a link to a document and leads to none (the reading's `stray`), and within the page a
+// #<id> no element has. An address with a host may be another program's:
+// nothing is said of a document that is not there, only of a block one does not hold. Each other document is read once.
+function pageLinkNotes({ tree, place: document, places }) {
   const notes = [];
   const own = placesIn(tree);
-  const root = directory === documentDirectory(path.basename(directory), reportsDirectory) ? reportsDirectory : path.dirname(directory);
-  const others = new Map([[self, own]]); // slug -> its places, or null for no such document
-  const placesOf = (slug) => {
-    if (!others.has(slug)) {
-      const files = documentFiles(documentDirectory(slug, root));
-      others.set(slug, existsSync(files.html) ? placesIn(parseReport(readFileSync(files.html, "utf8"))) : null);
+  const others = new Map([[document.fileId, own]]); // a file id -> its places, or null for no such document
+  const placesOf = (link) => {
+    if (!others.has(link.fileId)) {
+      const html = link.place?.sourcePath;
+      others.set(link.fileId, html && existsSync(html) ? placesIn(parseReport(readFileSync(html, "utf8"))) : null);
     }
-    return others.get(slug);
+    return others.get(link.fileId);
   };
-  let folders = null; // what a workbench's address is read by, once one is met
-  const placeOf = (address, hash) => (hash === null ? pageAddress(address) : hashAddress(hash, (folders ??= pageLinks((existsSync(root) ? readdirSync(root) : []).map((slug) => ({ slug }))))));
   walk(tree, (node) => {
     const href = node.tagName === "a" ? attr(node, "href") : undefined;
     if (!href || href === "#" || href === "#top") return;
     const line = node.sourceCodeLocation?.startLine;
     if (href.startsWith("#")) {
-      if (!own.has(decoded(href.slice(1)))) notes.push(`the link to ${href} (line ${line}) names no block or element of this document`);
+      const place = decoded(href.slice(1));
+      if (!own.places.has(place)) notes.push(missingPlace(own, place, `the link to ${href} (line ${line})`, `the link to ${href} (line ${line}) names no block or element of this document`));
       return;
     }
-    const address = fromFile(href, self);
-    const hash = workbenchHash(address);
-    const place = placeOf(address, hash);
-    if (place ? !placesOf(place.slug) : hash !== null) {
-      if (!hosted(href)) notes.push(`the link to ${href} (line ${line}) names a document that is not there: gallery list has the slugs`);
-    } else if (place?.block && !placesOf(place.slug).has(place.block)) notes.push(`the link to ${href} (line ${line}) names a block document ${place.slug} does not hold`);
-    else if (address && !place && strayLink(href, address, self)) notes.push(`the link to ${href} (line ${line}) leads to no document: a link to one is ../<slug>/doc.html, gallery list has the slugs`);
+    const link = places.resolveLink(document, href);
+    if (link.fileId !== null ? !placesOf(link) : link.workbench) {
+      if (!hosted(href)) notes.push(`the link to ${href} (line ${line}) names a document that is not there: a link to one is its relative path from this file (计划.html, ../项目/计划.html)`);
+    } else if (link.block && !placesOf(link).places.has(link.block)) notes.push(missingPlace(placesOf(link), link.block, `the link to ${href} (line ${line})`, `the link to ${href} (line ${line}) names a block document ${link.name} does not hold`));
+    else if (link.stray) notes.push(`the link to ${href} (line ${line}) leads to no document: a link to one is its relative path from this file (计划.html, ../项目/计划.html)`);
   }, BODY);
   return notes;
 }
 
-// The look document `slug` (its folder `directory`) shows, as doc.json and gallery.json say it ({} where they do not read).
-function lookAt(slug, directory) {
+// The look the document at `place` shows (`looks`, its runtime's look service: as doc.json and gallery.json say it; {} where they do not read).
+function lookAt(place, looks) {
   try {
-    return documentLook(slug, path.dirname(directory));
+    return looks.shown(place);
   } catch {
     return {};
   }
 }
 
-// The widest the export's copy of a picture of document `slug` may be: twice the reading column its look shows
+// The widest the export's copy of a picture of the document at `place` may be: twice the reading column its look shows
 // (src/shared/export-pictures.mjs pictureCeiling).
-function lookCeiling(slug, directory) {
-  const look = lookAt(slug, directory);
+function lookCeiling(place, looks) {
+  const look = lookAt(place, looks);
   const attributes = new Map(lookAttributes(look)); // as the render puts them on its <html>
   return pictureCeiling((name) => attributes.get(name) ?? null);
 }
 
 /**
- * The notes on a report ({ slug, html, directory, written }: `written` its file's text when `html`
+ * The notes on a report ({ slug, html, place, places, looks, directory, written }: `place` its document's, `places` its
+ * folder's resolver (src/core/documents/place.mjs) and `looks` its runtime's look service, which loadReports gives it, or
+ * the caller (a component's check: src/cli/component-check.mjs); none of them is an error, never the workspace's document
+ * read off `directory`; `directory` its folder, the place's by default;
+ * `written` its file's text when `html`
  * is it as the intake makes it in memory, loadReports'), never a failure, in three kinds: `fix`,
  * those an Agent acts on first, each saying what to do (the paths of this machine in the text a
  * reader reads, localPathNotes; the pictures that make its export heavy or that it shows more than
@@ -708,14 +642,18 @@ function lookCeiling(slug, directory) {
  * `copies`: whether the export makes its pictures' copies as light as the page needs, true, or why not (the
  * command that asks knows: a Chrome or Edge on the machine, --original-images), largePictureNotes'.
  */
-export function notesByKind({ slug, html, directory = documentDirectory(slug, reportsDirectory), written = html, scriptNotes = [] }, { copies = true } = {}) {
+export function notesByKind({ html, place, places, looks, directory, written = html, scriptNotes = [] }, { copies = true } = {}) {
+  needPlace(place, "notesByKind");
+  needResolver(places, "notesByKind");
+  if (typeof looks?.shown !== "function") throw new Error("notesByKind needs the look service of the document's runtime: none was given");
+  directory ??= place.baseDir;
   const tree = parseReport(html);
   const charts = tableChartReadings(html);
   return {
-    fix: [...localPathNotes(html, tree), ...largePictureNotes({ html, directory, tree, ceiling: lookCeiling(slug, directory), copies }), ...databaseFixes(tree)],
-    notes: [...layoutNotes(html, { written }), ...componentNotes(tree), ...pageLinkNotes({ slug, tree, directory }), ...charts.notes, ...scriptNotes],
+    fix: [...localPathNotes(html, tree), ...largePictureNotes({ html, place: directory === place.baseDir ? place : resourcesIn(directory), tree, ceiling: lookCeiling(place, looks), copies }), ...databaseFixes(tree), ...footnoteFixes(tree)],
+    notes: [...layoutNotes(html, { written }), ...componentNotes(tree), ...pageLinkNotes({ tree, place, places }), ...charts.notes, ...scriptNotes],
     readings: charts.readings,
-    databases: databaseReadings(tree, { wideLook: lookAt(slug, directory).databases === "wide" }),
+    databases: databaseReadings(tree, { wideLook: lookAt(place, looks).databases === "wide" }),
   };
 }
 
@@ -744,17 +682,13 @@ export function reportNotes(reports, options) {
 }
 
 /**
- * Print the failures of each report, "FAIL <slug>: N problems" and each on a line of its own (with
- * `exportNote`, that an earlier export stays); gallery export says them first, before its notes.
+ * Print the failures of each report, "FAIL <slug>: N problems" and each on a line of its own; gallery export says them
+ * first, before its notes.
  */
-export async function printFailures(failures, { exportNote = false } = {}) {
+export async function printFailures(failures) {
   for (const [slug, messages] of failures) {
     console.error(`\nFAIL ${slug}: ${messages.length} problem${messages.length === 1 ? "" : "s"}`);
     for (const message of messages) console.error(`  - ${message}`);
-    const previous = path.join(exportsDirectory, `${slug}.html`);
-    if (exportNote && await fs.stat(previous).then(() => true, () => false)) {
-      console.error(`  ${previous} was not updated; it still holds an earlier export.`);
-    }
   }
 }
 
@@ -766,7 +700,7 @@ export function failureSummary(failures, { above = false, allow = process.argv.i
 }
 
 /** Print failures per document and set a failing exit code unless `allow` (--allow-failures). */
-export async function reportFailures(failures, { exportNote = false, allow } = {}) {
-  await printFailures(failures, { exportNote });
+export async function reportFailures(failures, { allow } = {}) {
+  await printFailures(failures);
   failureSummary(failures, { allow });
 }

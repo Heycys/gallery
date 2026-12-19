@@ -1,15 +1,20 @@
-import "./workspace-env.mjs";
+// ./folder-env.mjs first: the environment of a test on a local folder, set before any module of Gallery's reads it; then
+// ./page-harness.mjs, which imports none of its own.
+import { asGallery, openFolder, openedDoc } from "./folder-env.mjs";
+import { removeUnit } from "./page-harness.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import katex from "katex";
 import {
-  captureLayout, collectEdits, firstByAttribute, frameOf, heldIn, markFrames, matchesSource, mergeWithPrevious, nestedBlocks, nestedLists, newContainer, nextLine, newFormula, newHost, nodeOf, ownHTML, parentItem, partsOf, pastedLines, previousLine, placeBefore, plainText, prepareBlock, removalTarget, serializeInner, setOwnHTML, splitBlock, splitsAt, strayHosts, strayIn, textEnd, tidyEmptied, keptAnyway, unitElement, withLeads,
+  captureLayout, collectEdits, firstByAttribute, frameOf, heldIn, markFrames, matchesSource, mergeWithPrevious, nestedBlocks, nestedLists, newContainer, nextLine, newFormula, newHost, nodeOf, ownHTML, parentItem, partOwner, partsOf, pastedLines, previousLine, placeBefore, plainText, prepareBlock, removalTarget, serializeInner, setOwnHTML, splitBlock, splitsAt, strayHosts, strayIn, textEnd, tidyEmptied, keptAnyway, unitElement, withLeads,
 } from "../../src/editor/page/core.mjs";
-import { removeUnit } from "./page-harness.mjs";
+import { PROFILE_ONLY } from "../../src/shared/profiles.mjs";
+import { setProfile } from "../../src/editor/page/profile.mjs";
+import { packMap, unpackMap } from "../../src/shared/edit-map.mjs";
+import { projectRoot } from "../../src/shared/paths.mjs";
 import { createClipboard } from "../../src/editor/page/clipboard/index.mjs";
 import { BLOCK_TYPES, FRESH, HOSTS, MENU_GROUPS, TEXT_TYPES, TURN_INTO, capsFor, ownerOf, placeholderOf, sizeValue } from "../../src/editor/components/registry.mjs";
 import { codeBaseline, codeText, openCode, syncGutter } from "../../src/editor/components/code/index.mjs";
@@ -39,7 +44,6 @@ import { addColumn, columnsCheck, ratiosAfterAdd, ratiosAfterRemove, ratiosAfter
 import { componentFailures } from "../../src/render/component-checks.mjs";
 import { formatRange, markValue, rangeAt } from "../../src/editor/page/marks.mjs";
 import { brushed, currentEffects, describeEffects, effectChanges, noteEffects } from "../../src/editor/page/format-bar/brush.mjs";
-import { createEditService } from "../../src/editor/service.mjs";
 import { writeAtomic } from "../../src/shared/files.mjs";
 import { applyEdits, commitEdits, findBlocks, findUnits, hashOf, instrument, mergeText, scriptKept } from "../../src/editor/source.mjs";
 import { copiedSource } from "../../src/editor/source/text.mjs";
@@ -48,6 +52,7 @@ import { newNames } from "../../src/shared/new-names.mjs";
 
 // In-place editing: source indexing and patching, the browser core (in jsdom), and the local
 // save endpoint. Keyboard, caret movement, block handles and IME behaviour still need a real browser.
+// Its one served page is a Gallery document's of a local folder (the unified folders' switch on, as a user's Gallery runs).
 
 const SRC = `<main class="doc-page" data-doc-id="demo">
   <header class="doc-header">
@@ -244,6 +249,36 @@ const unmarked = (html) => html.replace(/ data-ge-(block|lock|unit|lead|keep-own
 
 // The markers exist only in the preview page.
 assert.equal(unmarked(instrument(SRC).html), SRC);
+
+// The map a page is sent packed (src/shared/edit-map.mjs, docs/editor.md "The map sent packed"): unpacked, the very map
+// instrument() made, key for key and in its order, for a document of every kind of unit (the component catalog: tabs and
+// their panels, cards, figures, tables, code), the studio's sample, and a Markdown view with dense tables; and smaller, with no
+// long run of digits and commas but in the words (the kit's range rule reads the map's text, in time by a run's square). A map
+// not packed (a test's, written by hand) is taken as it is.
+{
+  const { view } = await import("../../src/formats/markdown/index.mjs");
+  const { markdownOfSize } = await import("../fixtures/formats/generate.mjs");
+  const table = (at) => [`表 ${at}`, "", "| 名称 | 说明 | 数量 |", "| --- | --- | ---: |", ...Array.from({ length: 12 }, (_, row) => `| n${row} | 说明 ${row} | ${at * 13 + row} |`), ""].join("\n");
+  const sources = {
+    plain: SRC,
+    catalog: await fs.readFile(path.join(projectRoot, "tests", "fixtures", "component-catalog", "doc.html"), "utf8"),
+    sample: await fs.readFile(path.join(projectRoot, "tests", "browser", "fixtures", "studio", "sample", "sample.html"), "utf8"),
+    markdown: view(`${markdownOfSize(30000)}\n${Array.from({ length: 30 }, (_, at) => table(at)).join("\n")}`).text,
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    const { map } = instrument(source);
+    const sent = JSON.stringify({ slug: "s", ...packMap(map) });
+    const back = unpackMap(JSON.parse(sent));
+    assert.equal(JSON.stringify(back), JSON.stringify({ slug: "s", ...map }), `${name}: unpacked, the map instrument() made`);
+    assert.ok(sent.length < JSON.stringify(map).length, `${name}: packed, smaller (${sent.length} of ${JSON.stringify(map).length})`);
+    const { packed } = JSON.parse(sent);
+    const bare = JSON.stringify({ ...packed, blocks: { ...packed.blocks, inner: [] } });
+    const run = Math.max(0, ...[...bare.matchAll(/[\d.,]+/g)].map((match) => match[0].length));
+    assert.ok(run < 64, `${name}: no long run of digits and commas (${run})`);
+  }
+  const byHand = { slug: "s", blocks: [{ id: 0, inner: "x" }], units: [], boxes: [] };
+  assert.equal(unpackMap(byHand), byHand, "a map not packed: as it is");
+}
 
 // Saving without changes produces no operation and leaves the file byte for byte.
 {
@@ -706,7 +741,7 @@ assert.equal(applyEdits({ current: SRC, edits: [{ id: 2, parts: [{ keep: true, h
   assert.equal(matchesSource(formula, map.blocks[1].inner), true, "rendered formulas do not count");
   assert.equal(matchesSource(header, map.blocks[2].inner), true, "decorative sort arrows do not count");
   const empty = openPage(`<main>\n  <p id="status"></p>\n</main>\n`);
-  assert.deepEqual(collectEdits(empty.document, empty.baselines), { edits: [], units: [], unplaced: [], blank: [], strays: [] });
+  assert.deepEqual(collectEdits(empty.document, empty.baselines), { edits: [], units: [], unplaced: [], blank: [], strays: [], quiet: [] });
 }
 
 // The page looked up once per collect (firstByAttribute), not once per block: each value finds the
@@ -746,6 +781,16 @@ assert.equal(applyEdits({ current: SRC, edits: [{ id: 2, parts: [{ keep: true, h
     range.selectNodeContents(host);
     return range;
   };
+
+  for (const tag of ["p", "li", "td"]) {
+    const plain = doc.createElement(tag);
+    plain.appendChild(doc.createTextNode("\u200b"));
+    assert.equal(serializeInner(plain), "", "a single caret placeholder stays out of the file");
+    plain.firstChild.data = "甲 \u00a0 & <br>";
+    assert.equal(serializeInner(plain), "甲 &amp; &lt;br>", "a literal break is text, spaces still collapse");
+    plain.appendChild(doc.createElement("br"));
+    assert.equal(serializeInner(plain), "甲 &amp; &lt;br>", "only the browser's trailing break is dropped");
+  }
 
   const own = page.block(4);
   assert.equal(serializeInner(own), '带 <span class="unknown">未知</span>', "a span of the document's own: written back as it was");
@@ -797,6 +842,83 @@ assert.equal(applyEdits({ current: SRC, edits: [{ id: 2, parts: [{ keep: true, h
   assert.ok(result.text.includes('  <p><em>甲<strong><span class="doc-highlight-yellow">乙丙</span>丁</strong>戊</em></p>'));
   for (const html of ['<span class="doc-text-cyan">x</span>', '<span class="doc-text-red" style="color:red">x</span>', '<span class="note doc-text-red">x</span>', '<span>x</span>']) {
     assert.equal(applyEdits({ current: source, edits: [{ id: 0, parts: [{ keep: true, html }] }] }).ok, false, html);
+  }
+}
+
+// Inline code stays one piece under another mark (marks.mjs keepingCode; the user's of 2026-12-14: bold over words and half a
+// code broke it in two): the mark goes inside the code over its selected part, around it when all its words are selected;
+// taken off the same way; across two codes each stays whole. Written back as one <code>. On a Markdown page (codeMarks, none
+// of its profile's) the mark takes the whole code, the selection over it.
+{
+  const source = `<main>\n  <p>这份文档是 <code>{ rootId, blocks, key }</code>，块</p>\n  <p>a <code>abcdef</code> b</p>\n  <p><code>ab</code> mid <code>cd</code></p>\n</main>\n`;
+  const page = openPage(source);
+  const [first, second, third] = [0, 1, 2].map((id) => page.block(id));
+  const at = (host, text, length) => {
+    const from = host.textContent.indexOf(text);
+    return rangeAt(host, [from, from + (length ?? text.length)]);
+  };
+  let range = formatRange(first, at(first, "文档是 { rootId, blo"), "bold", true);
+  assert.equal(serializeInner(first), "这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块", "bold over words and half a code: one code, its half bold inside it");
+  assert.equal(range.toString(), "文档是 { rootId, blo", "the selection still over the same words");
+  assert.equal(markValue(first, range, "bold"), true);
+  const written = save(page, source);
+  assert.ok(written.ok && written.text.includes("<p>这份<strong>文档是 </strong><code><strong>{ rootId, blo</strong>cks, key }</code>，块</p>"), `written as one <code>: ${written.text}`);
+  formatRange(first, at(first, "文档是 { rootId, blo"), "bold", false);
+  assert.equal(serializeInner(first), "这份文档是 <code>{ rootId, blocks, key }</code>，块", "taken off over the same words: as it was");
+  formatRange(first, at(first, "cks, key }，块"), "strike", true);
+  assert.equal(serializeInner(first), "这份文档是 <code>{ rootId, blo<s>cks, key }</s></code><s>，块</s>", "from inside a code out of it: the same");
+  formatRange(first, rangeAt(first, [0, first.textContent.length]), "strike", false);
+  range = formatRange(second, at(second, "a abc"), "text", "red");
+  assert.equal(serializeInner(second), '<span class="doc-text-red">a </span><code><span class="doc-text-red">abc</span>def</code> b', "a color over half of it: inside it");
+  formatRange(second, rangeAt(second, [0, second.textContent.length]), "text", null);
+  formatRange(second, at(second, "abcdef"), "bold", true);
+  assert.equal(serializeInner(second), "a <strong><code>abcdef</code></strong> b", "all of a code's words: the mark around it");
+  formatRange(second, at(second, "cd"), "bold", false);
+  assert.equal(serializeInner(second), "a <code><strong>ab</strong>cd<strong>ef</strong></code> b", "taken off part of a bold code: the rest bold inside it, one code");
+  formatRange(second, at(second, "abcdef"), "bold", false);
+  formatRange(second, at(second, "abcdef"), "highlight", "yellow");
+  assert.equal(serializeInner(second), 'a <span class="doc-highlight-yellow"><code>abcdef</code></span> b', "a background over all of it: around it");
+  formatRange(third, at(third, "b mid c"), "italic", true);
+  assert.equal(serializeInner(third), "<code>a<em>b</em></code><em> mid </em><code><em>c</em>d</code>", "across two codes: each one piece");
+  assert.equal(page.document.querySelectorAll("[data-ge-code-piece]").length, 0, "nothing of the work left on the page");
+  // A Markdown page: the mark takes the whole code.
+  const saved = globalThis.document;
+  globalThis.document = page.document;
+  try {
+    setProfile("markdown");
+    formatRange(first, rangeAt(first, [0, first.textContent.length]), "bold", false);
+    range = formatRange(first, at(first, "文档是 { rootId, blo"), "bold", true);
+    assert.equal(serializeInner(first), "这份<strong>文档是 <code>{ rootId, blocks, key }</code></strong>，块", "a Markdown page: bold over half a code takes the whole code");
+    assert.equal(range.toString(), "文档是 { rootId, blocks, key }", "the selection over it");
+    formatRange(first, at(first, "blo"), "bold", false);
+    assert.equal(serializeInner(first), "这份<strong>文档是 </strong><code>{ rootId, blocks, key }</code>，块", "taken off inside it: off the whole code");
+    formatRange(first, rangeAt(first, [0, first.textContent.length]), "bold", false);
+    // An end inside the code at its edge, none of its words selected (a drag from the code's right edge, Shift+→ from the
+    // caret the browser keeps inside a code's end): the code left out, as a Gallery document leaves it.
+    const code = first.querySelector("code");
+    const edge = page.document.createRange();
+    edge.setStart(code.firstChild, code.firstChild.length);
+    edge.setEnd(code.nextSibling, 1);
+    assert.equal(edge.toString(), "，");
+    range = formatRange(first, edge, "bold", true);
+    assert.equal(serializeInner(first), "这份文档是 <code>{ rootId, blocks, key }</code><strong>，</strong>块", "a Markdown page: from inside a code's end, the code left out");
+    assert.equal(range.toString(), "，", "the selection as it was");
+    formatRange(first, range, "bold", false);
+    const before = page.document.createRange();
+    before.setStart(first.firstChild, 4);
+    before.setEnd(first.querySelector("code").firstChild, 0);
+    assert.equal(before.toString(), "是 ");
+    range = formatRange(first, before, "bold", true);
+    assert.equal(serializeInner(first), "这份文档<strong>是 </strong><code>{ rootId, blocks, key }</code>，块", "to inside a code's start: the code left out");
+    formatRange(first, range, "bold", false);
+    const none = page.document.createRange();
+    none.setStart(first.firstChild, first.firstChild.length);
+    none.setEnd(first.querySelector("code").firstChild, 0);
+    range = formatRange(first, none, "bold", true);
+    assert.ok(range.collapsed && serializeInner(first) === "这份文档是 <code>{ rootId, blocks, key }</code>，块", `no words between the ends: nothing made, ${serializeInner(first)}`);
+  } finally {
+    setProfile(null);
+    globalThis.document = saved;
   }
 }
 
@@ -1850,7 +1972,7 @@ const WIRED = `<main>
   const item = inside.querySelector(".doc-details-content > p");
   item.textContent = "一项";
   convertBlock(item, "bullets");
-  assert.ok(!containerTargets(inside).includes("quote") && containerTargets(inside).includes("highlight"), "a disclosure holding a list: no quote, a highlight block");
+  assert.ok(containerTargets(inside).includes("quote") && containerTargets(inside).includes("highlight"), "a disclosure holding a list: a quote (a box of any blocks since stage P2e of the local folders' plan), a highlight block");
 
   // A code block's text is plain text with its line breaks; opened on the page it ends with a line
   // break of its own, which is not code.
@@ -1962,6 +2084,47 @@ const WIRED = `<main>
     .replace("<h3>图</h3></figure>\n", "<h3>图</h3></figure>\n    <p>图后的说明</p>\n    <ul>\n      <li>一项</li>\n      <li></li>\n      <li>二项</li>\n    </ul>\n")
     .replace("    <p>二的正文</p>\n", "    <p>二的正文</p>\n    <h3><strong>注意：</strong>新标题</h3>\n"));
   assert.equal(saveAll(added, source.replace(/\n/g, "\r\n")).text, saved(added).replace(/\n/g, "\r\n"), "CRLF files get CRLF");
+  // No block goes next to a unit the file is known to have none of (`lacked`: a block this load made that someone
+  // else's write took out, its card standing; the Markdown fuzz's seed 109, whose new item went after the list's last):
+  // after the one before it the file has, else before the next one.
+  {
+    const beside = openPage(source);
+    const made = newHost(beside.document, "heading3"); // (a heading: no paragraph split off one beside it, as partOwner takes one)
+    made.textContent = "新的标题";
+    beside.document.querySelector("ul").after(made);
+    const [first, second, list, third] = [["p", "第一段"], ["p", "第二段"], ["ul", "甲"], ["p", "第三段"]].map(([tag, words]) => units.find((unit) => unit.tag === tag && source.slice(unit.start, unit.end).includes(words)).id);
+    const placeWith = (lacked) => collectEdits(beside.document, beside.baselines, beside.layout, { lacked: new Set(lacked) }).units.map((op) => op.place);
+    assert.deepEqual(placeWith([]), [{ after: list }]);
+    assert.deepEqual(placeWith([list]), [{ after: second }], "past the list the file has none of");
+    assert.deepEqual(placeWith([first, second, list]), [{ before: third }], "else before the next one the file has");
+    // Nor is a block split off one of them written with it (partOwner), but placed as one of its own: md-fuzz-108's
+    // review, Enter at the end of such a paragraph and words typed, refused as missing with it, a second card.
+    const split = openPage(source);
+    const at = split.document.createRange();
+    at.selectNodeContents(text(split, "第二段"));
+    at.collapse(false);
+    splitBlock(text(split, "第二段"), at).textContent = "拆出的";
+    const collected = (lacked) => collectEdits(split.document, split.baselines, split.layout, { lacked: new Set(lacked) });
+    assert.deepEqual(collected([]).edits.flatMap((edit) => edit.parts.map((part) => part.html)), ["第二段", "拆出的"], "a part of the one it was split off");
+    assert.deepEqual(collected([]).units, []);
+    assert.deepEqual(collected([second]).edits, [], "not of one the file has none of");
+    assert.deepEqual(collected([second]).units.map((op) => [op.insert?.html, op.place]), [["拆出的", { after: first }]], "a block of its own after the one before it the file has");
+    assert.deepEqual(collected([second]).unplaced, []);
+    assert.equal(partOwner(text(split, "拆出的"), { lacked: new Set([second]) }), null);
+    assert.equal(partOwner(text(split, "拆出的"))?.owner, text(split, "第二段"));
+    // An item made in a list of them (all of it taken out, its card standing): placed nowhere, nothing unplaced; it waits
+    // with the list (made again with it, or taken off the page with it).
+    const inList = openPage(source);
+    const item = newHost(inList.document, "item");
+    item.textContent = "丁";
+    inList.document.querySelector("ul").append(item);
+    const items = [...inList.document.querySelectorAll("ul > li[data-ge-unit]")].map((li) => Number(li.getAttribute("data-ge-unit")));
+    const inside = (lacked) => collectEdits(inList.document, inList.baselines, inList.layout, { lacked: new Set(lacked) });
+    assert.equal(inside([]).units.filter((op) => op.insert).length + inside([]).edits.filter((edit) => edit.parts.some((part) => part.html === "丁")).length, 1, "written once the list is the file's");
+    assert.deepEqual(inside([list, ...items]).units, [], "none in a list the file has none of");
+    assert.deepEqual(inside([list, ...items]).edits, []);
+    assert.deepEqual(inside([list, ...items]).unplaced, []);
+  }
 
   // A new paragraph split off a text block is still written with it, in order with new blocks
   // of other types around it.
@@ -2057,8 +2220,8 @@ const WIRED = `<main>
   assert.deepEqual(findUnits(empties).boxes.map((box) => box.kind), ["main", "section", "highlight", "details"]);
 
   // Typing shortcuts.
-  assert.deepEqual(["# ", "## ", "### ", "#### ", "- ", "* ", "1. ", "3。 ", "> ", "》 ", "＃＃ ", "#x", "- a", "#  "].map((text) => markdownShortcut(text)?.type ?? null),
-    ["heading1", "heading2", "heading3", "heading4", "bullets", "bullets", "numbers", "numbers", "quote", "quote", "heading2", null, null, null]);
+  assert.deepEqual(["# ", "## ", "### ", "#### ", "##### ", "###### ", "####### ", "- ", "* ", "1. ", "3。 ", "> ", "》 ", "＃＃ ", "#x", "- a", "#  "].map((text) => markdownShortcut(text)?.type ?? null),
+    ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", null, "bullets", "bullets", "numbers", "numbers", "quote", "quote", "heading2", null, null, null]);
   assert.deepEqual(["---", "```", "--", "---x"].map((text) => markdownShortcut(text, { alone: true })?.type ?? null), ["divider", "code", null, null]);
   // A type's `markdown`: the menu row's shortcut is its own, what a rule sets comes with it, a rule of
   // `alone` holds in a block holding nothing else, and a type the block cannot become is passed over.
@@ -2170,7 +2333,7 @@ const WIRED = `<main>
     assert.ok(result.ok, JSON.stringify(result.conflicts));
     return result.text.match(/<main[^>]*>([\s\S]*)<\/main>/)[1].replace(/\n\s*/g, "");
   };
-  const ALL = TURN_INTO.filter((type) => type !== "divider");
+  const ALL = TURN_INTO.filter((type) => type !== "divider" && !PROFILE_ONLY.has(type));
   const LISTS = ["bullets", "numbers", "todo", "flowchart"];
 
   // What a group is offered: the types common to all of them (no divider), its own type only when shared.
@@ -2742,6 +2905,22 @@ const WIRED = `<main>
     division.remove();
     assert.deepEqual(collectEdits(page.document, page.baselines, page.layout).strays, [], "gone again: nothing held");
   }
+  // A text-only host can gain structure at the next key. Nested hosts still own their own stray blocks.
+  {
+    const { document } = new JSDOM(`<main>
+      <p contenteditable="true" data-ge-block="1">正文</p><p contenteditable="true" data-ge-block="2"></p>
+      <p contenteditable="true" data-ge-block="3">前<strong>加粗</strong><span contenteditable="true" data-ge-part="">内层</span></p>
+    </main>`).window;
+    const [plain, empty, formatted, nested] = document.querySelectorAll("[contenteditable]");
+    assert.deepEqual(strayHosts(document), []);
+    const stray = document.createElement("div");
+    for (const host of [plain, empty, formatted.querySelector("strong"), nested]) {
+      host.append(stray);
+      assert.deepEqual(strayHosts(document), [host.closest("[contenteditable]")]);
+    }
+    stray.remove();
+    assert.deepEqual(strayHosts(document), []);
+  }
   // The line above an item may be deep inside the item before it.
   {
     const page = openPage(source);
@@ -2960,7 +3139,7 @@ const WIRED = `<main>
     // same types, in a flow every one of them, and convertBlock makes each.
     const everyType = [...new Set([...TURN_INTO, ...FRESH])];
     assert.deepEqual([...MENU_GROUPS.basic, ...MENU_GROUPS.advanced].sort(), [...everyType].sort(), "the menu shows what can be made, and only that");
-    const flowTypes = everyType.filter((type) => type !== "sheets"); // a Sheet area stands in the page only
+    const flowTypes = everyType.filter((type) => type !== "sheets" && !PROFILE_ONLY.has(type)); // a Sheet area stands in the page only; a Markdown page's own (its 提示块) on a Markdown page only
     const probe = openPage(source);
     const host = text(probe, "第一段");
     assert.deepEqual(belowTargets(host).sort(), flowTypes.sort(), "below a paragraph in a section, every type but a Sheet area");
@@ -2968,7 +3147,7 @@ const WIRED = `<main>
     assert.deepEqual(typedTargets(host, true).sort(), flowTypes.sort(), "typed into an empty block, the same");
     assert.ok(!typedTargets(host, false).some((type) => !TURN_INTO.includes(type)), "with other text in the block, only the types it is turned into");
     const inPage = openPage('<main class="doc-page"><p>根段</p></main>');
-    assert.deepEqual(belowTargets(text(inPage, "根段")).sort(), [...everyType].sort(), "below a paragraph in the page, every type");
+    assert.deepEqual(belowTargets(text(inPage, "根段")).sort(), everyType.filter((type) => !PROFILE_ONLY.has(type)).sort(), "below a paragraph in the page, every type (but a Markdown page's own)");
     for (const type of everyType.filter((type) => type !== "paragraph")) {
       const page = type === "sheets" ? openPage('<main class="doc-page"><p>第一段</p></main>') : openPage(source);
       const target = text(page, "第一段");
@@ -2987,7 +3166,10 @@ const WIRED = `<main>
         }
       }
       assert.ok(focus !== null || type === "sheets" || created.length > 0, `${type} is made`);
-      assert.ok(page.document.querySelector(`[data-ge-type="${type}"]`), `${type} stands where the empty block stood`);
+      // (A Markdown page's 提示块 is a quote, marked: GitHub's alert a quote's type; Obsidian's callout a quote of its own type,
+      // its title row first, never a disclosure.)
+      const standsAs = { githubAlert: '[data-ge-type="quote"][data-md-alert]', obsidianCallout: 'blockquote[data-ge-type="obsidianCallout"][data-md-callout] > .doc-md-callout-title + p' }[type] ?? `[data-ge-type="${type}"]`;
+      assert.ok(page.document.querySelector(standsAs), `${type} stands where the empty block stood`);
     }
   }
   {
@@ -3744,9 +3926,13 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   const { TYPE_INFO } = await import("../../src/editor/components/registry.mjs");
   const keys = [...Object.keys(TYPE_INFO), "inline:formula", "inline:link"];
   const first = (query) => typeItems(keys, () => {}, query)[0]?.label ?? null;
-  for (const [query, label] of [["gl", "高亮块"], ["tp", "图片"], ["bt1", "标题 1"], ["yy", "引用块"], ["dm", "代码块"], ["fhlb", "符号列表"], ["gs", "公式"], ["lj", "链接"], ["toggle", "折叠列表"]]) {
+  for (const [query, label] of [["gl", "高亮块"], ["tp", "图片"], ["bt1", "标题 1"], ["yy", "引用块"], ["dm", "代码块"], ["fhlb", "符号列表"], ["gs", "公式"], ["lj", "链接"], ["toggle", "折叠列表"], ["jz", "脚注"], ["jiaozhu", "脚注"], ["footnote", "脚注"]]) {
     assert.equal(first(query), label, `"/${query}" finds ${label} first`);
   }
+  // A Markdown page's "/" 脚注 is its footnotes' page object's row (inline:footnote), its words the footnote's
+  // (the user's 2026-12-13: 脚注的/字母，用jz等无法识别: its pinyin was written backwards, zhujiao, zj).
+  const { SEARCH } = await import("../../src/editor/components/footnote/index.mjs");
+  assert.equal(TYPE_INFO.mdFootnote.words, SEARCH.words, "the footnote's words are the ones its \"/\" row has");
   for (const key of keys) {
     const { label } = TYPE_INFO[key] ?? { label: key === "inline:formula" ? "公式" : "链接" };
     assert.equal(first(label), label, `its own name finds ${label} first`);
@@ -3810,6 +3996,20 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   assert.deepEqual(labels(["paragraph", "installed:local/gone"]), ["文本"], "nor of its list");
 }
 
+// A formula that does not read: the braces of its TeX that pair with none (formula/panel.mjs unpairedBraces), red with a
+// wavy line under them in its field (paintTex), an escaped brace and one in a comment none of them (the user's of 2026-12-07).
+{
+  const { paintTex, unpairedBraces } = await import("../../src/editor/page/formula/panel.mjs");
+  const unpaired = (tex) => [...unpairedBraces(tex)];
+  assert.deepEqual(unpaired(String.raw`\frac{a}{b`), [8], "a group's { never closed");
+  assert.deepEqual(unpaired(String.raw`\sqrt{\frac{1}{n}\sum_{i=1}^{n}x_i`), [5], "the one never closed of those around it");
+  assert.deepEqual(unpaired(String.raw`\tau_a=\frac{C-D}{\binom{n}{2}}}`), [31], "a } closing none");
+  assert.deepEqual(unpaired(String.raw`\{x\} + \left\{ y \right. \\ {z}`), [], "escaped braces are characters, a group after \\\\ a group");
+  assert.deepEqual(unpaired("a % {\nb}"), [7], "a comment's brace is none of the formula's");
+  assert.equal(paintTex(String.raw`\frac{a}{b`, unpairedBraces(String.raw`\frac{a}{b`)), String.raw`<span class="c">\frac</span><span class="b">{</span>a<span class="b">}</span><span class="b x">{</span>b`, "the unpaired one marked in the field's colors");
+  assert.equal(paintTex(String.raw`\frac{a}{b`), String.raw`<span class="c">\frac</span><span class="b">{</span>a<span class="b">}</span><span class="b">{</span>b`, "none marked where nothing is asked");
+}
+
 // The formula editor's symbol bar: six groups, every entry drawn by KaTeX (mhchem's too) as its
 // card shows it and as it goes in (its places filled), twelve or fewer to a line.
 {
@@ -3829,11 +4029,11 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   }
 }
 
-// Writing a report: right before the rename, the file is read again; a changed file is left alone,
+// Writing a document: right before the rename, the file is read again; a changed file is left alone,
 // and no temp file stays behind.
 {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-edit-"));
-  const file = path.join(root, "demo", "report.html");
+  const file = path.join(root, "demo", "demo.html");
   await fs.mkdir(path.dirname(file));
 
   await fs.writeFile(file, "A");
@@ -3841,7 +4041,7 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   assert.equal(await fs.readFile(file, "utf8"), "A");
   assert.equal(await writeAtomic(file, "B", { expect: "A" }), true);
   assert.equal(await fs.readFile(file, "utf8"), "B");
-  assert.deepEqual(await fs.readdir(path.dirname(file)), ["report.html"]);
+  assert.deepEqual(await fs.readdir(path.dirname(file)), ["demo.html"]);
   await fs.rm(root, { recursive: true, force: true });
 }
 
@@ -4047,10 +4247,13 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
 
   // Served for editing, what is empty is as the page editor shows it from the first paint
   // (components/placeholder.mjs): an empty media figure holds its bar, an empty formula block
-  // nothing, an empty inline formula or link its chip (its icon and name), their look in the head.
-  const empties = '<main>\n  <p>甲<span class="doc-math-inline">\\(\\)</span>乙<a class="doc-link-mention"></a>丙</p>\n  <div class="doc-math-block">\\[\\]</div>\n  <figure class="doc-image"></figure>\n  <figure class="doc-embed"></figure>\n</main>\n';
-  const service = createEditService({ reportsDirectory: os.tmpdir() });
-  const served = service.preview("demo", empties);
+  // nothing, an empty inline formula or link its chip (its icon and name), their look in the head. The page is a Gallery
+  // document's of a local folder, made by its folder's edit engine (the one its page route serves).
+  const empties = '<main class="doc-page">\n  <p>甲<span class="doc-math-inline">\\(\\)</span>乙<a class="doc-link-mention"></a>丙</p>\n  <div class="doc-math-block">\\[\\]</div>\n  <figure class="doc-image"></figure>\n  <figure class="doc-embed"></figure>\n</main>\n';
+  const at = await openFolder({ files: { "demo.html": asGallery(`<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>空的块</title>\n</head>\n<body>\n${empties}</body>\n</html>\n`) } });
+  const { id, engine } = await openedDoc(at, "demo.html");
+  const served = engine.preview(id, await at.file("demo.html"));
+  await at.close();
   assert.match(served.html, /<figure class="doc-image"[^>]*><div class="ge-image-empty" data-doc-dev role="button"><svg[^]*<span>添加图片<\/span><\/div><\/figure>/);
   assert.match(served.html, /<figure class="doc-embed"[^>]*><div class="ge-embed-empty"/);
   assert.match(served.html, /<div class="doc-math-block"[^>]*><\/div>/);
@@ -4182,7 +4385,7 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
 // written the short way, or an empty one (natural.mjs makes both nodes before a page shows them), is a
 // step still read with its own words, the blocks it holds after them a box of their own. An icon
 // given to a node goes first in it, whatever place the page names; one taken out of a node is never
-// the page's (report.json's icon stays as it is).
+// the page's (the document's own icon, its header's, stays as it is).
 {
   const source = '<main class="doc-page">\n  <ol class="doc-flow">\n    <li><p><strong>收集</strong></p><p>说明</p></li>\n    <li data-direction="row" style="--doc-flow-ratio: .4"><div class="doc-icon">📮</div><p><strong>分派</strong></p></li>\n    <li>旧写法<p>内容</p></li>\n    <li></li>\n  </ol>\n</main>\n';
   const { units, boxes } = findUnits(source);
@@ -4194,7 +4397,7 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES).filter(([name, each]) => 
   assert.ok(given.ok && given.text.includes('<li><div class="doc-icon">🎯</div><p><strong>收集</strong></p><p>说明</p></li>') && given.icon === undefined, `an icon given to a node: first in it, not the page's: ${given.text}`);
   const icon = units.find((unit) => unit.kind === "icon");
   const taken = applyEdits({ current: source, edits: [], units: [{ id: icon.id, remove: true }] });
-  assert.ok(taken.ok && !taken.text.includes("doc-icon") && taken.text.includes('<li data-direction="row" style="--doc-flow-ratio: .4"><p><strong>分派</strong></p></li>') && taken.icon === undefined, `an icon taken out of a node: report.json's stays: ${taken.text}`);
+  assert.ok(taken.ok && !taken.text.includes("doc-icon") && taken.text.includes('<li data-direction="row" style="--doc-flow-ratio: .4"><p><strong>分派</strong></p></li>') && taken.icon === undefined, `an icon taken out of a node: the page's stays: ${taken.text}`);
 }
 
 // A node is no list item (components/flowchart/; core.mjs): the lines above and below a block of a

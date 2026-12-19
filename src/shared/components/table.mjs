@@ -45,7 +45,8 @@ export default {
     classes: {
       "table.doc-table": ["doc-table--auto"],
     },
-    // doc-scrollbar*, data-active, data-drag, data-timeline: the kit's scrollbars (kit/scrollbar.js), a frame's and a database's.
-    internal: ["doc-code-run", "doc-table-sort-button", "doc-scrollbar*", "data-doc-sort-arrow", "data-active", "data-drag", "data-timeline", "data-x", "data-y", "data-more"],
+    // doc-scrollbar*, data-active, data-drag, data-timeline: the kit's scrollbars (src/shared/scrollbar/scrollbar.mjs), a frame's and a database's;
+    // data-sideways: where the system's bar across a rail's scroller lies (src/shared/scrollbar/sideways.mjs), a database's over the whole page.
+    internal: ["doc-code-run", "doc-table-sort-button", "doc-scrollbar*", "data-doc-sort-arrow", "data-active", "data-drag", "data-timeline", "data-x", "data-y", "data-more", "data-sideways"],
   },
 };

@@ -8,6 +8,7 @@ import { lookRow } from "../rows.mjs";
 import { addStyle, loadScript } from "../../page/ui.mjs";
 import { CODE_HEIGHT, FOLDED, FOLDED_LINES, LANGUAGE, LINE, NOWRAP, codeBaseline, codeLanguage, codePre, codeText, isCode, linesOf, openCode, setCode, syncGutter } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // 代码块 on the page. A code block keeps the lines the kit highlighted until the reader clicks into
 // them (or the arrow keys reach it, or Enter in its title): its source text then goes into a `code`
@@ -57,7 +58,7 @@ const STYLE = `
   [data-ge-editing] .doc-code-title[contenteditable="true"] { --ge-text-tint: none; outline: none; text-overflow: clip; cursor: text; }
   /* Its language opens the menu of languages: a button with a chevron, held while the menu is open;
      folded, plain text (its language is picked unfolded). */
-  [data-ge-editing] main .doc-code:is(${UNIT}):not(.doc-code--folded) .doc-code-language { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: 4px; cursor: pointer; transition: background .1s ease-in-out; }
+  [data-ge-editing] main .doc-code:is(${UNIT}):not(.doc-code--folded) .doc-code-language { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: 4px; cursor: pointer; }
   [data-ge-editing] main .doc-code:is(${UNIT}):not(.doc-code--folded) .doc-code-language::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.25 4.75 6 7.5l2.75-2.75' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.25 4.75 6 7.5l2.75-2.75' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
   [data-ge-editing] main .doc-code:is(${UNIT}):not(.doc-code--folded) .doc-code-language:hover, [data-ge-editing] .doc-code[data-ge-menu] .doc-code-language { background: var(--doc-hover); }
   [data-ge-editing] .doc-code[data-ge-menu] > .doc-code-tools { opacity: 1; pointer-events: auto; }
@@ -86,16 +87,20 @@ export function newCode(doc, text = "", title = "", language = null, first = nul
   for (const [name, value] of [["data-ge-new", ""], ["data-ge-type", "code"], ["data-ge-unit-kind", "code"], ["data-ge-frame", ""]]) block.setAttribute(name, value);
   if (language) block.setAttribute(LANGUAGE, language);
   if (first) block.setAttribute(LINE_START, String(first));
-  const heading = doc.createElement("div");
-  heading.className = "doc-code-title";
-  for (const [name, value] of [["contenteditable", "true"], ["data-ge-new", ""], ["data-ge-kind", "codeTitle"], ["data-ge-caps", capsFor("codeTitle")], ["data-ge-framed", ""], ["spellcheck", "false"]]) heading.setAttribute(name, value);
-  heading.textContent = title;
+  // Its title, where the page's profile has one (a Markdown page's has none: its fence has no place for one, and the
+  // kit draws a code block of no title with no header, code.css).
+  const heading = allows("codeTitle") ? doc.createElement("div") : null;
+  if (heading) {
+    heading.className = "doc-code-title";
+    for (const [name, value] of [["contenteditable", "true"], ["data-ge-new", ""], ["data-ge-kind", "codeTitle"], ["data-ge-caps", capsFor("codeTitle")], ["data-ge-framed", ""], ["spellcheck", "false"]]) heading.setAttribute(name, value);
+    heading.textContent = title;
+  }
   const pre = doc.createElement("pre");
   const code = doc.createElement("code");
   for (const [name, value] of [["contenteditable", "true"], ["data-ge-new", ""], ["data-ge-kind", "code"], ["data-ge-caps", capsFor("code")], ["spellcheck", "false"]]) code.setAttribute(name, value);
   setCode(code, text);
   pre.append(code);
-  block.append(heading, pre);
+  block.append(...(heading ? [heading] : []), pre);
   // The header's arrow, language and buttons, as the kit draws them, and the colors of the text it
   // came with (a code block pasted): at once where the page has the kit's script, else once it came.
   if (globalThis.DocCode) {
@@ -128,8 +133,20 @@ export const isCodeTitle = (host) => host?.getAttribute("data-ge-kind") === "cod
  * { classes, sizes, attributes }, select) (the editor's undoable change), say (the status line) and
  * closeTools() (what a press closes that opens over the page: the format bar, the "/" menu, the formula box).
  */
+// What the kit draws of a code block that a page's profile without its features has no use for (a Markdown document's:
+// page/profile.mjs): the fold arrow and the structures' arrows, the wrap switch, and the title (the field stays out of
+// reach: it takes no caret hidden). Hidden by display: none !important, as a folded heading's blocks are (page/fold/):
+// none of them shows, whatever display the kit's states (hover, focus, a fold) give them.
+const PROFILED = {
+  codeFold: ".doc-code > .doc-code-fold, .doc-code .doc-code-line-fold, .doc-code .ge-code-fold",
+  codeWrap: ".doc-code .doc-code-wrap",
+  codeTitle: ".doc-code > .doc-code-title",
+};
+
 export function create({ map, baselines, lastKnown, recordText, isComposing, caretAtOffset, look, say, closeTools }) {
   addStyle(STYLE);
+  const hidden = Object.entries(PROFILED).filter(([feature]) => !allows(feature)).map(([, selector]) => selector);
+  if (hidden.length > 0) addStyle(`:is(${hidden.join(", ")}) { display: none !important; }`);
   // A new code block's text highlighted once the kit's script has come (newCode): no step of its own,
   // its last known content the highlighted one.
   colored = (code) => {
@@ -140,8 +157,9 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
   // its baseline is its source text. The code block is its unit, the pre, which holds no text block
   // meanwhile: one written with no code element has the pre for its element, and what the kit drew
   // there is not its text.
-  function prepare(block) {
-    const pre = codePre(document.querySelector(`[data-ge-unit="${block.unit}"]`));
+  // `unit`: its unit's element where the caller has found it (enter(), by core.mjs unitsOnPage), else searched.
+  function prepare(block, unit = document.querySelector(`[data-ge-unit="${block.unit}"]`)) {
+    const pre = codePre(unit);
     if (!pre) return;
     if (!matchesSource(pre, block.inner)) {
       pre.setAttribute("data-ge-lock", "script");
@@ -371,6 +389,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       return true;
     }
     const name = button.matches(".doc-code-fold") ? FOLDED : NOWRAP;
+    if (!allows(name === FOLDED ? "codeFold" : "codeWrap")) return true; // none on a page whose profile has neither (a Markdown document's: profile.mjs hides them)
     const on = !block.classList.contains(name);
     // The caret leaves code that folds away, and so does its language menu.
     if (name === FOLDED && on && block.contains(document.activeElement)) document.activeElement.blur();
@@ -412,7 +431,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     event.stopImmediatePropagation();
   }, true);
   function lineFoldClick(event) {
-    const at = lineFoldAt(event);
+    const at = allows("codeFold") ? lineFoldAt(event) : null;
     const kit = globalThis.DocCode;
     if (!at || !kit) return false;
     event.preventDefault();
@@ -573,7 +592,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     },
     /** A code block's row of the block menu once its frame has a height: 显示全部代码 (none for another block). */
     menuItems(target) {
-      if (target?.getAttribute?.("data-ge-unit-kind") !== "code" || target.style.getPropertyValue(CODE_HEIGHT).trim() === "") return [];
+      if (target?.getAttribute?.("data-ge-unit-kind") !== "code" || target.style.getPropertyValue(CODE_HEIGHT).trim() === "" || !allows("sizes")) return [];
       return [lookRow({ look, say }, target, { label: t("显示全部代码"), icon: ICONS.reset, change: { sizes: { [CODE_HEIGHT]: null } }, done: t("代码块已显示全部代码") })];
     },
     /** Whether a node is the language menu's (its keys are its own). */

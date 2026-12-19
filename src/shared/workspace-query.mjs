@@ -83,8 +83,24 @@ export function todoRef(ref) {
   return { slug, block, text, path: [...path], nth, version };
 }
 
-/** Where a query is asked (GET, ?kind=<kind>&options=<JSON>): the workspace's service. */
+/** Where a query is asked (GET, ?kind=<kind>&options=<JSON>): the workspace's service. A read alone: it keeps nothing. */
 export const QUERY_ROUTE = "/__gallery/workspace/query";
+
+/**
+ * What the kit tells the page once a query of a document's block was answered (an event on the window, detail { doc, kind,
+ * table }: `doc` the document's file id, `table` "<slug>#<key>" for a table, else null), which the page that holds the token
+ * (a document's editor: src/editor/page/cards-asked.mjs) keeps for the document's export by a POST of ASKED_ROUTE, a write checked
+ * as any other (the Host, the Origin, the token). A query itself writes nothing (Astra's security review of 2026-12-12). The
+ * blocks query as the page loads, the editor after them: what was told is kept on the window too (ASKED_GLOBAL, an array of the
+ * same details, each once, at most ASKED_MOST), which the editor reads as it starts.
+ */
+export const ASKED_EVENT = "doc-workspace-asked";
+/** The global holding what the kit told before anyone listened (ASKED_EVENT). */
+export const ASKED_GLOBAL = "__galleryAsked";
+/** The most details ASKED_GLOBAL keeps (the kinds, and the tables last asked). */
+export const ASKED_MOST = 64;
+/** Where a document's page says what its blocks asked of the cards (POST { doc, kind, table }: src/server/folder-runtime.mjs). */
+export const ASKED_ROUTE = "/__gallery/workspace/asked";
 
 /**
  * The global a page the server serves holds QUERY_ROUTE in (src/server/routes.mjs, a script of the

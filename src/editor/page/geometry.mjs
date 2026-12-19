@@ -1,5 +1,5 @@
 import { UNIT, isEmpty, isHost, nestedBlocks, withLeads } from "./core.mjs";
-import { boxRole, endIsPadding, holdsControls, isBlock, isLead, isSelectable } from "../components/registry.mjs";
+import { boxRole, endIsPadding, holdsControls, isBlock, isLead, isSelectable, staysLast } from "../components/registry.mjs";
 import { drawnPast } from "../../shared/table-across.mjs";
 import { SURFACE } from "../components/kit.mjs";
 
@@ -403,11 +403,13 @@ export function pick(tree, rect) {
  * section's, a panel's, a disclosure's), is an empty paragraph, the caret goes there instead
  * ({ focus }), so clicking again does not pile them up. A box whose end is its own padding
  * (endIsPadding: a highlight block, a disclosure's content) takes none: under its last block is a gap
- * like any other (insert/ clickBlank). Anywhere else, null.
+ * like any other (insert/ clickBlank); nor does one whose last block stays last (`staysLast`: a Markdown
+ * page's footnotes' area, the user's 2026-12-13: 脚注后面就不应该支持还能新建什么块了). Anywhere else, null.
  */
 export function endOf(box, y) {
   if (!FLOWS.has(box.role) || endIsPadding(box.kind)) return null;
   const last = box.children.at(-1) ?? null;
+  if (last?.type === "unit" && staysLast(last.kind)) return null;
   if (last && y <= last.rect.bottom) return null;
   let deepest = last;
   while (deepest?.type === "unit") {

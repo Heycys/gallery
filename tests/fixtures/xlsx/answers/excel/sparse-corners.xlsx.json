@@ -1,0 +1,6 @@
+{"file":"excel/sparse-corners.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"稀疏","sheets":[
+{"name":"稀疏","index":1,"state":-1,"used":"A1:XFD1048576","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[],"cells":[
+  {"a":"A1","text":"左上角","t":"string","v":"左上角","nf":"General"},
+  {"a":"XFD1048576","text":"右下角","t":"string","v":"右下角","nf":"General"}
+]}
+]}

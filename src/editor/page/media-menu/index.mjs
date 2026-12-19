@@ -43,6 +43,9 @@ const STYLE = `
 `;
 
 let menu = null; // the popup open
+let menuAnchor = null; // what it was opened below
+/** What the media menu open was opened below (a block's placeholder pressed again closes it: media/page.mjs), or null. */
+export const mediaMenuFrom = () => (menu && !menu.closed ? menuAnchor : null);
 
 /** An address as a link: a scheme added where none was written; { url, error }. */
 function normalizeLink(raw) {
@@ -138,6 +141,7 @@ export function openMediaMenu(anchor, { tabs, width, upload = {}, link = {}, onU
   const rect = anchor.getBoundingClientRect();
   const popup = openPopup({ origin: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }, placement: "bottom", align: "center", gap: 0, content: el });
   menu = popup;
+  menuAnchor = anchor;
   const onKey = (event) => {
     if (event.key !== "Escape" || menu !== popup) return;
     event.preventDefault();

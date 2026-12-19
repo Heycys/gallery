@@ -9,29 +9,29 @@ import { shippedPackIds } from "../shared/shipped-blocks.mjs";
 import { createComponentSettings } from "../server/component-settings.mjs";
 import { UsageError } from "./arguments.mjs";
 import { bothSaid, blockNamed, missingSaid } from "./component.mjs";
-import { throughServer } from "./tree.mjs";
+import { appCommand } from "./app-command.mjs";
 
 // The switches of 设置 › 组件列表 for an Agent the user asks (since 2026-11-11):
 // gallery block pack on|off <pack> (a pack's card switch), gallery block menu on|off <block> (在文档菜单里显示)
 // and gallery block net on|off <block> (允许联网). Each calls the workbench service's `components` (POST
 // /__gallery/workspace/components, src/server/component-settings.mjs write), the one the dialog's switches
-// call: through the workspace's running server when there is one (the open pages follow the change at once),
-// else the same code here, which writes gallery.json under writeComponentSettings's rules (a file that does
+// call: through the running server when there is one (./app-command.mjs; the open pages follow the change at once),
+// else the same code here, which writes settings.json of the data folder under writeComponentSettings's rules (a file that does
 // not read, is another program's or changed meanwhile is refused and stays as it is). Each says whether it
 // changed anything; one that is as asked already is no error. Exits 0 done; 1 when a pack or a block is not
-// there, cannot be switched, or gallery.json cannot be written; 2 for a mistake in the command line.
+// there, cannot be switched, or the settings cannot be written; 2 for a mistake in the command line.
 
 /** What a refusal or a failed answer says, in English. */
 const answerSaid = (answer) => inLanguage("en", () => told(answer)) ?? answer?.message ?? answer?.reason ?? "no answer";
 
 /**
  * A change of the switches ({ id, hidden?, shown?, disabled?, unlisted?, net? } or { pack, enabled }) written
- * through the workspace's running server when it takes it, else here: the service's answer ({ ok: true, …
+ * through the running server when it takes it, else here: the service's answer ({ ok: true, …
  * the list as the dialog reads it } or { ok: false, reason, message }).
  */
 async function writeSettings(root, change) {
   const server = await findPreviewServer();
-  const answer = server ? await throughServer(server, change, "components") : null;
+  const answer = server ? await appCommand(server, change, "components") : null;
   if (answer) return answer;
   try {
     // taken(): this process' catalog read again, so that the answer says what is in use now.
@@ -54,16 +54,16 @@ export async function packSwitch(root, on, id) {
   if (id === undefined) throw new UsageError(`gallery block pack ${onOff(on)} takes one pack's id: gallery block pack ${onOff(on)} <pack> (gallery block pack list says each).`);
   if (!PACK_ID.test(id)) throw new UsageError(`Not a pack's id: ${id} (lowercase letters, digits and hyphens: gallery block pack list says each pack's).`);
   let packs = workspacePacks(root);
-  // One of Gallery's own that this workspace has not got yet (no server started in it, gallery init has not run
-  // here): installed as they install it, then switched.
+  // One of Gallery's own not installed yet (no server has started since the asset folder was made):
+  // installed as a server's start installs them, then switched.
   if (!packs.some((pack) => pack.id === id) && shippedPackIds().includes(id)) {
     const done = await installOfficialPacks(root);
-    if (done.did === "done") console.log(`Installed Gallery's own packs first, as gallery init and a server's start do (${done.packs.filter((pack) => !pack.failed).map((pack) => pack.id).join(", ")}).`);
+    if (done.did === "done") console.log(`Installed Gallery's own packs first, as a server's start does (${done.packs.filter((pack) => !pack.failed).map((pack) => pack.id).join(", ")}).`);
     packs = workspacePacks(root);
   }
   const pack = packs.find((one) => one.id === id);
   if (!pack) {
-    console.error(`No pack ${id} in this workspace (${packs.map((one) => one.id).join(", ")}): gallery block pack list says which there are.`);
+    console.error(`No pack ${id} among yours (${packs.map((one) => one.id).join(", ")}): gallery block pack list says which there are.`);
     process.exit(1);
   }
   const name = `${id} (${bothSaid(pack.name)})`;
@@ -77,7 +77,7 @@ export async function packSwitch(root, on, id) {
 
 // The block `written` names for menu: a custom block (its id, a <name> alone local's or Gallery's own) or a
 // built-in block of the document's menus (its id or its name, in either language). A bare name that is a
-// built-in block's and no block of the workspace's local scope is the built-in block.
+// built-in block's and no block of the local scope is the built-in block.
 function menuTarget(root, written) {
   const builtin = written.includes("/") ? null : LISTED_BLOCKS.find(({ id, name }) => id === written || [inLanguage("zh", name), inLanguage("en", name)].some((said) => said.toLowerCase() === written.toLowerCase())) ?? null;
   if (builtin) {

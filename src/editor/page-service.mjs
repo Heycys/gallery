@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { offUntilInstalled } from "../shared/block-packs.mjs";
 import { LANGUAGE_PICTURES, PICTURES, SETTINGS_PART, currentCatalog, packageAddress, pictureOf, templateOf } from "../shared/component-catalog.mjs";
-import { packOf, refusedInCopy, unlistedBy } from "../shared/components/installed.mjs";
+import { packOf, refusedInCopy, turnedOffBy, unlistedBy } from "../shared/components/installed.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { sendJson, serveFound } from "../shared/http.mjs";
 import { jsonIn } from "../shared/json-layout.mjs";
@@ -185,8 +185,8 @@ function cellsIn(body, { x, y, w, h }) {
  * state, where the kept versions go; `catalog()`: the catalog in use (shared/component-catalog.mjs
  * currentCatalog); `catalogTaken()`: what the server does once a block was put into components/ (its
  * watcher takes the catalog at once and tells the pages); `shipped`: the folder of Gallery's own blocks
- * (the package's, a test's of its own); `log(text)`: the server's log; `shown(html, slug)`: a part's
- * inside as page `slug` shows it (the server's: render/page-html.mjs withPageAssets, its own files'
+ * (the package's, a test's of its own); `log(text)`: the server's log; `shown(html, slug, folder)`: a part's
+ * inside as page `slug` (of folder `folder`) shows it (the server's: render/page-html.mjs withPageAssets, its own files'
  * addresses where it serves them), what an edit's and a settings' `parts` answer with.
  */
 export function createPageService({ root, edits, stateDirectory, catalog = () => currentCatalog(root), catalogTaken = () => {}, shipped = undefined, log = () => {}, shown = (html) => html }) {
@@ -255,7 +255,8 @@ export function createPageService({ root, edits, stateDirectory, catalog = () =>
   }
   // A write's parts as the page shows them (`shown`), which the page's undo puts on it.
   function partsShown(parts, slug) {
-    return Object.fromEntries(Object.entries(parts).map(([name, { was, now }]) => [name, { was: shown(was, slug), now: shown(now, slug) }]));
+    const folder = pageFiles(slug, root).folder;
+    return Object.fromEntries(Object.entries(parts).map(([name, { was, now }]) => [name, { was: shown(was, slug, folder), now: shown(now, slug, folder) }]));
   }
 
   // Each op on `text` (every card with its id), the catalog in use: { text, extra } or { error }.
@@ -310,6 +311,10 @@ export function createPageService({ root, edits, stateDirectory, catalog = () =>
       if (typeof body.block !== "string") return { error: fail(400, "block") };
       const board = typeof body.board === "string" ? boards.find((one) => one.id === body.board) : boards.find((one) => one.id === FIRST_BOARD) ?? boards[0];
       if (!board) return { error: fail(409, "board") };
+      // A block the user turned off in 设置 › 组件列表, its master switch or its pack's, is put in no more, by a reader or an Agent
+      // (turnedOffBy; one a manifest keeps out of the menus and the user has not turned on is the same): before anything is added to the workspace for it.
+      const wanted = context.packages.get(body.block) ?? (isShippedId(body.block, shipped) ? shippedBlocks(shipped).find(({ id }) => id === body.block) : null);
+      if (wanted?.places?.includes("page") && !context.catalog.settings.disabled.includes(body.block) && turnedOffBy(body.block, wanted.places, wanted.listed, context.catalog.settings)) return { error: fail(409, "unlisted") };
       // Gallery's own block as it was added, brought up to Gallery's first (followShipped, once a process).
       if (isShippedId(body.block, shipped) && followShipped(root, { ids: [body.block], directory: shipped, log }).updated.length > 0) {
         catalogTaken();

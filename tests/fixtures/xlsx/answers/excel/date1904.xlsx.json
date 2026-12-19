@@ -1,0 +1,32 @@
+{"file":"excel/date1904.xlsx","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":true,"activeSheet":"1904","sheets":[
+{"name":"1904","index":1,"state":-1,"used":"A1:D7","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[24,24,24,24],"cells":[
+  {"a":"A1","text":"序列值","t":"string","v":"序列值","nf":"General","bold":true},
+  {"a":"B1","text":"日期","t":"string","v":"日期","nf":"General","bold":true},
+  {"a":"C1","text":"日期时间","t":"string","v":"日期时间","nf":"General","bold":true},
+  {"a":"D1","text":"时间","t":"string","v":"时间","nf":"General","bold":true},
+  {"a":"A2","text":"0","t":"number","v":0,"nf":"General"},
+  {"a":"B2","text":"1904/1/1","t":"number","v":0,"f":"=A2","nf":"yyyy/m/d"},
+  {"a":"C2","text":"1904/1/1 0:00","t":"number","v":0,"f":"=A2","nf":"yyyy/m/d h:mm"},
+  {"a":"D2","text":"0:00","t":"number","v":0,"f":"=A2","nf":"h:mm"},
+  {"a":"A3","text":"1","t":"number","v":1,"nf":"General"},
+  {"a":"B3","text":"1904/1/2","t":"number","v":1,"f":"=A3","nf":"yyyy/m/d"},
+  {"a":"C3","text":"1904/1/2 0:00","t":"number","v":1,"f":"=A3","nf":"yyyy/m/d h:mm"},
+  {"a":"D3","text":"0:00","t":"number","v":1,"f":"=A3","nf":"h:mm"},
+  {"a":"A4","text":"366","t":"number","v":366,"nf":"General"},
+  {"a":"B4","text":"1905/1/1","t":"number","v":366,"f":"=A4","nf":"yyyy/m/d"},
+  {"a":"C4","text":"1905/1/1 0:00","t":"number","v":366,"f":"=A4","nf":"yyyy/m/d h:mm"},
+  {"a":"D4","text":"0:00","t":"number","v":366,"f":"=A4","nf":"h:mm"},
+  {"a":"A5","text":"45000","t":"number","v":45000,"nf":"General"},
+  {"a":"B5","text":"2027/3/16","t":"number","v":45000,"f":"=A5","nf":"yyyy/m/d"},
+  {"a":"C5","text":"2027/3/16 0:00","t":"number","v":45000,"f":"=A5","nf":"yyyy/m/d h:mm"},
+  {"a":"D5","text":"0:00","t":"number","v":45000,"f":"=A5","nf":"h:mm"},
+  {"a":"A6","text":"45000.5","t":"number","v":45000.5,"nf":"General"},
+  {"a":"B6","text":"2027/3/16","t":"number","v":45000.5,"f":"=A6","nf":"yyyy/m/d"},
+  {"a":"C6","text":"2027/3/16 12:00","t":"number","v":45000.5,"f":"=A6","nf":"yyyy/m/d h:mm"},
+  {"a":"D6","text":"12:00","t":"number","v":45000.5,"f":"=A6","nf":"h:mm"},
+  {"a":"A7","text":"41000.25","t":"number","v":41000.25,"nf":"General"},
+  {"a":"B7","text":"2016/4/2","t":"number","v":41000.25,"f":"=A7","nf":"yyyy/m/d"},
+  {"a":"C7","text":"2016/4/2 6:00","t":"number","v":41000.25,"f":"=A7","nf":"yyyy/m/d h:mm"},
+  {"a":"D7","text":"6:00","t":"number","v":41000.25,"f":"=A7","nf":"h:mm"}
+]}
+]}

@@ -1,11 +1,17 @@
+import { PROJECT_ID } from "./project-id.mjs";
+
 // All projects share one origin. Only document resources and operations carry an owner;
 // package assets and the workbench itself stay at the root of that origin.
+// A project is a folder (~fp-<folder id>: docs/folders.md), which src/server/projects.mjs sends to its runtime by the prefix.
+// An old workspace's prefix (0.4's ws-<6 hex>: a reader's bookmark) still reads as one (./project-id.mjs PROJECT_ID), for
+// projects.mjs to answer with the page that says it is an old address.
 export const projectBase = (id) => `/~${id}`;
+const ITEM = new RegExp(`^~(${PROJECT_ID})/([^/]+)$`);
 export function projectItem(value) {
-  const match = /^~(ws-[0-9a-f]{6})\/([^/]+)$/.exec(String(value ?? ""));
+  const match = ITEM.exec(String(value ?? ""));
   return match ? { ws: match[1], slug: match[2], base: projectBase(match[1]) } : null;
 }
-const PROJECT = /^(\/~(ws-[0-9a-f]{6}))(?=\/|$)/;
+const PROJECT = new RegExp(`^(/~(${PROJECT_ID}))(?=/|$)`);
 export const projectOfPath = (pathname) => PROJECT.exec(pathname)?.[2] ?? null;
 export const localPath = (pathname) => pathname.replace(PROJECT, "") || "/";
 export const currentProjectBase = () => PROJECT.exec(globalThis.location?.pathname ?? "")?.[1] ?? "";
@@ -16,6 +22,21 @@ export function workspaceAddress(address, base = currentProjectBase()) {
   if (/^\/__gallery\/(?:edit\/(?:v\/[a-f0-9]{16}\/)?src\/|components\/)/.test(address)) return address;
   return /^\/(?:__gallery\/|generated\/|pages\/)/.test(address) ? base + address : address;
 }
+
+/**
+ * The document the page of `doc` is, as its server names it (5a-J): a local folder's Gallery document's file id (its main's
+ * data-doc-file, which Gallery serves its page with), else main's data-doc-id (a Markdown page's file id);
+ * null for none. Never a Gallery file's own data-doc-id where Gallery gave the page its file id: that is its Native ID, which
+ * names no document to a server (the media routes, the uploads go by the file id) and which a copy of the file made elsewhere
+ * keeps. Read on the page's first HTML main (5a-Q), the element the server writes the file id on (folder-runtime.mjs
+ * withFileId: core/documents/identity.mjs's first real main), never a .doc-page or a main of an <svg> before it whose
+ * data-doc-file or data-doc-id the file's author wrote. One rule with the kit's (render/kit/runtime/workspace.js ownDocument,
+ * state.js reportScope, ui.js reportId).
+ */
+export const pageDocument = (doc = globalThis.document) => {
+  const page = doc?.getElementsByTagNameNS?.("http://www.w3.org/1999/xhtml", "main")[0];
+  return page?.dataset.docFile || page?.dataset.docId || null;
+};
 
 /** Browser state is shared by origin, so a document's owner is part of its identity. */
 export const documentKey = (slug, base = currentProjectBase()) => base && typeof slug === "string" && slug && !slug.startsWith("~") ? base.slice(1) + "/" + slug : slug;

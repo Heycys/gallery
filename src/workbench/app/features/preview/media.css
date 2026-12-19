@@ -1,0 +1,18 @@
+/* 音频和视频的视图（媒体查看 P6，MediaView.tsx）：占满文件视图头一行下面的地方。
+   视频居中、占满、黑底（原生的播放条在它自己的底边）；音频、画不出画面的视频是居中的一张卡。没有边框，按钮是扁平的 */
+.file-view-media { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; }
+.file-view-media[data-layout="picture"] { background: #000; }
+.file-view-media video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; outline: none; }
+.file-view-media[data-layout="sound"] { padding: 24px 24px max(24px, 6vh); overflow: auto; }
+
+/* 音频的卡：图标、文件名、事实、整宽的播放条，最宽 640px；文字和「全部文件」的信息页一样左对齐 */
+.media-card { width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: flex-start; }
+.media-card-icon { display: inline-flex; color: var(--icoSec); margin-bottom: 14px; }
+.media-card-icon svg { width: 44px; height: 44px; }
+.media-card-name { margin: 0; max-width: 100%; font-size: 20px; line-height: 1.35; font-weight: 600; color: var(--texPri); overflow-wrap: anywhere; }
+.media-card-ext { color: var(--texTer); font-weight: 500; }
+.media-card-facts { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--texTer); font-variant-numeric: tabular-nums; }
+.media-card-said { margin: 12px 0 0; font-size: 14px; line-height: 1.6; color: var(--texSec); }
+.media-card audio { display: block; width: 100%; margin-top: 22px; outline: none; }
+
+/* 文件被换了一版（读出过东西的）：文件已更新 · 重新载入，在工作台底部的提示条上（notices.ts），这里没有它的样子 */

@@ -11,6 +11,7 @@ import { addStyle, element, mount } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { iconUrl } from "../../../shared/emoji/icon-value.mjs";
 import { elsewhere, fileLink, isPageAddress } from "../../../shared/page-address.mjs";
+import { allows } from "../profile.mjs";
 
 // The views of a link to a web page (docs/editor.md, "Links"), four:
 //   链接视图  the address as the link's text
@@ -68,7 +69,7 @@ export function connectViews(editor) {
 export const hrefOf = (link) => link.getAttribute("href") ?? "";
 
 /** Whether a link has views: one to a web page (not a detail card's entry, not an anchor, not a document of the workspace: an address on another server may be another program's, a web page like any). */
-export const hasViews = (link) => WEB.test(hrefOf(link)) && (!isPageAddress(hrefOf(link)) || elsewhere(hrefOf(link), location.origin)) && !link.classList.contains("doc-dialog-trigger");
+export const hasViews = (link) => allows("linkViews") && WEB.test(hrefOf(link)) && (!isPageAddress(hrefOf(link)) || elsewhere(hrefOf(link), location.origin)) && !link.classList.contains("doc-dialog-trigger");
 
 /** Whether a link is a page block: a chip whose address is a document's, not a web page's. */
 export const isPageChip = (link) => isMention(link) && !WEB.test(hrefOf(link));
@@ -77,7 +78,10 @@ export const isPageChip = (link) => isMention(link) && !WEB.test(hrefOf(link));
  * The page block of `page` (pages.mjs placeIn): written with the title it has now and an empty icon, as
  * its file holds it, and showing its icon by the icon route as the server draws it.
  */
-export const pageChip = (page) => newMention(document, { href: fileLink(page, use.slug), title: page.title, drawn: page.icon ? iconUrl(page.icon, page.slug, { tab: true }) : null }, use.assetUrl);
+// Its link as its file writes one (shared/page-address.mjs fileLink, the one rule of a link and a page block): a local folder's
+// document's the reference the folder's list gives (3e: `href`, a path from this document's folder, links/pages.mjs readPages),
+// its block after it; a workspace's ../<slug>/doc.html; a block of this page #<block id>.
+export const pageChip = (page) => newMention(document, { href: fileLink(page, use.slug), title: page.title, target: page.target ?? null, drawn: page.icon ? iconUrl(page.icon, page.slug, { tab: true }) : null }, use.assetUrl);
 
 /** The view a link is in: a chip is 图标视图; a link whose text is its address 链接视图; else 标题视图. */
 export function viewOf(link) {

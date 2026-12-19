@@ -4,9 +4,11 @@
 // card dragged, a view's filter and sort written into its JSON, an Agent's write while the page is open,
 // a conflict, an export that reads only, the dark theme.
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { SAMPLE } from "../fixtures/database/sample.mjs";
+import { commitAtOnce, typePinyin } from "./ime-keys.mjs";
 
 
 // GALLERY_TEST_SHOTS=<folder> keeps the pictures the scenarios take (none taken without it).
@@ -50,6 +52,61 @@ export const TASKS = `<div class="doc-database">
       </table>
     </div>`;
 
+/** A database of tasks with a number column drawn as a bar and a formula (已用 / 预计) that says no numberFormat: 完成度 shows to two decimals. */
+const RATIOS = `<div class="doc-database">
+      <script type="application/json">
+      {
+        "columns": [
+          { "id": "title", "name": "任务", "type": "title", "width": 200 },
+          { "id": "status", "name": "状态", "type": "select", "options": [{ "name": "待开始", "color": "gray" }, { "name": "进行中", "color": "blue" }] },
+          { "id": "used", "name": "已用", "type": "number" },
+          { "id": "plan", "name": "预计", "type": "number", "numberFormat": { "format": "number", "decimals": null, "display": "bar" } },
+          { "id": "ratio", "name": "完成度", "type": "formula", "formula": "{used} / {plan}" }
+        ],
+        "views": [
+          { "id": "v1", "name": "表格", "layout": "table" },
+          { "id": "v2", "name": "看板", "layout": "board", "boardBy": "status" },
+          { "id": "v3", "name": "卡片", "layout": "gallery" },
+          { "id": "v4", "name": "清单", "layout": "list" }
+        ]
+      }
+      </script>
+      <table>
+        <thead><tr><th data-column="title">任务</th><th data-column="status">状态</th><th data-column="used">已用</th><th data-column="plan">预计</th></tr></thead>
+        <tbody>
+          <tr><td>甲</td><td>进行中</td><td>3</td><td>4</td></tr>
+          <tr><td>乙</td><td>进行中</td><td>1</td><td>3</td></tr>
+          <tr><td>丙</td><td>待开始</td><td>12</td><td>20</td></tr>
+        </tbody>
+      </table>
+    </div>`;
+
+/** A database with a column of words, a date, a number and an address blank in every record (databaseImeFirstKey). */
+const BLANKS = `<div class="doc-database">
+      <script type="application/json">
+      {
+        "columns": [
+          { "id": "title", "name": "任务", "type": "title", "width": 160 },
+          { "id": "words", "name": "说明", "type": "text", "width": 160 },
+          { "id": "status", "name": "状态", "type": "select", "options": [{ "name": "待开始", "color": "gray" }, { "name": "已完成", "color": "green", "done": true }] },
+          { "id": "due", "name": "日期", "type": "date" },
+          { "id": "est", "name": "估时", "type": "number" },
+          { "id": "link", "name": "网址", "type": "url" },
+          { "id": "ok", "name": "已验收", "type": "checkbox" }
+        ],
+        "views": [{ "id": "v1", "name": "表格", "layout": "table" }]
+      }
+      </script>
+      <table>
+        <thead><tr><th data-column="title">任务</th><th data-column="words">说明</th><th data-column="status">状态</th><th data-column="due">日期</th><th data-column="est">估时</th><th data-column="link">网址</th><th data-column="ok">已验收</th></tr></thead>
+        <tbody>
+          <tr><td>甲</td><td></td><td>待开始</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>乙</td><td></td><td>待开始</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>丙</td><td></td><td>待开始</td><td></td><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+    </div>`;
+
 // What the file holds of the database, its blanks folded.
 const databaseIn = (text) => (/<div class="doc-database"[\s\S]*?<\/div>/.exec(text)?.[0] ?? "").replace(/\s+/g, " ");
 const jsonIn = (text) => {
@@ -57,6 +114,25 @@ const jsonIn = (text) => {
   return script ? JSON.parse(script) : null;
 };
 const rowsIn = (text) => [...(/<tbody>([\s\S]*?)<\/tbody>/.exec(databaseIn(text))?.[1] ?? "").matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((row) => [...row[1].matchAll(/<td>([\s\S]*?)<\/td>/g)].map((cell) => cell[1]));
+
+// The bound of databaseTypingCost: a character typed in a database of 500 records costs the page's main thread (its CPU
+// time) at most TYPING_RATIO times what one typed in a database of 20 just before it costs, the median of twenty-four
+// such ratios, the two documents open at once in one renderer process. It was 40 ms of TaskDuration (the wall time of
+// the page's tasks) in the 500's alone, which 0.4.2's gate and every one after it failed at 42 to 58 ms, the same
+// commits taking 21 run alone (2026-12-13): a busy machine moves the page's thread to
+// slower cores (this one's four fast ones, eight that took 1.4 times as long, four 1.7 times) and stretches every
+// measure of time. A ratio of the two sizes holds only where the load falls on both alike: the documents written anew
+// by turns (20, 500, 20…), a load that came and went every few seconds fell on one size more than the other; two pages
+// in two processes typed by turns, the system kept one process on fast cores and the other on slow ones for a whole
+// run (main 1.5 or 2.5 by which). One process, each 500's over the 20's typed just before it: main 1.16 to 1.49, the
+// change before 04b3a9f7c (its 500's 48 ms against 20 quiet) 1.87 to 2.29, quiet and under twelve threads of load
+// steady, on and off every 3.5 s and on and off at random (thirty-one runs of each, 2026-12-13).
+const TYPING_RATIO = 1.7;
+// The machine's processors' times so far, summed: busy and all (os.cpus, in ms).
+const processorTimes = () => os.cpus().reduce((sum, { times }) => {
+  const busy = times.user + times.nice + times.sys + times.irq;
+  return { busy: sum.busy + busy, all: sum.all + busy + times.idle };
+}, { busy: 0, all: 0 });
 
 async function shoot(t, name, element = null) {
   if (!SHOTS) return;
@@ -100,13 +176,131 @@ async function clickOn(t, selector) {
 }
 
 export const databaseScenarios = {
+  // A formula's number format and bars (the 0.5.0 backlog, D9): a formula that says no numberFormat shows its number to two
+  // decimals and is written with none; its column's edit page gives the three blocks of a number's (格式, 小数位数, 显示为),
+  // each choice one step of undo, the file's JSON saying numberFormat on the column; the formula then drawn by it in the
+  // table (a bar), a board's card (a ring), the cards and the record's details; and a number column's bar not a percent's is
+  // drawn against its largest in all of those (it was full on a card), in the light theme and the dark.
+  async databaseFormulaFormat(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("完成度", `<p>前文</p>\n    ${RATIOS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    const columnIn = async (id) => jsonIn(await t.read())?.columns.find((column) => column.id === id);
+    const setTheme = (name) => page.evaluate((name) => { document.documentElement.setAttribute("data-doc-theme", name); dispatchEvent(new Event("doc-theme-change")); }, name);
+    const theme = () => page.evaluate(() => document.documentElement.getAttribute("data-doc-theme"));
+    await setTheme("light");
+    await t.sleep(200);
+    const cell = (r, c) => page.evaluate((r, c) => document.querySelector(`.doc-database-app [data-cell="${r}-${c}"]`)?.textContent.trim(), r, c);
+    t.check((await columnIn("ratio")).numberFormat === undefined, "a formula that says no numberFormat: none in the file", JSON.stringify(await columnIn("ratio")));
+    t.check(JSON.stringify([await cell(0, 4), await cell(1, 4), await cell(2, 4)]) === JSON.stringify(["0.75", "0.33", "0.6"]), "its numbers to two decimals, as they always showed", JSON.stringify([await cell(0, 4), await cell(1, 4), await cell(2, 4)]));
+    const wholes = () => page.evaluate(() => [...document.querySelectorAll('.doc-database-app [data-cell$="-3"] .bar-fill')].map((node) => node.style.width));
+    t.check(JSON.stringify(await wholes()) === JSON.stringify(["20%", "15%", "100%"]), "a number's bar in the table: against the column's largest", JSON.stringify(await wholes()));
+    const rings = (card) => page.evaluate((card) => {
+      const node = [...document.querySelectorAll(".doc-database-app .board .card")].find((each) => each.textContent.includes(card));
+      return [...(node?.querySelectorAll(".ring-fill") ?? [])].map((ring) => { const [done, whole] = ring.getAttribute("stroke-dasharray").split(" ").map(Number); return Math.round((done / whole) * 100) / 100; });
+    }, card);
+    const tab = async (index) => { await page.evaluate((index) => [...document.querySelectorAll(".doc-database-app .tab")][index].click(), index); await t.sleep(400); };
+    await tab(1);
+    t.check(JSON.stringify(await rings("甲")) === JSON.stringify([0.2]) && JSON.stringify(await rings("丙")) === JSON.stringify([1]), "the same bar on a board's card, a ring, not full (it was full wherever the table drew none)", JSON.stringify([await rings("甲"), await rings("丙")]));
+    await tab(0);
+    // Its edit page: the three blocks of a number's, under the formula; a change of them one step.
+    await clickOn(t, '.doc-database-app [data-head="ratio"]');
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((row) => row.textContent.includes("编辑公式"))?.click());
+    await page.waitForSelector(".doc-database-app .popover textarea", { timeout: 5000 });
+    await t.sleep(250);
+    const blocks = await page.evaluate(() => {
+      const card = document.querySelector(".doc-database-app .popover");
+      const textarea = card.querySelector("textarea").getBoundingClientRect();
+      const grid = card.querySelector(".fmt-grid")?.getBoundingClientRect();
+      return { headings: [...card.querySelectorAll(".menu-label-row")].map((row) => row.textContent.trim()), formats: [...card.querySelectorAll(".fmt-btn")].map((node) => node.firstChild.textContent), segs: [...card.querySelectorAll(".seg")].map((seg) => [...seg.children].map((node) => node.textContent)), below: grid ? grid.top >= textarea.bottom : false, width: card.getBoundingClientRect().width, note: [...card.querySelectorAll(".muted.sm")].map((node) => node.textContent).find((text) => text.includes("进度条：")) };
+    });
+    t.check(blocks.headings.slice(0, 3).join("|") === "格式|小数位数|显示为" && blocks.formats.join("|") === "数字|千分位|百分比|人民币|美元" && blocks.segs.length === 2 && blocks.segs[1].join("|") === "数字|进度条|星级" && blocks.below && Math.round(blocks.width) === 420, "a formula's edit page: 格式, 小数位数, 显示为 under its input, the card 420 wide", JSON.stringify(blocks));
+    t.check(blocks.note?.endsWith("公式算出数字时按这里显示。"), "and the one line of words with one sentence more", JSON.stringify(blocks.note));
+    await shoot(t, `formula-format-card-before-${await theme()}`);
+    const choose = async (what) => {
+      await page.evaluate((what) => {
+        const card = document.querySelector(".doc-database-app .popover");
+        const pool = what.seg === undefined ? [...card.querySelectorAll(".fmt-btn")] : [...card.querySelectorAll(".seg")[what.seg].children];
+        pool.find((node) => node.textContent.trim().startsWith(what.text))?.click();
+      }, what);
+      await t.settle();
+      await t.sleep(150);
+    };
+    await choose({ text: "百分比" });
+    await choose({ seg: 1, text: "进度条" });
+    await choose({ seg: 0, text: "0" });
+    const format = (await columnIn("ratio")).numberFormat;
+    t.check(JSON.stringify(format) === JSON.stringify({ format: "percent", decimals: 0, display: "bar" }) && (await columnIn("ratio")).formula === "{used} / {plan}", "the column says numberFormat in the file, its formula as it was", JSON.stringify(await columnIn("ratio")));
+    const on = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .fmt-btn.on")].map((node) => node.firstChild.textContent).concat([...document.querySelectorAll(".doc-database-app .popover .seg")].map((seg) => seg.querySelector(".on")?.textContent)));
+    t.check(on.join("|") === "百分比|0|进度条", "the card shows what is chosen", JSON.stringify(on));
+    await shoot(t, `formula-format-card-${await theme()}`);
+    await page.keyboard.press("Escape");
+    await t.sleep(250);
+    const bars = () => page.evaluate(() => [...document.querySelectorAll('.doc-database-app [data-cell$="-4"]')].map((node) => [node.querySelector(".bar-label")?.textContent, node.querySelector(".bar-fill")?.style.width]));
+    t.check(JSON.stringify(await bars()) === JSON.stringify([["75%", "75%"], ["33%", "33.33333333333333%"], ["60%", "60%"]].map(([label, width]) => [label, width])) || JSON.stringify((await bars()).map(([label]) => label)) === JSON.stringify(["75%", "33%", "60%"]), "the table draws it: 75% as a bar of 75%", JSON.stringify(await bars()));
+    t.check((await page.evaluate(() => document.querySelector('.doc-database-app [data-cell="0-4"] .bar-fill')?.style.width)) === "75%", "its bar against 100%, not its largest");
+    await page.evaluate(() => { document.querySelector(".doc-database-app .tbl-wrap").scrollLeft = 1e5; });
+    await t.sleep(200);
+    await shoot(t, `formula-format-table-${await theme()}`);
+    await tab(1);
+    t.check(JSON.stringify(await rings("甲")) === JSON.stringify([0.2, 0.75]) && JSON.stringify(await rings("乙")).startsWith("[0.15,0.33"), "a board's card: a ring each, the formula's of its percent", JSON.stringify([await rings("甲"), await rings("乙")]));
+    await shoot(t, `formula-format-board-${await theme()}`);
+    await tab(2);
+    const wall = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .gallery > .card")].map((card) => [...card.querySelectorAll(".bar")].map((bar) => [bar.querySelector(".bar-label")?.textContent, bar.querySelector(".bar-fill")?.style.width])));
+    t.check(wall.length === 3 && JSON.stringify(wall[0]) === JSON.stringify([["4", "20%"], ["75%", "75%"]]) && wall[2][0][1] === "100%", "the cards: a bar of each, the number's against its largest, the formula's of its percent", JSON.stringify(wall));
+    await tab(3);
+    const list = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .list-row")].map((row) => [...row.querySelectorAll(".bar-fill")].map((bar) => bar.style.width)));
+    t.check(list.length === 3 && JSON.stringify(list[0]) === JSON.stringify(["20%", "75%"]) && list[2][0] === "100%", "the list: the same", JSON.stringify(list));
+    await tab(0);
+    await page.evaluate(() => document.querySelector(".doc-database-app [data-rowid] .open-btn")?.click());
+    await page.waitForFunction(() => document.querySelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]"), { polling: 50, timeout: 5000 });
+    await t.sleep(450);
+    const peek = await page.evaluate(() => {
+      const panel = document.querySelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]");
+      return [...panel.querySelectorAll(".peek-prop")].map((prop) => [prop.querySelector(".peek-label")?.textContent.trim(), prop.querySelector(".bar-fill")?.style.width ?? null]).filter(([, width]) => width);
+    });
+    t.check(JSON.stringify(peek) === JSON.stringify([["预计", "20%"], ["完成度", "75%"]]), "a record's details: the same bars", JSON.stringify(peek));
+    await page.keyboard.press("Escape");
+    await t.sleep(300);
+    // The same in the dark theme, for the pictures alone (GALLERY_TEST_SHOTS).
+    if (SHOTS) {
+      await setTheme("dark");
+      await t.sleep(300);
+      await page.evaluate(() => { document.querySelector(".doc-database-app .tbl-wrap").scrollLeft = 1e5; });
+      await t.sleep(200);
+      await shoot(t, `formula-format-table-${await theme()}`);
+      await tab(1);
+      await shoot(t, `formula-format-board-${await theme()}`);
+      await tab(0);
+      await clickOn(t, '.doc-database-app [data-head="ratio"]');
+      await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((row) => row.textContent.includes("编辑公式"))?.click());
+      await t.sleep(400);
+      await shoot(t, `formula-format-card-${await theme()}`);
+      await page.keyboard.press("Escape");
+      await t.sleep(200);
+      await setTheme("light");
+      await t.sleep(300);
+    }
+    // The three choices, three steps of undo.
+    await page.evaluate(() => document.querySelector(".doc-database-app .tbl-wrap").focus());
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check(JSON.stringify((await columnIn("ratio")).numberFormat) === JSON.stringify({ format: "percent", decimals: null, display: "bar" }), "one undo takes the last choice back", JSON.stringify((await columnIn("ratio")).numberFormat));
+    await t.combo("Control", "z");
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check((await columnIn("ratio")).numberFormat === undefined && (await cell(0, 4)) === "0.75", "and three the file as it was: no numberFormat, the number to two decimals", JSON.stringify(await columnIn("ratio")));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
   // Chinese typed through an input method in every field of a database that takes words (the user's 2026-11-30: in a
   // select cell's list the input method flashed and was gone, the letters typed as they are): its letters stay
   // composing in the field, one at a time, nothing of the field drawn again under them; the word chosen is what the
   // field holds, no letter left. A select's and a multi select's cell (the list then offers to make 测试), a date's cell,
   // the search, the view settings' columns' search, a new filter's columns' search, a formula's editor; then a select's
-  // cell composed into with no Enter first (the input method's first key opens it) and a select's value in a record's
-  // details. Each letter comes as a real input method's does (the user's 2026-12-04, Microsoft Pinyin: a keydown of
+  // cell composed into with no Enter first (composed in the table's own field, the word chosen opening it) and a select's
+  // value in a record's details. Each letter comes as a real input method's does (the user's 2026-12-04, Microsoft Pinyin: a keydown of
   // "Process", keyCode 229, before the composition is updated, then the letter's keyup), and while it composes the field
   // is as wide as what it holds, or wider (that day, in a select's cell, the field stayed 3px wide, its .tok-q 0px until
   // a word was chosen, and the pinyin could not be seen: fails on the code before).
@@ -216,19 +410,21 @@ export const databaseScenarios = {
     await page.evaluate(() => { const area = document.activeElement; area.setSelectionRange(area.value.length, area.value.length); });
     await ime("a formula's editor", "zhong", "中");
     await escape(3);
-    // A select's cell holding 进行中 (公式引擎's 状态), selected and composed into at once: the input method's first key
-    // opens its editor, which takes the composition; 完成 chosen, the list offers 已完成.
+    // A select's cell holding 进行中 (公式引擎's 状态), selected and composed into at once: the letters compose in the table's
+    // own field (shared/type-catch.mjs: the input method is on there from the first letter), no editor yet; 完成 chosen
+    // opens it with 完成 in its search, the list offering 已完成.
     await clickCell(t, 1, 1);
     await t.sleep(200);
     const opened = await page.evaluate(() => document.activeElement?.matches?.(".cell-editor-q") ?? false);
     t.check(!opened, "a select's cell selected: no editor yet", String(opened));
     {
-      const client = await page.createCDPSession();
-      await client.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", code: "KeyW", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
-      await client.detach();
+      const seen = [];
+      const typed = await typePinyin(page, "wancheng", "完成", { during: async () => seen.push(await page.evaluate(() => ({ own: document.activeElement?.matches?.("[data-type-catch]") ?? false, value: document.activeElement?.value ?? null, editor: Boolean(document.querySelector(".doc-database-app .cell-editor")) }))) });
+      await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
+      await t.sleep(200);
+      const query = await page.evaluate(() => (document.activeElement?.matches?.(".cell-editor-q") ? document.activeElement.value : null));
+      t.check(typed.plain === "" && seen.every((each, at) => each.own && !each.editor && each.value === "wancheng".slice(0, at + 1)) && query === "完成", "a selected select's cell: the letters compose in the table's own field, no editor yet; the word chosen opens it, its search 完成", JSON.stringify({ typed, seen, query }));
     }
-    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 });
-    await ime("a selected select's cell", "wancheng", "完成");
     const matched = await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover.picker .picker-row")].map((row) => row.textContent.replace(/\s+/g, "")));
     t.check(matched[0] === "已完成", "and its list offers 已完成", JSON.stringify(matched));
     await escape();
@@ -245,6 +441,193 @@ export const databaseScenarios = {
     await t.sleep(200);
     await ime("a select's value in the details", "wancheng", "完成");
     await escape(3);
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // Chinese typed into a cell selected, no field open yet (the user's 2026-12-14: a blank cell of words clicked once, then
+  // pinyin typed, came out as its first letter in English and the rest in Chinese). A real input method is on only while
+  // the focus is in a field (ime-keys.mjs): the table's own focus was none, so the first letter came plain and opened the
+  // cell with it ("n你好"). The table's focus now rests on a field of its own (kit database/table.js, shared/type-catch.mjs):
+  // the input method composes there from the first letter, the pinyin showing over the cell, and the word chosen opens the
+  // cell's editor with it. A blank cell of words, one again with a Mac's keys (the keydown says the letter, keyCode 229),
+  // a title (typed over, as a letter does), a select (the word its list's search), a date, a Chinese comma put in at once
+  // (no composition), a checkbox (nothing opens, nothing written); undo, with a cell selected, still the page's.
+  async databaseImeFirstKey(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${BLANKS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    // The field open (a cell's editor has the focus), what it holds, and the table's own field unseen and empty again.
+    const editorNow = () => page.evaluate(() => {
+      const node = document.activeElement;
+      const own = [...document.querySelectorAll(".doc-database-app [data-type-catch]")].map((each) => ({ value: each.value, opacity: Number(getComputedStyle(each).opacity) }));
+      return { editor: Boolean(node?.closest?.(".cell-editor")) && own.every((each) => each.value === "" && each.opacity === 0), value: node?.value ?? null, tag: node?.tagName ?? null, own };
+    });
+    // While it composes: what has the focus holds the pinyin and shows over the cell framed.
+    const composing = (r, c) => async (composed) => {
+      const seen = await page.evaluate((r, c) => {
+        const node = document.activeElement;
+        const cell = document.querySelector(`.doc-database-app [data-cell="${r}-${c}"]`)?.getBoundingClientRect();
+        const box = node?.getBoundingClientRect();
+        const style = node ? getComputedStyle(node) : null;
+        return { value: node?.value ?? null, over: Boolean(cell && box && Math.abs(box.left - cell.left) < 2 && Math.abs(box.top - cell.top) < 2 && box.width >= cell.width - 2), shown: style ? Number(style.opacity) === 1 && style.visibility !== "hidden" && style.color !== "rgba(0, 0, 0, 0)" : false };
+      }, r, c);
+      if (seen.value !== composed || !seen.over || !seen.shown) failures.push({ composed, ...seen });
+    };
+    const failures = [];
+    const fileRows = async () => rowsIn(await t.read());
+
+    // A blank cell of words (说明 of 甲), clicked once: ni'hao, 你好 chosen.
+    await clickCell(t, 0, 1);
+    const typed = await typePinyin(page, "ni'hao", "你好", { during: async (composed) => {
+      await composing(0, 1)(composed);
+      if (composed === "ni'hao") await shoot(t, "ime-first-key-composing", ".doc-database-app");
+    } });
+    await t.sleep(200);
+    const words = await editorNow();
+    t.check(typed.plain === "" && words.editor && words.value === "你好", "a blank cell of words selected: the input method composes from the first letter, the word chosen opens the cell with it, no letter before it", JSON.stringify({ typed, words }));
+    t.check(failures.length === 0, "and while it composes the pinyin shows over the cell", JSON.stringify(failures));
+    await shoot(t, "ime-first-key-opened", ".doc-database-app");
+    await page.keyboard.press("Enter");
+    await t.settle();
+    t.check((await fileRows())[0][1] === "你好", "Enter writes 你好", JSON.stringify((await fileRows())[0]));
+
+    // The next cell down (说明 of 乙, framed after the Enter), a Mac's keys.
+    failures.length = 0;
+    const mac = await typePinyin(page, "ni'hao", "你好", { macKey: true, during: composing(1, 1) });
+    await t.sleep(200);
+    const macWords = await editorNow();
+    t.check(mac.plain === "" && macWords.editor && macWords.value === "你好" && failures.length === 0, "a Mac's keys (the keydown's key the letter, keyCode 229): the same", JSON.stringify({ mac, macWords, failures }));
+    await page.keyboard.press("Escape");
+    await t.sleep(150);
+
+    // A title (丙), typed over.
+    await clickCell(t, 2, 0);
+    const title = await typePinyin(page, "ce'shi", "测试");
+    await t.sleep(200);
+    t.check(title.plain === "" && (await editorNow()).value === "测试", "a title selected: the word chosen in place of it", JSON.stringify({ title, now: await editorNow() }));
+    await page.keyboard.press("Enter");
+    await t.settle();
+    t.check((await fileRows())[2][0] === "测试", "written", JSON.stringify((await fileRows())[2]));
+
+    // A select (状态 of 甲): the word chosen is its list's search, Enter picks 已完成.
+    await clickCell(t, 0, 2);
+    const option = await typePinyin(page, "yi'wan", "已完");
+    await page.waitForSelector(".doc-database-app .cell-editor-q", { timeout: 5000 }).catch(() => {});
+    await t.sleep(250);
+    const search = await page.evaluate(() => ({ value: document.activeElement?.matches?.(".cell-editor-q") ? document.activeElement.value : null, first: document.querySelector(".doc-database-app .popover.picker .picker-row")?.textContent.replace(/\s+/g, "") ?? null }));
+    t.check(option.plain === "" && search.value === "已完" && search.first === "已完成", "a select selected: the word chosen searches its list, 已完成 first", JSON.stringify({ option, search }));
+    await page.keyboard.press("Enter");
+    await t.settle();
+    await page.keyboard.press("Escape");
+    await t.sleep(150);
+    t.check((await fileRows())[0][2] === "已完成", "Enter picks it", JSON.stringify((await fileRows())[0]));
+
+    // A date (日期 of 甲): 明天.
+    await clickCell(t, 0, 3);
+    const date = await typePinyin(page, "ming'tian", "明天");
+    await t.sleep(250);
+    const dateField = await page.evaluate(() => ({ date: Boolean(document.activeElement?.closest?.(".cell-editor.date")), value: document.activeElement?.value ?? null }));
+    t.check(date.plain === "" && dateField.date && dateField.value === "明天", "a date selected: the word chosen in its field", JSON.stringify({ date, dateField }));
+    await page.keyboard.press("Enter");
+    await t.settle();
+    const dated = (await fileRows())[0][3];
+    t.check(/^\d{4}-\d{2}-\d{2}$/.test(dated), "Enter writes the date it reads as", JSON.stringify(dated));
+    // Undo with a cell selected (the Enter framed the one below): the page's, the date gone again.
+    await t.combo("Control", "z");
+    await t.settle();
+    t.check((await fileRows())[0][3] === "", "Ctrl+Z with a cell selected: the page's undo, the date taken out", JSON.stringify((await fileRows())[0]));
+
+    // A Chinese comma put in at once (no composition) on 说明 of 乙: the cell opens with it; Esc gives the cell back.
+    await clickCell(t, 1, 1);
+    const before = (await fileRows())[1][1];
+    await commitAtOnce(page, "，");
+    await t.sleep(200);
+    const comma = await editorNow();
+    t.check(comma.editor && comma.value === "，", "what an input method puts in at once: the cell opens with it", JSON.stringify(comma));
+    await page.keyboard.press("Escape");
+    await t.settle();
+    t.check((await fileRows())[1][1] === before, "Esc: the cell as it was", JSON.stringify((await fileRows())[1]));
+
+    // A checkbox (已验收 of 丙): composed into, nothing opens, nothing written, nothing left showing.
+    await clickCell(t, 2, 6);
+    const was = await t.read();
+    const box = await typePinyin(page, "hao", "好");
+    await t.sleep(250);
+    const after = await page.evaluate(() => ({ editor: Boolean(document.querySelector(".doc-database-app .cell-editor")), shown: [...document.querySelectorAll(".doc-database-app [data-type-catch]")].map((node) => ({ value: node.value, opacity: getComputedStyle(node).opacity })) }));
+    t.check(box.plain === "" && !after.editor && after.shown.every((each) => each.value === "" && Number(each.opacity) === 0) && (await t.read()) === was, "a checkbox selected: what is composed opens nothing, writes nothing, shows nothing after", JSON.stringify({ box, after }));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // The database's other fields Chinese is typed into right after a press (the user's 2026-12-14 asked for the like of
+  // databaseImeFirstKey to be looked for): each has the focus before the first key, so the input method composes from the
+  // first letter (ime-keys.mjs: a letter while no field has the focus comes plain). A column's name renamed in its header,
+  // the search, a record's details: its title and a value of words.
+  async databaseImeFields(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${BLANKS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    const focused = () => page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, value: document.activeElement?.value ?? null }));
+    // The header of 说明 pressed: its name in place, 备注 typed over it.
+    await clickOn(t, '.doc-database-app [data-head="words"]');
+    await page.waitForSelector(".doc-database-app .th-input", { timeout: 5000 });
+    await page.evaluate(() => { const node = document.activeElement; if (node?.matches?.(".th-input")) node.select(); });
+    const head = await typePinyin(page, "bei'zhu", "备注");
+    await t.sleep(150);
+    const name = await focused();
+    t.check(head.plain === "" && name.value === "备注", "a header pressed: its name's field composes from the first letter", JSON.stringify({ head, name }));
+    await page.keyboard.press("Enter");
+    await t.settle();
+    // The search.
+    await clickOn(t, ".doc-database-app .tool-search");
+    const search = await typePinyin(page, "jia", "甲");
+    await t.sleep(150);
+    const searched = await focused();
+    t.check(search.plain === "" && searched.value === "甲", "the search: composed from the first letter", JSON.stringify({ search, searched }));
+    await page.keyboard.press("Escape");
+    await t.sleep(150);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.evaluate(() => document.querySelector(".doc-database-app .search .search-clear, .doc-database-app .search button:last-child")?.click());
+    await t.sleep(200);
+    // A record's details (乙): its title, then its 备注 (a value of words) pressed.
+    await page.evaluate(() => document.querySelectorAll(".doc-database-app [data-rowid] .open-btn")[1].click());
+    await page.waitForSelector(".doc-database-app .peek, .doc-database-pages[data-doc-peek]", { timeout: 5000 });
+    await t.sleep(400);
+    await clickOn(t, ".doc-database-app .peek-title");
+    await page.evaluate(() => { const node = document.activeElement; if (node?.setSelectionRange) node.setSelectionRange(node.value.length, node.value.length); });
+    const title = await typePinyin(page, "er", "二");
+    await t.sleep(150);
+    const titled = await focused();
+    t.check(title.plain === "" && titled.value === "乙二", "a record's details: its title composed from the first letter", JSON.stringify({ title, titled }));
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await t.settle();
+    const value = await page.evaluate(() => {
+      const label = [...document.querySelectorAll(".doc-database-app .peek-label")].find((node) => node.textContent.includes("备注"));
+      const cell = label?.parentElement?.querySelector(".peek-value");
+      cell?.scrollIntoView({ block: "center" });
+      const rect = cell?.getBoundingClientRect();
+      return rect ? { x: rect.left + 20, y: rect.top + rect.height / 2 } : null;
+    });
+    t.check(Boolean(value), "its 备注 shown", JSON.stringify(value));
+    if (value) {
+      await page.mouse.click(value.x, value.y);
+      await t.sleep(300);
+      const words = await typePinyin(page, "ni'hao", "你好");
+      await t.sleep(150);
+      const now = await focused();
+      t.check(words.plain === "" && now.value === "你好", "and a value of words pressed: composed from the first letter", JSON.stringify({ words, now }));
+      // Its editor stays open as it writes (the details' values were taken out and put back on each change, which blurred
+      // it: closed after the first word or letter, the rest typed into nothing): two letters more, and another word.
+      await page.keyboard.type("ab", { delay: 40 });
+      const more = await typePinyin(page, "ma", "吗");
+      await t.sleep(150);
+      const still = await focused();
+      t.check(more.plain === "" && still.tag === "TEXTAREA" && still.value === "你好ab吗", "its editor stays open as it writes: letters and another word after it", JSON.stringify({ more, still }));
+      await page.keyboard.press("Enter");
+      await t.settle();
+      t.check((await rowsIn(await t.read()))[1][1] === "你好ab吗", "written", JSON.stringify((await rowsIn(await t.read()))[1]));
+    }
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
@@ -381,7 +764,7 @@ export const databaseScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
-  // A view's tab dragged by its left end (ui/reorder.js): the tab after it gives way once the dragged one's right
+  // A view's tab dragged by its left end (src/shared/grid/reorder.mjs): the tab after it gives way once the dragged one's right
   // edge is past that tab's middle (src/shared/drag-place.mjs: by the tab, not the pointer, which is still over the
   // dragged tab's own place), not before; let go, the views' order in the file, one undo; Esc while held puts it
   // back, writes nothing, and the release after it opens no menu.
@@ -436,8 +819,8 @@ export const databaseScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
-  // A select's options reordered in its options' editor (编辑选项, props.js): one dragged up lifts and the others
-  // make room as its top passes their middles (ui/reorder.js, as the settings' lines), let go the options' order in
+  // A select's options reordered in its options' editor (编辑选项, src/shared/grid/column-menu.mjs): one dragged up lifts and the others
+  // make room as its top passes their middles (src/shared/grid/reorder.mjs, as the settings' lines), let go the options' order in
   // the file, one undo.
   async databaseOptionsOrder(t) {
     const { page } = t;
@@ -878,7 +1261,7 @@ export const databaseScenarios = {
   // the block's slot (the document's again) it is drawn, edited and saved as anywhere.
   async databaseInBlock(t) {
     const { page } = t;
-    const folder = path.join(t.root, "reports", "components", "local", "brief");
+    const folder = path.join(t.places.components, "local", "brief"); // (the asset folder's blocks: the harness put the fixtures' there)
     await fs.cp(path.join(projectRoot, "tests", "fixtures", "components", "local", "brief"), folder, { recursive: true });
     const small = (title) => `<div class="doc-database">
         <script type="application/json">{ "columns": [{ "id": "t", "name": "任务", "type": "title" }, { "id": "n", "name": "估时", "type": "number" }], "views": [{ "id": "v1", "layout": "table" }] }</script>
@@ -1267,7 +1650,7 @@ export const databaseScenarios = {
     const menu = await page.evaluate(() => { const card = document.querySelector(".doc-database-app .popover"); return card ? card.textContent : null; });
     await page.evaluate(() => document.querySelector('.doc-database-app .peek-nav [data-tool="more"]').click());
     await t.sleep(250);
-    t.check(menu === "创建副本删除" && !(await page.$(".doc-database-app .popover")), "···: the record's menu, closed by a second press", String(menu));
+    t.check(menu === "复制链接创建副本删除" && !(await page.$(".doc-database-app .popover")), "···: the record's menu, closed by a second press", String(menu));
     // A label's menu opened over them (in the top layer after them).
     await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .peek-label")].find((node) => node.textContent.includes("状态")).click());
     await t.sleep(300);
@@ -1487,6 +1870,301 @@ export const databaseScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
+  // A paste read from the clipboard's table first (U4 of the table plan: a table's core reads text/html before the words,
+  // docs/render.md "A table's controls"): Excel's (its CF_HTML header, its Office namespaces and styles, a cell merged down,
+  // one merged across, a line break in a cell, its words as Excel writes them too) lands cell for cell from the selection,
+  // a merged cell's words in its first, blanks where it reaches; a web page's table whose words lose its merged cell (a
+  // browser's text of a selection) lands as its table says, a row past the last made; the table's own copy (its words and a
+  // table, the line break kept in the cell) pasted again is its cells as they were. One step of undo a paste.
+  async databasePasteHtml(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${TASKS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    const paste = (kinds) => page.evaluate((kinds) => {
+      const data = new DataTransfer();
+      for (const [kind, words] of Object.entries(kinds)) data.setData(kind, words);
+      document.querySelector(".doc-database-app .tbl-wrap").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, kinds);
+    // What the table says (its snack, for a moment) once it says `words`; what it said else.
+    const snack = (words) => page.waitForFunction((words) => {
+      const said = [...document.querySelectorAll(".snack[role=status]")].map((node) => node.textContent).join(" | ");
+      return said.includes(words) ? said : "";
+    }, { polling: 50, timeout: 3000 }, words).then((handle) => handle.jsonValue()).catch(() => page.evaluate(() => [...document.querySelectorAll(".snack[role=status]")].map((node) => node.textContent).join(" | ")));
+    // 1. Excel's, from 1-0.
+    const excel = [
+      "Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000001000\r\nStartFragment:0000000500\r\nEndFragment:0000000900\r\n",
+      '<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">',
+      '<head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><meta name=ProgId content=Excel.Sheet><meta name=Generator content="Microsoft Excel 15">',
+      "<style><!--table {mso-displayed-decimal-separator:\"\\.\"; mso-displayed-thousand-separator:\"\\,\";} .xl65 {white-space:normal;} --></style></head>",
+      '<body link="#0563C1" vlink="#954F72"><table border=0 cellpadding=0 cellspacing=0 width=216 style="border-collapse:collapse;width:162pt"><!--StartFragment-->',
+      '<col width=72 span=3 style="width:54pt">',
+      '<tr height=38 style="height:28.5pt"><td rowspan=2 height=57 class=xl65 width=72 style="height:42.75pt;width:54pt">接口联调<br style="mso-data-placement:same-cell" />（二期）</td><td class=xl65 width=72 style="width:54pt">进行中</td><td width=72 style="width:54pt">周舟</td></tr>',
+      '<tr height=19 style="height:14.25pt"><td colspan=2 height=19 style="height:14.25pt">待开始</td></tr>',
+      "<!--EndFragment--></table></body></html>",
+    ].join("");
+    await clickCell(t, 1, 0);
+    await paste({ "text/plain": '"接口联调\n（二期）"\t进行中\t周舟\r\n\t待开始\t\r\n', "text/html": excel });
+    await t.settle();
+    let rows = rowsIn(await t.read());
+    t.check(rows.length === 3 && rows[1][0] === "接口联调<br>（二期）" && rows[1][1] === "进行中" && rows[1][2] === "周舟" && rows[2][0] === "" && rows[2][1] === "待开始" && rows[2][2] === "", "Excel's cells from the selection on: the line break kept, a merged cell's words in its first, blanks where it reaches", JSON.stringify(rows.map((row) => row.slice(0, 3))));
+    // 2. A web page's table, from 2-0: its words would put 已完成 under 任务; its table puts it under 状态.
+    await clickCell(t, 2, 0);
+    await paste({ "text/plain": "发布\t进行中\t林夏\n已完成\t周舟", "text/html": '<meta charset="utf-8"><table><tbody><tr><td rowspan="2">发布</td><td>进行中</td><td>林夏</td></tr><tr><td>已完成</td><td>周舟</td></tr></tbody></table>' });
+    const said = await snack("新增");
+    await t.settle();
+    rows = rowsIn(await t.read());
+    t.check(rows.length === 4 && rows[2][0] === "发布" && rows[2][1] === "进行中" && rows[2][2] === "林夏" && rows[3][0] === "" && rows[3][1] === "已完成" && rows[3][2] === "周舟", "a web page's table as its table says, a row past the last made", JSON.stringify(rows.map((row) => row.slice(0, 3))));
+    t.check(/已粘贴 6 格，新增 1 行/.test(said), "said: six cells, a row added", said);
+    // The table as that paste left it, light and dark, for the pictures alone (GALLERY_TEST_SHOTS).
+    if (SHOTS) {
+      for (const name of ["light", "dark"]) {
+        await page.evaluate((name) => { document.documentElement.setAttribute("data-doc-theme", name); dispatchEvent(new Event("doc-theme-change")); }, name);
+        await t.sleep(300);
+        await shoot(t, `paste-html-${name}`);
+      }
+    }
+    // One undo: that paste alone back (the row it made gone, row 2 as Excel's paste left it).
+    await page.evaluate(() => document.querySelector(".doc-database-app .tbl-wrap").focus());
+    await t.combo("Control", "z");
+    await t.settle();
+    rows = rowsIn(await t.read());
+    t.check(rows.length === 3 && rows[2][0] === "" && rows[2][1] === "待开始", "one undo takes that paste back alone", JSON.stringify(rows.map((row) => row.slice(0, 3))));
+    // 3. The table's own copy: 0-0 to 1-1, its words and a table; pasted again from 2-0, the same cells.
+    await clickCell(t, 0, 0);
+    await page.keyboard.down("Shift");
+    await clickCell(t, 1, 1);
+    await page.keyboard.up("Shift");
+    const copied = await page.evaluate(() => {
+      const data = new DataTransfer();
+      const target = document.activeElement?.closest(".tbl-wrap") ? document.activeElement : document.querySelector(".doc-database-app .tbl-wrap");
+      target.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+      return { text: data.getData("text/plain"), html: data.getData("text/html") };
+    });
+    t.check(copied.text === '登录页改版\t已完成\n"接口联调\n（二期）"\t进行中', "copied as words between tabs and lines (a cell of a line break quoted)", JSON.stringify(copied.text));
+    t.check(/^<table><tbody><tr><td[^>]*>登录页改版<\/td><td[^>]*>已完成<\/td><\/tr><tr><td[^>]*>接口联调<br style="mso-data-placement:same-cell">（二期）<\/td>/.test(copied.html), "and as a table, the line break kept in its cell", copied.html.slice(0, 300));
+    await clickCell(t, 2, 0);
+    await paste({ "text/plain": copied.text.replace(/\n/g, "\r\n"), "text/html": copied.html });
+    await t.settle();
+    rows = rowsIn(await t.read());
+    t.check(rows.length === 4 && rows[2][0] === "登录页改版" && rows[2][1] === "已完成" && rows[3][0] === "接口联调<br>（二期）" && rows[3][1] === "进行中", "its own copy pasted again: the same cells", JSON.stringify(rows.map((row) => row.slice(0, 3))));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
+  // 固定列 (docs/render.md "A table's columns that stay"): the first column stays unless the view says (no "frozen" written);
+  // 固定到这一列 on 状态, two stay as the table scrolls sideways, what passes under them hidden, their edge a darker line while
+  // it does, the file's view saying "frozen": 2 and gallery check quiet; ← onto a cell under them scrolls it out, onto a
+  // frozen one moves nothing sideways; a column that scrolls dragged into them lands nowhere (不进固定区); a column past the
+  // room gray in its menu and in the view's settings (固定列's page), which also unfreezes and freezes again; a window too
+  // narrow for them: none stays (the file kept), wide again: they do; the page opened again: still two.
+  async databaseFrozen(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("任务", `<p>前文</p>\n    ${TASKS}\n    <p>后文</p>`));
+    await t.open();
+    await drawn(t);
+    const look = () => page.evaluate(() => {
+      const wrap = document.querySelector(".doc-database-app .tbl-wrap");
+      const heads = [...document.querySelectorAll(".doc-database-app [data-head]")];
+      const row = document.querySelector('.doc-database-app [data-cell="0-0"]').closest(".tr");
+      const left = (id) => Math.round(document.querySelector(`.doc-database-app [data-head="${id}"]`).getBoundingClientRect().left * 10) / 10;
+      return {
+        sticky: heads.filter((head) => head.classList.contains("sticky")).map((head) => head.dataset.head).join(","),
+        cells: [...row.querySelectorAll(".td.sticky[data-cell]")].map((cell) => cell.dataset.cell).join(","),
+        calc: document.querySelectorAll(".doc-database-app .calc-row .calc-cell.sticky").length,
+        edge: document.querySelector(".doc-database-app .th.frozen-edge")?.dataset.head ?? null,
+        title: left("title"),
+        status: left("status"),
+        scrollLeft: Math.round(wrap.scrollLeft),
+        width: wrap.clientWidth,
+        padding: wrap.style.scrollPaddingLeft,
+      };
+    });
+    // A column's menu (its name pressed: its name typed where it stands, the menu under it): its rows, gray or not, its notes.
+    const menuOf = async (id) => {
+      const at = await page.evaluate((id) => {
+        const head = document.querySelector(`.doc-database-app [data-head="${id}"]`);
+        head.scrollIntoView({ block: "center", inline: "nearest" });
+        const name = head.querySelector(".th-name").getBoundingClientRect();
+        return { x: name.left + Math.min(name.width / 2, 16), y: name.top + name.height / 2 };
+      }, id);
+      await page.mouse.click(at.x, at.y);
+      await t.sleep(350);
+      return page.evaluate(() => ({
+        rows: [...document.querySelectorAll(".doc-database-app .popover .menu-item")].map((row) => ({ words: row.textContent.trim(), gray: row.classList.contains("disabled") })),
+        notes: [...document.querySelectorAll(".doc-database-app .popover .menu-empty")].map((node) => node.textContent.trim()),
+      }));
+    };
+    const closeMenus = async () => {
+      for (let tries = 0; tries < 3 && (await page.evaluate(() => Boolean(document.querySelector(".doc-database-app .popover")))); tries++) {
+        await t.press("Escape");
+        await t.sleep(200);
+      }
+    };
+    const choose = (words) => page.evaluate((words) => {
+      const row = [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((node) => node.textContent.trim() === words || node.querySelector(".menu-label")?.textContent.trim() === words);
+      row?.click();
+      return Boolean(row);
+    }, words);
+    // The first column stays unless the view says.
+    let now = await look();
+    t.check(now.sticky === "title" && now.cells === "0-0" && now.edge === "title" && now.padding === "252px" && jsonIn(await t.read()).views[0].frozen === undefined, "the first column (任务) stays, as before: no frozen written, the scroll's padding at the left its right edge", JSON.stringify(now));
+    // 固定到这一列 on 状态.
+    let menu = await menuOf("status");
+    const freezeRow = menu.rows.find((row) => row.words === "固定到这一列");
+    t.check(Boolean(freezeRow) && !freezeRow.gray && !menu.rows.some((row) => row.words === "取消固定"), "状态's menu: 固定到这一列 offered", JSON.stringify(menu));
+    await choose("固定到这一列");
+    await t.settle();
+    await closeMenus();
+    now = await look();
+    t.check(now.sticky === "title,status" && now.cells === "0-0,0-1" && now.edge === "status" && now.padding === "412px", "两列 stay: 任务 and 状态 sticky, 状态 the edge", JSON.stringify(now));
+    t.check(jsonIn(await t.read()).views[0].frozen === 2, "the file's view says \"frozen\": 2", JSON.stringify(jsonIn(await t.read()).views[0]));
+    const checked = t.checkReport();
+    t.check(!/frozen/.test(checked), "gallery check says nothing of it", checked);
+    // Scrolled sideways: they stand still, what passes under them hidden, their edge darker while it does.
+    const rest = await page.evaluate(() => ({ edge: getComputedStyle(document.querySelector('.doc-database-app [data-head="status"]')).borderRightColor, other: getComputedStyle(document.querySelector('.doc-database-app [data-head="owner"]')).borderRightColor }));
+    const before = await look();
+    await page.evaluate(() => { const wrap = document.querySelector(".doc-database-app .tbl-wrap"); wrap.scrollLeft = 300; });
+    await t.sleep(250);
+    now = await look();
+    const scrolled = await page.evaluate(() => {
+      const status = document.querySelector('.doc-database-app [data-head="status"]').getBoundingClientRect();
+      const row = document.querySelector('.doc-database-app [data-cell="0-1"]').getBoundingClientRect();
+      return {
+        under: document.elementFromPoint(status.right - 10, row.top + row.height / 2)?.closest(".td")?.dataset.cell ?? null,
+        edge: getComputedStyle(document.querySelector('.doc-database-app [data-head="status"]')).borderRightColor,
+        cellEdge: getComputedStyle(document.querySelector('.doc-database-app [data-cell="0-1"]')).borderRightColor,
+      };
+    });
+    t.check(now.scrollLeft === 300 && now.title === before.title && now.status === before.status && scrolled.under === "0-1", "scrolled 300px: 任务 and 状态 where they were, what passes under them hidden by them", JSON.stringify({ before, now, scrolled }));
+    t.check(rest.edge === rest.other && scrolled.edge !== rest.edge && scrolled.cellEdge === scrolled.edge, "their edge: the line every column has at rest, a darker one while something passes under them", JSON.stringify({ rest, scrolled }));
+    await page.evaluate(() => { document.documentElement.setAttribute("data-doc-theme", "light"); dispatchEvent(new Event("doc-theme-change")); document.querySelector(".doc-database").scrollIntoView({ block: "center" }); });
+    await t.sleep(250);
+    await shoot(t, "frozen-scrolled-light", ".doc-database-app");
+    await page.evaluate(() => { document.documentElement.setAttribute("data-doc-theme", "dark"); dispatchEvent(new Event("doc-theme-change")); });
+    await t.sleep(250);
+    await shoot(t, "frozen-scrolled-dark", ".doc-database-app");
+    await page.evaluate(() => { document.documentElement.removeAttribute("data-doc-theme"); dispatchEvent(new Event("doc-theme-change")); });
+    // ← onto a cell under them: scrolled out from under them; onto a frozen one: nothing moves sideways.
+    await page.evaluate(() => { const wrap = document.querySelector(".doc-database-app .tbl-wrap"); wrap.scrollLeft = wrap.scrollWidth; });
+    await t.sleep(250);
+    const last = await page.evaluate(() => document.querySelectorAll(".doc-database-app [data-head]").length - 1);
+    await clickCell(t, 0, last);
+    const covered = await page.evaluate(() => {
+      const edge = document.querySelector('.doc-database-app [data-head="status"]').getBoundingClientRect().right;
+      const heads = [...document.querySelectorAll(".doc-database-app [data-head]")];
+      return heads.findIndex((head, at) => at >= 2 && head.getBoundingClientRect().left < edge - 1);
+    });
+    t.check(covered >= 2, "scrolled to its right end: a column under the frozen ones", String(covered));
+    for (let at = last; at > covered; at--) await t.press("ArrowLeft");
+    await t.sleep(250);
+    const out = await page.evaluate(() => {
+      const cell = document.querySelector(".doc-database-app .td.cursor");
+      const box = cell?.getBoundingClientRect();
+      const wrap = document.querySelector(".doc-database-app .tbl-wrap").getBoundingClientRect();
+      return { at: cell?.dataset.cell ?? null, left: box?.left ?? null, right: box?.right ?? null, edge: document.querySelector('.doc-database-app [data-head="status"]').getBoundingClientRect().right, wrapRight: wrap.right, scrollLeft: document.querySelector(".doc-database-app .tbl-wrap").scrollLeft };
+    });
+    t.check(out.at === `0-${covered}` && out.left >= out.edge - 1 && out.right <= out.wrapRight + 1, "← onto it: the cell scrolled out from under 任务 and 状态, right of them", JSON.stringify(out));
+    for (let at = covered; at > 2; at--) await t.press("ArrowLeft");
+    await page.evaluate(() => { document.querySelector(".doc-database-app .tbl-wrap").scrollLeft = 250; });
+    await t.sleep(250);
+    await t.press("ArrowLeft");
+    await t.sleep(250);
+    const onFrozen = await page.evaluate(() => ({ at: document.querySelector(".doc-database-app .td.cursor")?.dataset.cell ?? null, scrollLeft: Math.round(document.querySelector(".doc-database-app .tbl-wrap").scrollLeft) }));
+    t.check(onFrozen.at === "0-1" && onFrozen.scrollLeft === 250, "← onto 状态 (frozen) with the table scrolled 250px: framed where it stands, the table not scrolled", JSON.stringify(onFrozen));
+    await t.press("Escape");
+    await t.sleep(150);
+    // A column that scrolls dragged into the frozen ones: it lands nowhere (the line at their edge, the order as it was).
+    const order = jsonIn(await t.read()).columns.map((column) => column.id).join(",");
+    const drag = await page.evaluate(() => {
+      document.querySelector(".doc-database-app .tbl-wrap").scrollLeft = 0;
+      const owner = document.querySelector('.doc-database-app [data-head="owner"]').getBoundingClientRect();
+      const title = document.querySelector('.doc-database-app [data-head="title"]').getBoundingClientRect();
+      return { x: owner.left + 30, y: owner.top + owner.height / 2, to: title.left + 40 };
+    });
+    await t.sleep(150);
+    await page.mouse.move(drag.x, drag.y);
+    await page.mouse.down();
+    await page.mouse.move(drag.x - 10, drag.y, { steps: 2 });
+    await page.mouse.move(drag.to, drag.y, { steps: 8 });
+    await t.sleep(100);
+    const dropped = await page.evaluate(() => ({ line: document.querySelector(".doc-database-app .col-drop")?.getBoundingClientRect().left ?? null, ghost: document.querySelector(".doc-database-app .tghost")?.getBoundingClientRect().left ?? null, edge: document.querySelector('.doc-database-app [data-head="status"]').getBoundingClientRect().right }));
+    await page.mouse.up();
+    await t.settle();
+    t.check(dropped.line !== null && dropped.line >= dropped.edge - 2 && dropped.ghost >= dropped.edge - 1, "负责人 dragged over 任务: its copy and the line stop at the frozen ones' edge", JSON.stringify(dropped));
+    t.check(jsonIn(await t.read()).columns.map((column) => column.id).join(",") === order && jsonIn(await t.read()).views[0].frozen === 2, "let go there: the order as it was, still two frozen", JSON.stringify(jsonIn(await t.read()).columns.map((column) => column.id)));
+    await closeMenus();
+    // A column past the room: 固定到这一列 gray, the menu saying why.
+    const far = await page.evaluate(() => {
+      const wrap = document.querySelector(".doc-database-app .tbl-wrap");
+      const heads = [...document.querySelectorAll(".doc-database-app [data-head]")];
+      let reach = 32;
+      for (const [at, head] of heads.entries()) {
+        reach += head.getBoundingClientRect().width;
+        if (reach > wrap.clientWidth - 120) return { id: head.dataset.head, at };
+      }
+      return null;
+    });
+    menu = await menuOf(far.id);
+    const farRow = menu.rows.find((row) => row.words === "固定到这一列");
+    t.check(Boolean(farRow?.gray) && menu.notes.includes("窗口太窄，固定不下这么多列"), `固定到这一列 on ${far.id}, past the room: gray, the menu says why`, JSON.stringify(menu));
+    await choose("固定到这一列");
+    await t.sleep(200);
+    t.check(jsonIn(await t.read()).views[0].frozen === 2, "pressed gray: nothing changes", JSON.stringify(jsonIn(await t.read()).views[0]));
+    await closeMenus();
+    // 取消固定 on the last frozen column.
+    menu = await menuOf("status");
+    t.check(menu.rows.some((row) => row.words === "取消固定") && !menu.rows.some((row) => row.words === "固定到这一列"), "状态's menu, the last frozen: 取消固定", JSON.stringify(menu));
+    await closeMenus();
+    // The view's settings: 固定列 前 2 列; its page, those past the room gray; 不固定, then 状态 again.
+    const settingsRow = async () => {
+      await clickOn(t, ".doc-database-app .tool-settings");
+      return page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .menu-item")].find((row) => row.querySelector(".menu-label")?.textContent.trim() === "固定列")?.querySelector(".menu-right")?.textContent.trim() ?? null);
+    };
+    t.check((await settingsRow()) === "前 2 列", "the view's settings: 固定列 前 2 列");
+    await choose("固定列");
+    await t.sleep(250);
+    const freezePage = await page.evaluate(() => ({
+      title: document.querySelector(".doc-database-app .popover .page-title")?.textContent.trim() ?? null,
+      rows: [...document.querySelectorAll(".doc-database-app .popover .menu-item")].map((row) => ({ words: row.querySelector(".menu-label")?.textContent.trim(), gray: row.classList.contains("disabled"), checked: Boolean(row.querySelector(".menu-check")) })),
+      notes: [...document.querySelectorAll(".doc-database-app .popover .menu-empty")].map((node) => node.textContent.trim()),
+    }));
+    const grayAt = freezePage.rows.findIndex((row) => row.gray);
+    t.check(freezePage.title === "固定列" && freezePage.rows[0]?.words === "不固定" && freezePage.rows[2]?.words === "状态" && freezePage.rows[2].checked && freezePage.rows.length === 10 && grayAt === far.at + 1 && freezePage.rows.slice(grayAt).every((row) => row.gray) && freezePage.notes.includes("窗口太窄，固定不下这么多列"), "固定列's page: 不固定 and each column shown, 状态 checked, those past the room gray, the page says why", JSON.stringify({ freezePage, far }));
+    await choose("不固定");
+    await t.settle();
+    await closeMenus();
+    now = await look();
+    t.check(now.sticky === "" && now.cells === "" && now.edge === null && now.padding === "32px" && jsonIn(await t.read()).views[0].frozen === 0, "不固定: none stays, the file's view says \"frozen\": 0", JSON.stringify(now));
+    t.check((await settingsRow()) === "不固定", "the view's settings: 固定列 不固定");
+    await choose("固定列");
+    await t.sleep(250);
+    await choose("状态");
+    await t.settle();
+    await closeMenus();
+    now = await look();
+    t.check(now.sticky === "title,status" && jsonIn(await t.read()).views[0].frozen === 2, "状态 chosen there: two stay again", JSON.stringify(now));
+    // The calculation row's cells stay with them (by place, not by kind).
+    await clickOn(t, ".doc-database-app .tool-settings");
+    await page.evaluate(() => [...document.querySelectorAll(".doc-database-app .popover .check-item")].find((row) => row.textContent.includes("显示计算行")).click());
+    await closeMenus();
+    await t.settle();
+    t.check((await look()).calc === 2, "the calculation row: its first two cells stay with them", JSON.stringify(await look()));
+    // A window too narrow for them: none stays, the file kept; wide again, they do.
+    await page.setViewport({ width: 460, height: 900 });
+    await t.sleep(600);
+    const narrow = await look();
+    t.check(narrow.width - 120 < 412 && narrow.sticky === "" && narrow.calc === 0 && jsonIn(await t.read()).views[0].frozen === 2, "a window too narrow for them: none stays (the file still says 2)", JSON.stringify(narrow));
+    await page.setViewport({ width: 1280, height: 900 });
+    await t.sleep(600);
+    t.check((await look()).sticky === "title,status", "wide again: they stay again", JSON.stringify(await look()));
+    // Opened again: still two.
+    await t.open();
+    await drawn(t);
+    now = await look();
+    t.check(now.sticky === "title,status" && now.edge === "status", "the page opened again: 任务 and 状态 stay", JSON.stringify(now));
+    t.check(t.takeErrors().length === 0, "no errors on the page");
+  },
+
   // A table view of 500 records draws the rows in the window's sight and a screen's worth around them, spacers standing
   // for the rest: switching to it is quick; the page scrolled to its end, the last rows drawn; Ctrl+↓ selects the last
   // record (its row brought into sight, framed) and what is typed in its cell is written.
@@ -1539,44 +2217,93 @@ export const databaseScenarios = {
     t.check(t.takeErrors().length === 0, "no errors on the page");
   },
 
-  // A character typed in a cell of a database of 500 records costs the page little: each a write of its own
-  // (the page's check of what it wrote looks at the row it changed, the row alone goes into the part, the
-  // drawing lays out no other cell anew, the commit's looks at the page are quick), everything the page does
-  // for it until the next (the commit and its answer too) under a generous bound of main-thread time in a
-  // headless browser (40 ms: about 21 on the machine of 2026-11-23, 47 before), what was typed in the file, one
-  // step of undo taking all of it out.
+  // A character typed in a cell of a database of 500 records costs the page about what it costs in one of 20: each a
+  // write of its own (the page's check of what it wrote looks at the row it changed, the row alone goes into the part,
+  // the drawing lays out no other cell anew, the commit's looks at the page are quick). Two documents, one of 20 records
+  // and one of 500, open at once, the 20's opened from the 500's page (window.open, its opener kept) so that one
+  // renderer process, one main thread, does the work of both on whichever core the system runs it at the moment; a
+  // cell's editor open in each and a first character typed (the first write checks the whole table, nothing known of it
+  // yet). Then the same twenty-four characters in both by turns, one in the 20's and then one in the 500's, each timed
+  // as the main thread's CPU time (CDP ThreadTime) from before its key until its page has saved it (the commit each
+  // character makes, and its answer) and 250 ms have passed: each 500's over the 20's just before it, the median of
+  // those at most TYPING_RATIO, whatever else the machine runs meanwhile. Then what was typed in both files, every other
+  // record as it was, one step of undo taking all of it out of the 500's.
   async databaseTypingCost(t) {
     const { page } = t;
-    const rows = Array.from({ length: 500 }, (_, at) => `<tr><td>任务 ${at + 1}</td><td>${["待开始", "进行中", "已完成"][at % 3]}</td><td>${["林夏", "周舟"][at % 2]}</td><td>前端</td><td>2026-12-${String((at % 28) + 1).padStart(2, "0")}</td><td>${at % 40}</td><td>${(at % 10) / 10}</td><td>${at % 5 ? "" : "✓"}</td><td></td></tr>`).join("\n");
-    await t.agentEdit(pageOf("五百条", `<p>前文</p>\n    ${TASKS.replace(/<tbody>[\s\S]*<\/tbody>/, `<tbody>\n${rows}\n</tbody>`)}\n    <p>后文</p>`));
-    await t.open();
-    await drawn(t);
-    await clickCell(t, 0, 0);
-    await t.press("Enter");
-    await t.type("x"); // the first write checks the whole table (nothing known of it yet)
-    await t.sleep(250);
-    const cdp = await page.createCDPSession();
-    await cdp.send("Performance.enable");
-    const busy = async () => (await cdp.send("Performance.getMetrics")).metrics.find((metric) => metric.name === "TaskDuration").value * 1000;
-    const costs = [];
-    for (const letter of "abcdefghijkl") {
-      const before = await busy();
-      await page.keyboard.type(letter);
+    const records = (count) => Array.from({ length: count }, (_, at) => `<tr><td>任务 ${at + 1}</td><td>${["待开始", "进行中", "已完成"][at % 3]}</td><td>${["林夏", "周舟"][at % 2]}</td><td>前端</td><td>2026-12-${String((at % 28) + 1).padStart(2, "0")}</td><td>${at % 40}</td><td>${(at % 10) / 10}</td><td>${at % 5 ? "" : "✓"}</td><td></td></tr>`).join("\n");
+    const withRecords = (count) => pageOf(`${count} 条`, `<p>前文</p>\n    ${TASKS.replace(/<tbody>[\s\S]*<\/tbody>/, `<tbody>\n${records(count)}\n</tbody>`)}\n    <p>后文</p>`);
+    t.newReport("small", "二十条");
+    await t.agentEdit(withRecords(20), "small");
+    await t.agentEdit(withRecords(500));
+    // The 20's page opened from the 500's (window.open, its opener kept): one browsing context group, so one renderer
+    // process whose one main thread does the work of both, wherever the system runs it at the moment; its errors kept.
+    const errors = [];
+    let small = null;
+    try {
+      await t.open();
+      const opening = page.browser().waitForTarget((target) => target.opener() === page.target(), { timeout: 15000 });
+      await page.evaluate((url) => { window.open(url, "small"); }, t.url("small"));
+      small = await (await opening).page();
+      small.on("pageerror", (error) => errors.push(error.message));
+      small.on("console", (message) => { if (message.type() === "error" && !/status of (404|409|403)/.test(message.text())) errors.push(message.text()); });
+      await small.setViewport({ width: 1280, height: 900 });
+      await small.waitForSelector("html[data-ge-editing][data-ge-save]", { timeout: 15000 });
+      t.check(await small.evaluate(() => window.opener?.document.querySelector(".doc-title")?.textContent === "500 条"), "the 20's page reaches the 500's document (its opener, of its one process)");
+      const sides = { 20: { page: small, sleep: t.sleep }, 500: { page, sleep: t.sleep } };
+      const session = await page.createCDPSession();
+      await session.send("Performance.enable");
+      const thread = async () => (await session.send("Performance.getMetrics")).metrics.find((metric) => metric.name === "ThreadTime").value * 1000;
+      const saved = (count) => sides[count].page.waitForFunction(() => document.documentElement.getAttribute("data-ge-save") === "saved", { polling: 50, timeout: 5000 });
+      for (const count of [20, 500]) {
+        const side = sides[count];
+        await drawn(side);
+        await clickCell(side, 0, 0);
+        await side.page.keyboard.press("Enter");
+        await t.sleep(100);
+        await side.page.keyboard.type("x");
+      }
+      // Give the first write the same minimum interval as every measured write. Starting the
+      // profiler and waiting an extra 300 ms after both saves could break the 1 s undo group.
       await t.sleep(250);
-      costs.push((await busy()) - before);
+      await Promise.all([saved(20), saved(500)]);
+      const timed = { 20: [], 500: [] };
+      const from = processorTimes();
+      const letters = "abcdefghijklmnopqrstuvwx";
+      for (const letter of letters) {
+        for (const count of [20, 500]) {
+          const before = await thread();
+          await sides[count].page.keyboard.type(letter);
+          await t.sleep(250);
+          await saved(count);
+          timed[count].push((await thread()) - before);
+        }
+      }
+      const to = processorTimes();
+      await session.detach().catch(() => {});
+      const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+      const ratio = median(timed[500].map((cost, at) => cost / timed[20][at]));
+      const busy = (to.busy - from.busy) / (to.all - from.all);
+      console.log(`  typing cost: 20 records ${median(timed[20]).toFixed(1)} ms, 500 records ${median(timed[500]).toFixed(1)} ms of the main thread (medians); each 500's over the 20's before it ${ratio.toFixed(2)} times (median); the machine ${Math.round(busy * 100)}% busy`);
+      t.check(ratio <= TYPING_RATIO, `a character typed in a database of 500 records: the page's main thread at most ${TYPING_RATIO} times what one typed in a database of 20 just before it takes (the median of twenty-four), the commit and its answer with it`, JSON.stringify({ ratio: Number(ratio.toFixed(2)), busy: Number(busy.toFixed(2)), 20: timed[20].map(Math.round), 500: timed[500].map(Math.round) }));
+      await small.keyboard.press("Enter");
+      await small.waitForFunction(() => document.documentElement.getAttribute("data-ge-save") === "saved", { polling: 50, timeout: 15000 });
+      // The benchmark leaves the small window in front. Finish editing and undo on the visible 500's page.
+      await page.bringToFront();
+      await t.press("Enter");
+      await t.settle();
+      const typed = `任务 1x${letters}`;
+      const smallFile = rowsIn(await t.read("small"));
+      t.check(smallFile.length === 20 && smallFile[0][0] === typed && smallFile[1][0] === "任务 2", "what was typed in the 20's file, every other record as it was", JSON.stringify(smallFile.slice(0, 2)));
+      const file = rowsIn(await t.read());
+      t.check(file.length === 500 && file[0][0] === typed && file[1][0] === "任务 2", "what was typed in the 500's file, every other record as it was", JSON.stringify(file.slice(0, 2)));
+      await t.combo("Control", "z");
+      await t.settle();
+      const undone = rowsIn(await t.read());
+      t.check(undone[0][0] === "任务 1", "one step of undo takes all of it out", JSON.stringify(undone[0]));
+    } finally {
+      await small?.close().catch(() => {});
     }
-    await cdp.detach().catch(() => {});
-    const median = [...costs].sort((a, b) => a - b)[Math.floor(costs.length / 2)];
-    t.check(median < 40, "a character typed in a database of 500 records: under 40 ms of the page's main thread (median), the commit and its answer with it", JSON.stringify(costs.map(Math.round)));
-    await t.press("Enter");
-    await t.settle();
-    const file = rowsIn(await t.read());
-    t.check(file.length === 500 && file[0][0] === "任务 1xabcdefghijkl" && file[1][0] === "任务 2", "what was typed in the file, every other record as it was", JSON.stringify(file.slice(0, 2)));
-    await t.combo("Control", "z");
-    await t.settle();
-    const undone = rowsIn(await t.read());
-    t.check(undone[0][0] === "任务 1", "one step of undo takes all of it out", JSON.stringify(undone[0]));
-    t.check(t.takeErrors().length === 0, "no errors on the page");
+    t.check(t.takeErrors().length === 0 && errors.length === 0, "no errors on either page", JSON.stringify(errors));
   },
 
   // Each header cell is a column of its own: an Agent's table with no JSON headed 任务 / 备注 / 备注 draws three

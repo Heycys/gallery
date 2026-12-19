@@ -1,7 +1,7 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { sectionAfter } from "../../src/editor/components/section/page.mjs";
-import { lostKey, pendingKey, readLost, recover, stateKey } from "../../src/editor/page/autosave.mjs";
+import { checkLeft, lostKey, pendingKey, readLost, recover, stateKey } from "../../src/editor/page/autosave.mjs";
 import { ELEMENT_ID, atomSource, newAtom, newContainer, newHost, serializeInner } from "../../src/editor/page/core.mjs";
 import { pack, unpack } from "../../src/editor/page/sync-state.mjs";
 import { addBlockIds, commitEdits, hashOf } from "../../src/editor/source.mjs";
@@ -29,9 +29,9 @@ const SOURCE = page(`  <section class="doc-section" aria-labelledby="a">
 const SECTION_B = /\n\n  <section class="doc-section" aria-labelledby="b"[^>]*>[\s\S]*?<\/section>/;
 
 // A page opened on SOURCE (its own server and storage, unless given), no reload counted yet.
-function open(source = SOURCE, { local = storage(), net = server(source), holding } = {}) {
+function open(source = SOURCE, { local = storage(), net = server(source), holding, makeRoom } = {}) {
   browser.reloads = 0;
-  return openOn(net, local, { holding });
+  return openOn(net, local, { holding, makeRoom });
 }
 
 play();
@@ -204,6 +204,22 @@ try {
     assert.deepEqual(t.warnings, ["storage"]);
     assert.ok(t.autosave.state.unstored);
   }
+  // Refused, then room made (a plain text page's kept words of a page long closed: text-view/kept.mjs createKeptRoom, the
+  // recheck of MF-3, its second round's #5): written again at once, nothing said.
+  {
+    const local = storage();
+    let full = true;
+    const made = [];
+    const t = open(SOURCE, { local, makeRoom: (key, value) => { made.push(key); full = false; return local.set(key, value); } });
+    const set = local.set.bind(local);
+    local.set = (key, value) => (full ? false : set(key, value));
+    t.net.mode = "offline";
+    t.text("甲段落").textContent = "甲段落（腾出地方）。";
+    t.change(true);
+    await advance(1500);
+    assert.deepEqual([t.warnings, made.length > 0, Boolean(t.autosave.state.unstored)], [[], true, false], "room made: stored, no warning");
+    assert.ok(local.keys().some((key) => made.includes(key)) && local.get(made[0]).includes("腾出地方"), "the crash buffer written under its key");
+  }
 
   // A block one load committed and the next committed again is one text to the revert check, in the
   // load after: where it started, what it was between and the reader's last words; written back as the
@@ -370,6 +386,202 @@ try {
     t.autosave.heard(hashOf(t.net.file));
     await advance(5000);
     assert.deepEqual([t.reverts.length, browser.reloads], held ? [1, 0] : [0, 1], `${label}: ${held ? "held for the reader" : "nothing held, the page shows the file"}`);
+    t.autosave.close();
+  }
+
+  // Someone else writes the file back to a text the page wrote a moment ago, before the page heard of its own writes (an
+  // Agent's old copy, read between the reader's two commits): with no word from the server, the page took it for the late
+  // word of its own write (OWN_FOR) and the reader's last words went unseen until its next commit (P3a's finding); the
+  // server saying the text is no write of its own ("report <version> other") has it asked at once, a card held.
+  for (const other of [true, false]) {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const host = t.text("甲段落");
+    host.textContent = "甲段落，写的是开头，读者第一次。";
+    t.change(true);
+    await advance(2000);
+    const first = t.net.file;
+    host.textContent = "甲段落，写的是开头，读者第一次，又写了第二次。";
+    t.change(true);
+    await advance(2000);
+    assert.ok(t.net.file.includes("又写了第二次") && t.autosave.state.waiting === 0, "both written");
+    t.net.file = first; // the old copy: the page's first write, word for word
+    t.autosave.heard(hashOf(t.net.file), false, Date.now(), other);
+    await advance(500);
+    assert.deepEqual(t.reverts.map((entry) => entry.mine), other ? ["甲段落，写的是开头，读者第一次，又写了第二次。"] : [], other ? "said no write of the page's: a card at once" : "with no word, taken for the late word of its own write (as before)");
+    t.autosave.close();
+  }
+
+  // The word of the file the page opened on, said late (an Agent's write is told its pages once the file has been still a
+  // moment, so a page opened on it within that moment hears of it after it opened) and heard while the page's first commit
+  // is on its way, or waits to go again (offline): the version the page knew as it heard it. Judged against the version that
+  // commit's answer gave, it was taken for an Agent writing the file back as it was: the page shown anew, its undo steps gone
+  // (5a-X: packageNewWrites in the folder studio, three runs of four). The revert check is asked once, for the file's version
+  // even where it has nothing to ask of (a deletion; packageNewWrites' first commit is a custom block made from "/"): the
+  // page's own write is there, a late word, nothing to show.
+  for (const how of ["on its way", "offline", "nothing to ask of"]) {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const opening = hashOf(t.net.file);
+    let release = null;
+    if (how !== "offline") t.net.gate = new Promise((resolve) => (release = resolve));
+    else t.net.mode = "offline";
+    if (how === "nothing to ask of") removeUnit(t.text("乙段落"));
+    else t.text("乙段落").textContent = "乙段落，读者改的。";
+    t.change(true);
+    await advance();
+    assert.ok(how === "offline" ? t.autosave.state.offline : t.net.posts.length === 1, `${how}: the commit waits`);
+    t.autosave.heard(opening, false, Date.now(), true);
+    if (release) {
+      t.net.gate = null;
+      release();
+    } else t.net.mode = "deliver";
+    await advance(10000);
+    assert.ok((how === "nothing to ask of" ? !t.net.file.includes("乙段落") : t.net.file.includes("乙段落，读者改的。")) && t.autosave.state.waiting === 0, `${how}: written`);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads, t.reverts.length], [false, 0, 0], `${how}: the late word of the file it opened on is no one else's write, nothing held, the page not shown anew`);
+    assert.equal(t.net.posts.filter((post) => post.url.includes("/reverted")).length, 1, `${how}: the revert check asked once`);
+    t.autosave.close();
+  }
+  // Written back so after that commit (its answer lost, the commit sent again: the server's answer kept, the file as the
+  // Agent left it), heard while the commit waits to go again: the revert check finds the reader's words put back, a card;
+  // 接受 Agent 的 shows the file. (The review of 5a-X: the late word judged by its version alone set nothing to show, and the
+  // page stayed on the reader's words, the card decided.)
+  {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const read = t.net.file;
+    t.text("乙段落").textContent = "乙段落，读者改的。";
+    t.net.mode = "lose";
+    t.change(true);
+    await advance();
+    assert.ok(t.net.file.includes("乙段落，读者改的。") && t.autosave.state.offline, "written, the answer lost");
+    t.net.file = read; // written back as the page opened on it
+    t.autosave.heard(hashOf(read), false, Date.now(), true);
+    await advance(10000);
+    assert.deepEqual(t.reverts.map((entry) => entry.mine), ["乙段落，读者改的。"], "written back after that commit: the reader's words held, a card");
+    assert.equal(browser.reloads, 0, "the card holds the page");
+    assert.equal(await t.autosave.decide(t.reverts[0].key, false), true, "接受 Agent 的");
+    await advance(10000);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads], [true, 1], "the page shows the file");
+    t.autosave.close();
+  }
+  // The same with nothing for the revert check to ask of (the reader deleted a paragraph; written back with it): nothing
+  // held, the page shows the file. (The review of 5a-X: no check was sent, the page went on without the paragraph the file
+  // has.)
+  {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const read = t.net.file;
+    removeUnit(t.text("乙段落"));
+    t.net.mode = "lose";
+    t.change(true);
+    await advance();
+    assert.ok(!t.net.file.includes("乙段落") && t.autosave.state.offline, "deleted, the answer lost");
+    t.net.file = read;
+    t.autosave.heard(hashOf(read), false, Date.now(), true);
+    await advance(20000);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads, t.reverts.length], [true, 1, 0], "written back after that commit: the page shows the file");
+    t.autosave.close();
+  }
+  // An older copy written back, the version of the page's own earlier commit (the one the page knew while the next waited to
+  // go again): the page shows the file.
+  {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    t.text("甲段落").textContent = "甲段落，第一次。";
+    t.change(true);
+    await advance(3000);
+    const first = t.net.file;
+    t.autosave.heard(hashOf(first)); // its own word
+    await advance(100);
+    removeUnit(t.text("丙段落"));
+    t.net.mode = "lose";
+    t.change(true);
+    await advance();
+    assert.ok(!t.net.file.includes("丙段落") && t.autosave.state.offline, "deleted, the answer lost");
+    t.net.file = first; // the Agent writes back the copy it read after the first commit
+    t.autosave.heard(hashOf(first), false, Date.now(), true);
+    await advance(20000);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads, t.reverts.length], [true, 1, 0], "the older copy written back: the page shows the file");
+    t.autosave.close();
+  }
+  // The file's version answered while the page's next commit waits to go again (written, its answer lost): judged once that
+  // commit is answered, by whether it wrote that version. Its own write: a late word, nothing shown. The file written back
+  // after it (and no other word of that): someone else's write, the page shows the file.
+  for (const back of [false, true]) {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const read = t.net.file;
+    let release = null;
+    t.net.gate = new Promise((resolve) => (release = resolve));
+    removeUnit(t.text("乙段落"));
+    t.change(true);
+    await advance();
+    t.autosave.heard(hashOf(read), false, Date.now(), true);
+    let answer = null;
+    t.net.revertGate = new Promise((resolve) => (answer = resolve));
+    t.net.gate = null;
+    release();
+    await advance();
+    assert.equal(t.net.posts.filter((post) => post.url.includes("/reverted")).length, 1, `${back}: the first commit answered, the revert check asked`);
+    removeUnit(t.text("丙段落"));
+    t.net.mode = "lose";
+    t.change(true);
+    await advance();
+    assert.ok(!t.net.file.includes("丙段落") && t.autosave.state.offline, `${back}: the next deleted, its answer lost`);
+    if (back) t.net.file = read;
+    t.net.revertGate = null;
+    answer();
+    await advance();
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads], [false, 0], `${back}: nothing judged while that commit waits`);
+    await advance(20000);
+    assert.equal(t.autosave.state.waiting, 0, `${back}: sent again, answered`);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads], back ? [true, 1] : [false, 0], back ? "written back after it: the page shows the file" : "its own write: nothing shown");
+    t.autosave.close();
+  }
+  // Someone else wrote another paragraph while that commit was on its way (its answer says so): the late word asks the
+  // revert check first, and the check the answer asks then is asked again by it, the answer the late word's: the page shows
+  // their write as soon as that is answered (the late word asks as every caller asks: maybeReload after it), not a moment
+  // later when the commit's own call to show the file comes round again.
+  {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    const opening = hashOf(t.net.file);
+    let release = null;
+    t.net.gate = new Promise((resolve) => (release = resolve));
+    t.text("乙段落").textContent = "乙段落，读者改的。";
+    t.change(true);
+    await advance();
+    assert.equal(t.net.posts.length, 1, "the commit is on its way");
+    t.net.file = t.net.file.replace("甲段落，写的是开头。", "甲段落，Agent 改的。");
+    t.autosave.heard(opening, false, Date.now(), true);
+    await advance(2000); // the reader's pause (QUIET) over
+    let answer = null;
+    t.net.revertGate = new Promise((resolve) => (answer = resolve));
+    t.net.gate = null;
+    release();
+    await advance();
+    assert.deepEqual([t.net.posts.filter((post) => post.url.includes("/reverted")).length, browser.reloads], [1, 0], "answered: one check on its way, the page waits for it");
+    t.net.revertGate = null;
+    answer();
+    await advance();
+    assert.ok(t.net.file.includes("乙段落，读者改的。") && t.net.file.includes("甲段落，Agent 改的。"), "both in the file");
+    assert.deepEqual([t.reverts.length, browser.reloads], [0, 1], "nothing held, the page shows the file with their write once the check is answered");
+    await advance(10000);
+    assert.equal(browser.reloads, 1, "once");
+    t.autosave.close();
+  }
+  // The everyday case: a commit answered, the next on its way, and the word of the first (the page's own, no `other`) heard
+  // meanwhile: its own, as before, no revert check asked (the review of 5a-X: the late word looked at first asked one).
+  {
+    const t = open(addBlockIds(SOURCE).text, { local: storage() });
+    t.text("甲段落").textContent = "甲段落，第一次。";
+    t.change(true);
+    await advance();
+    const first = hashOf(t.net.file);
+    let release = null;
+    t.net.gate = new Promise((resolve) => (release = resolve));
+    t.text("乙段落").textContent = "乙段落，第二次。";
+    t.change(true);
+    await advance();
+    t.autosave.heard(first); // the first commit's own word
+    t.net.gate = null;
+    release();
+    await advance(10000);
+    assert.deepEqual([t.autosave.state.foreign, browser.reloads, t.net.posts.filter((post) => post.url.includes("/reverted")).length], [false, 0, 0], "its own word: nothing asked, nothing shown");
     t.autosave.close();
   }
 
@@ -851,6 +1063,25 @@ try {
     assert.notEqual(t.commits.collect(), after, "a decision: looked for anew");
   }
 
+  // Editing a text node changes the collected words. A damaged mark, even in the same
+  // batch of mutations, must still be rewritten from the element's identity.
+  {
+    const t = open();
+    const host = t.text("甲段落");
+    const id = host.getAttribute("data-ge-block");
+    const before = t.commits.collect();
+    host.firstChild.appendData("一");
+    const typed = t.commits.collect();
+    assert.notEqual(typed, before);
+    assert.ok(t.commits.build().request.texts[0].parts[0].html.endsWith("一"));
+    host.firstChild.appendData("二");
+    host.removeAttribute("data-ge-block");
+    await Promise.resolve();
+    host.firstChild.appendData("三");
+    assert.ok(t.commits.build().request.texts[0].parts[0].html.endsWith("一二三"));
+    assert.equal(host.getAttribute("data-ge-block"), id);
+  }
+
   // ---------- what a page left ----------
   const left = (build) => {
     const t = open();
@@ -859,6 +1090,43 @@ try {
   };
   const leave = (local, entry) => local.set(pendingKey("demo", "gone"), JSON.stringify({ v: 2, time: 1, sent: null, request: null, keep: [], ...entry }));
   const map = { slug: "demo", version: hashOf(SOURCE), token: "token" };
+
+  // A large page, and storage that refuses its optional snapshot. A second edit takes
+  // only the ordinary recovery path: every word still goes to the buffer and is recovered
+  // even if the reply to the first write was lost and the tab disappeared. On a
+  // large Markdown page the same recovery must work without making a first copy.
+  for (const markdown of [false, true]) {
+    const t = markdown ? open(page("<p>甲段落，写的是开头。</p>" + "<p>文字</p>".repeat(1000))) : open();
+    if (markdown) t.map.profile = "markdown";
+    const key = stateKey("demo", "tab");
+    const set = t.local.set.bind(t.local);
+    let refused = 0;
+    t.local.set = (name, value) => {
+      if (name !== key) return set(name, value);
+      assert.ok(value.length > 5 * 2 ** 20);
+      refused++;
+      return false;
+    };
+    t.map.blocks[0].extra = "x".repeat(5 * 2 ** 20);
+    const host = t.text("甲段落");
+    t.net.mode = "lose";
+    host.firstChild.appendData("先写");
+    t.change(true);
+    await advance();
+    assert.ok(t.net.file.includes("先写") && t.autosave.state.offline);
+    t.autosave.store();
+    host.firstChild.appendData("再写");
+    t.change();
+    t.autosave.leave();
+    t.autosave.close();
+    assert.equal(refused, markdown ? 0 : 1, "no repeated write of a snapshot known to exceed the quota");
+    assert.equal(t.local.get(key), null);
+    assert.ok(t.buffer().page.some((words) => words.includes("先写再写")));
+    t.net.mode = "deliver";
+    const result = await recover({ map, storage: t.local, keys: [pendingKey("demo", "tab")] });
+    assert.ok(result.sent && !result.lost);
+    assert.equal(t.net.file.split("先写再写").length, 2);
+  }
 
   // The server busy (or failing): the buffer stays for the next page.
   {
@@ -1076,8 +1344,286 @@ try {
     assert.ok(!result.sent && result.lost === 1 && !browser.route.file.includes("丙段落（旧缓冲）。") && local.get(pendingKey("demo", "old")) === null, JSON.stringify(result));
     assert.ok(readLost(local, "demo").some((item) => item.why === "unreadable" && item.text.includes("丙段落（旧缓冲）。")), "listed with its words");
   }
+  // ---------- the crash buffer kept whole (GPT's cross-check of 2026-12-13, S1) ----------
+
+  // What a tab left that its next page cannot send (the server busy, or unreachable, as the page opens: S1-5a): it stays,
+  // and the page writes under an id of its own (editor.mjs start, keptBack), so that leaving with nothing to keep, or
+  // typing, never takes it away or writes over it; the next page of the tab sends both. Under the tab's id, the page left
+  // clean took the buffer away, the reader's only copy of those words.
+  for (const mode of ["busy", "offline"]) {
+    const local = storage();
+    const own = pendingKey("demo", "tab");
+    local.set(own, JSON.stringify({ v: 2, time: 1, sent: null, request: left((t) => { t.text("甲段落").textContent = "甲段落（唯一的草稿）。"; }), keep: [] }));
+    const net = server(SOURCE);
+    net.mode = mode;
+    browser.route = net;
+    const result = await recover({ map, storage: local, keys: [own] });
+    assert.ok(!result.sent && (result.left || result.offline) && local.get(own) !== null, `${mode}: kept for a later page ${JSON.stringify(result)}`);
+    const tab = local.get(own) !== null ? "tab2" : "tab"; // as the editor takes its id once recover() is done
+    const t = openOn(net, local, { tab });
+    t.autosave.leave();
+    assert.ok(local.get(own)?.includes("唯一的草稿"), `${mode}: the page left clean takes nothing away`);
+    t.text("乙段落").textContent = "乙段落（这一页写的）。";
+    t.change();
+    t.autosave.leave();
+    t.autosave.close();
+    assert.ok(local.get(own)?.includes("唯一的草稿") && local.get(pendingKey("demo", tab))?.includes("这一页写的"), `${mode}: and what it keeps goes beside it, not over it`);
+    net.mode = "deliver";
+    const mine = await recover({ map, storage: local, keys: [pendingKey("demo", tab)] });
+    const theirs = await recover({ map, storage: local, keys: [own] }); // the tab's old id, a tab no longer open
+    assert.ok(mine.sent && theirs.sent && net.file.includes("甲段落（唯一的草稿）。") && net.file.includes("乙段落（这一页写的）。") && local.keys().every((key) => !key.includes(":pending:")), `${mode}: the next page sends both ${net.file}`);
+  }
+
+  // A page taking up what another left while that page writes it again (the other page alive after all: a tab that did not
+  // answer in time, a duplicated tab's original: S1-5b): what the other page wrote while this one waited for its commit's
+  // answer stays, this page writing, listing and taking away nothing of it. Its commit went (by its id, once). Before, the
+  // buffer was taken away as the answer came, the other page's newer words with it.
+  {
+    const local = storage();
+    const key = pendingKey("demo", "gone");
+    leave(local, { request: left((t) => { t.text("甲段落").textContent = "甲段落（v1）。"; }) });
+    const v2 = JSON.stringify({ v: 2, time: 2, sent: null, request: left((t) => { t.text("甲段落").textContent = "甲段落（v2）。"; }), keep: [{ why: "draft", text: "那一页的新字" }] });
+    const net = server(SOURCE);
+    const forward = net.fetch;
+    net.fetch = async (url, init) => {
+      if (local.get(key) !== v2) local.set(key, v2); // the other page stores as this one's commit goes
+      return forward(url, init);
+    };
+    browser.route = net;
+    const result = await recover({ map, storage: local, keys: [key] });
+    assert.ok(result.sent && net.file.includes("甲段落（v1）。"), JSON.stringify(result));
+    assert.deepEqual([local.get(key), readLost(local, "demo")], [v2, []], "what the other page wrote stays, nothing listed for it");
+  }
+  // The same while the page is taken up from what it knew (rehydrate), which writes the buffer as it goes: nothing written
+  // over the other page's, nor taken away.
+  {
+    const t = open();
+    const focus = sectionAfter(t.section("第一章")).focus;
+    focus.textContent = "新段落A";
+    t.net.mode = "lose";
+    t.change(true);
+    await advance();
+    const added = newHost(t.document, "paragraph");
+    added.textContent = "后加的一段";
+    focus.after(added);
+    t.change(true);
+    t.autosave.leave();
+    t.autosave.close();
+    t.net.mode = "deliver";
+    const key = pendingKey("demo", "tab");
+    assert.ok(t.local.get(stateKey("demo", "tab")), "what the page knew is kept");
+    const v2 = JSON.stringify({ v: 2, time: 2, sent: null, request: null, keep: [{ why: "draft", text: "那一页的新字" }] });
+    const forward = t.net.fetch;
+    t.net.fetch = async (url, init) => {
+      if (t.local.get(key) !== v2) t.local.set(key, v2);
+      return forward(url, init);
+    };
+    await recover({ map, storage: t.local, keys: [key] });
+    assert.equal(t.local.get(key), v2, "what the other page wrote stays");
+  }
+
+  // What could not be put back is listed whole (S1-1a): a buffer with 101 texts, or one more beside 100 listed already,
+  // lists every one, and recover() counts what it listed. The list once kept the newest 100, the oldest dropped without a
+  // word, the buffer taken away all the same. Where the list cannot be written, the buffer stays.
+  {
+    const local = storage();
+    leave(local, { keep: Array.from({ length: 101 }, (_, index) => ({ why: "draft", text: `草稿${index}号。` })) });
+    browser.route = server(SOURCE);
+    const result = await recover({ map, storage: local, keys: [pendingKey("demo", "gone")] });
+    const texts = readLost(local, "demo").map((item) => item.text);
+    assert.deepEqual([result.lost, texts.length, texts[0], texts.at(-1), local.get(pendingKey("demo", "gone"))], [101, 101, "草稿0号。", "草稿100号。", null]);
+    leave(local, { keep: [{ why: "draft", text: "又一条。" }] });
+    await recover({ map, storage: local, keys: [pendingKey("demo", "gone")] });
+    assert.ok(readLost(local, "demo").length === 102 && readLost(local, "demo")[0].text === "草稿0号。", "one more beside them: none dropped");
+    leave(local, { keep: [{ why: "draft", text: "写不进去的一条。" }] });
+    const set = local.set.bind(local);
+    local.set = (key, value) => (key === lostKey("demo") ? false : set(key, value));
+    const refused = await recover({ map, storage: local, keys: [pendingKey("demo", "gone")] });
+    assert.ok(refused.left && local.get(pendingKey("demo", "gone"))?.includes("写不进去的一条。"), `the list not written: the buffer stays ${JSON.stringify(refused)}`);
+  }
+  // The safety net (checkLeft) looks for every text the page it recovered showed, not the last 2000: a page of 2001 blocks
+  // whose first the next page does not show lists it.
+  {
+    const local = storage();
+    const many = Array.from({ length: 2001 }, (_, index) => `第${index}段。`);
+    leave(local, { sent: { ...left((t) => { t.text("丙段落").textContent = "丙段落（改）。"; }), known: null }, page: many });
+    browser.route = server(SOURCE);
+    await recover({ map, storage: local, keys: [pendingKey("demo", "gone")] });
+    assert.equal(checkLeft(local, "demo", many.slice(1)), 1);
+    assert.deepEqual(readLost(local, "demo").map((item) => item.text), ["第0段。"]);
+  }
+  // What a page left listed, the texts its page showed not kept for the safety net (the storage refusing them alone: a long
+  // page's, the list's item small): the buffer stays with those texts only, its commit answered and what it held listed
+  // once. Opened again and again, the next pages listed the same words again and sent the commit again each time (the
+  // landing review of 2026-12-13: five openings, five items listed, five commits sent), the list no longer capped.
+  {
+    const local = storage();
+    const key = pendingKey("demo", "gone");
+    const pageTexts = Array.from({ length: 50 }, (_, index) => `第${index}段。`);
+    leave(local, { sent: { ...left((t) => { t.text("丙段落").textContent = "丙段落（改）。"; }), known: null }, keep: [{ why: "draft", text: "没写完的折叠块里的字" }], page: pageTexts });
+    const net = server(SOURCE);
+    browser.route = net;
+    const set = local.set.bind(local);
+    let refuse = true;
+    local.set = (name, value) => (refuse && name === "gallery-edit:demo:check" ? false : set(name, value));
+    const commitsSent = () => net.posts.filter((post) => !post.url.includes("/reverted")).length;
+    const rounds = [];
+    for (let round = 0; round < 5; round++) {
+      const result = await recover({ map, storage: local, keys: [key] });
+      rounds.push([Boolean(result.left), readLost(local, "demo").length, commitsSent()]);
+    }
+    assert.deepEqual(rounds, Array.from({ length: 5 }, () => [true, 1, 1]), "the buffer stays, listed once, sent once");
+    assert.ok(net.file.includes("丙段落（改）。") && local.get(key)?.includes("第49段。"), "the commit went, the page's texts wait in the buffer");
+    refuse = false;
+    const done = await recover({ map, storage: local, keys: [key] });
+    assert.deepEqual([Boolean(done.left), local.get(key), readLost(local, "demo").map((item) => item.text), commitsSent()], [false, null, ["没写完的折叠块里的字"], 1], "written at last: the buffer goes, nothing listed or sent again");
+    assert.equal(checkLeft(local, "demo", pageTexts.slice(1)), 1, "and the safety net has them");
+  }
+  // The buffer not written smaller either: what it listed is taken back off the list (one listed before it stays), the
+  // buffer as it was, all of it listed by the page that gets it written.
+  {
+    const local = storage();
+    const key = pendingKey("demo", "gone");
+    local.set(lostKey("demo"), JSON.stringify([{ why: "draft", text: "早先的一条", time: 1 }]));
+    leave(local, { keep: [{ why: "draft", text: "没写完的字" }], page: ["甲段落，写的是开头。"] });
+    const buffer = local.get(key);
+    browser.route = server(SOURCE);
+    const set = local.set.bind(local);
+    local.set = (name, value) => (name === "gallery-edit:demo:check" || name === key ? false : set(name, value));
+    const result = await recover({ map, storage: local, keys: [key] });
+    assert.deepEqual([Boolean(result.left), result.lost, local.get(key) === buffer, readLost(local, "demo").map((item) => item.text)], [true, 0, true, ["早先的一条"]]);
+  }
+
+  // 用文件里的 on a card about words, the reader having written on in the block since (S1-1b): where what the card did not
+  // show cannot be listed (the browser's storage refusing it), nothing is given up: the card stays (false), the page says
+  // why ("lost"); once the list can be written, given up as ever, those words listed. Before, the change was given up and
+  // those words were nowhere.
+  {
+    const t = open();
+    const host = t.text("甲段落");
+    host.textContent = "甲段落（读者）。";
+    t.net.file = t.net.file.replace("甲段落，写的是开头。", "甲段落（AI）。");
+    t.change(true);
+    await advance(3000);
+    assert.equal(t.conflicts.length, 1);
+    const [conflict] = t.conflicts;
+    host.textContent = "甲段落（读者）。卡片之后写的。";
+    t.change();
+    await advance(100);
+    const set = t.local.set.bind(t.local);
+    let full = true;
+    t.local.set = (key, value) => (full && key === lostKey("demo") ? false : set(key, value));
+    assert.equal(t.autosave.giveUp(conflict), false, "not settled");
+    assert.ok(t.commits.issues.has(conflict.key) && t.warnings.includes("lost") && readLost(t.local, "demo").length === 0, "the card stays, the page says why");
+    full = false;
+    assert.equal(t.autosave.giveUp(conflict), true, "the list written: given up");
+    assert.ok(!t.commits.issues.has(conflict.key) && readLost(t.local, "demo").some((item) => item.html?.includes("卡片之后写的")), JSON.stringify(readLost(t.local, "demo")));
+    t.autosave.close();
+  }
+  // 接受外部的 on a block this load made that someone else's write took out, the reader having written in it since its card
+  // (S1-1b, decideAll's `unshown`): the same, the card undecided while those words cannot be listed.
+  {
+    const t = open(SOURCE, { local: storage() });
+    const read = t.net.file;
+    const made = newHost(t.document, "paragraph");
+    made.textContent = "读者写的第三段。";
+    t.text("甲段落").after(made);
+    t.change(true);
+    await advance(3000);
+    t.net.file = read.replace("乙段落，写的是中间。", "乙段落，Agent 改的。"); // written from what was read before it was made
+    t.autosave.heard(hashOf(t.net.file));
+    await advance(5000);
+    assert.deepEqual(t.reverts.map((entry) => [entry.gone, entry.mine]), [[true, "读者写的第三段。"]]);
+    made.textContent = "读者写的第三段。卡片之后又写的。";
+    t.change();
+    await advance(100);
+    const set = t.local.set.bind(t.local);
+    let full = true;
+    t.local.set = (key, value) => (full && key === lostKey("demo") ? false : set(key, value));
+    assert.equal(await t.autosave.decide(t.reverts[0].key, false), false, "not decided");
+    assert.ok(t.warnings.includes("lost") && readLost(t.local, "demo").length === 0, "the card stays, the page says why");
+    full = false;
+    assert.equal(await t.autosave.decide(t.reverts[0].key, false), true, "the list written: decided");
+    assert.ok(readLost(t.local, "demo").some((item) => item.text?.includes("卡片之后又写的")), JSON.stringify(readLost(t.local, "demo")));
+    t.autosave.close();
+  }
+
+  // The trailing store (S1-7): the crash buffer follows the last change of a run STORE_EVERY after the store before it,
+  // whatever holds commits back. With commits failing (the server unreachable, the next try 30 s off) and the reader typing
+  // within a second of the last store, the words were stored only with that next try; with commits stopped (a refusal),
+  // not at all until the page went away by pagehide.
+  {
+    const t = open();
+    t.net.mode = "offline";
+    const host = t.text("甲段落");
+    host.textContent = "甲段落（第一次）。";
+    t.change(true);
+    for (let index = 0; index < 6; index++) await t.autosave.flush(); // tried again later and later: 30 s now
+    await advance(100);
+    host.textContent = "甲段落（第二次）。";
+    t.change();
+    assert.ok(!JSON.stringify(t.buffer()).includes("第二次"), "not at once: at most once a second");
+    await advance(1000);
+    assert.ok(JSON.stringify(t.buffer()).includes("第二次"), "stored a second after the store before it");
+    assert.equal(t.net.posts.length, 6, "no commit for it before its try");
+    t.autosave.close();
+  }
+  {
+    const t = open();
+    t.net.fetch = async () => ({ status: 409, json: async () => ({ ok: false, reason: "missing" }) });
+    const host = t.text("甲段落");
+    host.textContent = "甲段落（停下前）。";
+    t.change(true);
+    await advance(100);
+    assert.equal(t.autosave.state.stopped, "missing");
+    host.textContent = "甲段落（停下以后）。";
+    t.change();
+    await advance(1000);
+    assert.ok(JSON.stringify(t.buffer()).includes("停下以后"), "stored while commits are stopped");
+    t.autosave.close();
+  }
+  // A crash buffer that cannot be written is said again every 30 s while it cannot, not once only (a word typed takes the
+  // notice away).
+  {
+    const t = open();
+    t.local.failing = true;
+    t.net.mode = "offline";
+    const host = t.text("甲段落");
+    for (const [at, words] of [[0, "一"], [5000, "二"], [31000, "三"]]) {
+      await advance(at);
+      host.textContent = `甲段落（${words}）。`;
+      t.change();
+      await advance(1500);
+    }
+    assert.deepEqual(t.warnings, ["storage", "storage"]);
+    t.autosave.close();
+  }
+
+  // A commit whose answer was never learned and the page went on in that text, kept without what the page knew (S1-4a:
+  // rebase): the file merged someone else's words in with that commit; what the page wrote since is merged with them
+  // again, from what that commit carried, as a page taking the answer in does. Started from the merge, the page's text
+  // (which never had theirs) went over it, theirs gone without a card.
+  {
+    const t = open();
+    t.text("甲段落").textContent = "甲段落（一）。"; // the block gets its id
+    t.change(true);
+    await advance(3000);
+    const host = t.text("甲段落");
+    host.textContent = "甲段落（一）。我的";
+    const sent = { ...t.commits.build().request, known: null };
+    host.textContent = "甲段落（一）。我的，又写的";
+    const request = { ...t.commits.build().request, known: null };
+    t.autosave.close();
+    const local = storage();
+    leave(local, { sent, request });
+    t.net.file = t.net.file.replace("甲段落（一）。", "外部：甲段落（一）。");
+    browser.route = t.net;
+    const result = await recover({ map, storage: local, keys: [pendingKey("demo", "gone")] });
+    const line = t.net.file.match(/[^\n]*甲段落[^\n]*/)?.[0] ?? "";
+    assert.ok(result.sent && line.includes("外部：甲段落（一）。我的，又写的"), `theirs kept, the page's words with them: ${line} ${JSON.stringify(readLost(local, "demo"))}`);
+  }
 } finally {
   stop();
 }
 
-console.log("Checked autosave: a commit whose answer is lost or busy sent again as it went, its id too (no words lost, no conflict with oneself, its answer given again so no write taken for someone else's), the buffer keeping what is on its way and leaving sending nothing more while it is, and otherwise the very commit the buffer holds, a block the file refuses and a block not finished yet holding off the reload and kept in the buffer, the reload check asking again after its wait, versions of its own only for a while, a buffer that cannot be written said, the page asked again with nothing changed looking for nothing again (the same answer, no buffer written, nothing built or sent) and for what changed since anew (a word typed as it goes stored, an answer, a decision), and what a page left: kept while the server is busy, what the file does not take listed before the buffer goes, a commit never answered sent first and the rest going on from it (texts, blocks it made written on or moved; found again exactly from what the page knew when it went, kept through the flush that follows pagehide, blocks added into one it made and put in another order too), what the commits know as JSON and back (what a page of an earlier Gallery kept as sets taken up too), a chip's source with it, the buffer of a page that left answered from its own commit, a buffer of a format it does not know listed instead of sent.");
+console.log("Checked autosave: a commit whose answer is lost or busy sent again as it went, its id too (no words lost, no conflict with oneself, its answer given again so no write taken for someone else's), the buffer keeping what is on its way and leaving sending nothing more while it is, and otherwise the very commit the buffer holds, a block the file refuses and a block not finished yet holding off the reload and kept in the buffer, the reload check asking again after its wait, versions of its own only for a while, a buffer that cannot be written said, the page asked again with nothing changed looking for nothing again (the same answer, no buffer written, nothing built or sent) and for what changed since anew (a word typed as it goes stored, an answer, a decision), and what a page left: kept while the server is busy, what the file does not take listed before the buffer goes, a commit never answered sent first and the rest going on from it (texts, blocks it made written on or moved; found again exactly from what the page knew when it went, kept through the flush that follows pagehide, blocks added into one it made and put in another order too), what the commits know as JSON and back (what a page of an earlier Gallery kept as sets taken up too), a chip's source with it, the buffer of a page that left answered from its own commit, a buffer of a format it does not know listed instead of sent; and the buffer kept whole (GPT S1): what a tab left and its next page could not send kept beside what that page keeps, never taken away by it, a buffer another page wrote while one waited left to that page, every text listed (none dropped past 100, the safety net past 2000), a card given up only once what it did not show is listed, the buffer stored a second after a change whatever holds commits back (a back-off, a stop) and a storage failure said again, a text rebuilt on a merged answer merged again from what was sent.");

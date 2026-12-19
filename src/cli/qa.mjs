@@ -1,95 +1,27 @@
-// gallery qa <slug>... | --all [--tiles] [--blocks <id,…>] [--no-export] [--pictures] (./usage.mjs): looks at each
-// named document's export (<workspace>/exports/<slug>.html, as gallery export wrote it; a document with
-// none yet, or one not made from its doc.html and its component packages as they are now, by the
-// sha256 and the stamps the export carries, is exported first, as gallery export does, unless
-// --no-export) as a reader's browser shows it: the system's Chrome or Edge, headless, at 1024, 736
-// and 360px wide and in a laptop's 1024×768 window, every disclosure open, each Sheet shown in turn
-// and each detail card opened in turn, and says what the checks cannot see, each finding with where it is in the document's file (doc.html, or
-// report.html in an older document):
-//   fail        the page's errors, failed requests, what the export's policy blocked (a file not
-//               embedded), a broken picture, a chart that drew nothing, a chart's text outside its
-//               card or cut by a clip, a formula left as written or that KaTeX refused, the page
-//               wider than the window (what reaches past it: an element, or the words of a text
-//               that cannot break, a long path or URL, in its block)
-//   warn       at 736px and wider, a table's column out of sight or cut (the words of any of its
-//               cells) or its rows below a frame of the kit's height (with how to show them all), a
-//               code block or a formula block whose content scrolls inside its frame of the kit's;
-//               a drawing's texts over each other; a drawing's text its viewBox scales below 11px;
-//               a value axis's tick labels crowding; words past the side of their box in a whole
-//               block or a figure's drawing, over what is beside them, and words or marks there cut
-//               at the bottom of a box that clips them
-//   info        the kit's other layout notes, a code block's title cut to fit, below 736px a code or
-//               formula block that scrolls (pictured), at any width one that scrolls as the author or the reader chose
-//               (a code block's own frame height, its lines unwrapped) or in a disclosure closed in
-//               the file, and the tables that scroll, each named with its line and direction
-//   unverified  no browser, a browser that did not start, a wait that ran out, a state that could
-//               not be reached, a picture not taken
-// Pictures go to <workspace>/.gallery/qa/<slug>/<the run's time>/ (a folder of the run's own, 2026-11-11_14-02-33;
-// the newest RUNS_KEPT runs are kept, each earlier one taken away as a run ends, and what an earlier
-// Gallery kept loose in qa/<slug>/ when one starts: startRun, endRun), each framed by what its element draws (its
-// ::before and ::after, words that run out of it), not cut at its box, at 1024, 736 and 360px: flagged/
-// the flagged elements; changed/ the blocks changed or moved since the baseline, qa/<slug>/blocks.json
-// (a block moved with the edges of the blocks beside it, the moved first; every one of them, blocksToPicture's
-// complete: a run never leaves the Agent a second run to ask for, and a block held by one pictured that its
-// pictures showed at one width and not another is pictured on its own at that width, here, in a second look
-// at the page), and cards/ the cards pictured though not changed (those no look has pictured yet; all of them
-// when there is no baseline, when nothing changed, or when the report's own script or style changed; no more
-// than the twelve a run pictures, changed blocks among them: the rest need no look, nothing changed in them, and
-// stay unseen for a later run), each under a heading of its own; chart cards, code blocks, whole blocks,
-// components, flowcharts and Sheet areas first, then columns and the other figures, then tables; a block another
-// one pictured holds (a table in a Sheet area, the nodes of a new flowchart) in that one's picture,
-// which a Sheet area holding some in another panel has again with that panel shown, a detail card
-// with that card opened; blocks/ the blocks --blocks <id,…> names (instead of changed/ and cards/);
-// tiles/ the page in tiles as it opens, each Sheet panel shown in turn and each detail card opened
-// in tiles of their own (--tiles, instead of changed/ and cards/). It prints the findings (the tables that
-// scroll as information, the findings by level, each look's counts), then, for a run of blocks named, what it
-// left for a plain run, then ONE list, 要看的图（N 张）, the pictures to open: one of each place a FAIL or a
-// WARN names (the narrowest width it was flagged at), the blocks --blocks named, the tiles, by its whole path
-// with what it is, and 不用看：what needs no look (the pictures of the blocks changed and the cards, kept in the
-// run's folder: the checks looked at them; the cards past the twelve, INFO notes, blocks hidden from readers;
-// the user's 2026-11-13: a dozen pictures opened for each change)
-// (checklistSaid; the pictures are named nowhere else), and last the verdict with each look's failures and
-// warnings, ending with the export's absolute path after 离线文件（用户要文件时再给）：, as gallery export prints it.
-// The baseline is the report as a run that failed nothing last looked at it: a run with a failure,
-// one not verified, and a first one with --blocks keep it as it was; a first run (none yet) takes
-// every block as it is but the cards it did not picture, which later runs picture after what
-// changed; a block that showed and that no picture of its holder showed (in the middle of a tall
-// section moved, pictured at its two joins) is not taken as looked at. When there is none, gallery export and gallery open write one of the document
-// as it was before the round of changes (src/cli/qa-baseline.mjs), so that the first look after a
-// revision pictures what it changed.
-// --blocks takes ids split at commas and white space (PowerShell's gallery.ps1 joins `a,b` unquoted
-// into "a b"); one the document has not is refused, before anything is exported or looked
-// at. First, as gallery check and gallery export say them, what the preview wrote of the document as
-// the kit's markup and the 批注 it deleted since a command last said them.
-// Exits 1 when anything fails (or the export it ran first did), 3 when nothing could be looked at at all (no
-// browser, or one that did not start: UNVERIFIED <why>), 4 when the pages were looked at and some places
-// could not be verified (UNVERIFIED lines among the findings: a wait that ran out, a picture not taken),
-// 2 when an export is missing or not made from its doc.html as it is now, with
-// --no-export, or when --blocks names an id no block of the document has, else 0. A warning never fails: do not delete a column or a label to silence one.
-import { spawnSync } from "node:child_process";
+// gallery qa (./usage.mjs): gone with the workspaces in 0.5.0 (it looked at a workspace's document's export, by its slug, at
+// every width). A file is gallery check's, whose look is the one an Agent's writing ends with since 0.4.3: gallery qa <file> says
+// so in one line (问题：… with the gallery check to run instead), exit 1; a slug, and gallery qa with nothing named, are refused as
+// every command refuses one (./arguments.mjs slugRefusal), exit 1.
+//
+// What stays is the engine of a look (lookAt: a page opened in the system's Chrome or Edge, headless, at a window's width, every
+// disclosure open, each Sheet shown in turn and each detail card opened in turn, its findings by kind and level: KINDS, levelOf of
+// src/shared/qa-levels.mjs; its pictures framed by what an element draws), which gallery check's look runs on the cards and whole
+// blocks added or changed (./check-look.mjs), and what its lines are said with (sourceIndex, placeOf, ADVICE, startFailure);
+// gallery block try and gallery page check say their pictures with unopenedSaid.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { packagesOf } from "../render/package-files.mjs";
 import { parseReport } from "../render/report-tree.mjs";
 import { MATH_IGNORED_TAGS } from "../shared/components/math.mjs";
-import { newNames } from "../shared/new-names.mjs";
-import { exportPackagesOf, exportSourceOf, packagesSaid } from "../shared/export-wrap.mjs";
-import { sha256 } from "../shared/files.mjs";
 import { attr } from "../shared/html-tree.mjs";
-import { launcherFile, qaDirectory, reportsDirectory } from "../shared/paths.mjs";
-import { documentDirectory, documentFiles } from "../shared/workspace.mjs";
 import { KINDS, LEVELS, LOOKS, WIDE, WIDTHS, layoutNotesOf, levelOf } from "../shared/qa-levels.mjs";
 import { tableHidesScript } from "../shared/table-hides.mjs";
-import { closed, findBrowser, keepViolations, lookingArguments, ownMessage, settle, startBrowser } from "../transfer/browser.mjs";
-import { documentArguments, UsageError } from "./arguments.mjs";
-import { DELIVERABLE_LINE, deliverablePath } from "./deliverable.mjs";
-import { previewSettled } from "./hand-in.mjs";
-import { previewDeletions, previewRewrites } from "./natural.mjs";
-import { adoptIdless, baselineOf, blocksOf, exportBaselines, packageStamps, pageOf, previewBaseline, rankOf, readBaseline } from "./qa-baseline.mjs";
+import { answerOffline, closed, keepViolations, ownMessage, settle } from "../transfer/browser.mjs";
+import { RetiredError, slugRefusal } from "./arguments.mjs";
+import { adoptIdless, baselineOf, blocksOf, pageOf, rankOf, readBaseline } from "./qa-baseline.mjs";
 
-// What the baseline is and who writes it (src/cli/qa-baseline.mjs), for the tests.
-export { adoptIdless, baselineOf, blocksOf, exportBaselines, pageOf, previewBaseline, rankOf, readBaseline };
+// What a look reads of a document's blocks (src/cli/qa-baseline.mjs), for the tests.
+export { adoptIdless, baselineOf, blocksOf, pageOf, rankOf, readBaseline };
 
 // Every finding gallery qa makes is one of KINDS, at its level (levelOf, src/shared/qa-levels.mjs,
 // which the preview's note reads the kit's layout notes with too), in the windows of LOOKS (three
@@ -264,46 +196,6 @@ export function timeOf(ms) {
   const offset = -date.getTimezoneOffset();
   const zone = `${offset < 0 ? "-" : "+"}${two(Math.floor(Math.abs(offset) / 60))}:${two(Math.abs(offset) % 60)}`;
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}${zone}`;
-}
-
-/**
- * Whether an export was made from a report.html whose sha256 is `now`, as the export says (`said`:
- * exportSourceOf, null for one that says none, made before exports said it or before the kit's
- * names were doc-*: its meta was report-export-source then, and its page in the old names): { stale, why } (why:
- * how the export differs, "" when it does not). The bytes are what count, never when the files were
- * written: a report.html restored from a snapshot, or a data directory copied, keeps or loses its
- * times as it may, and an export of the same text is still that text's. An export holds the component
- * packages too: `packages`, what it says it holds and what the document's instances are of now, each as
- * packagesSaid says them; of the same text, it is stale when those differ (`packaged`).
- */
-export function staleExport(said, now, packages = { said: "", now: "" }) {
-  if (said === now) return packages.said === packages.now ? { stale: false, why: "" } : { stale: true, packaged: true, why: `it holds ${packages.said || "no custom block"}, the workspace has ${packages.now || "none of them"}` };
-  return { stale: true, why: said ? `made from a text whose sha256 is ${said.slice(0, 12)}…, the file's is ${now.slice(0, 12)}…` : "it does not say which text it was made from: made before exports said it, or before the kit's names were doc-* (2026-10-26), whose pages gallery qa no longer reads" };
-}
-
-/**
- * The export gallery qa looks at for `slug`: { file, sha256, time: when it was written }, or {
- * problem } when there is no report, no export (`missing`), or one not made from the report's
- * report.html as the file is now and from the component packages as they are now (staleExport, by the
- * sha256 of its bytes and the packages' stamps the export carries: `stale`, with `why`, `edited` when it
- * says another text it was made from, `packaged` when it is of this text and holds other packages),
- * unless `made`: one it just made, which the report may have changed after (the user typing in the preview).
- */
-export async function exportOf(slug, { made = false } = {}) {
-  const source = documentFiles(documentDirectory(slug, reportsDirectory)).html;
-  const file = deliverablePath(slug);
-  const [sourceBytes, fileStat] = await Promise.all([fs.readFile(source).catch(() => null), fs.stat(file).catch(() => null)]);
-  if (!sourceBytes) return { problem: `${slug}: no document (${source})` };
-  if (!fileStat) return { problem: `${slug}: no export (${file}): run gallery export ${slug} first`, missing: true };
-  const bytes = await fs.readFile(file);
-  const text = bytes.toString("utf8");
-  const said = exportSourceOf(text);
-  const packages = { said: exportPackagesOf(text), now: packagesSaid(packagesOf(sourceBytes.toString("utf8"))) };
-  const { stale, why, packaged = false } = staleExport(said, sha256(sourceBytes), packages);
-  if (stale && !made) {
-    return { problem: `${slug}: ${file} is not of ${source} as it is now (${why}): run gallery export ${slug} first`, stale: true, why, edited: Boolean(said) && !packaged, packaged };
-  }
-  return { file, sha256: sha256(bytes), time: fileStat.mtimeMs };
 }
 
 // Of `values` (distinct), the indices of a longest run that rises all along (a longest strictly
@@ -1569,6 +1461,9 @@ export async function lookAt(browser, file, look, { out, tiles = false, blocks =
     if (response.status() >= 400 && response.request().frame() === page.mainFrame()) say("request", `${name(response.url())}: HTTP ${response.status()}`, { url: response.url() });
   });
   await keepViolations(page);
+  // The file as it is, with the offline policy in its answer (src/transfer/browser.mjs answerOffline): its scripts run as
+  // an export's do, nothing of them reaching the network or this computer's services, whatever the file says.
+  await answerOffline(page, address, await fs.readFile(file));
   await page.evaluateOnNewDocument(`globalThis.__qaUrlName = ${urlName}; globalThis.__qaTableHides = ${tableHidesScript()};`);
   await page.setViewport({ width, height });
   // In the light theme, whatever the system's (the same pictures from one machine to the next); motion as it is.
@@ -1844,8 +1739,6 @@ const slashed = (file) => file.split(path.sep).join("/");
 const plural = (count, word, words = `${word}s`) => `${count} ${count === 1 ? word : words}`;
 // The looks a finding was seen in, as a line says them: "1024, 1024×768, 736px".
 const looksSaid = (labels) => `${labels.join(", ")}px`;
-// A look as the counts and the last line name it: "1024px", "1024×768".
-const lookSaid = (label) => (label.includes("×") ? label : `${label}px`);
 // A look's disclosures as its line says them: how many, and that those closed in the file were
 // opened for the pictures ("2 disclosures (closed in the file, opened for the pictures)").
 export function disclosuresSaid({ details, closed }) {
@@ -1892,10 +1785,6 @@ export function unopenedSaid(runs, { first = [] } = {}) {
   return `提示：${plural(count, "picture")} in ${where}${shows.length ? ` (the whole of it: ${shows.join(", ")})` : ""}: none needs opening; open one when you want to see it`;
 }
 
-/** How many runs of a document gallery qa keeps the pictures of (qa/<slug>/<time>/): the newest; each earlier one is taken away when a run ends. */
-export const RUNS_KEPT = 5;
-// A run's folder name: its time, as the clock on the wall reads it (2026-11-11_14-02-33), a number after it when another run of the same second came first.
-const RUN_FOLDER = /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?$/;
 // What gallery qa kept in qa/<slug>/ before every run had a folder: taken away when a run starts (a run's pictures are in its own folder now).
 const OLD_FOLDERS = ["flagged", "changed", "cards", "blocks", "tiles"];
 
@@ -1924,53 +1813,6 @@ export async function startRun(out, date = new Date()) {
   }
 }
 
-/**
- * A run's folder once it is over: the folders in it that took no picture taken away, the run's own too
- * when it took none (so that a run with nothing to picture displaces no earlier one); then every run of
- * `out` but the newest `keep` taken away. Resolves to the names removed.
- */
-export async function endRun(out, directory, keep = RUNS_KEPT) {
-  for (const name of await fs.readdir(directory).catch(() => [])) await fs.rmdir(path.join(directory, name)).catch(() => {}); // only an empty one goes
-  await fs.rmdir(directory).catch(() => {});
-  const runs = (await fs.readdir(out).catch(() => [])).filter((name) => RUN_FOLDER.test(name)).sort().reverse();
-  const old = runs.slice(keep);
-  for (const name of old) await fs.rm(path.join(out, name), { recursive: true, force: true });
-  return old;
-}
-
-/**
- * The list gallery qa ends with, before its verdict (`reports`: describeLooks's `pictures` of each document
- * looked at, { slug, folder, sections: [{ title, items: [{ count, names, text }] }], unneeded: [what needs
- * no look], kept: the pictures kept and not listed }): "要看的图（N 张）", the pictures to open in the order to
- * open them, in sections (the places a FAIL or a WARN names, one picture each; the blocks a run was asked to
- * picture; the tiles), numbered, each by its whole path and what it is; "要看的图（0 张）" when nothing needs a
- * look; then "不用看：" with what needs none (a plain run's pictures of the blocks changed and the cards among
- * it); then where the pictures are and how long. [] when the run took no picture and has nothing to say of any.
- */
-export function checklistSaid(reports, { all = false } = {}) {
-  const documents = reports.filter(Boolean);
-  const total = documents.reduce((sum, { sections }) => sum + sections.reduce((own, { items }) => own + items.reduce((count, each) => count + each.count, 0), 0), 0);
-  const many = documents.length > 1;
-  const unneeded = documents.flatMap(({ slug, unneeded: each }) => each.map((words) => (many ? `${slug}: ${words}` : words)));
-  if (!total && !unneeded.length) return [];
-  const kept = documents.reduce((sum, { kept: own = 0 }) => sum + own, 0);
-  const lines = [all ? `这次拍的图（${total} 张）：按需要打开，不用全看` : `要看的图（${total} 张）：${total ? "标出问题的地方各一张，文字说不清时再打开" : "没有要看的图"}`];
-  let number = 0;
-  for (const { slug, folder, sections } of documents) {
-    for (const { title, items } of sections) {
-      lines.push(`  ${many ? `${slug}: ` : ""}${title}:`);
-      for (const { names, text: words } of items) lines.push(`    ${++number}. ${names.map((name) => (path.isAbsolute(name) || !folder ? name : `${slashed(folder)}/${name}`)).join(", ")}  ${words}`);
-    }
-  }
-  lines.push(`不用看：${unneeded.length ? `${unneeded.join("；")}。` : "其余的都没有问题。"}`);
-  if (total || kept) for (const { slug, folder } of documents) if (folder) lines.push(`图在 ${slashed(folder)}/（每次运行一个新文件夹，qa/${slug}/ 下只留最近 ${RUNS_KEPT} 次，更早的已删）`);
-  return lines;
-}
-
-// What the last line says before the deliverable's absolute path: gallery export's label (src/cli/deliverable.mjs).
-export const HAND_OVER = DELIVERABLE_LINE;
-// What to do when nothing could be looked at (UNVERIFIED): SKILL.md's own look, said in the line.
-export const LOOK_YOURSELF = "say in the handoff that the document's layout was not checked (take no pictures of your own unless the user asks).";
 /** Why the browser did not start (startBrowser's error), without puppeteer's advice on a profile in use: an Agent cannot act on it. */
 export const startFailure = (error) => tidy(error?.message).replace(/\s*Use a different `?userDataDir`? or stop the running browser first\.?/gi, "").slice(0, 300);
 // What a finding of a kind asks of the author, said once under its lines, whatever its level: what
@@ -1999,8 +1841,6 @@ export function adviceOf(group) {
   const sideways = words.some((said) => / wide, its frame /.test(said));
   return [...(!sideways || words.some((said) => / tall, its frame /.test(said)) ? [ADVICE["code-scrolls"]] : []), ...(sideways ? [CODE_SIDEWAYS] : [])];
 }
-// The last line when nothing failed and something warned.
-export const WARNED = "none is a failure: each says what to do if it matters to the reader (never delete a column or a label to silence one)";
 // What a line of a table that scrolls says of it: information, not a finding to fix.
 export const SCROLLS = "a reader scrolls it: not a problem";
 
@@ -2232,226 +2072,12 @@ export function notPicturedLine(blocks, slug = "<slug>") {
   return `Not pictured by this run, which pictures the blocks named alone: ${parts.join("; ")}. gallery qa ${slug} pictures them.`;
 }
 
-/**
- * The last lines gallery qa prints (`total`: the places of each level, describeLooks's `levels`
- * added up over the reports; `looks`: [{ label, fail, warn }] added up by look; `handed`: the exports
- * looked at, [{ slug, file: its absolute path, first: why this run exported it first ("stale",
- * "missing") or null }]), joined by line breaks: the verdict, each look's failures and warnings
- * repeated in it, what to do next, the other pictures there are (as commands, of the report when
- * there is one) and which exports this run made first; then, last, each export's line as gallery
- * export prints it, HAND_OVER and its absolute path alone (on the verdict's line, an Agent read the
- * path as part of the advice before it: found testing the skill with Agents, 2026-10-28). `unpictured`: the run
- * took no picture, having nothing to picture (no block changed, no card, nothing flagged), so that what
- * to do next is the run of tiles, not the pictures above (found testing the skill with Agents, 2026-11-02).
- */
-export function verdictOf(total, looks, handed = [], { unpictured = false } = {}) {
-  const each = looks.map(({ label, fail, warn }) => `${lookSaid(label)} fail ${fail}, warn ${warn}`).join("; ");
-  const counts = each ? ` (${each})` : "";
-  const first = { stale: "its file had changed since its export", missing: "it had none yet" };
-  const made = handed.filter(({ first: why }) => why).map(({ slug, first: why }) => `${handed.length > 1 ? `${slug} was` : "It was"} exported first by this run (${first[why]}).`);
-  const end = `${made.length ? `. ${made.join(" ")}` : ""}${handed.map(({ file }) => `\n${HAND_OVER}${file}`).join("")}`;
-  if (total.fail) return `问题：failures at ${plural(total.fail, "place")}${counts}: fix them in the document's doc.html (report.html in an older document), then run this again (it exports first)${end}`;
-  if (total.unverified) return `下一步：nothing failed${counts}; not verified at ${plural(total.unverified, "place")}: say so when you hand the document over${end}`;
-  if (total.warn) return `下一步：nothing failed${counts}; warnings at ${plural(total.warn, "place")} to read, ${WARNED}${end}`;
-  // Nothing found: nothing to open, whether or not anything was pictured (unpictured: no card and no block changed).
-  return `下一步：nothing found${counts}: no picture to open; hand the document over${unpictured ? " (nothing to picture: no card and no block changed)" : ""}${end}`;
-}
-
 // ---------- the command ----------
 
-/**
- * What gallery qa says as it exports `slug` first: why, in a reader's words (the export's path
- * named), never the hashes that refuse it with --no-export, which read as an error before an export
- * that went well (found testing the skill with Agents, 2026-10-29): no export yet; the file changed since the last
- * export (`edited`: the export says the text it was made from, another); a component package it holds
- * changed (`packaged`); or an export by a Gallery before exports said it.
- */
-export function exportingFirst(slug, { missing = false, edited = false, packaged = false } = {}) {
-  const file = deliverablePath(slug);
-  const name = path.basename(documentFiles(documentDirectory(slug, reportsDirectory)).html);
-  const why = missing ? `no export yet (${file})`
-    : edited ? `${name} changed since the last export (${file})`
-      : packaged ? `a custom block it uses changed since the last export (${file})`
-      : `the last export (${file}) does not say which text it was made from (an older Gallery's)`;
-  return `exporting first: ${why}, as gallery export ${slug} does (--no-export: refuse instead)`;
-}
-
-// A document with no export yet, or one not made from its doc.html as the file is now (of another
-// text: the user typed in the page since, the file was changed after the export, or restored, or
-// the export is older than the sha256 it would carry), is exported first, as gallery export does (the
-// hand-in: the file written as the kit's markup, every block given an id; then the checks): the
-// gallery command run as a child (its launcher, paths.mjs launcherFile, with export, in this workspace: GALLERY_WORKSPACE, its
-// cwd the workspace's folder), its output said as gallery export says it. Which of them it exported:
-// those whose export is now of their file as it is (exportOf, `made`: the document may have
-// changed after it, the user typing in the page).
-async function exportFirst(stale) {
-  for (const [slug, { missing, edited, packaged }] of stale) console.log(`${slug}: ${exportingFirst(slug, { missing, edited, packaged })}`);
-  const before = new Map(await Promise.all(stale.map(async ([slug]) => [slug, await fs.stat(deliverablePath(slug)).then((stat) => stat.mtimeMs, () => null)])));
-  const ran = spawnSync(process.execPath, [launcherFile, "export", ...stale.map(([slug]) => slug)], { cwd: reportsDirectory, encoding: "utf8", env: { ...process.env, GALLERY_WORKSPACE: reportsDirectory }, maxBuffer: 256 * 1024 * 1024 });
-  if (ran.stdout) process.stdout.write(ran.stdout);
-  if (ran.stderr) process.stderr.write(ran.stderr);
-  if (ran.error) console.error(`the export did not run: ${ran.error.message}`);
-  const made = [];
-  for (const [slug] of stale) {
-    const time = await fs.stat(deliverablePath(slug)).then((stat) => stat.mtimeMs, () => null);
-    if (time !== null && time !== before.get(slug) && !(await exportOf(slug, { made: true })).problem) made.push(slug);
-  }
-  return made;
-}
-
-/**
- * The block ids --blocks gives (`value`: its value), split at commas and white space: PowerShell
- * passes `--blocks a,b,c` unquoted as an array, which npm's gallery.ps1 joins with spaces into one
- * argument ("a b c", found testing the skill with Agents, 2026-10-29); a block id holds neither.
- */
-export const namedBlocks = (value) => String(value ?? "").split(/[\s,]+/).filter(Boolean);
-
-/** The ids of `named` (namedBlocks') that no block of report text `html` has, each once, in the order named. */
-export function unknownBlocks(html, named) {
-  const blocks = blocksOf(html);
-  return [...new Set(named)].filter((id) => !blocks.has(id));
-}
-
-/** What gallery qa says (exit 2) of the ids --blocks names that no block of report file `file` has (`unknown`: unknownBlocks'). */
-export const unknownBlocksSaid = (file, unknown) => `--blocks: no block of ${file} has the id${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}: nothing was looked at and no picture removed. Name ids as gallery qa prints them (data-block-id in the file).`;
-
-/** gallery qa (./usage.mjs; gallery.mjs runs it). */
+/** gallery qa (./usage.mjs; gallery.mjs runs it): refused in one line, exit 1 (above). */
 export async function run(argv) {
-  const { slugs, options, values } = await documentArguments({ options: ["--tiles", "--no-export", "--pictures"], values: ["--blocks"], argv });
-  const named = values.has("--blocks") ? namedBlocks(values.get("--blocks")) : null;
-  if (named?.length === 0) throw new UsageError("--blocks takes block ids: --blocks <id,…>");
-  if (named && slugs.length !== 1) throw new UsageError("--blocks names blocks of one document: name one.");
-  const found = new Map();
-  const problems = [];
-  for (const slug of slugs) {
-    const own = await exportOf(slug);
-    if (own.problem && !((own.stale || own.missing) && !options.has("--no-export"))) problems.push(own.problem);
-    found.set(slug, own);
-  }
-  if (problems.length) {
-    console.error(problems.join("\n"));
-    process.exit(2);
-  }
-  // The blocks named, each the document's, before anything is exported, emptied or looked at (testing
-  // the skill with Agents, 2026-10-29: ids the document has not pictured nothing, the run before's
-  // pictures were removed, and the verdict said "nothing found", exit 0).
-  if (named) {
-    const file = documentFiles(documentDirectory(slugs[0], reportsDirectory)).html;
-    const unknown = unknownBlocks(newNames(await fs.readFile(file, "utf8").catch(() => "")), named);
-    if (unknown.length) throw new UsageError(unknownBlocksSaid(path.resolve(file), unknown));
-  }
-  // What the preview wrote and the 批注 it deleted since a command last said them, first, as gallery
-  // check and gallery export say them (an Agent whose last command is gallery qa heard of
-  // neither), the server's check of the 批注 against the file as it is now run first.
-  await previewSettled(slugs);
-  await previewRewrites(slugs);
-  await previewDeletions(slugs);
-  const stale = [...found].filter(([, own]) => own.stale || own.missing);
-  // Why each report this run exported first was exported, for the last line.
-  const first = new Map(stale.map(([slug, own]) => [slug, own.missing ? "missing" : "stale"]));
-  if (stale.length) {
-    const made = await exportFirst(stale);
-    const failed = stale.map(([slug]) => slug).filter((slug) => !made.includes(slug));
-    for (const slug of made) found.set(slug, await exportOf(slug, { made: true }));
-    if (failed.length) {
-      console.error(`问题：${failed.join(", ")}: the export failed (above), so nothing was looked at: fix what it says, then run this again`);
-      process.exit(1);
-    }
-  }
-  const exports = found;
-  const handed = [...exports].map(([slug, { file }]) => ({ slug, file, first: first.get(slug) ?? null }));
-  // Without a browser, or with one that does not start, nothing is looked at: the exports it would
-  // have looked at are named, and so is why and what to do; then each deliverable's line.
-  const unverified = (why, todo) => {
-    for (const [slug, { sha256: hash, time }] of exports) console.log(`${slug}: ${deliverablePath(slug)} sha256 ${hash}, exported ${timeOf(time)}`);
-    console.log(`UNVERIFIED ${why}: nothing was looked at. ${todo}`);
-    for (const { file } of handed) console.log(`${HAND_OVER}${file}`);
-    process.exit(3);
-  };
-  const executablePath = findBrowser();
-  if (!executablePath) unverified("no Chrome, Edge or Chromium found (GALLERY_BROWSER=<its executable> picks one)", `Install Chrome or Edge, or ${LOOK_YOURSELF}`);
-  // The browser started by this process (startBrowser: never puppeteer's launch, whose kill printed
-  // taskkill's error on Windows), in a fresh profile, a launch that failed tried once more with
-  // another; closed on every way out (the finally below; a failure to start leaves none running).
-  const started = await startBrowser({ executablePath, args: lookingArguments() })
-    .catch((error) => unverified(`the browser ${executablePath} did not start, twice, each time with a fresh profile (${startFailure(error)}; GALLERY_BROWSER=<its executable> picks another)`, `Run gallery qa once more; if it says UNVERIFIED again, ${LOOK_YOURSELF}`));
-  const { browser } = started;
-  const total = Object.fromEntries(LEVELS.map((level) => [level, 0]));
-  const perLook = new Map(); // a look's label -> { label, fail, warn } over the reports
-  let pictured = false; // whether a report had anything to picture, or a look took a picture
-  const listed = []; // each report's pictures for the list at the end (describeLooks's `pictures`)
-  try {
-    for (const [slug, { file, sha256: hash, time }] of exports) {
-      // What the looks before saw of the report's blocks (kept in qa/<slug>/blocks.json), to picture
-      // those changed or moved since; the blocks given an id since and as they were, known as they
-      // were (adoptIdless).
-      const out = path.join(qaDirectory, slug);
-      const record = path.join(out, "blocks.json");
-      console.log(`${slug}: ${deliverablePath(slug)} sha256 ${hash}, exported ${timeOf(time)} (${path.basename(executablePath)}, headless)`);
-      const sourceFile = documentFiles(documentDirectory(slug, reportsDirectory)).html;
-      const html = newNames(await fs.readFile(sourceFile, "utf8")); // its old names new, as the export made them (shared/old-names.mjs)
-      const blocks = blocksOf(html);
-      const before = adoptIdless(blocks, readBaseline(await fs.readFile(record, "utf8").catch(() => null)));
-      const page = pageOf(html);
-      const packages = packageStamps(html);
-      const chosen = blocksToPicture(blocks, before, named, { tiles: options.has("--tiles") && !named, page, packages, complete: true });
-      const tiles = options.has("--tiles") || Boolean(chosen.tiles);
-      if (tiles || chosen.ids.length) pictured = true;
-      // Each run pictures into a folder of its own, qa/<slug>/<its time>/ (the last RUNS_KEPT are kept, the
-      // earlier taken away when it ends: endRun), in the folders of its kind: what it flags into flagged/
-      // (every run), the blocks into blocks/ (those named), or changed/ and cards/ (the cards pictured
-      // though not changed), the page into tiles/.
-      const runFolder = await startRun(out);
-      const folders = { flagged: path.join(runFolder.directory, "flagged"), blocks: path.join(runFolder.directory, named ? "blocks" : "changed"), tiles: path.join(runFolder.directory, "tiles") };
-      const cardsFolder = path.join(runFolder.directory, "cards");
-      folders.folders = new Map(chosen.groups.flatMap((group) => group.ids.map((id) => [id, group.kind === "cards" ? cardsFolder : folders.blocks])));
-      for (const folder of [folders.flagged, ...(named ? [folders.blocks] : !chosen.tiles ? [folders.blocks, cardsFolder] : []), ...(tiles ? [folders.tiles] : [])]) await fs.mkdir(folder, { recursive: true });
-      const whole = [...blocks].filter(([, { whole: own }]) => own).map(([id]) => id);
-      const drawn = [...blocks].filter(([, { figure }]) => figure).map(([id]) => id);
-      // The looks at once, each in a context of its own, its pictures named by its look (no two share a
-      // file): a third of the time of one after another, the same findings and pictures. The laptop's
-      // window waits for the look of its width before it, whose findings it leaves out (`known`).
-      const lookOf = (look, known = null) => lookAt(browser, file, look, { out: folders, tiles: tiles && !look.laptop, blocks: look.laptop ? [] : chosen.ids, around: chosen.around, held: look.laptop ? new Map() : chosen.held, whole, drawn, known: look.laptop ? known : null });
-      const running = [];
-      for (const [at, look] of LOOKS.entries()) {
-        const before = look.laptop ? LOOKS.slice(0, at).findIndex((other) => !other.laptop && other.width === look.width) : -1;
-        running.push(before === -1 ? lookOf(look) : running[before].then((seen) => lookOf(look, new Set(seen.findings.map(findingKey)))));
-      }
-      const ended = await Promise.allSettled(running); // every look over before the browser closes, one that threw among them
-      const threw = ended.find(({ status }) => status === "rejected");
-      if (threw) throw threw.reason;
-      const looks = ended.map(({ value: seen }, at) => ({ ...LOOKS[at], ...seen }));
-      if (looks.some((look) => look.pictures.length)) pictured = true;
-      // A block held by one pictured whose holder's pictures showed it at some width and not another (the middle
-      // of a tall section moved): pictured on its own at that width, here, so that no second run is asked for.
-      for (const [at, own] of looks.entries()) {
-        const ids = [...missedWidths(looks)].filter(([, labels]) => labels.includes(own.label ?? String(own.width))).map(([id]) => id);
-        if (!ids.length || own.laptop) continue;
-        const more = await lookAt(browser, file, own, { out: folders, blocks: ids, whole, drawn, known: new Set(own.findings.map(findingKey)) });
-        const done = new Set(more.pictures.filter(({ block }) => block !== undefined).map(({ block }) => block));
-        looks[at] = { ...own, pictures: [...own.pictures, ...more.pictures.filter(({ block }) => block !== undefined)], held: { covered: [...new Set([...own.held.covered, ...done])], missed: own.held.missed.filter((id) => !done.has(id)) } };
-        if (done.size) pictured = true;
-      }
-      const { lines, levels, looks: counted, pictures: listing } = describeLooks(looks, sourceIndex(html, path.basename(sourceFile)), { ...chosen, tags: new Map([...blocks].map(([id, { tag }]) => [id, tag])) }, { folder: runFolder.directory, slug, all: options.has("--pictures") });
-      listed.push(listing);
-      console.log(lines.join("\n"));
-      for (const level of LEVELS) total[level] += levels[level];
-      for (const { label, fail, warn } of counted) {
-        const sum = perLook.get(label) ?? { label, fail: 0, warn: 0 };
-        perLook.set(label, { label, fail: sum.fail + fail, warn: sum.warn + warn });
-      }
-      // The blocks as now looked at (nextBaseline), or as kept before when this look changes nothing
-      // (a failure found, a look not verified).
-      const verified = looks.every((look) => look.counts && !look.findings.some((finding) => finding.kind === "unverified"));
-      const kept = nextBaseline(blocks, before, chosen, { named, verified, failed: levels.fail > 0, seen: seenOf(chosen, looks), page, packages }) ?? before;
-      if (kept) await fs.writeFile(record, `${JSON.stringify(kept)}\n`);
-      await endRun(out, runFolder.directory);
-    }
-  } finally {
-    await started.close();
-  }
-  const checklist = checklistSaid(listed, { all: options.has("--pictures") });
-  if (checklist.length) console.log(checklist.join("\n"));
-  console.log(verdictOf(total, [...perLook.values()], handed, { unpictured: !pictured }));
-  process.exitCode = total.fail ? 1 : total.unverified ? 4 : 0;
+  const { namesFile } = await import("./markdown-docs.mjs");
+  const words = argv.filter((word, at) => !word.startsWith("-") && argv[at - 1] !== "--blocks");
+  if (words.length && words.every((word) => namesFile(word))) throw new RetiredError(`gallery qa 不收文件（新加和改过的卡片、整体块由 gallery check 拍图给你看）：改用 gallery check ${words.map((word) => (/\s/.test(word) ? `"${word}"` : word)).join(" ")}`);
+  throw new RetiredError(slugRefusal(words.find((word) => !namesFile(word)) ?? "", { none: words.length === 0 }));
 }

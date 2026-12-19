@@ -14,8 +14,8 @@ import { KEYS, OLD_KEYS } from "../renamed-storage.mjs";
 // too, is made again in the language chosen. Without a choice: the browser's language (Chinese for
 // zh-*, else English).
 
-/** The languages, by code, each named in itself. */
-export const LANGUAGES = { zh: "中文", en: "English" };
+/** The languages, by code, each named in itself (设置 › 界面语言 shows them: 简体中文, as the user wrote it on 2026-12-17, was 中文). */
+export const LANGUAGES = { zh: "简体中文", en: "English" };
 const KEY = KEYS.language;
 
 function stored() {
@@ -35,6 +35,11 @@ function inUse(kept, browser) {
 
 /** The language in use: "zh" or "en". */
 export const language = inUse(stored(), globalThis.navigator?.language);
+/**
+ * The language the kept choice says now, "zh" or "en": another tab or window of the origin may have chosen another since this page
+ * loaded (the workbench then loads again in it: workspace/commands.ts followLanguage). `language` stays what this page speaks.
+ */
+export const keptLanguage = () => inUse(stored(), globalThis.navigator?.language);
 // The language t() says things in: the one in use, but while inLanguage runs.
 let speaking = language;
 
@@ -56,6 +61,14 @@ export const languageScript = () => {
   // KEYS' own, else the old name's (src/shared/renamed-storage.mjs carries it over as the UI's modules load).
   return `document.currentScript.remove(); (() => { const inUse = ${inUse}; (${run})(${JSON.stringify([KEY, OLD_KEYS.language])}, ${JSON.stringify(Object.keys(LANGUAGES))}, navigator.language); })();`;
 };
+
+/**
+ * Speak `code` from now on in this page, kept nowhere: a page whose language its server says (the embed's windowed page, whose
+ * panel's language is the host's, src/editor/page/embed-stream.mjs), set before its words are made. Another value, nothing.
+ */
+export function speakIn(code) {
+  if (Object.hasOwn(LANGUAGES, code)) speaking = code;
+}
 
 /** Keep `code` as the language (the workbench reloads after, so everything is made in it). */
 export function chooseLanguage(code) {

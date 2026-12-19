@@ -11,7 +11,10 @@ import { t } from "../../../shared/i18n/index.mjs";
 // does not open or close it (`click`).
 
 /** A disclosure made again from the clipboard's description (its type's `build`, builders.mjs). */
-export function build({ doc, block, inline, inner }) {
+export function build({ doc, block, inline, inner, one }) {
+  // An Obsidian callout a page of before 2026-12-17 copied as a disclosure marked with its type: the callout it is, made by its
+  // own type's build (a quote of its type).
+  if (typeof block.callout === "string") return one({ ...block, type: "obsidianCallout" });
   const details = newDetails(doc);
   detailsTitle(details).append(...inline(block.html));
   if (block.blocks.length > 0) detailsContent(details).replaceChildren(...inner(block.blocks));
@@ -61,7 +64,7 @@ const STYLE = `
   [data-ge-editing] .doc-details > summary:active:not(:has(.doc-details-summary-label:hover))::after { background-color: var(--doc-code-pressed); }
 `;
 
-/** A disclosure's title, with what the editor gives it: struct (a structural undo step), say and limitText. */
+/** A disclosure's title, with what the editor gives it: struct (a structural undo step), say, limitText. */
 export function create({ struct, say, limitText }) {
   addStyle(STYLE);
   addStyle(EMPTY);

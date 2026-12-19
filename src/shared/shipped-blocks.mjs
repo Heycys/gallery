@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeCatalogRead, isPicture } from "./component-catalog.mjs";
 import { GALLERY_SCOPE } from "./components/installed.mjs";
 import { packsDirectory } from "./paths.mjs";
-import { PACKAGE_MANIFEST, layoutOf } from "./workspace.mjs";
+import { PACKAGE_MANIFEST, layoutOf } from "./places.mjs";
 
 // Gallery's own custom blocks (自带块): the blocks of Gallery's own block packs (./block-packs.mjs), a
 // folder each in the package (src/packs/<pack>/<name>/ in the source checkout, packs/<pack>/<name>/ in
@@ -205,8 +205,10 @@ const looked = new Map(); // a workspace's root and a shipped block's folder -> 
 let told = () => {}; // where followShipped tells what it did when it is not given a log: the server's (followOnRead)
 
 // What followShipped did, as lines of the log.
+// Said of the folder the blocks are in (the asset folder's components/, a scratch folder's own: layoutOf), never of the root that names it.
 function followedLines(root, { updated, kept, failed }) {
   const lines = [];
+  root = layoutOf(root).components;
   if (updated.length) lines.push(`Gallery's own blocks in ${root}, as they were added, updated to this Gallery's: ${updated.map(({ id, from, to }) => `${id} ${from ?? "?"} -> ${to}`).join(", ")}`);
   for (const { id, version, shipped } of kept) lines.push(`${id} in ${root} was changed after it was added, so it stays at ${version ?? "its version"}: Gallery's is ${shipped} (设置 › 组件列表 says how to take it)`);
   for (const { id, to, why } of failed) lines.push(`${id} in ${root} could not be updated to Gallery's ${to}: ${why}`);

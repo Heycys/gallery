@@ -1,4 +1,5 @@
 import { TEXTS_KEPT, createCommits, nodeHTML, writtenHTML } from "./commit.mjs";
+import { largeMarkdown } from "./core.mjs";
 import { randomRequestId } from "../../shared/ids.mjs";
 import { heardKey as heardKeyOf } from "../../shared/session.mjs";
 import { keepView } from "../../shared/kept-view.mjs";
@@ -66,7 +67,12 @@ const BURST = 4000; // a burst: the least time the file has been still before th
 const BURST_MOST = 12000; // …and the most (one and a half of the gap between its last two writes between them)
 const CATCH_UP = 20000; // a burst going on: how long a page shows what it opened on before it shows the file anyway…
 const READER_IDLE = 3000; // …to a reader who has not touched the page for this long
-const STORE_EVERY = 1000; // the crash buffer while typing, at most this often
+const STORE_EVERY = 1000; // the crash buffer while typing, at most this often (and the last change of a run this long after the store before it)
+// Budget for an optional second copy of the page, never the edits or their words.
+// A large Markdown page can cost 23 million characters to pack. Check the lower
+// bound before even the first DOM clone there. Else wait for an actual refusal.
+const LARGE_SNAPSHOT = 5 * 2 ** 20;
+const WARN_AGAIN = 30000; // the crash buffer that cannot be written: said again this long after it was said, while it still cannot
 const JOURNAL_FOR = 60 * 60 * 1000; // how long a committed text is checked for being put back
 const JOURNAL_SIZE = 100_000; // the most characters one document's journal keeps (the newest entries)
 const OWN_FOR = 5000; // how long the live-reload channel may still announce a version this page wrote
@@ -110,12 +116,15 @@ function folded(texts, requests) {
 
 /**
  * map: the page's map (slug, version, token); commits: createCommits(); blocked(): commits wait
- * (an input method is composing); changedAt(): when the reader last changed anything; holding(asked):
+ * (an input method is composing); writes(): false while the page follows (split-follow.mjs: no commit by the timer, a flush still); changedAt(): when the reader last changed anything; holding(asked):
  * the reader is in the middle of something (a press, a drag), so the page does not reload by
  * itself (`asked`: the page asked to be shown again itself, reloadSoon, where someone else's write
  * alone came before); refresh(): the state changed; applied(result, receipt): a commit was taken in;
  * failed(reason, message): a commit that cannot go through as it is (not a lost connection);
- * warn("storage"): the crash buffer could not be written; storage: localStorage
+ * warn("storage"): the crash buffer could not be written (said again every WARN_AGAIN while it cannot); warn("lost"): what
+ * a card did not show could not be listed, the card left standing (giveUp, decideAll, keepUnshown); makeRoom(key, value): room made for it when the browser refused it
+ * (text-view/kept.mjs createKeptRoom: closed text pages' kept words, told to their files; true once written), before warn;
+ * storage: localStorage
  * (get/set/remove/keys); tab(): this tab's id (a duplicated tab takes a new one); notice(): what the
  * page says after it reloads by itself (a merge it just made), or null; session: sessionStorage
  * (get/remove), read once for the journal an earlier Gallery kept there; reverted(entries): texts, blocks and components' writes of the reader's that
@@ -128,7 +137,7 @@ function folded(texts, requests) {
  * someone else's write shown where the page stands (pull/apply.mjs: { outcome, version, journal }), or null
  * (the switch off: every write shown by loading the page anew).
  */
-export function createAutosave({ map, commits, blocked, changedAt, holding = () => false, refresh, applied, failed, warn = () => {}, storage, tab, notice = () => null, session = null, reverted = () => {}, lapsed = () => {}, listed = () => {}, before = () => null, pull = null }) {
+export function createAutosave({ map, commits, blocked, writes = () => true, changedAt, holding = () => false, refresh, applied, failed, warn = () => {}, makeRoom = () => false, storage, tab, notice = () => null, session = null, reverted = () => {}, lapsed = () => {}, listed = () => {}, before = () => null, pull = null }) {
   let known = map.version; // the file's version as the page last knew it
   // Versions this page's commits wrote (and the one it opened on), in order, and when: the
   // live-reload channel announces them too, a little later, in the order they were written. Only
@@ -166,6 +175,16 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   let swapping = false;
   let partial = null; // the last pull that held blocks back: { version, held, wait }, so that it is not read again and again
   let heldWait = 0; // how long the last pull that waited for the caret or a selection to leave a unit the write takes out or moves waits
+  // The write heard last was told while its writer wrote on (the stream's "early": src/server/announce.mjs, a run of writes
+  // told before its file was quiet), until a write told otherwise is heard: the pull takes it in only as far as it can without
+  // committing first ("busy", "idless": the next word, or the answer of a commit gone at the reader's own pace, as it would with
+  // nothing told, asks again) or showing the page anew for a unit the caret is in ("held": asked again later, as ever, but never
+  // shown anew for it), so that a block the writer takes out and puts back in two edits, both told while it writes, is never
+  // met by the reader's words not saved yet as a block deleted (你修改的这一块已在外部被删除, which the next edit, putting it
+  // back, would not take away). C3. Any telling heard that is not early ends it, one of a version of the page's own too (the run
+  // closed by the page's commit landing in its quiet, which the server tells for that: announce.mjs `closing`), and asks again
+  // at once of a write held back for it (runOver: C3b's second review, a page held on a section the file no longer had).
+  let heardEarly = false;
   let selectionWatched = false;
   let stash = null; // what the journal would keep of the page right before a pull changed it (bail keeps that)
   let pullTries = 0; // pulls in a row that read a version the revert check had not answered about
@@ -218,6 +237,9 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     return last && heardAt > last ? heardAt - last : Infinity;
   };
   const stillNeeded = () => {
+    // A page that follows (split-follow.mjs: the reader in the pane beside, writing the file there) shows each write as it comes:
+    // shown anew out of sight costs the reader nothing there, and the pane beside is to show the file as they write it.
+    if (!writes()) return 0;
     const gap = burstGap();
     return gap <= BURST_GAP ? Math.min(BURST_MOST, Math.max(BURST, gap * 1.5)) : 0;
   };
@@ -230,8 +252,15 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   let flightAt = 0; // when the commit on its way went
   let buffered = false; // the crash buffer holds something
   let unstored = false; // the crash buffer could not be written
+  let refusedLargeSnapshot = false;
+  let warnedAt = 0; // when the page last said so
   let storedFrom = null; // what the page held (collect()'s result) when the buffer was last written with nothing on its way; null: write it anew
-  const events = []; // [version, when]: what the live-reload channel announced while a commit was on its way
+  const events = []; // [version, when, other, the version the page knew then]: what the live-reload channel announced while a commit was on its way
+  // Late words (heard): { version, at, index (its place in own), after (the revert checks sent before it was judged so),
+  // about (the file's version a check sent after it answered, while a commit of the page's that may have written it is still
+  // to be answered) }.
+  const lateWords = [];
+  let asks = 0; // revert checks sent
   // What earlier pages of the document committed, made and wrote (the journal, journalKey: what each
   // page kept as it went away, by tab), taken by this one as its own: the texts, still checked for an
   // hour, each under a key of its own (`c<n>`: an earlier load's keys name its blocks, as this one's
@@ -252,10 +281,12 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   // What only versions written after a block was made hold (the ids its commit gave: commit.mjs placed `given`), as kept: by them the revert check tells a write that saw it, taking it out, from one made before it was
   // (revertedUnits' `seen`). Entries of no such shape say none.
   // The types a block's own text was committed in and its unit seen as, here and in earlier loads (commits.shapesOf), as the
-  // revert check is told them (`shapes`): none for a text of no block's own (a cell, a field), judged by its words.
-  const shapesFor = (block, shapes) => {
+  // revert check is told them (`shapes`): none for a text of no block's own (a cell, a field), judged by its words. `index`
+  // gives commits.shapeIndex(), shapesOf of every id from one walk of the units, made once for all the texts of a check
+  // (shapesOf text by text walked every unit for each: a check after a bulk edit of a 1 MB page asks of thousands).
+  const shapesFor = (block, shapes, index) => {
     if (block?.self !== true) return {};
-    const all = [...new Set([...(Array.isArray(shapes) ? shapes : []), ...commits.shapesOf(block.unit?.id)])];
+    const all = [...new Set([...(Array.isArray(shapes) ? shapes : []), ...(index().get(block.unit?.id) ?? [])])];
     return all.length > 0 ? { shapes: all } : {};
   };
   // The hash a text's unit had before the page first committed it, with how many had it and which it was (commit.mjs baseOrder).
@@ -285,6 +316,20 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     adopt([...legacyJournal(session, map.slug), ...takeJournal(storage, map.slug, (id) => id === tab())]);
   } catch {}
   const reverts = new Map(); // key -> entry: put back by someone else, waiting for the reader
+  // A block this load made that someone else's write took out (`gone`), and the blocks taken out inside it, while its card
+  // stands: the page shows them, the file has none of them, and no block goes next to one (commit.mjs offFile). So too
+  // after 接受外部的, until the page shows the file without them (`forsaken`: unit -> its element, while that is the
+  // unit's on the page): what the reader put in one before, listed then (decideAll), is not sent as a change of a
+  // block the file has none of (an item made in a list of theirs: refused as missing, a card of its own), and what stands
+  // in one is read-only from then on (commit.mjs marks), as words given up for the file's are: whatever the reader put
+  // there would go nowhere, the page shown anew taking it off (md-fuzz-108's second review).
+  const forsaken = new Map();
+  const forsakenNow = () => {
+    for (const [unit, element] of forsaken) if (!element?.isConnected || commits.unitElementOf?.(unit) !== element) forsaken.delete(unit);
+    return [...forsaken.keys()];
+  };
+  commits.offFileBy?.(() => [...[...reverts.values()].filter((entry) => entry.gone && entry.unit !== undefined).flatMap((entry) => [entry.unit, ...(entry.within ?? [])]), ...forsakenNow()]);
+  commits.forsakenBy?.(forsakenNow);
   let checking = false;
   const waiters = [];
   const bufferKey = () => pendingKey(map.slug, tab());
@@ -315,7 +360,13 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   function changed(now = false, collected = undefined) {
     if (closed) return;
     recount(collected);
-    if (stopped || reloading) return;
+    // Commits stopped, or the page going to be shown again: none goes, but the crash buffer follows what the reader does
+    // all the same (GPT S1-7: words typed after a refusal were kept only as the page went away, if it went away by pagehide).
+    // Not after a commit that threw (a bug: building the buffer may throw again), as before.
+    if (stopped || reloading) {
+      if (stopped !== "error") keepUp(counted);
+      return;
+    }
     if (count === 0 && !now) {
       store({ collected: counted }); // nothing waits (typed and deleted again): nothing to keep but what is on its way
       return;
@@ -323,7 +374,21 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     const at = Date.now();
     if (!first) first = at;
     arm(now ? at : Math.min(at + IDLE, first + LONGEST));
-    if (!buffered || at - storedAt > STORE_EVERY) store({ collected: counted }); // the first change at once, then now and then
+    keepUp(counted);
+  }
+
+  // The crash buffer after a change: the first at once, then at most once every STORE_EVERY, and the last change of a run
+  // always, STORE_EVERY after the store before it (`storeTimer`), whatever holds commits back: a back-off after commits that
+  // failed (up to 30 s), a commit on its way, a stop. Before, a change made within STORE_EVERY of the last store waited for
+  // the next commit to be stored, up to 30 s with the server unreachable, so that a browser ended meanwhile lost those words
+  // (GPT S1-7, the unit autosave's "trailing store").
+  let storeTimer = 0;
+  function keepUp(collected) {
+    if (!buffered || Date.now() - storedAt > STORE_EVERY) return store({ collected });
+    if (!storeTimer) storeTimer = setTimeout(() => {
+      storeTimer = 0;
+      store();
+    }, Math.max(0, storedAt + STORE_EVERY - Date.now()));
   }
 
   // What waits once nothing holds commits back any more (changes made while the page was being shown anew or written
@@ -379,6 +444,10 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     // too (one collect for the three); nothing is built when nothing waited as last counted and
     // nothing changed since (commits.current: a flush with nothing to save, as when the page is left).
     const idle = !parked && count === 0 && commits.current(counted);
+    // A page that follows (a split window's pane beside the file's source, the source writing: split-follow.mjs) commits nothing of
+    // its own by its timer until it writes again; a flush asked (the page going, a handover) still goes. What it is shown of the file
+    // meanwhile (the pull, a page shown anew) is not held back by it.
+    if (!idle && !writes() && waiters.length === 0) return arm(Date.now() + 300);
     const collected = parked ? undefined : idle ? counted : commits.collect();
     const built = parked ?? (idle ? null : commits.build({ collected }));
     first = 0;
@@ -426,7 +495,8 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       applied(commits.apply(sent.pending, receipt, { alone: !foreign }), receipt);
       after = commits.collect();
       recount(after);
-      for (const [version, at] of events.splice(0)) heard(version, false, at);
+      for (const [version, at, other, then, early] of events.splice(0)) heard(version, false, at, other, then, early);
+      lateAnswered(); // late words whose check answered while this commit was on its way or waited to go again
       // Someone else wrote the file before this commit: what that put back is asked now, as when
       // the live-reload channel tells of a write (heard).
       if (receipt.foreign) checkReverted().then((answered) => answered !== null && maybeReload());
@@ -482,6 +552,8 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   // times in a row (prepare-close; pagehide; visibilitychange's flush), each a pass over every block.
   function store({ collected = undefined } = {}) {
     if (closed) return;
+    clearTimeout(storeTimer); // this store is the one it waited for
+    storeTimer = 0;
     storedAt = Date.now();
     const sent = flight?.request ?? parked?.request ?? null;
     if (!sent && !unstored && storedFrom !== null && commits.current(storedFrom)) return;
@@ -493,15 +565,28 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     let kept = false;
     if (sent && (parked || leaving || (flight && Date.now() - flightAt > STORE_EVERY))) {
       try {
-        kept = storage.set(keptKey(), JSON.stringify({ sent: sent.request, foreign, ...commits.keep((flight ?? parked).pending) })) !== false;
+        const budget = refusedLargeSnapshot || largeMarkdown(map) ? LARGE_SNAPSHOT : Infinity;
+        const copy = commits.keep((flight ?? parked).pending, budget);
+        if (copy) {
+          const state = JSON.stringify({ sent: sent.request, foreign, ...copy });
+          kept = storage.set(keptKey(), state) !== false;
+          refusedLargeSnapshot = !kept && state.length > LARGE_SNAPSHOT;
+        }
       } catch {}
     }
     if (!kept) storage.remove(keptKey()); // the next page goes on from the buffer (rebase)
     const request = built && { ...built, known: null, request: randomRequestId() };
     buffer = request;
     // Words typed in a block a commit makes have no commit to go with: listed, unless one is on its
-    // way, when the page's texts below say what the next page does not show of them.
-    const keep = [...[...texts, ...(sent ? [] : typed)].map((text) => ({ why: "draft", text })), ...[...reverts.values()].map((entry) => ({ why: "reverted", html: entry.mine, ...writtenIn(entry.id, entry.data) }))];
+    // way, when the page's texts below say what the next page does not show of them. A block this load made that
+    // someone else's write took out, its card standing: what the page shows of it now, what the reader put in it since
+    // its card showed it too (an item made by Enter in a list of theirs waits with it, sent by no commit: core.mjs
+    // placedUnits; md-fuzz-108's second review: the page loaded again, its words were nowhere).
+    const reverted = (entry) => {
+      const shown = entry.unit !== undefined && entry.gone && !entry.written ? commits.unitText?.(entry.unit) : "";
+      return shown ? { why: "reverted", text: shown } : { why: "reverted", html: entry.mine, ...writtenIn(entry.id, entry.data) };
+    };
+    const keep = [...[...texts, ...(sent ? [] : typed)].map((text) => ({ why: "draft", text })), ...[...reverts.values()].map(reverted)];
     buffered = Boolean(sent || request || keep.length > 0);
     if (!buffered) {
       storage.remove(bufferKey());
@@ -512,10 +597,16 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     // page (recover: rebase), as well as it can be: the texts of the page's blocks go along, and
     // what the page then opened on the file does not show is listed (checkLeft).
     const page = sent ? commits.texts() : undefined;
-    const stored = storage.set(bufferKey(), JSON.stringify({
-      v: 2, time: Date.now(), sent: sent && { ...sent, known: null }, request, keep, ...(page ? { page } : {}),
-    })) !== false;
-    if (!stored && !unstored) warn("storage");
+    const value = JSON.stringify({ v: 2, time: Date.now(), sent: sent && { ...sent, known: null }, request, keep, ...(page ? { page } : {}) });
+    // Refused (the origin's storage full): room made of the text pages' kept words of closed pages, then written again (the
+    // recheck of MF-3, its second round's #5).
+    const stored = storage.set(bufferKey(), value) !== false || makeRoom(bufferKey(), value) === true;
+    // Said when it starts, and again every WARN_AGAIN while it goes on (a word typed takes an error notice away): the reader
+    // is not to think the page safe to close the moment the notice is gone (GPT S1-7).
+    if (!stored && (!unstored || Date.now() - warnedAt >= WARN_AGAIN)) {
+      warn("storage");
+      warnedAt = Date.now();
+    }
     unstored = !stored;
   }
 
@@ -537,26 +628,47 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
   // ---------- someone else's changes ----------
   /**
    * The live-reload channel says the file is now `version` (`anyway`: it changed, whatever the
-   * version, as when this page sent what a closed page left), `at` when it said so.
+   * version, as when this page sent what a closed page left), `at` when it said so; `other`: the server says it is no
+   * write of its own (someone else's text, written back to a version this page wrote a moment ago: an Agent's old copy),
+   * so it is no late word of one of the page's writes, however recent (OWN_FOR), but a write of theirs at once.
+   * `then`: the version the page knew as it was said (one heard while a commit was on its way, judged once that commit is
+   * answered: `known` has moved on since). `early`: told while its writer writes on (heardEarly).
    */
-  function heard(version, anyway = false, at = Date.now()) {
+  function heard(version, anyway = false, at = Date.now(), other = false, then = known, early = false) {
     if (closed) return;
     // A write the reader asked for is on its way (showOwn): what is heard meanwhile is its own, or heard again once it failed.
     if (owning) return void (missed = true);
     // It may be the commit on its way, or one whose answer was lost: known once that one is answered
-    // (as of when it was announced).
-    if ((flight || parked) && !anyway) return void events.push([version, at]);
+    // (as of when it was announced, the version the page knew then kept with it).
+    if ((flight || parked) && !anyway) return void events.push([version, at, other, known, early]);
     if (!anyway) {
       if (!version) return;
       // The next of the page's own writes to be announced (one before the last announced was
       // written back by someone else).
       const index = own.findIndex((write, place) => place >= heardUpTo && write.version === version);
-      if (index >= 0 && (version === known || (!own[index].strict && at - own[index].at < OWN_FOR))) {
+      if (index >= 0 && (version === known || (!other && !own[index].strict && at - own[index].at < OWN_FOR))) {
         heardUpTo = index;
+        if (!early) runOver();
+        return;
+      }
+      // Taken so for someone else's write, yet the version the page knew as it was said, that commit's answer having moved
+      // it on since: a late word of that one, or someone writing the file back to it after that commit. An Agent's write is
+      // told its pages once the file has been still a moment (QUIET), so a page opened on it within that moment hears of it
+      // after it opened, often while its first commit is on its way: taken for a write of theirs, the page was shown anew
+      // once all was saved and its undo steps were gone (5a-X, scenario packageNewWrites). Which it is the file's version
+      // tells, as a revert check sent from now on answers it (asked even with nothing to ask of): judgeLate. Asked as every
+      // caller asks it (a check asked while one runs is asked again by it, that answer this one's: someone else's write a
+      // commit's answer told of meanwhile is shown after it).
+      if (index >= 0 && version === then) {
+        heardUpTo = index;
+        if (!early) runOver();
+        lateWords.push({ version, at, index, after: asks, early });
+        checkReverted().then((answered) => answered !== null && maybeReload());
         return;
       }
     }
     foreign = true;
+    heardEarly = early;
     generation++;
     heardCount++;
     heardVersion = version ?? null;
@@ -566,6 +678,44 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     // hears of it now, not once all else is settled.
     checkReverted().then((answered) => answered !== null && maybeReload());
     maybeReload();
+  }
+
+  // A telling heard that was not early (heard()): the run told early is over (heardEarly); what was held back for it (a pull
+  // held for the caret, waiting later and later: heldWait) asked again now, not inside what heard it (a commit's answer).
+  function runOver() {
+    if (!heardEarly) return;
+    heardEarly = false;
+    if (!foreign || closed || reloading) return;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(maybeReload, 0);
+  }
+
+  // Whether the page wrote `version` after a late word's.
+  function writtenSince(word, version) {
+    return own.some((write, place) => place > word.index && write.version === version);
+  }
+  // The file's version as a revert check sent after a late word answered (`version`; null: no answer). A version the page
+  // wrote after the word's: a late word, the page's write over it since, nothing to show. A commit of the page's on its way or
+  // waiting to go again (that version may be its write): judged once it is answered (lateAnswered). The word's own version
+  // (written back after the page's commit), another (someone else's write) or no answer: someone else's write, as heard() takes
+  // it. Returns those words, for heard() once the check is done with.
+  function judgeLate(serial, version) {
+    const theirs = [];
+    for (const word of lateWords.filter((word) => word.about === undefined && word.after < serial)) {
+      if (version !== null && !writtenSince(word, version) && (flight || parked)) {
+        word.about = version;
+        continue;
+      }
+      lateWords.splice(lateWords.indexOf(word), 1);
+      if (version === null || !writtenSince(word, version)) theirs.push(word);
+    }
+    return theirs;
+  }
+  // A commit of the page's answered: the late words whose version that check answered while it was on its way, judged.
+  function lateAnswered() {
+    const theirs = lateWords.filter((word) => word.about !== undefined && !writtenSince(word, word.about));
+    for (let place = lateWords.length - 1; place >= 0; place--) if (lateWords[place].about !== undefined) lateWords.splice(place, 1);
+    for (const word of theirs) heard(word.version, true, word.at, false, known, word.early === true);
   }
 
   // Whether everything the page shows is in the file: nothing waits, nothing is on its way or
@@ -591,18 +741,24 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     // found with it and no longer shown, the reader deleted).
     const made = carriedMade.filter((entry) => !entry.confirmed || commits.unitOf(entry.id) !== null);
     const instances = commits.written();
-    if (texts.length === 0 && units.length === 0 && made.length === 0 && instances.length === 0) {
+    // A late word waits for the file's version (judgeLate): asked all the same.
+    const late = lateWords.some((word) => word.about === undefined);
+    if (!late && texts.length === 0 && units.length === 0 && made.length === 0 && instances.length === 0) {
       checkedAbout = { generation: about, version: ANY }; // nothing to ask of: any version is shown as it is
       return true;
     }
     checking = true;
+    const serial = ++asks;
     let answer = null;
+    let seenAs = null; // commits.shapeIndex(), made once the first text of a block of its own asks
+    const index = () => (seenAs ??= commits.shapeIndex());
     try {
-      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier, shapes, base, baseCount, baseIndex }) => ({ key, block, original, ...(earlier ? { earlier } : {}), ...shapesFor(block, shapes), ...baseOf({ base, baseCount, baseIndex }) })), units: [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...madeWhen(entry), ...besideMade(entry.id, entry) }))], instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
+      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier, shapes, base, baseCount, baseIndex }) => ({ key, block, original, ...(earlier ? { earlier } : {}), ...shapesFor(block, shapes, index), ...baseOf({ base, baseCount, baseIndex }) })), units: [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...madeWhen(entry), ...besideMade(entry.id, entry) }))], instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
       answer = await response.json();
     } catch {}
     checking = false;
     if (closed) return false;
+    const theirs = judgeLate(serial, answer?.ok && typeof answer.version === "string" ? answer.version : null);
     if (answer?.ok) {
       // A block an earlier page made that the file no longer has is no block of this load's to hold a
       // card for: its words are listed (lostKey), as what a page could not put back is; the others are
@@ -710,11 +866,14 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       refresh();
       reverted(back);
     }
+    let next = null;
     if (recheck) {
       recheck = false;
-      return checkReverted();
+      next = checkReverted();
     }
-    return Boolean(answer?.ok);
+    // Someone else's write late words told of (judgeLate), heard now that this answer is taken in.
+    for (const word of theirs) heard(word.version, true, word.at, false, known, word.early === true);
+    return next ?? Boolean(answer?.ok);
   }
 
   // Once everything is in the file, the reader pauses and the file is still (a burst's), show the file as
@@ -835,7 +994,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
         // read for every second. Once the reader has paused as a burst of writes waits for (waitLeft: their last
         // change and the file's last write a while ago), shown anew as before (`swapping`): no write held back for
         // as long as the caret stays.
-        if (waitLeft() === 0) {
+        if (waitLeft() === 0 && !heardEarly) {
           heldWait = 0;
           showAnew();
           return 0;
@@ -860,6 +1019,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       case "idless":
         recount();
         if (waiting() === 0) break; // what waits cannot go (none of it would): shown anew, as before
+        if (heardEarly) return null; // a write told while its writer writes on: committed at its own pace, the next word asking again
         arm(Date.now()); // committed now, its answer asking again
         return null;
       case "bail":
@@ -1036,8 +1196,35 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     const entries = keys.map((key) => reverts.get(key)).filter(Boolean);
     const done = new Set();
     let units = false;
+    // A block made this load someone else's write took out, the file's taken (接受外部的): what the reader put in it
+    // since its card showed it (an item made by Enter in a list of theirs, which waits with it: core.mjs placedUnits)
+    // goes with it, sent nowhere until the page shows the file (`forsaken`), and is listed, as 用文件里的 lists what a
+    // card about words did not show (giveUp). Listed first: where the list cannot be written, those cards stay undecided,
+    // their words to copy, and the page says why (GPT S1-1b: decided first, the words were nowhere).
+    const unshown = new Map(); // key -> words a block made this load holds that its card did not show
+    if (!mine) {
+      for (const entry of entries) {
+        if (entry.unit === undefined || !entry.gone || entry.written) continue;
+        const now = commits.unitText?.(entry.unit) ?? "";
+        if (squeeze(now) && !squeeze(entry.mine).includes(squeeze(now))) unshown.set(entry.key, now);
+      }
+    }
+    let unlisted = new Set();
+    if (unshown.size > 0) {
+      if (keepLost(storage, map.slug, [...unshown.values()].map((text) => ({ why: "reverted", text })))) listed();
+      else {
+        warn("lost");
+        unlisted = new Set(unshown.keys());
+      }
+    }
     for (const entry of entries) {
-      if (entry.unit === undefined) continue;
+      if (entry.unit === undefined || unlisted.has(entry.key)) continue;
+      if (!mine && entry.gone && !entry.written) {
+        for (const unit of [entry.unit, ...(entry.within ?? [])]) {
+          const element = commits.unitElementOf?.(unit);
+          if (element) forsaken.set(unit, element);
+        }
+      }
       // A block put back: kept (made again, or moved again where the page has it), or the file's. Parts a
       // component wrote: written again over the file's (its hashes of them), or the file's.
       if (entry.written) commits.rewrite(entry.unit, entry.written, mine);
@@ -1046,6 +1233,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
       done.add(entry.key);
       units = true;
     }
+    if (forsaken.size > 0) commits.marks?.(); // what stands in them read-only at once
     const words = entries.filter((entry) => entry.unit === undefined);
     let went = words;
     if (mine && words.length > 0) {
@@ -1085,7 +1273,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
    */
   let owning = false; // showOwn's write is on its way
   let missed = false; // and the live-reload channel spoke meanwhile
-  async function showOwn(run) {
+  async function showOwn(run, { replaceHead = false } = {}) {
     if (closed || reloading) return false;
     reloading = owning = true;
     missed = false;
@@ -1115,7 +1303,9 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     // With the pull on, the page takes its write in where it stands, as a write of its own (no question of
     // what it put back: the reader asked for it), and goes on; where the pull cannot (another write landed, more than
     // it can show in place), shown anew as before.
-    if (pull && typeof wrote === "string" && !swapping && !trying) {
+    // A head repair needs a new page. Don't wait for a body pull after the caller's last input check:
+    // the user could start composing during the read, right before the fallback reload.
+    if (!replaceHead && pull && typeof wrote === "string" && !swapping && !trying) {
       reloading = false;
       own.push({ version: wrote, at: Date.now(), strict: true });
       foreign = true;
@@ -1142,7 +1332,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     seen = asking ? null : wrote;
     keepJournal();
     refresh();
-    reloadView(map.slug, null, null);
+    reloadView(map.slug, null, replaceHead ? notice() : null);
     return true;
   }
 
@@ -1166,14 +1356,24 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
    * listed: 复制文字), as what a page could not put back is, never dropped without a word; the words are then the
    * file's (commits `discard`), shown in place (showFile), or, where a block split off it goes with them (given up
    * with them: a pull showing the file's words would leave it on the page), the page shown anew (reloadSoon).
+   * Where that list cannot be written (the browser's storage full or blocked), nothing is given up: the card stays, its
+   * words to copy, the page says why (warn), and false says it is not settled (GPT S1-1b: the words typed after the card
+   * went nowhere, the change given up all the same).
    */
   function giveUp(entry) {
     const now = commits.textNow?.(entry.block) ?? null;
     const words = (html) => String(html ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-    if (now?.mine && !words(entry.mine).includes(words(now.mine)) && keepLost(storage, map.slug, [{ why: entry.reason === "changed" ? "changed" : "refused", html: now.mine }])) listed();
+    if (now?.mine && !words(entry.mine).includes(words(now.mine))) {
+      if (!keepLost(storage, map.slug, [{ why: entry.reason === "changed" ? "changed" : "refused", html: now.mine }])) {
+        warn("lost");
+        return false;
+      }
+      listed();
+    }
     commits.resolve(entry.key, "discard");
     if (now?.split) reloadSoon();
     else showFile();
+    return true;
   }
 
   /** Show the file as it is once nothing waits (the reader gave a change up for the file's, or what the page is made of changed). */
@@ -1199,6 +1399,7 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     closed = true;
     clearTimeout(timer);
     clearTimeout(reloadTimer);
+    clearTimeout(storeTimer);
   }
 
   return {
@@ -1214,11 +1415,42 @@ export function createAutosave({ map, commits, blocked, changedAt, holding = () 
     showFile,
     showOwn,
     giveUp,
+    /**
+     * Words a card did not show that an answer other than giveUp takes off the page or gives up (editor.mjs decide, commits
+     * `unshown`: S1-1c of the cross-check of 2026-12-13), `why` as lostKey has it: listed as not saved (lostKey, listed),
+     * as giveUp lists them, before that answer is done. False where the list could not be written: the answer is not done,
+     * and the page says why as giveUp and decideAll say it (warn "lost": one message for one situation).
+     */
+    keepUnshown(text, why) {
+      if (!text) return true;
+      if (!keepLost(storage, map.slug, [{ why, text }])) {
+        warn("lost");
+        return false;
+      }
+      listed();
+      return true;
+    },
     close,
+    // A repair can replace the page even with no commits waiting. Compositions and note fields
+    // may hold input outside the commit queue, just as they do for an ordinary reload.
+    get holdsPage() { return blocked() || holding(true); },
+    // `version`: the file's version as the page last knew it (`known`: a commit's answer, a write taken in, the one it opened
+    // on), the one prepare-close's answer stands by (shared/save-receipt.mjs).
     get state() {
-      return { waiting: waiting(), syncing: Boolean(flight), offline, stopped, foreign, reloading, held: commits.issues.size + reverts.size, drafts, unstored, pulling };
+      return { waiting: waiting(), syncing: Boolean(flight), offline, stopped, foreign, reloading, held: commits.issues.size + reverts.size, drafts, unstored, pulling, version: known };
     },
   };
+}
+
+/**
+ * What autosave's `state` (its getter's, or none: a page that does not edit) says of the reader's words, as prepare-close answers
+ * by it (editor.mjs; shared/save-receipt.mjs outcomeOf): `left`, some is not in the file (changes waiting or on their way, blocks no
+ * commit carries yet, cards); `cards`, some stands on a card (held: conflicts, what the file refused); `stored`, the crash buffer
+ * holds what is not in the file (the browser did not refuse it).
+ */
+export function savedState(state) {
+  const cards = (state?.held ?? 0) > 0;
+  return { left: cards || Boolean(state && (state.waiting > 0 || state.syncing || state.drafts > 0)), cards, stored: !state?.unstored };
 }
 
 // A commit sent: the server's answer, or { ok: false, reason: "server" } when it failed or answered
@@ -1259,18 +1491,21 @@ export const lostKey = (slug) => `gallery-edit:${slug}:lost`;
  */
 const checkKey = (slug) => `gallery-edit:${slug}:check`;
 
+// All of them: the last 2000 alone left a long page's first blocks out of the safety net (GPT S1-1a). Not written, the
+// buffer they came with stays (recover).
 function keepCheck(storage, slug, texts) {
   let list = [];
   try {
     list = JSON.parse(storage.get(checkKey(slug)) ?? "[]") ?? [];
   } catch {}
-  return storage.set(checkKey(slug), JSON.stringify([...list, ...texts].slice(-2000))) !== false;
+  return storage.set(checkKey(slug), JSON.stringify([...list, ...texts])) !== false;
 }
 
 /**
  * Once recover() is done and the page shows the file: the texts a page it recovered showed that this
- * one does not (`shown`: its blocks' texts) are listed under lostKey, whatever the rebuilt commits
- * missed (a safety net: no word goes without a trace). Returns how many.
+ * one does not (`shown`: its blocks' texts, or what gives them, asked only when there are texts to
+ * look for: a long page prepares every block for it, editor.mjs) are listed under lostKey, whatever
+ * the rebuilt commits missed (a safety net: no word goes without a trace). Returns how many.
  */
 export function checkLeft(storage, slug, shown) {
   let texts = [];
@@ -1281,7 +1516,7 @@ export function checkLeft(storage, slug, shown) {
   const words = (text) => String(text).replace(/\s+/g, " ").trim();
   // What the page shows, and what is listed already (a block not finished, kept as a draft).
   const listed = readLost(storage, slug).map((item) => item.text ?? String(item.html ?? "").replace(/<[^>]*>/g, ""));
-  const here = words([...shown, ...listed].join("\n"));
+  const here = words([...(typeof shown === "function" ? shown() : shown), ...listed].join("\n"));
   const missing = [...new Set(texts.map(words))].filter((text) => text && !here.includes(text));
   if (missing.length > 0 && !keepLost(storage, slug, missing.map((text) => ({ why: "rebase", text })))) return 0;
   storage.remove(checkKey(slug));
@@ -1298,10 +1533,15 @@ export function readLost(storage, slug) {
   }
 }
 
-// Add to what lostKey holds (the newest 100); false when it could not be written.
+// The words of a text or of HTML, spaces squeezed: what decideAll compares a card's version with the page's by.
+const squeeze = (text) => String(text ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+
+// Add to what lostKey holds, all of it; false when it could not be written (the caller keeps what it would have listed:
+// the crash buffer stays, the card stands). It once kept the newest 100, the oldest dropped without a word while recover()
+// counted them listed and took the buffer away (GPT S1-1a).
 function keepLost(storage, slug, items) {
   const time = Date.now();
-  return storage.set(lostKey(slug), JSON.stringify([...readLost(storage, slug), ...items.map((item) => ({ ...item, time }))].slice(-100))) !== false;
+  return storage.set(lostKey(slug), JSON.stringify([...readLost(storage, slug), ...items.map((item) => ({ ...item, time }))])) !== false;
 }
 
 /**
@@ -1526,7 +1766,8 @@ const writtenIn = (unit, parts) => (typeof unit === "string" && parts && typeof 
 /**
  * The commit a page left built from the same start as one whose answer it never learned (`sent`,
  * sent again first and answered `answer`), made to go on from what that one wrote. A text both
- * carry starts from what the file took of it. A block `sent` made (a split-off part, a block made
+ * carry starts from what `sent` carried of it (the file's words merged with it then are merged
+ * again with the page's since). A block `sent` made (a split-off part, a block made
  * on the page, the blocks in it) is not made again: it is in the file, by the id the answer gives,
  * and what the page did to it since goes as done to that block: its text as an edit of what `sent`
  * wrote, a move as a move. Blocks added into or taken out of one it made, or its blocks put in
@@ -1588,11 +1829,13 @@ function rebase(request, sent, answer) {
     const sentHTML = earlier.parts.find((part) => part.keep)?.html;
     const mine = parts.find((part) => part.keep)?.html;
     if (parts.length === 1 && mine !== undefined && mine === sentHTML) continue; // nothing since
-    const entry = answers.get(text.key);
-    const start = entry.status === "merged" ? entry.html : sentHTML;
+    // From what `sent` carried, which the page wrote on: where the file merged someone else's words in with it
+    // (`merged`), they are merged again with what the page wrote since, as a page taking that answer in merges them
+    // (commit.mjs apply). Started from the merge, the page's words (which never had theirs) went over it as an edit of
+    // that very text, theirs gone without a card (GPT S1-4a: recover() with no state kept).
     // What 保留我的 wrote from (`from`) went in with `sent`: this goes on from what that wrote.
     const { from: _, ...block } = text.block;
-    texts.push({ ...text, parts, block: { ...block, before: start ?? text.block.before } });
+    texts.push({ ...text, parts, block: { ...block, before: sentHTML ?? text.block.before } });
   }
   const units = [];
   for (const op of request.units ?? []) {
@@ -1662,28 +1905,42 @@ const heldOf = (commits) => [...commits.issues.values()].filter((issue) => issue
  * (pendingKey: this tab's own after a reload, those of tabs that are gone), oldest first: a commit
  * whose answer never came first, as it was, then the rest of what waited. What the file does not
  * take, and the texts no commit carried, go to lostKey before the buffer goes; a buffer whose
- * commits are not answered (the server unreachable, busy) stays for the next page. Resolves with
+ * commits are not answered (the server unreachable, busy) stays for the next page, and so does one
+ * another page wrote while this one waited (it is that page's). Resolves with
  * { sent: whether the file changed, lost: how many texts were listed, offline: the server could
  * not be reached, left: a buffer stays for a later page (the server busy or failing, the list not
- * written), outdated: what a component wrote was given up, its package's manifest having changed }.
+ * written; or the texts its page showed alone, those not written for checkLeft), outdated: what a
+ * component wrote was given up, its package's manifest having changed }.
  */
 export async function recover({ map, storage, keys, parse = (html) => new DOMParser().parseFromString(html, "text/html") }) {
   keys = keys.filter((key) => PENDING_KEY.test(key) && storage.get(key) !== null);
   if (keys.length === 0) return { sent: false, lost: 0, offline: false };
   const entries = keys.map((key) => {
     const raw = storage.get(key) ?? "";
+    const state = storage.get(stateKeyOf(key));
     try {
       const entry = JSON.parse(raw);
-      if (entry?.v === 2) return { key, time: entry.time, sent: entry.sent ?? null, request: entry.request ?? null, keep: Array.isArray(entry.keep) ? entry.keep : [], page: Array.isArray(entry.page) ? entry.page : [] };
+      if (entry?.v === 2) return { key, raw, state, time: entry.time, sent: entry.sent ?? null, request: entry.request ?? null, keep: Array.isArray(entry.keep) ? entry.keep : [], page: Array.isArray(entry.page) ? entry.page : [] };
     } catch {}
-    return { key, time: 0, unreadable: raw };
+    return { key, raw, state, time: 0, unreadable: raw };
   }).sort((a, b) => a.time - b.time);
   const send = (request) => postCommit(map, request);
   let sent = false;
   let lost = 0;
   let outdated = false;
-  for (const entry of entries) {
-    const found = entry.unreadable ? [{ why: "unreadable", text: entry.unreadable.slice(0, 20000) }] : [];
+  each: for (const entry of entries) {
+    // The buffer and what the page knew as this page read them, or as it wrote them since: whenever it waited (a commit
+    // sent, an earlier buffer's), another page may have written them meanwhile (the page that keeps them, alive after
+    // all: a tab that did not answer in time, a duplicated tab's original; or another page taking them up). Changed, they
+    // are that page's: this one writes, lists and takes away nothing of them (GPT S1-5b: it took away what the other
+    // page wrote while it waited, the other page's newer words with it). What it sent went once and goes once (by its id).
+    // Read and taken away in one task, nothing between: what two pages' storage do at once there is the browser's
+    // (docs/editor.md "Crash buffer").
+    let buffer = entry.raw;
+    let state = entry.state;
+    const ours = () => storage.get(entry.key) === buffer && storage.get(stateKeyOf(entry.key)) === state;
+    if (!ours()) continue;
+    const found = entry.unreadable ? [{ why: "unreadable", text: entry.unreadable }] : [];
     if (!entry.unreadable) {
       try {
         let answer = null;
@@ -1692,6 +1949,7 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
           if (!answered(answer)) return { sent, lost, offline: false, left: true }; // kept for the next page
           if (answer.ok && answer.version !== map.version) sent = true;
           outdated ||= outdatedIn(answer);
+          if (!ours()) continue each;
         }
         // What followed it: when the page went with what it knew, the page is taken up and goes on as
         // it would have, commit after commit until nothing is left (one may wait for another: an
@@ -1700,7 +1958,7 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
         // not take in the end is listed. Otherwise the rest is rebuilt on the answer (rebase).
         let bundle = null;
         try {
-          bundle = answer?.ok ? JSON.parse(storage.get(stateKeyOf(entry.key)) ?? "null") : null;
+          bundle = answer?.ok ? JSON.parse(state ?? "null") : null;
         } catch {}
         const taken = bundle && entry.sent && bundle.sent === entry.sent.request ? rehydrate(bundle, answer, parse) : null;
         if (!taken && entry.sent) found.push(...refusedOf(entry.sent, answer));
@@ -1713,16 +1971,20 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
             } catch {}
             if (!built) break;
             const next = { ...built.request, known: null, request: randomRequestId() };
-            let state = null;
+            let kept = null;
             try {
-              state = JSON.stringify({ sent: next.request, foreign: !taken.alone, ...taken.commits.keep(built.pending) });
+              kept = JSON.stringify({ sent: next.request, foreign: !taken.alone, ...taken.commits.keep(built.pending) });
             } catch {}
-            if (storage.set(entry.key, JSON.stringify({ v: 2, time: entry.time, sent: next, request: null, keep: entry.keep, page: entry.page })) === false) return { sent, lost, offline: false, left: true };
-            if (!state || storage.set(stateKeyOf(entry.key), state) === false) storage.remove(stateKeyOf(entry.key));
+            const value = JSON.stringify({ v: 2, time: entry.time, sent: next, request: null, keep: entry.keep, page: entry.page });
+            if (storage.set(entry.key, value) === false) return { sent, lost, offline: false, left: true };
+            buffer = value;
+            if (!kept || storage.set(stateKeyOf(entry.key), kept) === false) storage.remove(stateKeyOf(entry.key));
+            state = storage.get(stateKeyOf(entry.key));
             const reply = await send(next);
             if (!answered(reply)) return { sent, lost, offline: false, left: true };
             if (reply.ok && reply.version !== map.version) sent = true;
             outdated ||= outdatedIn(reply);
+            if (!ours()) continue each;
             if (!reply.ok) {
               found.push(...refusedOf(next, reply));
               break;
@@ -1731,6 +1993,7 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
           }
           found.push(...heldOf(taken.commits));
           storage.remove(stateKeyOf(entry.key));
+          state = null;
         } else {
           const rebased = rebase(entry.request, entry.sent, answer);
           request = rebased.request;
@@ -1741,6 +2004,7 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
           if (!answered(second)) return { sent, lost, offline: false, left: true };
           if (second.ok && second.version !== map.version) sent = true;
           outdated ||= outdatedIn(second);
+          if (!ours()) continue each;
           found.push(...refusedOf(request, second));
         }
       } catch {
@@ -1748,8 +2012,23 @@ export async function recover({ map, storage, keys, parse = (html) => new DOMPar
       }
       found.push(...entry.keep.filter((item) => item?.html || item?.text));
     }
+    const listedBefore = storage.get(lostKey(map.slug));
     if (found.length > 0 && !keepLost(storage, map.slug, found)) return { sent, lost, offline: false, left: true }; // the buffer stays
-    if (entry.page?.length > 0 && !keepCheck(storage, map.slug, entry.page)) return { sent, lost, offline: false, left: true };
+    if (entry.page?.length > 0 && !keepCheck(storage, map.slug, entry.page)) {
+      // Its commits answered and what it held listed, the buffer keeps the texts its page showed alone, for a later page to
+      // keep for the safety net: left as it was, each page opening listed the same words again and sent its commit again,
+      // the list growing at every opening (the landing review of 2026-12-13). Not written either, what this listed is
+      // taken back off the list, to be listed with the rest by the page that gets it all written.
+      const rest = JSON.stringify({ v: 2, time: entry.time, sent: null, request: null, keep: [], page: entry.page });
+      if (storage.set(entry.key, rest) !== false) {
+        storage.remove(stateKeyOf(entry.key));
+        lost += found.length;
+      } else if (found.length > 0) {
+        if (listedBefore === null) storage.remove(lostKey(map.slug));
+        else storage.set(lostKey(map.slug), listedBefore);
+      }
+      return { sent, lost, offline: false, left: true };
+    }
     lost += found.length;
     storage.remove(entry.key);
     storage.remove(stateKeyOf(entry.key));

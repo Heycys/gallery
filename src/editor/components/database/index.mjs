@@ -1,5 +1,5 @@
 import { escapeText } from "../../../shared/escape.mjs";
-import { DATABASE_CLASS, PAGES_CLASS, cleanDatabase, databasePages, problemSaid, readDatabase, readElement, writeDatabase } from "../../../shared/database.mjs";
+import { DATABASE_CLASS, FROZEN_DEFAULT, PAGES_CLASS, TEMPLATE_SLOT, cleanDatabase, databasePages, problemSaid, readDatabase, readElement, writeDatabase } from "../../../shared/database.mjs";
 import { DATA_MOST, SLOT, componentAt, heldBy } from "../../../shared/components/installed.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { svg } from "../icons.mjs";
@@ -49,7 +49,7 @@ const HOST = `div.${DATABASE_CLASS}`;
 
 const READ_TYPES = { title: "标题", text: "文本", number: "数字", select: "单选", multi: "多选", date: "日期", checkbox: "复选框", url: "网址", formula: "公式" };
 const READ_LAYOUTS = { table: "表格", board: "看板", list: "列表", gallery: "卡片", calendar: "日历", chart: "图表" };
-// A number column drawn otherwise than as its number (numberFormat's display).
+// A number or formula column drawn otherwise than as its number (numberFormat's display).
 const READ_DISPLAYS = { bar: "显示成进度条", stars: "显示成星级" };
 // What it is, on one line (gallery read --outline and --map): its columns, records and views.
 const readSummary = (element) => {
@@ -73,8 +73,9 @@ function readColumn(column, columns) {
   const added = (column.options ?? []).filter((option) => option.added);
   if (listed.length) more.push(listed.map((option) => `${option.name}${option.done ? "✓" : ""}`).join("、"));
   if (added.length) more.push(`格子里另写了（JSON 没列）：${added.map((option) => option.name).join("、")}`);
-  if (column.type === "number" && column.numberFormat?.format && column.numberFormat.format !== "number") more.push(column.numberFormat.format);
-  if (column.type === "number" && READ_DISPLAYS[column.numberFormat?.display]) more.push(READ_DISPLAYS[column.numberFormat.display]);
+  const numbered = column.type === "number" || column.type === "formula";
+  if (numbered && column.numberFormat?.format && column.numberFormat.format !== "number") more.push(column.numberFormat.format);
+  if (numbered && READ_DISPLAYS[column.numberFormat?.display]) more.push(READ_DISPLAYS[column.numberFormat.display]);
   if (column.type === "formula") more.push(`= ${namedFormula(column.formula, columns)}`);
   if (column.notes) more.push("备注");
   return `${column.name}（${column.id} · ${READ_TYPES[column.type] ?? column.type}${more.length ? `：${more.join("；")}` : ""}）`;
@@ -99,7 +100,9 @@ function tableRows(table, view) {
 function readDatabaseRows(node, view) {
   const { database, script, json, problems } = databaseWords(node.el);
   const read = readElement(node.el);
-  const views = database.views.map((each) => `${each.name || READ_LAYOUTS[each.layout]}（${each.id} · ${READ_LAYOUTS[each.layout]}）`);
+  // A table's columns that stay as it scrolls sideways, where it is not the first one alone (its default).
+  const frozen = (each) => (each.layout !== "table" || each.frozen === FROZEN_DEFAULT ? "" : each.frozen === 0 ? " · 不固定列" : ` · 固定前 ${each.frozen} 列`);
+  const views = database.views.map((each) => `${each.name || READ_LAYOUTS[each.layout]}（${each.id} · ${READ_LAYOUTS[each.layout]}${frozen(each)}）`);
   const formulas = database.columns.filter((column) => column.type === "formula");
   const out = [
     plainRow(`列：${database.columns.map((column) => readColumn(column, database.columns)).join(" · ")}`),
@@ -116,12 +119,14 @@ function readDatabaseRows(node, view) {
   }
   if (formulas.length) out.push(plainRow(`公式列（${formulas.map((column) => column.name).join("、")}）没有格子，不在上表：值按它的公式（见“列”）从同一条记录的别的列算出。`));
   // Its records' bodies, each boxed under its record's title, its blocks as any (the reader's tree puts them
-  // under the database, each by its slot's name: `place`).
+  // under the database, each by its slot's name: `place`); then its record template, which the page's 新建 copies.
   for (const { name, title } of bodiesRead(node.el, database)) {
     const held = node.children.filter((child) => child.place === name);
     if (held.length === 0) continue;
     out.push(plainRow(""), ...boxed(null, title === null ? `正文（${name}：表格里没有这条记录）` : `正文「${title || "无标题"}」（${name}）`, flowRows(held, view)));
   }
+  const template = node.children.filter((child) => child.place === TEMPLATE_SLOT);
+  if (template.length > 0) out.push(plainRow(""), ...boxed(null, `记录模板（${TEMPLATE_SLOT}：页面上新建的记录带上这里的正文）`, flowRows(template, view)));
   if (script) {
     // Its JSON as the file has it, each line at its line in doc.html: the script's own line, past the blank lines its text opens with.
     const start = view?.tools?.lineAt?.(script) ?? null;
@@ -166,20 +171,22 @@ export default {
         rows: readDatabaseRows,
         words: (node, view) => { const { header, rows } = databaseWords(node.el); return [...[header, ...rows].map((cells) => cells.join("\t")), ...(view?.flowWords?.(node.children) ?? [])]; },
         // `rows` its values (an option by its id), `records` the cells' words as its table writes them, both by column id.
+        // `template`: its record template's blocks (their numbers, as `children` says them), null where it has none.
         data: (node) => {
           const { database, rows, problems } = databaseWords(node.el);
           const cells = database.columns.filter((column) => column.type !== "formula");
-          return { columns: database.columns, views: database.views, rows: database.rows.map((row) => row.values), records: rows.map((words) => Object.fromEntries(cells.map((column, at) => [column.id, words[at]]))), readOnly: problems.length > 0, problems: problems.map((problem) => problemSaid(problem, "zh")) };
+          const template = node.children.filter((child) => child.place === TEMPLATE_SLOT);
+          return { columns: database.columns, views: database.views, rows: database.rows.map((row) => row.values), records: rows.map((words) => Object.fromEntries(cells.map((column, at) => [column.id, words[at]]))), template: template.length > 0 ? { slot: TEMPLATE_SLOT, blocks: template.map((child) => child.n) } : null, readOnly: problems.length > 0, problems: problems.map((problem) => problemSaid(problem, "zh")) };
         },
         lost: () => "多维表格 {n} 个（写成它的表格，没有视图和列的设置）",
       },
     },
   },
   boxes: {
-    // A record's body (a slot of its database's pages, data-doc-slot="record:<id>": src/shared/database.mjs): the
-    // document's blocks, as a column's and an instance's slot's are, a disclosure's content's rules for an empty one
-    // (holdsOne, a plain div a group), Ctrl+A going no further than it (it shows in the record's details alone), and
-    // no database in it (except).
+    // A record's body (a slot of its database's pages, data-doc-slot="record:<id>": src/shared/database.mjs), and its
+    // record template (data-doc-slot="template", keyed so): the document's blocks, as a column's and an instance's slot's
+    // are, a disclosure's content's rules for an empty one (holdsOne, a plain div a group), Ctrl+A going no further than
+    // it (it shows in the record's details alone, the template in its own), and no database in it (except).
     record: { role: "flow", name: t("记录正文"), groups: true, holdsOne: true, selectAll: { content: true, top: true }, except: ["database"], find: (unit, key) => databasePages(unit).slots.find((slot) => slot.first && slot.name === key)?.node ?? null },
   },
   types: {
@@ -204,12 +211,14 @@ export default {
         // After its table, each record's body that holds blocks: its record's title a line in bold, then its blocks.
         after: (unit, how) => bodiesRead(unit).map(({ name, slot, title }) => ({ title: title || name, lines: how.lines(how.unitsOf(slot)) }))
           .filter(({ lines }) => lines.length > 0).map(({ title, lines }) => [`**${title.replace(/[\\*_[\]`]/g, "\\$&")}**`, "", ...lines]),
+        // The same bodies for other programs' editors (writers.mjs table's `rich`): each one's title and its slot.
+        bodies: (unit) => bodiesRead(unit).map(({ name, slot, title }) => ({ title: title || name, slot })),
         // Its rows as a Markdown table's: no cell of it spans others.
         grid: (data, columns, write) => data.rows.map((row) => Array.from({ length: columns }, (_, at) => write(row[at] ?? ""))),
-        // Its bodies' blocks described as any (`flows`, by slot): none where one holds a block no copy makes, or where
-        // all of it is more than one commit writes (bodiesTooLong: page.mjs says so as the copy is refused).
+        // Its bodies' blocks described as any (`flows`, by slot), its record template's too: none where one holds a block
+        // no copy makes, or where all of it is more than one commit writes (bodiesTooLong: page.mjs says so as the copy is refused).
         data(node, { holding } = {}) {
-          const bodies = databasePages(node).slots.filter((slot) => slot.first && slot.record && slot.node.children.length > 0);
+          const bodies = databasePages(node).slots.filter((slot) => slot.first && (slot.record || slot.template) && slot.node.children.length > 0);
           const flows = Object.fromEntries(bodies.map((slot) => [slot.name, slot.node.hasAttribute("data-ge-box") ? holding?.(slot.node) ?? null : null]));
           if (Object.values(flows).some((blocks) => !blocks)) return null;
           const html = databaseMarkup(node, Object.keys(flows));
@@ -260,8 +269,8 @@ export function databaseMarkup(element, bodies = []) {
   return `<div class="${DATABASE_CLASS}">\n${parts.join("\n")}\n</div>`;
 }
 
-// Its records' bodies on the page that are boxes (made on the page, or the file's), each { name, node }.
-const madeBodies = (element) => databasePages(element).slots.filter((slot) => slot.first && slot.record && slot.node.hasAttribute("data-ge-box")).map(({ name, node }) => ({ name, node }));
+// Its records' bodies and its record template on the page that are boxes (made on the page, or the file's), each { name, node }.
+const madeBodies = (element) => databasePages(element).slots.filter((slot) => slot.first && (slot.record || slot.template) && slot.node.hasAttribute("data-ge-box")).map(({ name, node }) => ({ name, node }));
 
 /** Whether a database's markup and its bodies' blocks (`flows`) together are more than one commit writes (DATA_MOST): what no copy of it carries. */
 export const bodiesTooLong = (html, flows = {}) => html.length + JSON.stringify(flows).length > DATA_MOST;

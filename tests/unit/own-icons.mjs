@@ -75,17 +75,22 @@ const walk = (dir) => fs.readdirSync(path.join(projectRoot, dir), { withFileType
 
 // No third-party artwork under src/: no path written there is one of the fingerprinted icon set's (whole), and none shares two of
 // their long segments (a copy with a few numbers changed). The fixture holds fingerprints, not the paths (fixtures/icons/fingerprints.mjs).
+// Two exceptions by name: GitHub's alerts on a local folder's Markdown page are drawn as GitHub draws them (the user,
+// 2026-12-05: 和 github 原来的一样最好), with GitHub's own Octicons (MIT, listed in THIRD-PARTY-NOTICES.md); their info and
+// light-bulb share a few long segments (a circle's arcs) with the fingerprinted set, which they are no copy of.
 {
   const known = JSON.parse(read("tests/unit/fixtures/icons/third-party-icons.json"));
   const wholes = new Set(known.whole);
   const segments = new Set(known.segments);
   assert.ok(wholes.size > 100 && segments.size > 500);
+  const OCTICONS = { files: ["src/render/kit/styles/markdown.css", "src/shared/markdown-looks.mjs"], paths: new Set(["c05906a687", "67cfe5f513"]) }; // info-16, light-bulb-16
   const found = [];
   for (const file of walk("src").filter((name) => /\.(mjs|js|ts|tsx|css)$/.test(name))) {
     let text = read(file);
     text = text.replace(/url\((["'])data:image\/svg\+xml,(.*?)\1\)/g, (_, quote, uri) => { try { return decodeURIComponent(uri); } catch { return uri; } });
     for (const d of pathsIn(text)) {
       const shared = segmentsOf(d).filter((segment) => segments.has(segment)).length;
+      if (OCTICONS.files.includes(file) && OCTICONS.paths.has(pathHash(d))) continue;
       if (wholes.has(pathHash(d)) || shared >= 2) found.push(`${file}: ${d.slice(0, 40)}…`);
     }
   }

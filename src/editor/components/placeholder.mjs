@@ -37,7 +37,8 @@ export const MEDIA_BARS = Object.defineProperties({}, Object.fromEntries(MEDIA_B
 const EMPTY_MEDIA = new RegExp(`<figure class="(${Object.keys(MEDIA_BARS).join("|")})"([^>]*)>\\s*</figure>`, "g");
 
 // What a formula, link or page block left empty holds, and a formula being edited that does not read: its icon and its words.
-const CHIPS = { formula: [FORMULA_ICON, () => t("新公式")], link: [LINK_ICON, () => t("链接")], page: [PAGE_ICON, () => t("页面")], invalid: [FORMULA_ICON, () => t("无效的公式")] };
+// A gray 子页面 (a Markdown page's "/" 子页面, links/: while its card asks the new note's title, never left on the page) a page's look.
+const CHIPS = { formula: [FORMULA_ICON, () => t("新公式")], link: [LINK_ICON, () => t("链接")], page: [PAGE_ICON, () => t("页面")], subpage: [PAGE_ICON, () => t("子页面")], invalid: [FORMULA_ICON, () => t("无效的公式")] };
 
 /** The markup inside a chip of `kind` ("formula", "link", "page"; "invalid"): its icon and its name. */
 export const chipHtml = (kind) => `${CHIPS[kind][0]}<span>${CHIPS[kind][1]()}</span>`;

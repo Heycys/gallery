@@ -1,4 +1,5 @@
 import { createBindings } from "./bindings.js";
+import { FOLDS, setFolded, startCallout } from "./callout.js";
 import { choose, startChoices } from "./choice.js";
 import { popover } from "./popover.js";
 import { dehydrateEmbed, showEmbed } from "./embeds.js";
@@ -35,6 +36,10 @@ if (!globalThis.DocKit) {
   // A flowchart's rows, its steps' widths and its arrows, as its directions say and it measures (flowchart.js);
   // laid out again on "layout" too: the document's look changed its text (ui.js, doc-look-request).
   kit.component({ id: "flowchart", selector: FLOWCHART, on: ["resize", "fonts", "content", "layout"], mount: (list, context) => startFlowchart(list, context), dehydrate: (list) => dehydrateFlowchart(list) });
+  // An Obsidian callout that folds: its fold button in its title row (callout.js); DocCallouts.set folds or opens one, on the
+  // page alone (the page editor's Enter in its title, reveal.js).
+  kit.component({ id: "md-callout", selector: FOLDS, mount: (callout) => startCallout(callout) });
+  globalThis.DocCallouts = Object.freeze({ set: setFolded });
   // The keys bound elements share: the chart and table components bind to them too.
   // `flows`: the selectors of the elements blocks stand in (the descriptions' flows), for the kit's other scripts (the formulas).
   // `reveal`: what hides an element opened (reveal.js), which the page editor's jumps use too.

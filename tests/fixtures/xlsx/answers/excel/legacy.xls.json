@@ -1,0 +1,21 @@
+{"file":"excel/legacy.xls","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"date1904":false,"activeSheet":"旧版","sheets":[
+{"name":"旧版","index":1,"state":-1,"used":"A1:D7","hiddenRows":[],"hiddenCols":[],"merges":["A5:C5"],"colWidths":[24,24,24,24],"cells":[
+  {"a":"A1","text":"名称","t":"string","v":"名称","nf":"General"},
+  {"a":"B1","text":"数量","t":"string","v":"数量","nf":"General"},
+  {"a":"C1","text":"单价","t":"string","v":"单价","nf":"General"},
+  {"a":"A2","text":"苹果","t":"string","v":"苹果","nf":"General"},
+  {"a":"B2","text":"3","t":"number","v":3,"nf":"General"},
+  {"a":"C2","text":"5.5","t":"number","v":5.5,"nf":"General"},
+  {"a":"D2","text":"16.5","t":"number","v":16.5,"f":"=B2*C2","nf":"General"},
+  {"a":"A3","text":"梨","t":"string","v":"梨","nf":"General"},
+  {"a":"B3","text":"5","t":"number","v":5,"nf":"General"},
+  {"a":"C3","text":"4","t":"number","v":4,"nf":"General"},
+  {"a":"D3","text":"20","t":"number","v":20,"f":"=B3*C3","nf":"General"},
+  {"a":"A5","text":"合并","t":"string","v":"合并","nf":"General","bold":true},
+  {"a":"A7","text":"日期","t":"string","v":"日期","nf":"General"},
+  {"a":"B7","text":"2026/12/15","t":"number","v":46371,"nf":"yyyy/m/d"}
+]},
+{"name":"旧版隐藏","index":2,"state":0,"used":"A1","hiddenRows":[],"hiddenCols":[],"merges":[],"colWidths":[24],"cells":[
+  {"a":"A1","text":"隐藏的","t":"string","v":"隐藏的","nf":"General"}
+]}
+]}

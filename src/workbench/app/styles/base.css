@@ -1,5 +1,14 @@
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
+:root {
+  --wb-muted: color-mix(in srgb, var(--texSec) 72%, var(--texPri));
+  --focus: color-mix(in srgb, var(--ctlBlue) 88%, var(--texPri));
+  --wb-overlay: color-mix(in srgb, var(--overlay) 58%, transparent);
+  --wb-backdrop: blur(2px);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root { --wb-backdrop: none; --wb-overlay: var(--overlay); }
+}
 /* Scrollbars: a thumb on a transparent track in either theme (inherited by every part). */
 html { scrollbar-color: var(--scrollThumb) transparent; }
 body {
@@ -26,6 +35,7 @@ body.preload * { transition: none !important; }
    和它后面的暗色一起淡入 180ms（暗色是颜色在变，对话框是不透明度；不位移、不缩放）；
    关上时两样一起淡出 140ms（lib/afterimage.ts：对话框马上卸下，留下的样子淡掉） */
 @keyframes overlay-in { from { background-color: transparent; } }
+.modal { position: fixed; inset: 0; z-index: 1500; display: flex; justify-content: center; }
 :is(.modal, .pref-overlay, .xf-overlay) { animation: overlay-in var(--dialogIn) var(--easeOut); }
 :is(.dialog, .pref-dialog, .xf-export, .xf-import, .search-panel) { border-radius: var(--r-shell); animation: fade-in var(--dialogIn) var(--easeOut); }
 /* 关上时留下来淡掉的样子（lib/afterimage.ts）：盖在原处、不接指针；里面是它在影子树里的一份 */
@@ -46,8 +56,17 @@ body.preload * { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
   /* 菜单和对话框的出现只剩淡入（不动、不缩放：淡入淡出不算动），时长照旧 */
-  .menu:not(.menu-still), .crumb-pop:not(.menu-still) { animation: fade-in var(--menuIn) var(--easeOut) !important; }
+  .menu:not(.menu-still) { animation: fade-in var(--menuIn) var(--easeOut) !important; }
   :is(.modal, .pref-overlay, .xf-overlay, .dialog, .pref-dialog, .xf-export, .xf-import, .search-panel, .card-underlay) { animation-duration: var(--dialogIn) !important; }
+}
+
+/* The workbench preference also covers the sidebar, dialogs and menus. */
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before, :root[data-reduce-motion] *::after {
+  transition-duration: .01ms !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
 }
 
 /* 应用骨架 */
@@ -55,26 +74,13 @@ body.preload * { transition: none !important; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bacPri); font-size: 16px; }
 .sandbox-banner { flex: none; padding: 2px 12px; text-align: center; font-size: 12px; font-weight: 500; color: var(--texPri); background: var(--yel-sw); }
 
-/* 悬停和按下（2026-11-17 定的）：移上立刻出现灰底，移走 100ms 淡掉；按下立刻深一档；不缩放。
-   浮出来的菜单和卡片里（菜单、面包屑的弹出、字体与布局、搜索、对话框、设置这类卡片）移走时也立刻消失、不淡出，
-   扫过一列选项不留一串渐渐淡掉的灰底（2026-11-30）；淡掉的只剩摆在顶栏、页面上的单个按钮。
-   键盘走到它（:focus-visible）也是立刻出现，和以前一样不淡入；焦点走开时同样 100ms 淡掉。
-   这里列的是工作台里平时没有底、指针来了才有灰底的控件和行；侧栏的行（页面行、头部的行、栏的标题、搜索、扩展的整行）不在这里，
-   它们移走时立刻消失、不淡出（sidebar.css，2026-11-29）；颜色各自给：
-   普通按钮和对话框里的行移上 5%（--fillQuiet），浮出卡片里的行 7%（--fill），按下 10%（--fillStrong） */
-:is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
-    .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
-    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy) {
-  transition: background-color var(--hoverOut) ease-out;
-}
-:is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
-    .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
-    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy):is(:hover, :active, .active, :focus-visible),
-:is(.menu, .crumb-pop, .look-card, .search-panel, .dialog, .pref-dialog, .xf-export, .xf-import) :is(.icon-btn, .g-icon-btn, .row-act, .dialog-btn, .g-btn, .menu-item, .trash-item, .crumb, .crumb-pop-item, .look-font, .look-option,
-    .xf-select, .xf-btn, .search-item, .project-row, .project-toggle, .pref-save, .comp-line, .comp-opt, .comp-pack, .comp-back, .comp-import-pick,
-    .wp-tab, .wp-new, .wp-enable, .wp-hint-example, .wp-hint-close, .hist-item, .ext-link, .ext-add, .present-btn, .present-zoom, .ws-btn, .report-blank-copy) {
-  transition: none;
-}
+/* 悬停和按下（2026-11-17 定的，2026-12-12 去掉淡出）：移上立刻出现灰底，移走立刻消失，不淡出；按下立刻深一档；不缩放。
+   菜单和卡片里的行移走就消失（2026-11-30），摆在顶栏、页面上的单个按钮也一样（2026-12-12）：整个工作台没有淡出的灰底，
+   扫过一排按钮不留一串渐渐淡掉的灰底；键盘走到它（:focus-visible）和走开也是立刻。
+   这里不再有 transition：控件平时没有底、指针来了才有灰底，颜色各自给：
+   普通按钮和对话框里的行移上 5%（--fillQuiet），浮出卡片里的行 7%（--fill），按下 10%（--fillStrong）；
+   侧栏的行（页面行、头部的选项卡、栏的标题、扩展的整行）同样立刻（sidebar.css，2026-11-29）。
+   tests/unit/hover-at-once.mjs 查这一条：一个按钮的 transition 里不能再有背景色或字色的过渡（放行表里的除外） */
 
 /* 通用按钮：28×28，圆角 8（控件的圆角），不做成圆的 */
 :is(.icon-btn,.g-icon-btn) {
@@ -97,12 +103,11 @@ body:not(.dragging) :is(.icon-btn,.g-icon-btn,.row-act):active:not(:disabled) { 
 
 /* 页面图标（emoji 或默认文档图标） */
 .pg-icon { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--sidIco); font-size: 16px; line-height: 1; }
-/* 页面位置里的 Lucide 图标；默认文档对齐「添加其他 Gallery 项目」的大小，颜色仍继承页面图标。 */
+/* Gallery 默认文档与 Markdown 等文件共用纸张轮廓、尺寸和线宽。 */
 .pg-icon svg.lu { width: 18px; height: 18px; }
-.pg-icon svg.page-outline { width: 16px; height: 16px; stroke-width: 1.95; }
 /* 页面图标（components/Icon.tsx PageIcon）：表情、上传的图 18px（图片铺满、圆角 3）；“图标”页签的图标是遮罩，颜色同报告里的（十种颜色的浅色 / 深色） */
 .pg-icon .page-icon { display: block; width: 18px; height: 18px; object-fit: cover; border-radius: 3px; }
-/* 网页链接存着的网站图标（Icon.tsx PageIcon，data: 地址）：16px 画在 20px 的格子中间，网站的图标多是 16 或 32 的方图，整数倍缩放才清楚；
+/* 扩展自带的图片图标（Icon.tsx PageIcon，data: 地址）：16px 画在 20px 的格子中间，图标多是 16 或 32 的方图，整数倍缩放才清楚；
    整张图显示（contain），带留白的图标不变形 */
 .pg-icon .page-icon.site-icon { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; }
 .pg-icon .glyph-icon { display: block; width: 18px; height: 18px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
@@ -124,7 +129,7 @@ body:not(.dragging) :is(.icon-btn,.g-icon-btn,.row-act):active:not(:disabled) { 
 /* 不要浏览器自己的黑框（也包括 Esc 关掉菜单后脚本把焦点还给按钮、Chrome 当它是键盘焦点的那一种）；输入框自己有焦点的样子 */
 :where(button, [role="button"], [role="tab"], [role="option"], [role="switch"], [role="menuitem"], [tabindex="0"]):focus-visible { outline: none; }
 /* 填底色：比悬停深一档（--bacTerTra），平时有悬停底色的控件都是这样；确认、保存那样的按钮见 components.css */
-:is(.icon-btn, .g-icon-btn, .row-act, .sb-act, .ws-btn, .g-sidebar-row, .sec-toggle, button.row-icon, .sb-page-icon, .crumb, .present-btn, .present-zoom, .comp-back, .comp-opt, .comp-import-pick, .project-toggle, .wp-new, .wp-hint-example, .wp-hint-close, .ext-link, .ext-setting):focus-visible { background: var(--bacTerTra); }
+:is(.icon-btn, .g-icon-btn, .row-act, .sb-more-pages, .ws-btn, .g-sidebar-row, .sec-toggle, button.row-icon, .crumb, .present-btn, .present-zoom, .comp-back, .comp-opt, .comp-import-pick, .project-toggle, .wp-new, .wp-hint-example, .wp-hint-close, .ext-link, .ext-setting):focus-visible { background: var(--bacTerTra); }
 .comp-line:has(.comp-head:focus-visible) { background: var(--bacIntTra); }
 .row-chevron:focus-visible { color: var(--texPri); }
 .toast button:focus-visible { background: rgba(255,255,255,.08); }
@@ -135,5 +140,11 @@ body:not(.dragging) :is(.icon-btn,.g-icon-btn,.row-act):active:not(:disabled) { 
 .xf-switch:focus-visible { box-shadow: 0 0 0 2px var(--ringBase, var(--bacPri)), 0 0 0 4px var(--blue); }
 .wp-tab:focus-visible,
 .comp-pack:has(.comp-pack-open:focus-visible), .comp-pack-add:focus-visible,
-.hist-item[aria-selected="true"]:focus-visible { box-shadow: 0 0 0 2px var(--ringBase, var(--bacPri)), 0 0 0 4px var(--blue); }
-:is(.sb-act, .sb-page, .row).selected:focus-visible, .sb-search:focus-visible { box-shadow: 0 0 0 2px var(--sidBac), 0 0 0 4px var(--blue); }
+.hist-item[aria-selected="true"]:focus-visible,
+.folder-format:focus-visible { box-shadow: 0 0 0 2px var(--ringBase, var(--bacPri)), 0 0 0 4px var(--blue); }
+:is(.sb-tab, .row).selected:focus-visible { box-shadow: 0 0 0 2px var(--sidBac), 0 0 0 4px var(--blue); }
+
+.doc-start kbd {
+  font: inherit; font-size: 12px; line-height: 1.25; padding: 2px 5px; text-align: center;
+  color: var(--wb-muted); border: 1px solid var(--borPriTra); border-radius: 5px;
+}

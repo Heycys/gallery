@@ -1,6 +1,6 @@
 import { escapeMarkup, escapeText, escapeTyped } from "../../../shared/escape.mjs";
 import { mayBePage } from "../../../shared/page-address.mjs";
-import { OUTER, boldThroughout, boxKind, can, holdsAtoms, isEmpty, isFirstLine, isHost, keepLine, nestedLists, newTail, pastedLines, removable, removalTarget, splitBelow, UNIT, textEnd, unitElement } from "../core.mjs";
+import { OUTER, boldThroughout, boxKind, can, holdsAtoms, isEmpty, isFirstLine, isHost, keepLine, nestedLists, newTail, pastedLines, removable, removalTarget, splitBelow, UNIT, textEnd, unitElement, unitsOf } from "../core.mjs";
 import { formulaMaker } from "../formula/index.mjs";
 import { inlineItems, sideOf, spaceAround } from "../../../shared/inline-spacing.mjs";
 import { caretAt, editable, hostOf, select } from "../caret.mjs";
@@ -9,7 +9,7 @@ import { BASIC_UNITS, HOSTS, KIND_NAMES, accepts, clipboardOf, linedBlocks, refu
 import { listType } from "../../components/list/index.mjs";
 import { nodeAround } from "../../components/flowchart/index.mjs";
 import { cellsData } from "../../components/table/index.mjs";
-import { MIME, OLD_MIME, PASTED_SOURCE, build, checkBlocks, describe, describeAcross, filesOf, formats, groupItems, holdsFormulas, joinedHtml, kindOfBlock, ownData, ownRange, parse, parseCells, parseText, plainText, prefixCopies, projectName, projectOf, relinkCopies, reportOf, sameDocument, selectedHtml, textFormats, unmadeCopy } from "./own/index.mjs";
+import { MIME, OLD_MIME, PASTED_SOURCE, build, checkBlocks, describe, describeAcross, filesOf, formats, groupItems, holdsFormulas, joinedHtml, kindOfBlock, ownData, ownRange, parse, parseCells, parseText, plainText, prefixCopies, projectName, projectOf, relinkCopies, reportOf, sameDocument, selectedHtml, textFormats, unmadeCopy, wordsBlock } from "./own/index.mjs";
 import { carryFiles } from "./carry.mjs";
 import { createPictures } from "./picture.mjs";
 import { bareAddress, externalContent, readExternal } from "./import/read.mjs";
@@ -21,6 +21,8 @@ import { pageObjects, pageOf, pageOfUnit, typedAsIs } from "../page-objects.mjs"
 import { cellText, richHtml, toBlocks } from "./import/to-blocks.mjs";
 import { listsIn, placeInCell } from "../table/lists.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { degradeBlocks, degradeCell, degradeInline } from "../../../shared/degrade.mjs";
+import { allows, pageProfile, takesFile, taskStatuses } from "../profile.mjs";
 
 // Copying, cutting and pasting (docs/editor.md, "Copying blocks", "Copying text" and "Pasting").
 // The clipboard's own format is own/ (selected blocks and text described, checked, made again,
@@ -57,7 +59,16 @@ import { t } from "../../../shared/i18n/index.mjs";
 //   An image copied alone (Ctrl+C, Ctrl+X, 复制图片) goes on the system clipboard as a PNG too, its HTML
 //     carrying the page's own data (picture.mjs). The media blocks of another document, made anew of what
 //     their copies carry, bring the files of its folder they name into this one's first (carry.mjs).
+// Words referring to footnotes (a Gallery document's, a Markdown page's) carry those footnotes in the clipboard's own data
+// (the page object's `copiedNotes`: components/footnote/copy.mjs); pasted, the references are made anew and another
+// document's footnotes come with them, a label taken there by another footnote a number free (`pasteNotes`): the footnotes'
+// area changes in the paste's one step (a paste of text at a caret then a structural step: textStep).
 // One undo step. Images and embeds of an address are filled once on the page (one step with the paste).
+// On a page with a profile (profile.mjs: a local folder's Markdown document), what is pasted is degraded to what the
+// page has first (src/shared/degrade.mjs, the function the Markdown writer degrades with too): the blocks of the
+// clipboard's own data and of another program's alike, a formatted line's marks (degradeInline; core.mjs markOf
+// keeps the page's marks alone besides); no file but a picture makes a block, no cell takes a picture, no page block
+// is made. What has no way to be written there is left out, and said.
 
 /**
  * editing(): whether the page edits. blocks(): the block tools (blocks.mjs: picked, select, remove).
@@ -65,7 +76,7 @@ import { t } from "../../../shared/i18n/index.mjs";
  * changes (history.mjs). say: the status line.
  * loadKatex(): KaTeX on the page (true once there), for pasted formulas. mention(parts, same, from): a
  * link shown with its icon pasted, as a chip of the page (`same`: from a copy of this report's own,
- * whose icon files are its own; `from`: the report of the copy, whose blocks a link within it means). linkPasted(link, page): a web address pasted alone (a web page's link
+ * whose icon files are its own; `from`: the report of the copy, whose blocks a link within it means). mentionsReady(from): what mention needs read before blocks copied from document `from` are pasted (a local folder's "@" list). linkPasted(link, page): a web address pasted alone (a web page's link
  * copied too), now a link of the text (links/views.mjs offers its views); `page`: what pageLink said
  * of it. pageLink(address): what an address of this computer pasted alone is when it is a document's
  * of the workspace, a page with its `href` (links/ pageLinkOf: the link a file writes, and its title
@@ -79,7 +90,7 @@ import { t } from "../../../shared/i18n/index.mjs";
  * answer, an Error when it fails), for the files of another document's blocks pasted (carry.mjs).
  * served(route, path): where the page serves a file of the document's folder (route: asset, file, embed).
  */
-export function createClipboard({ editing, blocks, struct, recordText, say, loadKatex = async () => Boolean(globalThis.katex), mention: mentionFor = null, linkPasted = () => {}, pageLink = async () => null, titleBold = () => false, showCaret = () => {}, pictures = () => null, spaced = () => {}, upload = async () => { throw new Error(t("上传失败")); }, served = (route, path) => path }) {
+export function createClipboard({ editing, blocks, struct, recordText, say, loadKatex = async () => Boolean(globalThis.katex), mention: mentionFor = null, mentionsReady = async () => {}, linkPasted = () => {}, pageLink = async () => null, titleBold = () => false, showCaret = () => {}, pictures = () => null, spaced = () => {}, upload = async () => { throw new Error(t("上传失败")); }, served = (route, path) => path }) {
   // A picture copied: a PNG of it on the system clipboard too (picture.mjs).
   const shots = createPictures();
 
@@ -97,17 +108,12 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     const picked = editing() ? blocks().folds.takenWith(blocks().picked) : []; // a folded heading with what it hides (fold/)
     if (picked.length === 0) return;
     event.preventDefault();
-    // A list's item selected on its own carries its list's kind (an item is a block of its list's
-    // type): pasted where no list takes it, it is an item of a list of that kind (asLists).
-    const described = picked.map((node) => {
-      const block = describe(node);
-      return block?.type === "item" && /^[uo]l$/.test(node.parentElement?.localName ?? "") ? { ...block, list: listType(node.parentElement) } : block;
-    });
-    const refused = picked.find((_, index) => !described[index]);
-    if (refused) {
-      say(refusalOf(unmade(refused)), "note", 6000); // the block in it the page cannot make, as a selection across blocks says it
+    const data = selectionData({ picked });
+    if (data.refused) {
+      say(refusalOf(unmade(data.refused)), "note", 6000); // the block in it the page cannot make, as a selection across blocks says it
       return;
     }
+    const described = data.own.blocks;
     const kept = event.type === "cut" ? cutRefusal(described) : null;
     if (kept) {
       say(kept, "note", 6000);
@@ -192,11 +198,15 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     return inner ? unmade(inner) : unit;
   };
 
+  // The page object that keeps the page's footnotes (components/footnote/page.mjs), if the page has them.
+  const notesPage = () => pageObjects().find((page) => page.pasteNotes) ?? null;
   // The clipboard's own data (`own`: { blocks } | { html }), naming the document it was copied in (and its
-  // workspace, where it is not the first: two may each have a document of that name).
+  // workspace, where it is not the first: two may each have a document of that name), with the footnotes its words refer
+  // to (`footnotes`: the page object's `copiedNotes`), which a paste into another document brings.
   const payloadOf = (own) => {
     const project = projectOf();
-    return JSON.stringify({ v: 1, report: reportOf(document), ...(project ? { project } : {}), ...own });
+    const footnotes = notesPage()?.copiedNotes(own) ?? [];
+    return JSON.stringify({ v: 1, report: reportOf(document), ...(project ? { project } : {}), ...own, ...(footnotes.length > 0 ? { footnotes } : {}) });
   };
 
   // The clipboard's own data and what other programs read of it. Returns that data.
@@ -216,15 +226,13 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   // (a triple click's in such an item) is the item's text; one holding some of that block (an
   // item's text and a block it holds) is the browser's.
   function copyText(event, range) {
-    const host = editable(range.startContainer);
-    if (!host?.closest("main") || !(editable(range.endContainer) === host || endsAtHeld(host, range))) return;
-    const part = ownRange(host, range);
-    if (part.collapsed) return;
+    const data = selectionData({ range });
+    if (!data) return;
     event.preventDefault();
-    const html = selectedHtml(host, part);
+    const { html } = data.own;
     write(event.clipboardData, { html }, textFormats(html));
     if (event.type !== "cut") return;
-    select(part);
+    select(data.part);
     document.execCommand("delete");
   }
 
@@ -254,8 +262,9 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       say(refusalOf(lost), "note", 6000);
       return false;
     }
-    const described = describeAcross(range, pieces);
-    if (described.length === 0) return false;
+    const chosen = selectionData({ range, pieces });
+    if (!chosen) return false;
+    const described = chosen.own.blocks;
     const kept = cut ? cutRefusal(described) : null;
     if (kept) {
       say(kept, "note", 6000);
@@ -263,6 +272,52 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     }
     write(data, { blocks: described }, formats(described));
     return true;
+  }
+
+  /**
+   * What is selected, described as Ctrl+C describes it, and nothing written (copy, copyText and copyAcross take it; so does
+   * 复制为富文本 of the block menu and the format bar: clipboard/rich.mjs, which sends it to the server):
+   *   picked           blocks selected (a folded heading with what it hides): { own: { blocks } }, a list's item alone carrying its
+   *                    list's kind (an item is a block of its list's type: pasted where no list takes it, it is an item of a list
+   *                    of that kind, asLists); { refused: node } for the first the page cannot make. `rich`: none refused, such a
+   *                    block (a whole block, a widget of the document's own) its words and pictures as the page shows them
+   *                    ({ type: "words", words, pictures }: src/transfer/rich/described.mjs reads it), and one holding such a
+   *                    block (a section, a quote) the blocks it holds, each so
+   *   range            text selected in one text block: { own: { html }, host, part } (`part` the range of its own text), null
+   *                    where it is none of one block's text or nothing of it
+   *   range, pieces    a selection across blocks (text-select/: its texts and the blocks it takes whole): { own: { blocks } }
+   *                    (own/ describeAcross), null for none
+   */
+  function selectionData({ picked = null, range = null, pieces = null, rich = false } = {}) {
+    if (picked) {
+      const one = (node) => {
+        const block = describe(node);
+        return block?.type === "item" && /^[uo]l$/.test(node.parentElement?.localName ?? "") ? { ...block, list: listType(node.parentElement) } : block;
+      };
+      if (rich) {
+        const held = (node) => [...node.querySelectorAll(UNIT)].filter((unit) => unit.parentElement?.closest(UNIT) === node);
+        const richOf = (node) => {
+          const block = one(node);
+          if (block) return [block];
+          const inner = held(node);
+          return inner.length > 0 ? inner.flatMap(richOf) : [wordsBlock(node)];
+        };
+        return { own: { blocks: picked.flatMap(richOf) } };
+      }
+      const described = picked.map(one);
+      const refused = picked.find((_, index) => !described[index]);
+      return refused ? { refused } : { own: { blocks: described } };
+    }
+    if (!range) return null;
+    if (pieces) {
+      const described = describeAcross(range, pieces);
+      return described.length > 0 ? { own: { blocks: described } } : null;
+    }
+    const host = editable(range.startContainer);
+    if (!host?.closest("main") || !(editable(range.endContainer) === host || endsAtHeld(host, range))) return null;
+    const part = ownRange(host, range);
+    if (part.collapsed) return null;
+    return { own: { html: selectedHtml(host, part) }, host, part };
   }
 
   // ---------- what is pasted ----------
@@ -294,25 +349,26 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     // it was (pastedLines), not what another program's HTML would make of it.
     const html = data.getData("text/html");
     if (html && !/\n/.test((data.getData("text/plain") || "").trim()) && holdsAtoms(document, html)) return { kind: "rich", html, edges: plainEdges(data) };
-    const external = readExternal(data);
+    const external = readExternal(data, { statuses: taskStatuses() }); // (a vault's page: Obsidian's `- [/] x` a task of that status)
     if (external.kind === "rich") return { kind: "rich", html: richHtml(external.title), edges: plainEdges(data) };
     if (external.kind === "plain") return external;
     // Made as blocks the page takes (not checked as the clipboard's own data is): none is refused for
     // another's sake, however many there are.
-    const made = toBlocks(external.specs, null, HELD);
+    const made = toBlocks(external.specs, null, pasteOptions());
     return made.length > 0 ? { kind: "blocks", blocks: made } : { kind: "plain", text: data.getData("text/plain") };
   }
 
   // The report the clipboard's own data was copied from (`from`, of the workspace `project`), and whether
-  // that is this one (`same`: their links' icons its files, their pictures' files its own).
+  // that is this one (`same`: their links' icons its files, their pictures' files its own); `notes`, the footnotes it
+  // carries (the page object's `carriedNotes`, checked: [] for none, or where the page has no footnotes).
   const origin = (own) => {
     try {
       const value = JSON.parse(own);
       const from = typeof value?.report === "string" ? value.report : null;
       const project = projectName(value?.project) ? value.project ?? "" : null;
-      return { from, project, same: project !== null && sameDocument(document, from, project) };
+      return { from, project, same: project !== null && sameDocument(document, from, project), notes: notesPage()?.carriedNotes(value) ?? [] };
     } catch {
-      return { from: null, project: null, same: false };
+      return { from: null, project: null, same: false, notes: [] };
     }
   };
 
@@ -334,8 +390,40 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   // Map of each path there to its path here; null in the paste's own document.
   let carriedFiles = null;
 
+  // The references of footnotes pasted, and the footnotes coming with them (components/footnote/page.mjs pasteNotes: {
+  // reference(label), adds, notes, parents(), place(make) }), or null: none made (their labels' words).
+  let noting = null;
+  const reference = (label) => noting?.reference(label) ?? null;
+
   // What the blocks made of the clipboard are made with (own/blocks.mjs build).
-  const making = () => ({ formula, mention, picture, files: carriedFiles, served });
+  const making = () => ({ formula, mention, picture, files: carriedFiles, served, ...(noting ? { reference } : {}) });
+
+  // What the references of footnotes among the words of `content` (the clipboard's own) make, pasted at a caret in `host`
+  // (else after `anchor`): the footnotes' page object's (pasteNotes), null where they refer to none or the page has none.
+  async function notesFor(content, host, anchor) {
+    const notes = notesPage();
+    return notes ? notes.pasteNotes({ host, anchor, copied: content.kind === "blocks" ? content.blocks : content.html, carried: content.notes ?? [], same: Boolean(content.same) }) : null;
+  }
+  // Inline formulas in the footnotes coming with a paste (KaTeX loaded for them: formula/ formulaMaker), made apart from the
+  // paste's own (`formula`, which waits on what the text block it goes into takes).
+  let noteFormula = null;
+
+  // The footnotes the references pasted name, put in the area in the paste's step (noting.place), each footnote's blocks
+  // made as the paste's are (no reference among them: none goes into a footnote); the containers it made. `made`: the
+  // blocks made, for what fills them once on the page.
+  const placeNotes = (made) => noting?.adds ? noting.place((note) => {
+    leftOutOfNotes += note.dropped ?? 0;
+    const blocks = note.blocks.map((block) => build(document, block, { ...making(), formula: noteFormula, reference: null }));
+    relinkCopies(document, blocks, { same: here });
+    prefixCopies(document, blocks);
+    made.push(...blocks);
+    return blocks;
+  }) : [];
+  // What the paste's step records for the footnotes it may bring (the area, else the page): none where it brings none.
+  const noteParents = () => (noting?.adds ? noting.parents() : []);
+  // The blocks of footnotes a paste made; what of footnotes it could not write in a Markdown document (its profile's).
+  let notesMade = [];
+  let leftOutOfNotes = 0;
 
   // Images and embeds pasted with an address: filled now they are on the page.
   const fillMedia = (made) => {
@@ -372,10 +460,38 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       return true;
     };
     return pageObjects().some((page) => {
-      const file = page.acceptsFile && [...files].find(page.acceptsFile);
+      const file = page.acceptsFile && [...files].find((each) => takesFile(each) && page.acceptsFile(each)); // (a file no picture: where the page's profile takes one)
       return Boolean(file) && page.fromFiles(put, [file]);
     });
   };
+
+  /**
+   * What `box` holds made anew, as a paste of its blocks in this document makes them (a database's record template, for
+   * the body of a record made with it: components/database/page.mjs): each block described (describe) and made again, a
+   * card or a table a copy of its unit (the file copying its source, its ids taken out), a copy's drawing naming markers
+   * of its own, a chart and its table linked to each other alone. At once, nothing waited for: inline formulas made where
+   * KaTeX is on the page (where they show, it is), links shown with their icon as this document's. { blocks, the
+   * descriptions; made, the new blocks, not on the page yet; fill(), what fills them once they are }, or null where it
+   * holds no block. Where a block of it is no copy, { refused: { unsaved, kind } }: the block the page cannot make (it, or
+   * the innermost of the blocks it holds, as Ctrl+C names it: refusalOf), `unsaved` where it is not in the file yet (a card
+   * made a moment ago), else one of the document's own the page makes no copy of (a whole block, a list of checkboxes the
+   * kit did not take in), `kind` what the reader calls its kind.
+   */
+  function copiesOf(box) {
+    const units = unitsOf(box);
+    const described = units.map(describe);
+    if (described.length === 0) return null;
+    const at = described.findIndex((block) => !block);
+    if (at >= 0) {
+      const node = unmade(units[at]);
+      return { refused: { unsaved: node.hasAttribute("data-ge-new") || !node.hasAttribute("data-ge-unit"), kind: KIND_NAMES[node.getAttribute("data-ge-unit-kind")] ?? t("组件") } };
+    }
+    const options = { formula: holdsFormulas(described) ? formulaMaker() : null, mention: mentionFor && allows("mentions") ? (parts) => mentionFor(parts, true, reportOf(document)) : null, picture: null, files: null, served };
+    const made = described.map((block) => build(document, block, options));
+    relinkCopies(document, made, { same: true });
+    prefixCopies(document, made);
+    return { blocks: described, made, fill: () => fillMedia(made) };
+  }
 
   // ---------- blocks into the page ----------
 
@@ -486,7 +602,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     const placed = [...made];
     let caret = null;
     const stays = place.stays && !replace;
-    const result = struct([...new Set([host.parentElement, ...place.parents, ...(stays ? [host, ...nestedLists(host).slice(0, 1)] : [])])], [host], () => {
+    const result = struct([...new Set([host.parentElement, ...place.parents, ...(stays ? [host, ...nestedLists(host).slice(0, 1)] : []), ...noteParents()])], [host], () => {
       // The text after the caret, and what joins before it.
       const cut = cutAtCaret(host, range);
       // With no text before it for it to stand apart from, it stays where it is.
@@ -496,7 +612,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       if (tail === "paragraph") trimText(host, true);
       if (first) {
         const holder = document.createElement("div");
-        holder.append(...pastedLines(document, first.html, { formula, mention }).flatMap((line, index) => (index > 0 ? [document.createElement("br"), ...line] : line)));
+        holder.append(...pastedLines(document, first.html, { formula, mention, reference }).flatMap((line, index) => (index > 0 ? [document.createElement("br"), ...line] : line)));
         outOfMarks(host, range).insertNode(holder); // its own marks alone, as at a caret
         const lines = [...holder.childNodes];
         holder.replaceWith(...lines);
@@ -529,7 +645,8 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       const gone = replace || (tail === "paragraph" && removableEmpty(host, unit));
       if (gone) removalTarget(host).remove();
       else keepLine(host); // an item left with no text over what it holds
-      return { touched: [...new Set([...(gone ? [] : [host]), ...textsOf(placed), ...(below ? [below] : [])])], focus: caret?.host ?? null, select: tail === "join" ? placed : made, created, caret };
+      created.push(...placeNotes(notesMade)); // the footnotes its references name, now they stand on the page
+      return { touched: [...new Set([...(gone ? [] : [host]), ...textsOf(placed), ...(below ? [below] : []), ...textsOf(notesMade)])], focus: caret?.host ?? null, select: tail === "join" ? placed : made, created, caret };
     });
     return result ? { placed, caret } : null;
   }
@@ -631,9 +748,11 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       say(t("这里放不下这些块。"));
       return;
     }
-    struct(place.parents, [], () => {
+    struct([...new Set([...place.parents, ...noteParents()])], [], () => {
       const created = placeAfter(place, made);
+      created.push(...placeNotes(notesMade)); // the footnotes its references name
       const texts = textsOf(made);
+      texts.push(...textsOf(notesMade));
       return { touched: texts, focus: null, select: made, created };
     });
     blocks().select(made, { quiet: true });
@@ -671,35 +790,50 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   // their end inside the bold (a flowchart node's title: titled), as text typed there is.
   function insertNodes(host, range, nodes, { own = false, join = own, bold = false } = {}) {
     if (nodes.length === 0) return;
-    range.deleteContents();
-    const at = own ? outOfMarks(host, range) : range;
-    const fragment = document.createDocumentFragment();
-    fragment.append(...nodes);
-    const last = nodes.at(-1);
-    at.insertNode(fragment);
-    showEdgeSpaces(nodes[0], last);
-    if (bold) {
-      const all = document.createRange();
-      all.setStartBefore(nodes[0]);
-      all.setEndAfter(last);
-      const covered = formatRange(host, all, "bold", true);
-      spaceItems(host);
-      covered.collapse(false);
-      select(covered);
+    textStep(host, () => {
+      range.deleteContents();
+      const at = own ? outOfMarks(host, range) : range;
+      const fragment = document.createDocumentFragment();
+      fragment.append(...nodes);
+      const last = nodes.at(-1);
+      at.insertNode(fragment);
+      showEdgeSpaces(nodes[0], last);
+      if (bold) {
+        const all = document.createRange();
+        all.setStartBefore(nodes[0]);
+        all.setEndAfter(last);
+        const covered = formatRange(host, all, "bold", true);
+        spaceItems(host);
+        covered.collapse(false);
+        select(covered);
+        return;
+      }
+      caretAfter(spaceItems(host, last) ?? last);
+      if (join) {
+        const selection = getSelection();
+        const caret = selection.rangeCount ? rangeOffsets(host, selection.getRangeAt(0)) : null;
+        if (joinBeside(nodes[0], last) && caret) select(rangeAt(host, caret));
+      }
+    });
+    showCaret();
+  }
+
+  // What `put()` pasted into the text block `host` (the caret after it), recorded: a step of its text, or, where the paste
+  // brings footnotes (its references': noting.adds), one structural step with them, the area (else the page) recorded with
+  // the block's text, the caret where it stood before (undo puts it back there).
+  function textStep(host, put) {
+    if (!noting?.adds) {
+      put();
       spaced(host);
       recordText(host);
-      showCaret();
       return;
     }
-    caretAfter(spaceItems(host, last) ?? last);
-    if (join) {
-      const selection = getSelection();
-      const caret = selection.rangeCount ? rangeOffsets(host, selection.getRangeAt(0)) : null;
-      if (joinBeside(nodes[0], last) && caret) select(rangeAt(host, caret));
-    }
-    spaced(host);
-    recordText(host);
-    showCaret();
+    struct(noteParents(), [host], () => {
+      put();
+      spaced(host);
+      const created = placeNotes(notesMade);
+      return { touched: [host, ...textsOf(notesMade)], focus: host, created };
+    }, { caret: true });
   }
 
   // A space at an end of pasted nodes (`first` to `last`, a mark's words too) that the line would not
@@ -731,7 +865,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   // mark too, and an empty line between two kept: pastedLines `lineBreaks`; else by a space); `edges`,
   // the spaces at its ends (read).
   function pasteRich(host, range, html, breaks = false, bold = false, edges = null) {
-    const lines = pastedLines(document, html, { links: can(host, "links"), formula, mention, edges, lineBreaks: breaks });
+    const lines = pastedLines(document, html, { links: can(host, "links"), formula, mention, reference, edges, lineBreaks: breaks });
     while (lines[0]?.length === 0) lines.shift();
     while (lines.at(-1)?.length === 0) lines.pop();
     insertNodes(host, range, lines.flatMap((line, index) => (index > 0 ? [breaks ? document.createElement("br") : document.createTextNode(" "), ...line] : line)), { own: true, bold });
@@ -752,19 +886,20 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       if (content.text) insertNodes(host, range, [document.createTextNode(content.text)]);
       return;
     }
-    const html = lines ? cellText(plain) : content.kind === "rich" ? content.html : content.kind === "blocks" ? joinedHtml(content.blocks, { lists: true }) : "";
+    // (A cell of a page whose profile has no lists in a cell, a Markdown document's: their items its lines.)
+    const html = lines ? cellText(plain) : content.kind === "rich" ? content.html : content.kind === "blocks" ? joinedHtml(content.blocks, { lists: allows("tableCellLists") }) : "";
     const made = HOSTS[host.getAttribute("data-ge-kind")].lines.nodes(document, html, (each, ends) => pastedLines(document, each, {
-      links: can(host, "links"), formula, formulas: takesFormula(host), mention, lineBreaks: true,
+      links: can(host, "links"), formula, formulas: takesFormula(host), mention, reference, lineBreaks: true,
       edges: content.edges ? { start: content.edges.start && ends.start, end: content.edges.end && ends.end } : null,
     }));
     if (made.length === 0) return;
     if (!listsIn(made)) return insertNodes(host, range, made, { own: true });
-    range.deleteContents();
-    const caret = placeInCell(host, outOfMarks(host, range), made);
-    spaceItems(host);
-    if (caret) select(caret);
-    spaced(host);
-    recordText(host);
+    textStep(host, () => {
+      range.deleteContents();
+      const caret = placeInCell(host, outOfMarks(host, range), made);
+      spaceItems(host);
+      if (caret) select(caret);
+    });
     showCaret();
   }
 
@@ -775,7 +910,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     const html = content.kind === "rich" ? content.html : content.kind === "blocks" ? joinedHtml(content.blocks) : "";
     // The page's own blocks with no words have none here: their Markdown is for other programs.
     const raw = content.own ? "" : (data.getData("text/plain") || "").replace(/\r\n?/g, "\n");
-    const rich = html && !can(host, "plain") ? pastedLines(document, html, { links: can(host, "links"), formula, formulas: takesFormula(host), mention, edges: content.edges }) : [];
+    const rich = html && !can(host, "plain") ? pastedLines(document, html, { links: can(host, "links"), formula, formulas: takesFormula(host), mention, reference, edges: content.edges }) : [];
     const lines = rich.length > 0 ? rich : raw.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
     const nodes = rich.length > 0 ? rich.flatMap((line, index) => (index > 0 ? [document.createTextNode(" "), ...line] : line)) : [document.createTextNode(lines.length > 1 ? lines.join(" ") : raw)];
     if (nodes.length === 1 && nodes[0].nodeType === 3 && !nodes[0].data) return;
@@ -787,6 +922,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
 
   async function paste(event) {
     if (!editing()) return;
+    noting = null; // (none of a paste before this one's: one stopped before it was done)
     const data = event.clipboardData;
     // A formula block has no text a paste goes into, its TeX changing in its editor alone: with the
     // caret on one (a right click puts it there), what is pasted goes after it, as with it selected.
@@ -804,7 +940,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     if (files?.length > 0 && !ownData(data)) {
       const external = externalContent(data);
       // In a table's cell: pictures of the cell, at the caret (单元格里的图片).
-      if (!external.fromOffice && !external.isTable && range && HOSTS[host.getAttribute("data-ge-kind")]?.pictures && pictures() && [...files].some((file) => /^image\//.test(file.type))) {
+      if (!external.fromOffice && !external.isTable && range && HOSTS[host.getAttribute("data-ge-kind")]?.pictures && pictures() && allows("tableCellPictures") && [...files].some((file) => /^image\//.test(file.type))) {
         const at = rangeOffsets(host, range);
         const made = await pictures().fromFiles(files);
         if (made.length > 0 && host.isConnected) insertNodes(host, rangeAt(host, at), made, { own: true, join: false });
@@ -816,6 +952,27 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     // In code: the text with its lines.
     if (host && typedAsIs(host, (data.getData("text/plain") || "").replace(/\r\n?/g, "\n"))) return;
     let content = read(data);
+    // What the page's profile has of it (a Markdown document's: src/shared/degrade.mjs); none of it: nothing pasted, said.
+    let dropped = 0;
+    const profile = pageProfile();
+    if (profile && content.kind === "blocks") {
+      const degraded = degradeBlocks(content.blocks, profile);
+      dropped = degraded.dropped;
+      if (degraded.blocks.length === 0) return void say(t("复制的内容在 Markdown 里没有对应的写法，没有粘贴。"), "note", 6000);
+      content = { ...content, blocks: degraded.blocks };
+    } else if (profile && content.kind === "rich") content = { ...content, html: degradeInline(content.html, profile) };
+    // The footnotes it carries the same (what of them is left out said with the rest once they are put in: placeNotes).
+    if (profile && content.notes?.length > 0) content = { ...content, notes: content.notes.map((note) => {
+      const degraded = degradeBlocks(note.blocks, profile);
+      return { ...note, blocks: degraded.blocks, dropped: degraded.dropped };
+    }) };
+    // (On a page of no profile, a Gallery document, a Markdown page's GitHub alert or Obsidian callout comes in as it is: a quote of its type.)
+    let told = false;
+    const leftOut = () => {
+      const all = dropped + leftOutOfNotes;
+      if (all > 0 && !told) say(t("已粘贴，另有 {0} 块在 Markdown 里没有对应的写法，没有粘贴。", all), "note", 6000);
+      told = true;
+    };
     // A field of plain text takes the words of what is pasted, whatever that is. What follows is for
     // blocks and marks and has no say here: a copy with no unit on this page goes in as its words, and
     // nothing waits for KaTeX.
@@ -833,7 +990,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     // Formulas want KaTeX on the page (the first time it loads).
     const formulas = content.kind === "blocks" ? holdsFormulas(content.blocks) : content.kind === "rich" && content.html.includes("doc-math-inline");
     if (formulas && (!host || takesFormula(host)) && (await loadKatex())) formula = formulaMaker();
-    if (mentionFor) mention = (parts) => mentionFor(parts, Boolean(content.same), content.from);
+    if (mentionFor && allows("mentions")) mention = (parts) => mentionFor(parts, Boolean(content.same), content.from); // else a link of its words
     here = content.same !== false;
     // An address alone, which HTML that reads as no text beside it does not change.
     const href = content.own && content.kind === "blocks" ? null : bareAddress(data) ?? (content.kind === "plain" ? addressOf(content.text) : null);
@@ -842,16 +999,26 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     // writes, by its title, so that no file holds a port. Never a web page's views.
     const page = href && mayBePage(href) && (!host || can(host, "links")) ? await pageLink(href) : null;
     if (page) content = { kind: "rich", html: `<a href="${escapeMarkup(page.href)}">${escapeMarkup(page.title)}</a>` };
+    // References of footnotes among its words (the clipboard's own: a Gallery document's, a Markdown page's) made anew where
+    // they go, another document's footnotes they name coming with them (components/footnote/page.mjs pasteNotes), their
+    // blocks' formulas made as the paste's.
+    noting = content.own && content.kind !== "plain" ? await notesFor(content, host, anchor) : null;
+    const noteBlocks = noting?.notes.flatMap((note) => note.blocks) ?? [];
+    if (noteBlocks.length > 0 && holdsFormulas(noteBlocks) && (await loadKatex())) noteFormula = formulaMaker();
+    // Copied from another document: what its page blocks lead to read before they are made (mentionFor: a local folder's "@" list, 5a-N).
+    if (mention && content.from && !content.same) await mentionsReady(content.from);
     // A table's cells' pictures, made files of the document's folder before the table is (one undo step with it).
-    const celled = content.kind === "blocks" ? pictureTexts(content.blocks) : [];
-    if (celled.length > 0 && pictures()) picture = pictures().maker(await pictures().resolve(celled, content.from ?? null, { same: content.same, project: content.project }));
+    const celled = pictureTexts([...(content.kind === "blocks" ? content.blocks : []), ...noteBlocks]);
+    if (celled.length > 0 && pictures() && allows("tableCellPictures")) picture = pictures().maker(await pictures().resolve(celled, content.from ?? null, { same: content.same, project: content.project }));
     // Blocks of another document made anew of what they carry (an image, a file, an embed, a bookmark): the
     // files of its folder they name copied into this one's first (carry.mjs), one undo step with the paste;
     // none copied, nothing is pasted.
-    const carried = content.kind === "blocks" && content.own && !content.same && (!host || can(host, "split")) ? filesOf(document, content.blocks) : [];
+    // (A footnote's too, another document's coming with its reference.)
+    const pastedBlocks = content.kind === "blocks" && (!host || can(host, "split")) ? content.blocks : [];
+    const carried = content.own && !content.same ? filesOf(document, [...pastedBlocks, ...noteBlocks]) : [];
     if (carried.length > 0) {
       carriedFiles = await carryFiles(carried, { from: content.from, project: content.project, upload, say });
-      if (!carriedFiles) return;
+      if (!carriedFiles) return void (noting = null);
     }
     // Text a table's cell copied with its lists, pasted where blocks go (not into a cell, whose text
     // they are): its lines and its lists as blocks, so no list is lost (linedBlocks).
@@ -861,10 +1028,11 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       if (!host) {
         // With blocks selected: blocks after them (text as paragraphs, Markdown read).
         const list = content.kind === "blocks" ? content.blocks
-          : content.kind === "rich" ? [{ type: "paragraph", html: content.html }] : toBlocks(fromMarkdown(content.text), null, HELD);
+          : content.kind === "rich" ? [{ type: "paragraph", html: content.html }] : toBlocks(fromMarkdown(content.text, { statuses: taskStatuses() }), null, pasteOptions());
         const made = list.length > 0 ? pasteAfter(anchor, list) : null;
         const link = href ? made?.[0].querySelector("a[href]") : null;
         if (link) linkPasted(link, page);
+        if (made) leftOut();
         return;
       }
       if (!host.isConnected || !host.contains(range.startContainer)) return;
@@ -891,12 +1059,19 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
       if (content.kind === "rich") return pasteRich(host, range, content.html, Boolean(content.own), titled, content.edges);
       // A text block of no block of the page (the title, one beside a detail card's content) has no place for blocks after it.
       if (!pasteIntoText(host, range, content.blocks, titled)) pasteJoined(host, range, content, data);
+      leftOut();
     } finally {
+      fillMedia(notesMade); // the footnotes' blocks it put in (an image of an address)
+      if (leftOutOfNotes > 0) leftOut(); // (said once: the paths that say it do so first)
       formula = null;
       mention = null;
       picture = null;
       carriedFiles = null;
       here = true;
+      noting = null;
+      noteFormula = null;
+      notesMade = [];
+      leftOutOfNotes = 0;
     }
   }
 
@@ -915,6 +1090,13 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
    * holding its lines (plain text alone read as the caret's paste reads it: import/to-blocks.mjs cellText).
    */
   function cellsOf(data) {
+    const found = rawCellsOf(data);
+    const profile = pageProfile();
+    // On a page with a profile (a Markdown document's), each cell degraded to what its cells hold (src/shared/degrade.mjs).
+    return found && profile ? { ...found, rows: found.rows.map((row) => row.map((cell) => degradeCell(cell, profile))) } : found;
+  }
+
+  function rawCellsOf(data) {
     const copied = cellsData(data);
     const cells = parseCells(copied || "null");
     if (cells) return { rows: cells, ...(reportIn(copied) ? origin(copied) : { from: null }) }; // the document they were copied in, of its workspace
@@ -925,7 +1107,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     if (table?.length) return { rows: table.map((row) => row.map((cell) => richHtml(cell, { pictures: true }))), from: null };
     const text = external.text.replace(/\n+$/, "");
     if (/^\s*\|/m.test(text)) {
-      const made = toBlocks(fromMarkdown(text), null, HELD);
+      const made = toBlocks(fromMarkdown(text), null, pasteOptions());
       if (made.length === 1 && Array.isArray(made[0].rows)) return { rows: made[0].rows, from: null }; // a table alone
     }
     const lines = tabbed(text);
@@ -953,7 +1135,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     return html ? [[html]] : null;
   }
 
-  return { copy, copyAcross, copyBlocks, copyPicture, cellsOf, paste, blocksAt };
+  return { copy, copyAcross, copyBlocks, copyPicture, selectionData, cellsOf, paste, blocksAt, copiesOf };
 }
 
 // The inline HTML among described blocks (`value`, at any depth) that holds pictures: a table's cells' (单元格里的图片).
@@ -1038,7 +1220,7 @@ function plainEdges(data) {
 }
 
 // Another program's blocks as the page makes them: a list item holds its blocks.
-const HELD = { held: true };
+const pasteOptions = () => ({ held: true, deepHeadings: pageProfile()?.name === "markdown" });
 
 // What the text after the caret is when no block pasted takes it: a paragraph of its own.
 const TAIL = { type: "paragraph", html: "" };

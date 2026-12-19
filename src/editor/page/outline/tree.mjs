@@ -3,7 +3,7 @@
 // the row that marks the current heading, the keys that move through the rows, and the strip's lines.
 //
 // An entry is one of:
-//   { kind: "heading", key, level (1-4), text, ref }   a heading block
+//   { kind: "heading", key, level (1-6), text, ref }   a heading block
 //   { kind: "scope", entries }                         a box that keeps its headings to itself: a row
 //                                                      of columns, a disclosure, a tab's panel
 //   { kind: "tabs", key, tabs: [{ key, text, shown, ref, entries }] }

@@ -1,31 +1,41 @@
 import { documentKey, workspaceStoragePrefix } from "../../shared/workspace-address.mjs";
-import { workspaceAddress } from "../../shared/workspace-address.mjs";
+import { projectBase, projectOfPath, workspaceAddress } from "../../shared/workspace-address.mjs";
 // First: what the browser keeps under the names before 2026-10-28 carried to the new ones (the
 // editor's gallery-edit:… keys, src/shared/renamed-storage.mjs), before any module below reads them.
 import "../../shared/renamed-storage.mjs";
-import { OUTER, can, captureLayout, editableAhead, firstByAttribute, firstHost, isHost, limitText, markFrames, markKinds, matchesSource, newHost, newMention, ownHTML, plainText, prepareBlock, splitBlock, textEnd, tidyEmptied, unitElement, withLeads } from "./core.mjs";
+// Then what has a long page's text blocks prepared before anything reaches one that waits (later.mjs): its guard on the
+// window's events listens before any module below does.
+import { ownerOf, prepareAll, prepareNear, startLater, waiting as waitingToPrepare } from "./later.mjs";
+import { OUTER, can, captureLayout, editableAhead, firstByAttribute, firstHost, framedLater, isHost, largeMarkdown, limitText, markFrames, markKinds, matchesSource, newHost, newMention, ownHTML, plainText, prepareBlock, readCorners, splitBlock, textEnd, tidyEmptied, unitElement, unitsOnPage, withLeads } from "./core.mjs";
 import { createBlocks } from "./blocks.mjs";
 import { createBlockPicture } from "./block-picture.mjs";
+import { createBlockInfo } from "./block-info.mjs";
 import { hiddenByFold, reveal } from "./folded.mjs";
 import { createFlags } from "./flags.mjs";
 import { createFrame } from "./frame.mjs";
 import { createHistory } from "./history.mjs";
-import { editable, hostOf, select, selectAt, caretAt, caretAtOffset, atEdge, endArrowRun, arrow, besideLine, chipsPress, chipsParagraph, followPress, outOfAtom, showCaret, followEnd, selectionContext, textNear } from "./caret.mjs";
+import { innerHost, hosts as textHosts, caretRect, editable, hostOf, select, selectAt, caretAt, caretAtOffset, atEdge, endArrowRun, arrow, besideLine, chipsPress, chipsParagraph, followPress, outOfAtom, showCaret, followEnd, selectionContext, textNear } from "./caret.mjs";
 import { closePanel, messageKind, noticeNode, panelItem, panelNode, relayTo, say, settle, showPanel } from "./notices.mjs";
 import { failure, postAnswer } from "./post.mjs";
 import { exportReport } from "./export-report.mjs";
 import { createCommits, kindOf } from "./commit.mjs";
 import { createConflicts, packageChanged, unfit, wasPutBack } from "./conflicts.mjs";
-import { checkLeft, createAutosave, keepWith, lostKey, pendingKey, readLost, recover, reloadView, setReloader, takeView, viewNow } from "./autosave.mjs";
+import { checkLeft, createAutosave, keepWith, lostKey, pendingKey, readLost, recover, reloadView, savedState, setReloader, takeView, viewNow } from "./autosave.mjs";
 import { createPull, pullOn } from "./pull/apply.mjs";
-import { SOLO, connectWorkbench } from "./session.mjs";
+import { watchKit } from "./kit.mjs";
+import { SOLO, connectWorkbench, unrunPage } from "./session.mjs";
+import { carryKeyOf, carryTyped, createFollow, placeAfter, roleGiven, takeCarried } from "./split-follow.mjs";
+import { changeBetween } from "./text-view/line-edits.mjs";
 import { OUTLINE_OPEN_KEY, onOutlineOpen, outlineOpen, setOutlineOpen } from "../../shared/preferences.mjs";
 import { lookOfElement } from "../../shared/document-look.mjs";
+import { receiptFor } from "../../shared/save-receipt.mjs";
 import { belowTargets, convertBlock, convertGroup, groupParents, groupTargets, headingShifts, noTextToCarry, shiftHeadings, targetsOf, touchedBy, turnInto, turnParents, turnUnit, typeOf } from "./convert.mjs";
 import { joinCode, rangeAt, rangeOffsets } from "./marks.mjs";
-import { SURFACE_MARK, addStyle, copyAddress, element, layer, textButton } from "./ui.mjs";
+import { SURFACE_MARK, addStyle, copyAddress, element, layer, ownElement, textButton } from "./ui.mjs";
 import { PROVISIONAL } from "../../shared/provisional.mjs";
+import { isTypeCatch } from "../../shared/type-catch.mjs";
 import { createClipboard } from "./clipboard/index.mjs";
+import { createRichCopy } from "./clipboard/rich.mjs";
 import { createDropIn } from "./drop-in/index.mjs";
 import { createPageDrop } from "./page-drop/index.mjs";
 import { serveFiles } from "./served.mjs";
@@ -39,7 +49,7 @@ import { bookmarkItems, connectViews, linkTitle, offerViews } from "./links/view
 import { connectChipFills } from "./chip-fills.mjs";
 import { connectFormula, dismissFormula, formulaBoxNode, loadKatex, openFormula } from "./formula/index.mjs";
 import { settlePads } from "./pads.mjs";
-import { followLongRuns } from "./long-runs.mjs";
+import { followLongRuns, judgeLongRuns } from "./long-runs.mjs";
 import { beforeDelete, codeArrow, codeClick, codePress, deletedBack, deletingBack, settleCodeEdge, takeEntry } from "./typing/code-edges.mjs";
 import { breaksAfter, breaksBefore, takeBreak } from "./typing/chip-breaks.mjs";
 import { createMarkdown } from "./markdown/index.mjs";
@@ -56,6 +66,10 @@ import { createLeaving } from "./typing/leave.mjs";
 import { createTextSelection } from "./text-select/index.mjs";
 import { createSelectAll, topStep } from "./select-all/index.mjs";
 import { revealText } from "./find/index.mjs";
+import { folderLinkFollower, followFolderLinks, followWikiAtoms, paintFolderLinks } from "./folder-links.mjs";
+import { showFolderPictures } from "./folder-pictures.mjs";
+import { showFolderEmbeds } from "./folder-embeds.mjs";
+import { folderAssetUrl, noteUpload, ownIcon, renameByTitle } from "./folder-doc.mjs";
 import { createOutline } from "./outline/index.mjs";
 import { createAnnotate } from "./annotate/index.mjs";
 import { watchFocus } from "./focus.mjs";
@@ -64,17 +78,29 @@ import { BLOCK_TYPES, HOSTS, PLAIN_TEXT, TYPE_INFO, accepts, blankSaysOf, boxOwn
 import { createPages } from "../components/pages.mjs";
 import { openMediaPicker } from "./emoji-picker/index.mjs";
 import { connectPicker, popupOpen } from "./emoji-picker/support.mjs";
-import { menuOpen } from "./menu.mjs";
+import { createMenu, menuOpen } from "./menu.mjs";
 import { DEFAULT_TAB_ICON, iconKind, iconUrl } from "../../shared/emoji/icon-value.mjs";
 import { mediaUrl } from "../../shared/media.mjs";
-import { decoded, fullAddress, isFileLink } from "../../shared/page-address.mjs";
+import { decoded, fileLink, fullAddress, isFileLink } from "../../shared/page-address.mjs";
+import { recordPlace, recordPlaceOf } from "../../shared/record-place.mjs";
+import { databaseByKey, databaseList, fullKey, onFullChange, setFull, setFullRoom } from "./database-full.mjs";
 import { goBackTo, onReaderMove, placeIn, unmoved } from "../../shared/reading-place.mjs";
 import { leaveView } from "../../shared/kept-view.mjs";
-import { heldList, holdPages } from "./links/pages.mjs";
+import { copiedPage, heldList, holdPages, readPages } from "./links/pages.mjs";
 import { hideBlocks } from "./offered.mjs";
+import { setProfile } from "./profile.mjs";
+import { ruleRefs, setRefs } from "../../shared/document-refs.mjs";
+import { said, setOutside } from "./outside.mjs";
 import { storageOf } from "./storage.mjs";
+import { documentGate } from "./drafts.mjs";
+import { createKeptRoom, openTextPages } from "./text-view/kept.mjs";
 import { createTodoWrites } from "./todo-writes.mjs";
-import { language, t } from "../../shared/i18n/index.mjs";
+import { listenAsked } from "./cards-asked.mjs";
+import { bindCheckRepair } from "./check-repair.mjs";
+import { createFrontBar } from "./front-bar/index.mjs";
+import { t } from "../../shared/i18n/index.mjs";
+import { provide } from "./overlays.mjs";
+import { unpackMap } from "../../shared/edit-map.mjs";
 
 // In-place editing for the live preview (`npm run dev:local` only; never exported).
 // Each editable block is its own contenteditable host, so a selection never spans blocks and
@@ -106,9 +132,18 @@ import { language, t } from "../../shared/i18n/index.mjs";
 // history.mjs; turning blocks into other types goes through convert.mjs (convertHost, convertUnit
 // below). A report's page is always editing and saves by itself (autosave.mjs, commit.mjs).
 
-const mapElement = document.getElementById("doc-edit-map");
-const MAP = JSON.parse(mapElement.textContent);
+// The page's map: the one of Gallery's, carrying the page's own nonce (ui.mjs ownElement: a document's element of that id,
+// which the server's view renames besides, is never it: docs/render.md "The trusted page"). None: the editor does not start.
+const mapElement = ownElement("script#doc-edit-map");
+if (!mapElement) throw new Error("[gallery] the page holds no map of Gallery's own: the editor does not start");
+const MAP = unpackMap(JSON.parse(mapElement.textContent)); // sent packed (shared/edit-map.mjs, docs/editor.md "The map sent packed")
 mapElement.remove();
+// What the page may make (its map's profile: a local folder's Markdown document's, profile.mjs), before any tool is made.
+setProfile(MAP.profile ?? null, MAP.dialect ?? null);
+// Whose writes someone else's are, as the page says them (outside.mjs: a local folder's 外部修改).
+setOutside(MAP.outside === true);
+// What its references may name (shared/document-refs.mjs: its map's `rule`, the server's of its place; none, the old layout's), before any tool is made.
+setRefs(ruleRefs(MAP.rule ?? null));
 
 const keys = { tab: "gallery-edit:tab" };
 const units = new Map((MAP.units ?? []).map((unit) => [unit.id, unit]));
@@ -122,7 +157,7 @@ let tables = null; // a table's rows and columns (table/)
 let formatting = null; // the bar over selected text (format-bar/)
 let slash = null; // the "/" menu (slash-menu/)
 let atMenu = null; // the "@" menu (at-menu/)
-let pageDrop = null; // a page of the workbench's sidebar dropped into the text (page-drop/)
+let pageDrop = null; // a page of the workbench's sidebar dropped into the document, a paragraph holding its page block (page-drop/)
 let markdown = null; // Markdown shortcuts as the reader types (markdown/)
 let selectAll = null; // Ctrl+A widening step by step (select-all/)
 let outline = null; // the page's headings at its right (outline/), not on a page opened on its own (?solo)
@@ -160,6 +195,10 @@ const mergeTold = () => Boolean(notice) && Date.now() - notice.time < 5000;
 const storageScope = { prefix: workspaceStoragePrefix() };
 const local = storageOf(() => localStorage, storageScope);
 const session = storageOf(() => sessionStorage, storageScope);
+// Room for the crash buffer when the origin's storage is full: the plain text pages' kept words of pages long closed go first
+// (text-view/kept.mjs, told to their files; the recheck of MF-3, its second round's #5). The open text pages asked now and after.
+const keptRoom = createKeptRoom({ storage: storageOf(() => localStorage), liveness: () => openTextPages() });
+void keptRoom.refresh();
 
 // This tab, kept over reloads (sessionStorage). Each tab keeps what waits to be saved (the crash
 // buffer, autosave.mjs) under its own id, so two tabs of a report never overwrite each other's; the
@@ -169,9 +208,22 @@ const newTab = () => Math.random().toString(36).slice(2, 10);
 let TAB = session.get(keys.tab) ?? newTab();
 session.set(keys.tab, TAB);
 const channel = (() => { try { return new BroadcastChannel(`gallery-edit:${documentKey(MAP.slug)}`); } catch { return null; } })();
+// A split window's pane beside the file's source (split-live, ./split-follow.mjs; docs/workbench.md "Split view, the writer follows the
+// focus"): while the source writes, the focus there, this page follows: it commits nothing of its own (autosave's `writes`), shows the
+// file as each write leaves it (someone else's write, taken in as ever), and answers on its channel as one that follows (`follows`:
+// open, its crash buffers its own, but no editor tab that holds the source read only: text-view/gate.mjs). Its first role the
+// workbench's, on its iframe; then the session's split-role.
+let following = roleGiven() === "follow";
+const hereSaid = (fresh = false) => ({ type: "here", tab: TAB, ...(fresh ? { fresh: true } : {}), ...(following ? { follows: true } : {}) });
 channel?.addEventListener("message", (event) => {
-  if (event.data?.type === "who") channel.postMessage({ type: "here", tab: TAB });
+  if (event.data?.type === "who") channel.postMessage(hereSaid());
 });
+// Said unasked as the page opens and as it goes (the split view's SV7), and as it starts or stops following: a source view of the file
+// (text-view/gate.mjs listenEditorTabs) asks its gate again at once, rather than at its next round of 2 s.
+try {
+  channel?.postMessage(hereSaid(true));
+  addEventListener("pagehide", () => { try { channel?.postMessage({ type: "gone", tab: TAB }); } catch {} });
+} catch {}
 
 function openTabs(wait = 150) {
   if (!channel) return Promise.resolve(new Set());
@@ -186,6 +238,8 @@ function openTabs(wait = 150) {
 }
 
 const STYLE = `
+  /* The page painted as one group (a stacking context: isolation does nothing else), under the editor's layers as it was: a drawing over it changing (a fill, a drop's line, the box of a box selection, the copy a drag moves: overlay-layer.mjs) repaints the root's few children, the page one of them, its paint kept whole, never again each of the positioned boxes of a page of formulas that stood in the root's own lists (KaTeX's struts and lists: some 10,000 for 750 formulas, two thirds of each frame of a box selection or a drag, the user's of 2026-12-07). From the start, before any layer is made. Not while a database stands over the whole page (the root's doc-database-full, the kit's full.js): its drawing is at the level named full, over all the editor draws in its layers (the handle, the 批注 buttons, the outline), which counts only in the root's group, not in the page's (the handle stood over its head, 2026-12-14); the page under it is still meanwhile, nothing drawn over it. */
+  html[data-ge-editing]:not(.doc-database-full) main { isolation: isolate; }
   /* A frame shows only around what is being edited: the text with the caret, or the component
      whose text it is, drawn in the editor's layer (frame.mjs) with the corners given here, never
      as the element's own outline. Selected blocks get a fill instead (selection/). */
@@ -205,7 +259,7 @@ const STYLE = `
   [data-ge-editing] [data-ge-atom] { user-select: all; }
   /* An empty block under the caret says what it takes; out of the flow, so the caret stays at its start. */
   [data-ge-editing] [data-ge-placeholder]::before { content: attr(data-ge-placeholder); position: absolute; color: var(--doc-muted, #716e69); opacity: .7; white-space: nowrap; pointer-events: none; }
-  [data-ge-editing] :is(h1, h2, h3, h4)[data-ge-placeholder]::before { opacity: .35; }
+  [data-ge-editing] :is(h1, h2, h3, h4, h5, h6)[data-ge-placeholder]::before { opacity: .35; }
   /* 输入以筛选… while the handle's "+" menu is open (typing/ updatePlaceholder): the tertiary text on --ge-hover, as typed-field.mjs draws it: no outline round it (it reached over the lines beside it), its corners 6px round, 6px of room either side of the words (a box tight round them looked cramped, the user's of 2026-12-04): the block stands 6px in meanwhile, the caret with it, and the box starts at the block's edge, never past it (the user's of 2026-12-04), the words where the caret is. */
   [data-ge-editing] [data-ge-adding][data-ge-placeholder] { text-indent: 6px; }
   [data-ge-editing] [data-ge-adding][data-ge-placeholder]::before { color: var(--ge-tx3); opacity: 1; background: var(--ge-hover); border-radius: 6px; padding: 0 6px; margin-left: -6px; text-indent: 0; }
@@ -290,13 +344,19 @@ const flushHeld = () => { for (const page of pageObjects()) page.flush?.(); };
 const history = createHistory({
   changed: markChanged, beforeUndo: () => { closeTyped(); flushHeld(); }, blocks: () => blocks, show: showLanded, tidy: () => [...pageObjects().flatMap((page) => page.tidy ?? []), tidyEmptied],
   afterText: (element) => pageOf(element)?.afterText?.(element), // what follows a text step undone or redone
-  refuse: (why) => say(why === "pulled" ? t("Agent 拿走或改动了这一步改过的块：没有撤销，可以直接改。") : t("这里合并进了 Agent 同时写的字，撤销会把它们一起撤掉：没有撤销，可以直接改。"), "error"),
+  refuse: (why) => say(why === "pulled" ? said(t("Agent 拿走或改动了这一步改过的块：没有撤销，可以直接改。"), t("外部修改拿走或改动了这一步改过的块：没有撤销，可以直接改。")) : said(t("这里合并进了 Agent 同时写的字，撤销会把它们一起撤掉：没有撤销，可以直接改。"), t("这里合并进了外部同时写的字，撤销会把它们一起撤掉：没有撤销，可以直接改。")), "error"),
   mergedOff: (hosts) => commits?.unseen(hosts), // what undo took off the page with someone else's words in it: the file asks first
   // A change about to be recorded in a box the file has not got yet (a record's body before its first word): the
   // page object whose box it is makes it the file's first, its own step (database/page.mjs).
   realize: (node) => { if (node?.closest?.(`[${PROVISIONAL}]`)) for (const page of pageObjects()) page.realize?.(node); },
 });
-const { lastKnown, recordText, recordStep, sourceStep, closeTyping, struct, finish: finishStep, lookStep, undo, redo } = history;
+const { lastKnown, recordText, recordStep, sourceStep, closeTyping, struct, finish: finishStep, lookStep, sideStep, undo: undoNow, redo: redoNow } = history;
+// A local folder's Markdown page's front matter's property table (front-bar/): its changes steps of this undo, what the
+// review marks on it (changes/). A change of it on its way (stage P2f): undo and redo wait for it, so that the step they
+// take is the one its answer records, not the one before it.
+let frontBar = null;
+const undo = () => (frontBar?.busy ? frontBar.settled().then(() => undoNow()) : undoNow());
+const redo = () => (frontBar?.busy ? frontBar.settled().then(() => redoNow()) : redoNow());
 
 // Where undo or redo landed shown: the Sheet panels out of sight around it, from the outside in (a
 // click on a panel's tab switches to it), and the detail card it is in.
@@ -318,7 +378,10 @@ const { newParagraph } = insert;
 
 // The icon picker's images go into the report's folder (editor/media-store.mjs), where the server serves them,
 // each by the stamp the page heard last of it (assets-live.mjs: a file written again is a new address).
-const assetUrl = (file) => stampedUrl(mediaUrl("asset", MAP.slug, file), file);
+// (A local folder's Markdown page: its pictures where the file names them, through the folder's media route, a picture
+// icon from Gallery's data folder: folder-doc.mjs.)
+const MARKDOWN = MAP.profile === "markdown";
+const assetUrl = MARKDOWN ? (file) => folderAssetUrl(MAP.slug, file) : (file) => stampedUrl(mediaUrl("asset", MAP.slug, file), file);
 serveFiles(assetUrl); // a table cell's pictures (单元格里的图片) show where the server serves them
 connectPicker({ slug: MAP.slug, token: MAP.token, notify: say });
 // A file of the folder written again while the page is open (an Agent's picture copied over one of the same name): shown where it
@@ -328,13 +391,15 @@ followFiles({ slug: MAP.slug });
 // by the workspace's service, this one's too as any write it did not make, which the page merges; no step of
 // its undo (only a custom page keeps one: board/).
 createTodoWrites({ token: MAP.token }).listen();
+// What the page's blocks asked of the cards, said to its folder for its export (./cards-asked.mjs: the query itself keeps nothing).
+if (MAP.token) listenAsked({ slug: MAP.slug, token: MAP.token });
 // Whether a block tool may act: the page edits, no reload is on its way and no field of a component is being edited.
 const active = () => editing && !autosave?.state.reloading && !fieldOpen();
 // A picture or file sent to the report's folder (kind: "image", "file" or "embed"): the server's answer.
 async function uploadTo(kind, body) {
   const answer = await post("/__gallery/edit/upload", { slug: MAP.slug, kind, ...body });
   if (!answer.ok) throw new Error(failure(answer, t("上传失败")));
-  return answer;
+  return MARKDOWN ? noteUpload(answer) : answer; // a Markdown page's: an embed of Obsidian's remembered (folder-doc.mjs)
 }
 // A web page as the server reads it (parts: "all" for a bookmark, "icon" or "title" for a link's
 // views: links/views.mjs), its images kept in the report's folder.
@@ -348,12 +413,16 @@ async function readPage(url, parts = "all") {
 // only in boot() (the block tools, the format bar, the "/" menu) is asked for when it is used.
 connectPages(createPages({
   // the page's file and undo: the edit map, the baselines, the last recorded content of each block, an undo step of each kind
-  map: MAP, baselines, lastKnown, recordText, closeTyping, struct, finishStep, look: lookStep, sourceStep,
+  map: MAP, baselines, lastKnown, recordText, closeTyping, struct, finishStep, look: lookStep, sourceStep, sideStep,
+  // a local folder's Markdown page's icon kept beside its file, never in it (folder-doc.mjs ownIcon: meta.json); none elsewhere
+  ownIcon: MARKDOWN ? ownIcon({ slug: MAP.slug, token: MAP.token, say }) : null,
   // a box made on the page that the file holds once a block goes in (a record's body: commit.mjs madeBox)
   madeBox: (node, kind, key) => commits?.madeBox(node, kind, key) ?? null,
   // the editor's state, and what it does for a component
   say, isEditing: () => editing, isComposing: () => composing, active, closeTools, refreshState: () => refresh(),
   hideFormatBar: () => formatting.hide(),
+  // the words selected across blocks (text-select/, made after the page objects: read when a key is pressed), or null
+  crossTexts: () => crossText.texts(),
   // text blocks and their types
   limitText, caretAtOffset, selectionContext, typeOf, targetsOf, convertHost, newParagraph,
   // the block tools, and a table's tools (table/); a key that is the "/" or "@" menu's, standing on text a component takes keys of (their key())
@@ -361,6 +430,10 @@ connectPages(createPages({
   typedKey,
   // the report's folder: pictures, files, embedded files and a bookmark's images go there (editor/media-store.mjs)
   assetUrl, upload: uploadTo,
+  // 复制链接 of a database's record (its menu: the kit's database/app.js, doc-database-link)
+  copyRecordLink: (host, record) => copyRecordLink(host, record),
+  // what a box holds made anew, as a paste of it here makes it (a database's record template copied into a record's body: clipboard/)
+  copiesOf: (box) => clipboard.copiesOf(box),
   // 复制图片: an image's picture on the system clipboard as a PNG, with the clipboard's own data (clipboard/picture.mjs)
   copyPicture: (unit) => clipboard.copyPicture(unit),
   fileUrl: (path) => stampedUrl(mediaUrl("file", MAP.slug, path), path),
@@ -429,9 +502,23 @@ const clipboard = createClipboard({
   // address good in any document, but for one to a block of the page it was copied from, and shown
   // as its document is now.
   mention(parts, same, from) {
-    const chip = newMention(document, { href: parts.href.startsWith("#") && !same && from ? `../${from}/doc.html${parts.href}` : parts.href, title: isFileLink(parts.href) ? parts.title : linkTitle(parts.title, parts.href), icon: (parts.slug ? parts.slug === MAP.slug : same) ? parts.icon : null, drawn: parts.drawn }, assetUrl);
+    // A local folder's document (3e): one copied from another document is the page "@" lists here (5a-N: links/pages.mjs
+    // copiedPage, the list held before the paste, mentionsReady), its path from this document and its Native ID; a block of the
+    // page it was copied from so too (a chip to that page's block). Not found there: a block of that page has no path here that
+    // a page knows (that page's id is the computer's, never written into a file), so it is pasted as its words; one to a
+    // document keeps its path and target (a path from the other document's folder where copied across folders: the target finds it again).
+    const folder = MAP.rule === "relative";
+    const page = folder && !same ? copiedPage(heldList(), parts.href, parts.target ?? null, from, MAP.slug) : null;
+    if (folder && !page && parts.href.startsWith("#") && !same) return null;
+    const href = page ? fileLink(page, MAP.slug) : parts.href;
+    const chip = newMention(document, { href: !folder && href.startsWith("#") && !same && from ? `../${from}/doc.html${href}` : href, title: isFileLink(href) || (folder && !/^https?:/i.test(href)) ? parts.title : linkTitle(parts.title, href), icon: (parts.slug ? parts.slug === MAP.slug : same) ? parts.icon : null, drawn: parts.drawn, target: folder ? (page ? page.target ?? null : parts.target ?? null) : null }, assetUrl);
     drawPasted(chip);
     return chip;
+  },
+  // A local folder's document: "@"'s list held before blocks copied from another document are pasted (their page blocks are
+  // written by it: mention above), read again where it holds not the document they came from.
+  mentionsReady: async (from) => {
+    if (MAP.rule === "relative" && from && from !== MAP.slug && !heldList().pages.some(({ slug }) => slug === from)) await readPages(thisPage());
   },
   linkPasted: (link, page) => offerViews(link, { pasted: true, page }),
   pageLink: pageLinkOf,
@@ -446,38 +533,38 @@ const clipboard = createClipboard({
 
 // ---------- editing ----------
 
-// The page edits from the start: every block prepared, the layout and the commits set up.
-function enter() {
-  if (editing) return;
-  // Two passes: every block made editable (or not) as the page was served, then every block rebuilt
-  // (core.mjs editableAhead: a contenteditable set after blocks were rebuilt lays the page out again).
-  // Resolve the initial hosts in one scan; a query for each block repeatedly walks a long page.
-  const marked = firstByAttribute(document, "data-ge-block");
-  const nodes = new Map();
-  for (const block of MAP.blocks) {
-    if (HOSTS[block.kind]?.closed) continue;
-    const node = marked.get(String(block.id));
-    if (!node) continue;
+// The text blocks of `list` ({ entry, element }: the map's block and its element, in the map's order) prepared for editing, in two passes: every one made
+// editable (or not, its words changed by a script: locked) as the page stands, then every one rebuilt from the file (core.mjs
+// editableAhead: a contenteditable set after blocks were rebuilt lays the page out again). `closed`: the code blocks besides
+// (enter(): all of them, in the map's order with the rest, as the page opens). The blocks rebuilt look as the page drew them:
+// the kit's components hear it quietly (DocKit.quietly: its tables lay themselves out again once the page is idle, not in the
+// frame editing starts in, which the outline's first drawing and a workbench's ready wait for). Returns { hosts, locked }: the
+// text blocks made editable, and those locked.
+function prepareTexts(list, closed = false) {
+  const ready = new Set();
+  const locked = [];
+  for (const { entry: block, element: node } of list) {
     if (HOSTS[block.kind]?.tex) node.setAttribute("contenteditable", "true"); // a display formula (components/math/)
     else if (!matchesSource(node, block.inner)) {
       node.setAttribute("data-ge-lock", "script");
+      locked.push(node);
       continue;
     } else editableAhead(node, block);
-    nodes.set(block, node);
+    ready.add(block);
   }
+  const nodes = new Map(list.map(({ entry, element }) => [entry, element]));
   const hosts = [];
-  // The blocks rebuilt from the file look as the page drew them: the kit's components hear it
-  // quietly (DocKit.quietly: its tables lay themselves out again once the page is idle, not in
-  // the frame editing starts in, which the outline's first drawing and a workbench's ready wait for).
   const quietly = globalThis.DocKit?.quietly ?? ((rebuild) => rebuild());
   quietly(() => {
-    for (const block of MAP.blocks) {
+    let unitOf = null; // the page's units by id, the first of each as a search finds it: made for the first closed block (core.mjs unitsOnPage)
+    for (const block of closed ? MAP.blocks : list.map(({ entry }) => entry)) {
       if (HOSTS[block.kind]?.closed) {
-        pageOfHost(block.kind).prepare(block);
+        unitOf ??= unitsOnPage(document);
+        pageOfHost(block.kind).prepare(block, unitOf(block.unit));
         continue;
       }
+      if (!ready.has(block)) continue;
       const node = nodes.get(block);
-      if (!node) continue;
       if (HOSTS[block.kind]?.tex) { // a display formula: the kit's drawing as its chip (components/math/)
         baselines.set(block.id, pageOfHost(block.kind).prepare(block, node));
         lastKnown.set(node, ownHTML(node));
@@ -490,8 +577,80 @@ function enter() {
       hosts.push(host);
     }
   });
+  return { hosts, locked };
+}
+
+// A long page prepares its text blocks near the window as it starts and the rest while it is idle (later.mjs, docs/editor.md
+// "Preparing later"): from LATER_FROM text blocks on, those within LATER_BAND windows above and below the window's (and the
+// title, and a Sheet tab's name, which moves its block's mark: always at once). A page's storage may say otherwise for the
+// tests ("gallery-edit:prepare": "late", every block that may wait waits, whatever the page's length; "guards", so too and
+// none is prepared while the page is idle, only by what reaches it, later.mjs; "now", none waits).
+const LATER_FROM = 1000;
+const LATER_BAND = 1.5;
+const LATER_PAST = 400;
+const prepareMode = () => {
+  try {
+    return localStorage.getItem("gallery-edit:prepare");
+  } catch {
+    return null;
+  }
+};
+const preparedFirst = (block) => block.kind === "title" || Boolean(HOSTS[block.kind]?.wrapped);
+
+// The text blocks of `items` (in the page's order) enter() prepares at once: all of them on a short page; on a long one those
+// near the window (their box within LATER_BAND windows of it, a hidden one beside one that is), and those always prepared
+// first. The page's layout is clean as it reads it (readCorners has just read it).
+function preparedNow(items) {
+  const mode = prepareMode();
+  const late = mode === "late" || mode === "guards";
+  if (mode === "now" || (!late && items.length < LATER_FROM)) return items;
+  const height = innerHeight;
+  const top = late ? Infinity : -LATER_BAND * height;
+  const bottom = late ? -Infinity : (1 + LATER_BAND) * height;
+  let near = false; // whether the last block with a box was near the window
+  let past = 0; // how many blocks with a box in a row stood below it: past LATER_PAST, the rest of the page is taken for below too
+  const taken = items.map(({ entry: block, element: node }) => {
+    if (preparedFirst(block)) return true;
+    if (past > LATER_PAST) return false;
+    const box = node.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return near; // hidden (a folded section, a closed card): as the block before it
+    near = box.bottom >= top && box.top <= bottom;
+    past = box.top > bottom ? past + 1 : 0;
+    return near;
+  });
+  // The rest of a unit some blocks inside which are taken (a table's cells), with them (the kit lays a table out again for
+  // each time its cells are rebuilt: later.mjs startLater). A unit's blocks stand together in the page's order.
+  for (let index = 0; index < items.length; index++) {
+    if (!taken[index] || (index > 0 && taken[index - 1] && index + 1 < items.length && taken[index + 1])) continue;
+    const unit = ownerOf(items[index].element);
+    if (!unit) continue;
+    for (let at = index - 1; at >= 0 && !taken[at] && unit.contains(items[at].element); at--) taken[at] = true;
+    for (let at = index + 1; at < items.length && unit.contains(items[at].element); at++) taken[at] = true;
+  }
+  return items.filter((_, index) => taken[index]);
+}
+
+// The page edits from the start: its blocks prepared (a long page's near the window, the rest while it is idle: prepareLater),
+// the layout and the commits set up.
+function enter() {
+  if (editing) return;
+  // The corners of what may be framed, read while the page is as the kit laid it out (core.mjs readCorners).
+  const corners = readCorners(document);
+  // The text blocks found in one scan; a query for each block repeatedly walks a long page.
+  const marked = firstByAttribute(document, "data-ge-block");
+  const items = [];
+  for (const block of MAP.blocks) {
+    if (HOSTS[block.kind]?.closed) continue;
+    const node = marked.get(String(block.id));
+    if (node) items.push({ entry: block, element: node });
+  }
+  const now = preparedNow(items);
+  const first = new Set(now);
+  const waits = now.length === items.length ? [] : items.filter((item) => !first.has(item));
+  const { hosts } = prepareTexts(now, true);
   layout = captureLayout(document, MAP);
-  markFrames(document, layout, hosts);
+  const waiting = new Set(waits.map(({ element }) => element));
+  markFrames(document, layout, hosts, corners, waiting);
   // A text block holding a long run (a path, a URL) breaks anywhere, judged now and as its text changes (long-runs.mjs).
   followLongRuns(document.querySelector("main") ?? document.body);
   commits = createCommits({ root: document, map: MAP, baselines, units, boxes, getLayout: () => layout, setLayout: (next) => (layout = next) });
@@ -503,14 +662,22 @@ function enter() {
   // (annotate/) or 仍然调整 has just written over someone else's change, its undo the reader's to take
   // (keepsOverwrite), unless the page asked to be shown again itself.
   autosave = createAutosave({
-    map: MAP, commits, blocked: () => composing || formulaBoxNode() !== null || panelOpen() !== null || linkPending() || Boolean(gaps?.dragging || slash?.host || atMenu?.host), changedAt: () => lastChange, holding: (asked) => pressing || Boolean(annotate?.writing()) || keepsOverwrite(asked) || heldBack(), refresh, applied: committed, failed: refused, storage: local, tab: () => TAB,
+    map: MAP, commits, blocked: () => composing || formulaBoxNode() !== null || panelOpen() !== null || linkPending() || Boolean(gaps?.dragging || slash?.host || atMenu?.host), writes: () => !following, changedAt: () => lastChange, holding: (asked) => pressing || Boolean(annotate?.writing()) || keepsOverwrite(asked) || heldBack(), refresh, applied: committed, failed: refused, storage: local, tab: () => TAB,
     before: () => annotate?.sync() ?? null, // where the words of 批注 went with the edit, told before it is written (annotate/)
-    warn: () => say(t("浏览器存储写不进去（空间满了，或被禁用）：没保存的修改只在这个页面上，先不要关掉它。"), "error"),
+    // "lost": a card's words the reader wrote after it could not be listed, the card left standing (autosave giveUp,
+    // decideAll, keepUnshown: 用文件里的, 接受外部的, 接受删除, 撤销这一块, 撤销这处改动 alike). Said a moment later, over the card's own 没能完成 (conflicts.mjs), which would say nothing of why.
+    warn: (kind) => kind === "lost"
+      ? setTimeout(() => say(t("浏览器存储写不进去（空间满了，或被禁用），卡片之后写的字没地方另存：卡片先留着，复制你的版本保存好再选。"), "error"), 0)
+      : say(t("浏览器存储写不进去（空间满了，或被禁用）：没保存的修改只在这个页面上，先不要关掉它。"), "error"),
+    makeRoom: (key, value) => {
+      const was = local.get(key);
+      return keptRoom.make(() => local.set(key, value), was === null ? storageScope.prefix.length + key.length + value.length : value.length - was.length);
+    },
     notice: () => notice && Date.now() - notice.time < 10000 ? notice.text : null,
     session,
     reverted: (entries) => {
       conflicts.add(entries.map((entry) => ({ ...entry, key: `r:${entry.key}`, revert: entry.key, kind: entry.written ? "reverted-source" : entry.unit === undefined ? "reverted" : "reverted-unit" })));
-      say(t("Agent 的写入把你之前保存的 {0} 处修改改回去了：在左下方选择保留哪一边。", entries.length), "error");
+      say(said(t("Agent 的写入把你之前保存的 {0} 处修改改回去了：在左下方选择保留哪一边。", entries.length), t("外部修改把你之前保存的 {0} 处修改改回去了：在左下方选择保留哪一边。", entries.length)), "error");
     },
     lapsed: (keys) => keys.forEach((key) => conflicts.remove(`r:${key}`)), // a block's card a later write settled (its own blocks where it stood)
     listed: () => showLost(), // a block the page before this one made, which someone else's write took out
@@ -532,13 +699,34 @@ function enter() {
       },
     }) : null,
   });
-  conflicts = createConflicts({ act: decide, actMany: decideMany, nodeOf: conflictNode, restorable, copyBlock: (node) => clipboard.copyBlocks([node]), say });
+  conflicts = createConflicts({ act: decide, actMany: decideMany, nodeOf: conflictNode, restorable, copyBlock: (node) => clipboard.copyBlocks([node]), say, heldWith: (collected) => commits?.heldSplits(collected) ?? [], ownerOf: (node) => commits?.partOwner(node) ?? null });
   editing = true;
   document.documentElement.setAttribute("data-ge-editing", "");
   typing.untitled(); // an empty title says 未命名文档 from the start
   blocks?.folds.start(); // what was folded, folded again in this task: no frame shows it open (fold/)
   refresh();
   for (const page of pageObjects()) page.entered?.();
+  if (waits.length > 0) prepareLater(waits);
+}
+
+// The text blocks enter() left (`waits`, { entry, element } in the page's order) prepared while the page is idle, a batch at a
+// time, or at once where something may reach them (later.mjs): each batch as enter() prepares hers (prepareTexts), framed as
+// markFrames would have (core.mjs framedLater) and judged for long runs (long-runs.mjs: its observer would mark them a moment
+// later, which the commits would take for a change), unseen by the commits (what they would collect is what they collected:
+// a block prepared as the file has it is no change).
+provide("later", () => ({ left: waitingToPrepare() })); // how many wait (the tests and the probes wait for none)
+function prepareLater(waits) {
+  const opened = new Set(layout.elements.values()); // the page's units as it opened
+  startLater(waits.map(({ element }) => element), (indices) => {
+    commits.unobserved(() => {
+      const { hosts, locked } = prepareTexts(indices.map((index) => waits[index]));
+      framedLater(hosts, locked, opened);
+      hosts.forEach(judgeLongRuns);
+    });
+  }, { idle: prepareMode() !== "guards" });
+  // The tests' (a page told how to prepare, prepareMode): their caret put in a block by a script, not by a press, has the
+  // blocks around it prepared first as a press would have (tests/browser/harness.mjs caret).
+  if (prepareMode()) globalThis.__galleryPrepareNear = (node) => prepareNear(node);
 }
 
 // What the page says when what a component wrote went by a manifest that changed: given up, the page shown again.
@@ -552,6 +740,7 @@ const outdatedNotice = () => t("自定义块刚刚变了，这次改动没有保
 // no undo steps, and theirs would be gone from it. A showing the page asks for itself (保留 Agent 的, a
 // package changed) is not held: `asked`.
 const overwrites = new Map(); // unit -> { step, landed }
+let groups = 0; // the groups of cards refused together (committed)
 const KEEP_OVERWRITE = 30000;
 const keepsOverwrite = (asked) => !asked && [...overwrites.values()].some(({ landed }) => landed > lastChange && Date.now() - landed < KEEP_OVERWRITE);
 
@@ -574,15 +763,25 @@ function committed({ conflicts: held, merged, outdated, forced = [], rekeyed = [
     overwrites.delete(entry.unit);
   }
   if (outdated) autosave.reloadSoon(); // what a component wrote by a manifest that changed: the page goes by the new one, shown again
+  // What a local folder's Markdown could not say (or a Gallery HTML file take in place), refused by one answer, is one change of the reader's (a Backspace that
+  // took a task out of its list: the item turned into text, moved out, the items after it a list of their own): its
+  // cards a group (`group`), which 撤销这处改动 settles together (decide).
+  const refusedTogether = held.filter((entry) => entry.reason === "markdown" || entry.reason === "html");
+  if (refusedTogether.length > 1) {
+    groups += 1;
+    for (const entry of refusedTogether) entry.group = groups;
+  }
   if (held.length > 0) {
     conflicts.add(held);
     const conflicted = held.filter((entry) => !unfit(entry) && !packageChanged(entry)).length;
     const packaged = held.filter(packageChanged).length;
     say(conflicted > 0 ? t("{0} 处修改和文件的最新版本冲突，没有保存：在左下方选择怎么处理。", conflicted) : packaged > 0 ? t("自定义块刚刚变了，{0} 处修改没有保存：在左下方选择怎么处理。", packaged) : t("{0} 处内容文档存不下，没有保存：在左下方选择怎么处理。", held.length), "error");
   }
-  else if (outdated || merged.length > 0 || receipt.texts?.some((entry) => entry.status === "merged")) {
-    const count = receipt.texts.filter((entry) => entry.status === "merged").length;
-    notice = { text: outdated ? outdatedNotice() : t("已自动合并 {0} 段 Agent 同时做的修改。", count), time: Date.now() };
+  // (A block the file read the reader's own words of otherwise, `own`: no one's change but theirs, and nothing said of it: a vault's
+  // #tag of words typed, `#新标签` the pill.)
+  else if (outdated || receipt.texts?.some((entry) => entry.status === "merged" && !entry.own)) {
+    const count = receipt.texts.filter((entry) => entry.status === "merged" && !entry.own).length;
+    notice = { text: outdated ? outdatedNotice() : said(t("已自动合并 {0} 段 Agent 同时做的修改。", count), t("已自动合并 {0} 段外部同时做的修改。", count)), time: Date.now() };
     say(notice.text, "note", 5000);
   }
   // What the server says besides (service.mjs retitle, reicon: "标题已更新", what did not follow it),
@@ -594,6 +793,7 @@ function committed({ conflicts: held, merged, outdated, forced = [], rekeyed = [
 
 // The block a conflict is about, on the page.
 function conflictNode(entry) {
+  if (entry.kind === "property") return entry.node?.() ?? null; // the property table's bar as it stands now (front-bar/)
   if (entry.kind === "text") return document.querySelector(`[data-ge-block="${entry.block}"]`);
   if (entry.kind === "unit" || entry.kind === "reverted-unit" || entry.kind === "reverted-source") return document.querySelector(`[data-ge-unit="${entry.unit}"]`);
   if (entry.kind === "insert") return entry.element?.isConnected ? entry.element : null;
@@ -644,15 +844,57 @@ async function decideMany(list) {
     const settled = await autosave.decideAll(part.map(({ entry }) => entry.revert), mine);
     for (const { entry } of part) if (settled.has(entry.revert)) done.add(entry.key);
   }
-  for (const { entry, action } of list) if (!wasPutBack(entry) && (await decide(entry, action).catch(() => false))) done.add(entry.key);
+  // One an answer before it here settled (a card about a block in a unit given up or taken off the page with it: the
+  // `keys` of commits givenWith and takenWith) is done, not answered again (用文件里的 would list its words a second time).
+  const held = new Set(commits.issues.keys());
+  for (const { entry, action } of list) {
+    if (wasPutBack(entry)) continue;
+    if ((held.has(entry.key) && !commits.issues.has(entry.key)) || (await decide(entry, action).catch(() => false))) done.add(entry.key);
+  }
   return done;
 }
 
+// Whether a block made on the page holds blocks of the file (units moved into it: a list split off another, a quote
+// made around a paragraph), which it never takes off the page with it.
+const holdsFileUnits = (element) => Boolean(element.querySelector("[data-ge-unit]"));
+
+// Words the reader typed in a held block after its card came, which the card did not show (commits `unshown`; of what
+// 接受删除 takes off the page with it, `takenWith`), listed as
+// not saved before an answer takes them off the page or gives them up: 接受删除, 撤销这一块, 撤销这处改动 on a group, as
+// 用文件里的 lists them (autosave giveUp); and what a unit's change given up gives up with it (保留 Agent 的 or 用文件里的
+// on a table's operation: its cells' words, commits `givenWith`). They went without a word (S1-1c of the cross-check of
+// 2026-12-13; a table's, the page-held review's follow-up). False where the list could not be written: the answer is then
+// not done, its card stays, and the page says why (warn "lost", as giveUp).
+const unkept = (text, why) => autosave.keepUnshown(text, why);
+
 /** Do what the reader chose for a conflict (conflicts.mjs); true when it is settled. */
 async function decide(entry, action) {
+  if (entry.kind === "property") return Boolean(await entry.decide?.(action)); // the property table's own (front-bar/)
   if (entry.kind.startsWith("reverted")) return autosave.decide(entry.revert, action === "mine");
   const key = entry.key; // as commit.mjs holds it: "b<block>", "u<unit>" or "i<id>"
   const node = conflictNode(entry);
+  // 撤销这处改动 on a card of a group the Markdown writer refused together (committed): every change of it given up,
+  // the others' cards gone with this one, and the page shown as the file has it once nothing else waits (nothing of
+  // them was written, so that is the page as it was before them). One by one, what is left of the group would be sent
+  // again without the rest and refused for its place (a paragraph where an item stood), as if the file had changed.
+  if (entry.group !== undefined && (action === "theirs" || action === "undo")) {
+    // What the reader typed in any of them after the cards came, listed as not saved first (unkept); of a unit's change,
+    // what it gives up with it of the blocks in it (commits givenWith: a table's cells' words; a conversion's go again
+    // where the reader changed them since, commit.mjs givenUp, refused again with them), the cards about those blocks
+    // going with these.
+    const members = [entry, ...[...commits.issues.values()].filter((other) => other.key !== key && other.group === entry.group)];
+    const given = members.filter((each) => each.kind === "unit").map((each) => commits.givenWith(each));
+    const words = [...members.filter((each) => each.kind !== "unit").map((each) => commits.unshown(each)), ...given.map((each) => each.text)];
+    if (!unkept(words.filter(Boolean).join("\n"), "refused")) return false;
+    const together = conflicts.drop((other) => other.key !== key && (other.group === entry.group || given.some((each) => each.keys.includes(other.key))));
+    for (const each of [entry, ...together]) {
+      if (each.kind === "insert" && each.element?.isConnected && !holdsFileUnits(each.element)) withLeads(each.element).forEach((part) => part.remove());
+      commits.resolve(each.key, "discard");
+    }
+    autosave.reloadSoon();
+    markChanged(true);
+    return true;
+  }
   if (action === "mine" || action === "force") {
     commits.resolve(key, action);
     // Written over what someone else wrote of what its component writes (`theirs`, by part, as the reader
@@ -662,21 +904,42 @@ async function decide(entry, action) {
   } else if (action === "theirs") {
     // Words: given up for the file's (what the card did not show listed), shown as the file has them where the page
     // stands (pull/) or the page shown anew; a block's change: the page shown anew once nothing else waits.
-    if (entry.kind === "text") autosave.giveUp(entry);
-    else {
-      commits.resolve(key, "discard");
-      autosave.reloadSoon();
-    }
+    if (entry.kind === "text") return autosave.giveUp(entry); // false: what the card did not show could not be listed, the card stays
+    // What it gives up with it of the blocks in it (commits givenWith: a table's operation its cells' words, typed before
+    // its card came or after, which the card shows none of), listed as not saved first, the cards about blocks in it going
+    // with this one; the list not written, nothing done (the page-held review's follow-up: those words went without a word).
+    const given = commits.givenWith(entry);
+    if (!unkept(given.text, entry.reason === "changed" ? "changed" : "refused")) return false;
+    for (const other of conflicts.drop((each) => given.keys.includes(each.key))) commits.resolve(other.key, "discard");
+    commits.resolve(key, "discard");
+    autosave.reloadSoon();
     return true;
   } else if (action === "accept") { // the file deleted it: so does the page
+    // Its block's unit, with its leads and every block in it (a table's other cells, the items under an item): what of
+    // them the reader has nowhere else listed as not saved first (commits takenWith: the words typed after this card came,
+    // all the words of another block in it a card holds, those of one typed in since), the list not written, nothing
+    // done; the cards about the other blocks in it go with this one.
     const unit = entry.kind === "text" ? node?.closest("[data-ge-unit]") : node;
-    unit && withLeads(unit).forEach((part) => part.remove());
+    const parts = unit ? withLeads(unit) : [];
+    const taken = commits.takenWith(entry, parts);
+    if (!unkept(taken.text, "missing")) return false;
+    parts.forEach((part) => part.remove());
+    for (const other of conflicts.drop((each) => taken.keys.includes(each.key))) commits.resolve(other.key, other.kind === "text" ? "forget" : "discard");
     commits.resolve(key, entry.kind === "text" ? "forget" : "discard");
   } else if (action === "restore") { // made again, as a new block where it was
     const next = newHost(document, typeOf(node), node);
     next.innerHTML = ownHTML(node);
     node.replaceWith(next);
     commits.resolve(key, "forget");
+  } else if (action === "undo" && entry.element && !unkept(commits.unshown(entry), unfit(entry) ? "refused" : "insert")) {
+    return false; // what was typed in it after its card came, listed first: the list not written, nothing done
+  } else if (action === "undo" && entry.element && holdsFileUnits(entry.element)) {
+    // A block made on the page holding blocks of the file (a list split off another, its items moved into it): never
+    // taken off the page with them (the next commit would delete them from the file); given up, the page shown as the
+    // file has it, those blocks where the file has them.
+    commits.resolve(key, "discard");
+    autosave.reloadSoon();
+    return true;
   } else if (action === "undo" && entry.element) { // the block made on the page goes
     withLeads(entry.element).forEach((part) => part.remove());
     commits.resolve(key, "discard");
@@ -717,7 +980,19 @@ function refused(reason, message) {
 // Comparing every block with its baseline is cheap but not free, so batch bursts of input.
 // A timer, not requestAnimationFrame: animation frames pause while the page is not painted.
 // `now`: a discrete change (not typing), committed without waiting for a pause.
+// The check after typing waits CHECK_SOON, as ever, while the last check took less than CHECK_SLOW (commits.collect(),
+// a walk of the whole page: a few ms on most pages, ~60 ms on a 145 KB Markdown page): one that short, run after each
+// pause, holds a key back no more than a reader notices. Once it takes longer (~400 ms on a 704 KB Markdown page), a
+// check after each key would keep the page busy throughout. Let the next run of keys use five times that
+// duration, at most CHECK_LATEST, so the walk and recovery buffer leave time for typing. A discrete change
+// is checked CHECK_SOON after it, a later check already waiting brought forward.
+const CHECK_SOON = 60; // ms
+const CHECK_SLOW = 100; // ms
+const CHECK_LATEST = 1000; // ms
 let checkPending = false;
+let checkTimer = 0;
+let checkDue = 0; // when the waiting check runs (performance.now())
+let lastCheck = 0; // ms the last check took
 let discrete = false;
 let lastChange = 0; // when the reader last changed anything (the page reloads by itself only in a pause)
 function markChanged(now = false) {
@@ -734,21 +1009,30 @@ function markChanged(now = false) {
   const counting = checkPending;
   checkPending = true; // counts as waiting until counted
   refresh();
-  if (!counting) setTimeout(checkChanges, 60);
+  const wait = now || lastCheck < CHECK_SLOW ? CHECK_SOON : Math.min(CHECK_LATEST, 5 * lastCheck);
+  if (counting && performance.now() + wait >= checkDue) return;
+  clearTimeout(checkTimer);
+  checkDue = performance.now() + wait;
+  checkTimer = setTimeout(checkChanges, wait);
 }
 
 // Also run at once when the page goes away, so the last keystrokes are counted.
 function checkChanges() {
   if (!checkPending || !autosave) return;
   checkPending = false;
+  clearTimeout(checkTimer);
   const now = discrete;
   discrete = false;
   document.querySelectorAll('[data-ge-flag="check"]').forEach((node) => node.removeAttribute("data-ge-flag"));
+  const started = performance.now();
   const collected = commits.collect();
+  lastCheck = performance.now() - started;
   // What the file refused and the reader has undone: nothing is held for it any more.
   const lapsed = conflicts.drop((entry) => undoneRefusal(entry, collected));
   lapsed.forEach((entry) => commits.resolve(entry.key, "retry"));
   if (lapsed.length > 0 && messageKind() === "error") settle();
+  // A block split off one a card holds (Enter in a flagged block), or merged back into it: flagged with it, or no more.
+  conflicts.reflag(collected);
   // A new block with no place, or one that must keep some text: left out until the reader fixes it.
   // So is a block holding structure its words cannot (core.mjs strayIn): never written emptied.
   collected.unplaced.forEach((node) => node.setAttribute("data-ge-flag", "check"));
@@ -873,6 +1157,14 @@ const inlineInsert = {
     select(typed);
     openLink(host, { fresh: true, page: true });
   },
+  // 子页面 (a local folder's Markdown page's: notesHere): a gray 子页面 where the "/" was, its card asking the new note's title.
+  subpage(host, typed) {
+    typed.deleteContents();
+    recordText(host);
+    select(typed);
+    openLink(host, { fresh: true, subpage: true });
+  },
+  subpages: () => notesHere(),
 };
 
 // The block menu: a block (its handle) turned into a type, as one undo step (convert.mjs turnInto,
@@ -928,7 +1220,7 @@ function convertAll(group, type, { select = true } = {}) {
 /**
  * 所有标题增大一级 ("up") and 所有标题减小一级 ("down"), the menu of a heading's level badge (fold/): every
  * heading of the document a level larger or smaller (convert.mjs headingShifts and shiftHeadings: 标题 1
- * stays, 标题 4 becomes a paragraph bold throughout), one undo step, which puts the caret back where it
+ * stays, the last level becomes a paragraph bold throughout), one undo step, which puts the caret back where it
  * was; with none to turn, nothing changes and nothing is written. The caret, or a text selection, in a
  * heading turned stays where it was in its words; selected blocks stay selected, a heading turned as what
  * it is now.
@@ -1018,8 +1310,9 @@ function onKeydown(event) {
     return;
   }
   const renamed = fieldOpen() === event.target;
-  // Undo and redo also work with the focus on the page itself, or where a component says.
-  if ((pageAt(event.target)?.undoHere?.(event.target) || event.target === document.body) && mod && !event.altKey && (key === "z" || key === "y")) {
+  // Undo and redo also work with the focus on the page itself (a table's own field with its cells selected: table/cells.mjs),
+  // or where a component says.
+  if ((pageAt(event.target)?.undoHere?.(event.target) || event.target === document.body || isTypeCatch(event.target)) && mod && !event.altKey && (key === "z" || key === "y")) {
     event.preventDefault();
     key === "y" || event.shiftKey ? redo() : undo();
     return;
@@ -1057,6 +1350,11 @@ function onKeydown(event) {
   // Backspace and Delete never stop at a pad by inline code (typing/code-edges.mjs); beside a
   // component's entry, outside it, they take the whole entry away, one undo step. Backspace at the start
   // of a chip's line takes the line break before it (typing/chip-breaks.mjs), one undo step.
+  // A deletion a component makes itself (a Markdown footnote's last reference: its footnote goes with it, one step).
+  if ((event.key === "Backspace" || event.key === "Delete") && !mod && !event.altKey && pageObjects().some((page) => page.deletes?.(host, event.key))) {
+    event.preventDefault();
+    return;
+  }
   if ((event.key === "Backspace" || event.key === "Delete") && !mod && !event.altKey && textFilters(host)) {
     const before = ownHTML(host);
     if (event.key === "Backspace" && takeBreak(host)) {
@@ -1267,6 +1565,22 @@ function endComposition(host, data) {
   formatting.schedule();
 }
 
+// The page asked to go (prepare-close) while an input method composes: the workbench's tab switched or closed by a key the app's
+// menu took first (Ctrl+Tab, Ctrl+W: the page heard nothing of it), a window closing. The composition ends as the browser ends it
+// when the focus leaves (what it shows is put in: a press outside the frame does the same), so that it is saved with the rest and
+// not left waiting (a commit waits while composing) or kept in the crash buffer alone; where the browser sends no compositionend
+// for it, ended as compositionOver ends one.
+function finishComposing() {
+  if (!composing) return;
+  const host = composedIn;
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) focused.blur();
+  if (!composing) return;
+  composing = false;
+  composedIn = null;
+  endComposition(editing && host?.isConnected ? host : null, composedText);
+}
+
 function onPointerDown(event) {
   compositionOver(event);
   // A press on the editor's own controls (the handle, its menu, the format bar) keeps the caret
@@ -1379,7 +1693,7 @@ function checkAll() {
 // The report built from the saved source, once whatever waits is saved.
 async function exportNow() {
   await saveNow();
-  return exportReport(MAP);
+  return exportReport(MAP, { folder: folderGallery(), markdown: MARKDOWN });
 }
 
 function post(route, body) {
@@ -1392,41 +1706,127 @@ function post(route, body) {
 // and the page is shown again as after a write of its own (autosave showOwn: no question of what that write put
 // back of the reader's, who asked for it). Answers the server's answer (`undo` for a restore) as soon as it
 // comes, before the page goes (the workbench takes a page's reload for its end, and a reply after it for none).
-async function writeOwn(body) {
+async function writeOwn(body, route = "/__gallery/edit/history") {
   if (!editing || !autosave) return { ok: false, reason: "editing" };
+  const repairing = route === "/__gallery/workspace/check-repair";
+  if (repairing) {
+    if (following || released) return { ok: false, reason: "pending" };
+    finishComposing();
+    flushHeld();
+  }
   checkAll();
   await annotate?.flush();
   await autosave.flush();
-  const state = autosave.state;
+  // showOwn can replace the page. The last edit might only have become a draft
+  // during checkAll, or a component might have received more input while saving.
+  const state = repairing ? view() : autosave.state;
+  const unsafeToRefresh = s => following || released || autosave.holdsPage || s.drafts || s.stopped || s.unstored ||
+    s.blank || s.unplaced || s.strays || s.waiting || s.syncing || s.held || s.offline;
+  if (repairing && (unsafeToRefresh(state) || state.reloading)) return { ok: false, reason: "pending" };
   if (state.waiting > 0 || state.syncing || state.held > 0 || state.offline) return { ok: false, reason: "pending" };
   return new Promise((resolve) => {
     let answered = false;
     autosave.showOwn(async () => {
-      const answer = await post("/__gallery/edit/history", { slug: MAP.slug, ...body });
+      const answer = await post(route, { slug: MAP.slug, ...body });
+      if (repairing && answer.ok) {
+        notice = { text: answer.notes?.length ? answer.notes.map(item => t(item)).join(t("；")) : t("已修复"), time: Date.now() };
+      }
       answered = true;
       const { id: _, ...said } = answer; // the reply's own id is the command's
       resolve(said);
       await new Promise((sent) => setTimeout(sent, 0)); // the reply posted first
+      // Don't discard input that arrived while the file was being written. Resume
+      // autosave and let its normal change notification refresh the preview safely.
+      if (repairing && answer.ok && unsafeToRefresh(view())) {
+        if (messageKind() !== "error") say(notice.text, "note");
+        return false;
+      }
       return answer.ok && !answer.same ? answer.version || true : false;
-    }).then(() => { if (!answered) resolve({ ok: false, reason: "pending" }); }, () => { if (!answered) resolve({ ok: false, reason: "pending" }); });
+    }, { replaceHead: repairing }).then(() => { if (!answered) resolve({ ok: false, reason: "pending" }); }, () => { if (!answered) resolve({ ok: false, reason: "pending" }); });
   });
 }
 
 let workbench = null; // the session with a workbench embedding the page (session.mjs), if any
 let released = false; // the workbench closes the page: what does not get saved in time stays in the crash buffer
 
-// A new page under this one (a page block's box: links/), the page staying as it is: the sidebar
-// hears of it; as the workbench's 新建 makes one, its title typed. Throws what stopped it.
+// A new page under this one (a page block's box given words that name no document: links/ enterPage), the page staying as it
+// is: POST folder/new { under: this page, title } (S4 of the subpages' plan, docs/folders.md "Subpages"), a Gallery document in
+// this page's subpages' folder (方案.html's 方案/, made first where it is not there yet), named by the words; what the block
+// leads to is the answer's `ref` (its path from this page's folder, its Native ID: links/views.mjs pageChip). The workbench's
+// sidebar opens this page's row on it (session.mjs subpage). Throws what stopped it.
 async function newSubpage(title) {
-  const answer = await post("/__gallery/workspace/create", { title, description: t("新文档"), parent: MAP.slug, language });
-  if (!answer.ok) throw new Error(failure(answer, t("没能新建页面")));
-  workbench?.workspace();
-  return answer.report;
+  const words = title.replace(/\s+/g, " ").trim();
+  const answer = await post("/__gallery/folder/new", { under: MAP.slug, format: "gallery-html", title: words });
+  if (!answer.ok || !answer.doc?.id || typeof answer.ref?.href !== "string") throw new Error(failure(answer, t("没能新建页面")));
+  workbench?.subpage({ doc: answer.doc.id, dir: answer.doc.dir ?? "" });
+  return { slug: answer.doc.id, title: words, href: answer.ref.href, ...(answer.ref.target ? { target: answer.ref.target } : {}), icon: null };
 }
+
+// A new note under this Markdown page (the "/" menu's 子页面: links/ enterSubpage; S4b of the subpages' plan): POST folder/new
+// { under, format: markdown, title }, 笔记.md's 笔记/<title>.md (its title its heading), the page staying as it is; what goes where
+// the "/" was is the answer's `ref`, the link as the folder writes one (a Markdown link's address; a vault's wikilink by its
+// app.json: src/server/subpage-link.mjs). The sidebar opens this page's row on it. Resolves to { title, ref }; throws what stopped it.
+async function newNote(title) {
+  const words = title.replace(/\s+/g, " ").trim();
+  const answer = await post("/__gallery/folder/new", { under: MAP.slug, format: "markdown", title: words });
+  const ref = answer.ref;
+  if (!answer.ok || !answer.doc?.id || !(typeof ref?.href === "string" || (typeof ref?.wiki === "string" && typeof ref?.atom === "string"))) throw new Error(failure(answer, t("没能新建页面")));
+  workbench?.subpage({ doc: answer.doc.id, dir: answer.doc.dir ?? "" });
+  return { title: words, ref };
+}
+// Whether this page makes subpages from its "/" menu (子页面): a local folder's Markdown page (its profile's: no other page has it),
+// not 写作偏好. A file opened by itself has none: its server says so as it is asked (folder/new's "off"), the card staying.
+const notesHere = () => MARKDOWN && !SOLO;
 
 // The report's title as the reader sees it now (while editing, the title block's text).
 const titleNode = () => document.querySelector('[data-ge-kind="title"]') ?? document.querySelector("h1.doc-title, .doc-header h1");
 const currentTitle = () => titleNode()?.textContent.replace(/\s+/g, " ").trim() ?? "";
+// What names the page to the workbench (its tab, its top bar): its title, or for a local folder's Markdown page whose title
+// is empty its file's name (data-ge-untitled, which the empty title says in grey: folder-doc.mjs), never 未命名文档.
+const namedTitle = () => currentTitle() || (MARKDOWN ? titleNode()?.getAttribute("data-ge-untitled") ?? "" : "");
+// A new local folder's Markdown document's file renamed by its first title (folder-doc.mjs renameByTitle): asked as the page closes too.
+let renaming = null;
+// A local folder's Gallery document (2b): its page's main carries data-doc-file (its file id), which no other page's has.
+const folderGallery = () => !MARKDOWN && Boolean(document.querySelector("main[data-doc-file]"));
+// The project this page is of (a local folder's fp-<id>, another workspace's ws-<id>; "" the home workspace's) and a project's base of addresses.
+const currentFolder = () => projectOfPath(location.pathname) ?? "";
+const baseOf = (folder) => (folder ? projectBase(folder) : "");
+// A folder's document's link to another document of its folder followed (folder-links.mjs folderLinkFollower: 2b's Gallery page),
+// made at its first use: a heading of this page brought to the top, another document opened by the workbench at its heading.
+let folderFollower = null;
+const folderFollow = (query, anchor = null, tab = false) => (folderFollower ??= folderLinkFollower({
+  slug: MAP.slug, say,
+  show: async (block) => {
+    if (block !== "top") return (await jumpTo(block))?.ok === true;
+    scrollTo(0, 0);
+    return true;
+  },
+  open: ({ target, block, folder }, tab = false) => goTo({ slug: target, block, folder }, folder !== undefined ? `${baseOf(folder)}/generated/${target}.html` : workspaceAddress(`/generated/${target}.html`), tab),
+  openFile: openFolderFile,
+  choose: chooseCandidate,
+}))(query, anchor, tab);
+// A picture, a PDF, a sound or a video of the folder a link names (the media plan's P7): the workbench's file view of it, when the
+// page is in the workbench (folder-links.mjs openFile); else the follower opens a picture in a tab of its own.
+// After going back, the document can already be visible while the editor restores
+// the view. Keep the latest link until the session has sent its ready message.
+let earlyLink = null;
+function openInWorkbench(place, tab = false) {
+  if (workbench) workbench.open(place, tab);
+  else earlyLink = { place, tab };
+}
+const openFolderFile = !SOLO && window.parent !== window ? openInWorkbench : null;
+// A page block whose document cannot be told for sure (3e: copies of it in several folders): the documents it may be, in a
+// card under it (its title, its folder and path in gray), the one chosen opened.
+let candidatesMenu = null;
+function chooseCandidate(candidates, { block, anchor }) {
+  candidatesMenu ??= createMenu();
+  const box = anchor?.getBoundingClientRect?.() ?? { left: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+  const items = [
+    { title: t("可能是这几篇中的一篇") },
+    ...candidates.map((candidate) => ({ label: candidate.title, hint: [candidate.place, candidate.path].filter(Boolean).join(" / "), long: true, run: () => goTo({ slug: candidate.id, block, folder: candidate.folder }, `${baseOf(candidate.folder)}/generated/${candidate.id}.html`) })),
+  ];
+  candidatesMenu.open(items, { left: box.left, top: box.top, bottom: box.bottom }, { label: t("选择文档"), width: 320 });
+}
 
 // This page, as the list of pages takes it (links/pages.mjs).
 const thisPage = () => ({ slug: MAP.slug, title: currentTitle() });
@@ -1439,6 +1839,43 @@ const sessionState = () => {
 
 // What the workbench can ask of the page (session.mjs).
 const COMMANDS = {
+  // A split window's role for this page (split-live, ./split-follow.mjs; docs/workbench.md "Split view, the writer follows the focus"):
+  // `follow` (the file's source beside writes, the focus there; this page handed in what waited first, the workbench's prepare-close):
+  // no commit of its own from now on, the file shown as each write leaves it; `write` (the focus here, the source following by now):
+  // the file as `version` (the source's last write, its receipt's) shown first (the pull of that write, 3 s at most), then this page
+  // writes again, what the reader typed meanwhile put in at the caret. `written`: the source wrote as it handed in (a write waiting
+  // or on its way when asked), or just before (its last batch sent within 3 s: the receipt's `sent`), that write sent at `since` (the
+  // workbench's clock, this window's; the swap's start where the source said none): the news of it may still be on its way (the
+  // stream tells it a moment after the source's answer, the swap faster), so the page waits for news heard since then first (1 s at
+  // most) and then for its pull: put in the paragraph as it was, the reader's words met the source's last ones there as a write of
+  // someone else's, on a card.
+  // The page shown anew meanwhile (going: the other pane's write changed its blocks): it writes nothing more, and answers so at once
+  // (`reloading`), its field taking the keys on (the next page is told to write and takes them: carried). Told to follow while it
+  // already does (the swap refused: the other pane kept the right): a claim of its own going on is given up, what was typed said.
+  async "split-role"({ role = null, version = null, written = false, since = 0 } = {}) {
+    if (role === "follow") {
+      follow?.follow();
+      if (!following) {
+        following = true;
+        tellHere();
+      }
+      return { ok: true, role };
+    }
+    if (role !== "write") return { ok: false, reason: "role" };
+    if (goingAway) return { ok: false, reason: "reloading" };
+    if (following) {
+      // (news of a write not its own: the news of its last commit may come after the swap began)
+      if (written && since) await heardSince(since, 1000, autosave?.state.version ?? null);
+      await caughtUp(3000);
+      if (goingAway) return { ok: false, reason: "reloading" };
+    }
+    // Words a page of the document that went since this one started carried (taken first: typed before what this one took meanwhile).
+    await follow?.adopt(takeCarried(carryKey()));
+    following = false;
+    tellHere();
+    await follow?.write();
+    return { ok: true, role, version: autosave?.state.version ?? null };
+  },
   // As Ctrl+S.
   async save() {
     const outcome = await saveNow();
@@ -1455,14 +1892,28 @@ const COMMANDS = {
     putBack();
     return { ok: true };
   },
-  async "prepare-close"() {
+  // `ending` (the desktop app, the system ending the session: docs/desktop.md "Closing, quitting, shutting down"): the crash buffer
+  // written first, before the commit is tried: the app's pages end with the session a moment later, whatever they were doing.
+  // `hold` (a handover's, B2: the workbench's handOver as the reader changes views): the same, the page not readied to go: where the
+  // workbench keeps it (a card standing, words kept nowhere) it goes on as it was.
+  async "prepare-close"({ ending = false, hold = false } = {}) {
+    finishComposing();
     flushHeld();
     checkAll();
+    // What waited as it was asked (counted now: what flushHeld and checkAll found counted with it): written, or nothing.
+    const waited = savedState(autosave?.state).left;
+    if (ending) autosave?.store();
     annotate?.flush();
     await Promise.race([autosave?.flush(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await Promise.race([renaming?.leave(), new Promise((resolve) => setTimeout(resolve, 1000))]);
     autosave?.store();
-    released = true;
-    return { ok: true, canClose: true };
+    if (!hold) released = true;
+    // The answer (shared/save-receipt.mjs): its outcome, and the version the page last knew (a commit's answer, the one it opened
+    // on). `stored`: the crash buffer holds what is not in the file (false: the browser would not keep it, its storage full or
+    // off): the desktop app's close asks the reader then before the words go (src/workbench/app/session/guard.ts closeReport).
+    // What is still on its way goes on after the answer (the workbench's close waits for it).
+    const now = autosave?.state;
+    return receiptFor({ waited, ...savedState(now) }, now?.version ?? null, { canClose: true });
   },
   // The report built from its saved source (once whatever waits is saved), or with `copy` the view
   // copy with the reading state (the kit's "导出当前视图副本").
@@ -1499,7 +1950,32 @@ const COMMANDS = {
   async "show-place"({ place }) {
     return showPlace(place);
   },
-  // A page of the workbench's sidebar dragged over the page and let go there: a page block where the pointer is (page-drop/).
+  // A database of the page over the whole of it (整页打开), or back in it (`open` false): the workbench's sidebar lists the
+  // page's databases under its row (`databases` of the state) and a press on one asks for it by its `key`. The page may not
+  // have drawn it yet (the kit draws as it starts): asked again for a moment. Answers with the key now over the page.
+  async "database-full"({ key, open = true }) {
+    if (typeof key !== "string" || typeof open !== "boolean") return { ok: false, reason: "key" };
+    if (!databaseByKey(key)) return { ok: false, reason: "none", full: fullKey() };
+    const until = Date.now() + 2000;
+    let took = setFull(key, open);
+    while (!took && Date.now() < until && databaseByKey(key)) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      took = setFull(key, open);
+    }
+    return { ok: took, ...(took ? {} : { reason: "drawing" }), full: fullKey() };
+  },
+  // Over the whole page a database's head is the bar at the frame's top, the workbench's own top bar given way to it: how far in
+  // from the frame's left the workbench keeps its controls there (`left`, px: its sidebar's button while the sidebar is shut,
+  // and in the desktop app's window back and forward, 0 for none), which the head starts past, and from its right (`right`,
+  // px: the desktop app's window buttons over the bar's right end and a strip that drags the window, 0 or left out for none),
+  // which its tools end before (database-full.mjs setFullRoom). Said as the page connects and as that changes.
+  async "full-room"({ left = 0, right = 0 }) {
+    if (!Number.isFinite(left) || left < 0 || left > 400) return { ok: false, reason: "left" };
+    if (!Number.isFinite(right) || right < 0 || right > 400) return { ok: false, reason: "right" };
+    setFullRoom(left, right);
+    return { ok: true };
+  },
+  // A page of the workbench's sidebar dragged over the page and let go there: a paragraph holding its page block where the line shows (page-drop/).
   async "drop-page"(message) {
     return pageDrop ? pageDrop.command(message) : { ok: false, reason: "editing" };
   },
@@ -1556,6 +2032,17 @@ const COMMANDS = {
     return (await setPageIcon(icon)) ? { ok: true } : { ok: false, reason: "no-title" };
   },
 };
+// What the workbench asks of a long page reaches its text blocks only once every one is prepared (later.mjs); but going away
+// (prepare-close: what waits saved, which reads no block that waits), saying where it is (place, outline) and going to a
+// block or a place (reveal-block, show-place: those around it prepared, revealBlock and showPlace).
+for (const [name, run] of Object.entries(COMMANDS)) {
+  if (!["prepare-close", "place", "outline", "reveal-block", "show-place"].includes(name)) {
+    COMMANDS[name] = (message) => {
+      prepareAll();
+      return run(message);
+    };
+  }
+}
 
 // ---------- links to blocks and documents ----------
 
@@ -1572,21 +2059,50 @@ async function revealBlock(id, { quiet = false } = {}) {
   const step = ++stepping;
   await reached("data-doc-drawn");
   if (step !== stepping) return { ok: false, reason: "moved" };
-  const block = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`) ?? document.getElementById(id);
+  const place = placeOf(id);
+  const block = place?.element ?? null;
   if (!block) {
     if (id === "top") scrollTo(0, 0);
     else if (!quiet) say(t("这个块已经不在了。"));
     return { ok: false, reason: "missing" };
   }
+  // A database standing over the whole page puts the page back first, but for a record of its own.
+  const over = fullKey();
+  if (over && !databaseByKey(over)?.contains(block)) setFull(over, false);
   reveal(block); // a fold over it too (fold/)
   block.scrollIntoView({ block: "center" });
   await painted();
   await painted();
   if (step !== stepping) return { ok: false, reason: "moved" };
   block.scrollIntoView({ block: "center" });
+  prepareNear(block); // a long page's text blocks around it, where they wait (later.mjs)
+  if (place.record !== null) return openRecord(block, place.record, quiet);
   if (block.hasAttribute("data-block-id")) blocks.select(block, { quiet: true });
   window.focus();
   return { ok: true };
+}
+
+// What a place of the page names (an address's or a link's, what stands after its #): the block or the element whose id
+// it is; else, written <block id>/<record id> (shared/record-place.mjs: a link to a record of a database), that database
+// and the record. { element, record } (record null for a block's), or null for nothing of the page. The whole is looked for
+// first, so that an element whose own id holds a "/" stays that element's (page-address.mjs reads no record of an address).
+function placeOf(id) {
+  const element = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`) ?? document.getElementById(id);
+  if (element) return { element, record: null };
+  const named = recordPlace(id);
+  const host = named ? document.querySelector(`[data-block-id="${CSS.escape(named.block)}"]`) : null;
+  return host ? { element: host, record: named.record } : null;
+}
+
+// Record `record` of the database `host` opened as its view opens a record (the kit's database: doc-database-reveal), the
+// details at the side or in the middle, whether its view shows it or not; one it has no row for is said, unless `quiet`,
+// the page staying at the database.
+function openRecord(host, record, quiet) {
+  const asked = new CustomEvent("doc-database-reveal", { cancelable: true, detail: { record } });
+  host.dispatchEvent(asked);
+  if (asked.defaultPrevented) return { ok: true };
+  if (!quiet) say(t("这条记录已经不在了。"));
+  return { ok: false, reason: "missing" };
 }
 
 let stepping = 0; // the newest step to a block or a place (revealBlock, showPlace): one a later step started past does nothing more
@@ -1599,7 +2115,7 @@ let stepping = 0; // the newest step to a block or a place (revealBlock, showPla
 // the block the page has just gone to (its entry the one made), as the browser makes none for the
 // address it is at.
 function jumpTo(id) {
-  const there = Boolean(document.querySelector(`[data-block-id="${CSS.escape(id)}"]`) ?? document.getElementById(id) ?? (id === "top" || null));
+  const there = Boolean(placeOf(id) ?? (id === "top" || null));
   if (there && !SOLO) {
     const place = { ...viewNow(), ...placeIn(window) };
     if (workbench) workbench.jump({ block: id, place });
@@ -1631,12 +2147,14 @@ async function showPlace(place) {
   cards.reopen(kept.filter((card) => !open.has(card.id)));
   blocks.clear();
   const unit = typeof place.unit === "string" ? document.querySelector(`[data-block-id="${CSS.escape(place.unit)}"]`) : null;
+  if (unit) prepareNear(unit); // a long page's text blocks around it, where they wait (later.mjs)
   const host = caretHost(unit, place);
   if (host && isHost(host) && Number.isInteger(place.offset)) {
     host.focus({ preventScroll: true });
     caretAtOffset(host, place.offset);
   }
   goBackTo(window, place);
+  prepareNear(); // and around where the window is now
   const put = [scrollX, scrollY];
   await painted();
   if (step !== stepping) return { ok: false, reason: "moved" };
@@ -1670,6 +2188,15 @@ function copyBlockLink(unit) {
   else say(t("这一块还没有保存，保存后才能复制它的链接。"));
 }
 
+// 复制链接 of a record of the database `host` (its record's menu: the kit's database/app.js, which named the record first):
+// its address as 复制块链接 makes a block's, the database's block and the record's id after it (shared/record-place.mjs), the
+// database given an id as a block is where it has none; in the click itself.
+function copyRecordLink(host, record) {
+  const id = blockId(host);
+  if (id) copyAddress(fullAddress(location.origin, { slug: MAP.slug, block: recordPlaceOf(id, record) }, heldList().named), say);
+  else say(t("这一块还没有保存，保存后才能复制它的链接。"));
+}
+
 // Where a link leads when that is a document of the workspace (links/, shared/page-address.mjs): a
 // block of this one is gone to where it stands; another opens in the workbench around the page, which
 // has this page save what waits, as for a click in its sidebar, and reads a workbench's address
@@ -1677,13 +2204,24 @@ function copyBlockLink(unit) {
 // (prepare-close), so that nothing holds it back on beforeunload, and to a workbench's address only
 // when the list holds it, as a page in a workbench stays where a link leads nowhere; a page opened on
 // its own in a frame (?solo: the 写作偏好 dialog's) opens it in a new tab, the dialog staying.
-async function goTo({ slug = null, block = null, hash = null }, href) {
-  if (slug === MAP.slug) {
+// `folder`: the project id of the folder a document of another registered folder is in (3e; "" the home workspace's), its
+// page's address that one's. `tab`: the reader asked for a tab of its own (Ctrl, ⌘, the middle button) in a window that opens
+// documents in tabs (the desktop app's: the workbench's keys said so, session.mjs tabs; TB3): the workbench's open says so.
+async function goTo({ slug = null, block = null, hash = null, folder = undefined }, href, tab = false) {
+  if (slug === MAP.slug && folder === undefined) {
     if (block) jumpTo(block);
   } else if (SOLO) window.open(href, "_blank", "noopener");
-  else if (window.parent !== window) workbench?.open(hash === null ? { target: slug, block } : { hash });
-  else if (hash === null || (await leadsToPage(hash))) COMMANDS["prepare-close"]().then(() => location.assign(hash === null ? workspaceAddress( `/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}` ) : href));
+  else if (window.parent !== window) openInWorkbench(hash === null ? { target: slug, block, ...(folder !== undefined ? { folder } : {}) } : { hash }, tab);
+  else if (hash === null || (await leadsToPage(hash))) COMMANDS["prepare-close"]().then(() => location.assign(hash === null ? (folder !== undefined ? `${baseOf(folder)}/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}` : workspaceAddress( `/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}` )) : href));
 }
+
+// The property table of this page (front-bar/): a local folder's Markdown file's front matter, a Gallery document's properties.
+const propertyTable = () => createFrontBar({
+  slug: MAP.slug, token: MAP.token, say, clearBlocks: () => blocks?.clear(), isEditing: () => editing,
+  history: { sideStep, undo: () => undoNow(), redo: () => redoNow() }, // (in its own queue, after what is on its way)
+  conflicts: { add: (entry) => conflicts?.add([entry]), remove: (key) => conflicts?.remove(key), show: (node) => conflicts?.show(node) },
+  wrote: () => agentChanges?.propertyWrote(),
+});
 
 function connectParts() {
   holdPages(thisPage);
@@ -1693,8 +2231,61 @@ function connectParts() {
     served: (file) => mediaUrl("file", MAP.slug, file), // a link to a file of the folder: where the preview hands it out
     closing: () => menuOpen() || popupOpen() || Boolean(formulaBoxNode() || panelOpen()),
     slug: MAP.slug, own: thisPage, reveal: jumpTo, go: goTo,
-    subpage: SOLO ? null : newSubpage, // 写作偏好 stands outside the tree of pages
+    // Typed words that name no document make a subpage of a local folder's Gallery document (S4 of the subpages' plan: in its
+    // subpages' folder); 写作偏好 (?solo) and a page of no folder's make none, said so (3e).
+    subpage: !SOLO && folderGallery() ? newSubpage : null,
+    // The "/" menu's 子页面 on a local folder's Markdown page (S4b): a note made under it, its link put in (links/ enterSubpage).
+    note: notesHere() ? newNote : null,
+    // A local folder's Gallery document (2b: its main's data-doc-file): a relative link to another document of the folder (.md,
+    // .html, .csv…) opened in Gallery, as the folder's Markdown page follows one (folder-links.mjs folderLinkFollower).
+    folderLink: folderGallery() ? (href, target = null, link = null, tab = false) => folderFollow({ href, ...(target ? { target } : {}) }, link, tab) : null,
+    tabs: () => Boolean(workbench?.tabs?.()),
   });
+  // A local folder's Markdown document (its map's profile, docs/folders.md "Editing"): a relative link, an anchor and a
+  // wikilink go where the folder's runtime says, as on its read-only page (folder-links.mjs), until links/ knows them.
+  // Its read-only atoms' pictures (a badge, a picture amid words), built again from the file as a block opens, shown
+  // through the folder's media route as the server shows them (folder-pictures.mjs).
+  if (MAP.profile === "markdown") {
+    followFolderLinks({
+      slug: MAP.slug, say, editing: true,
+      show: async (block) => {
+        if (block !== "top") return (await jumpTo(block))?.ok === true;
+        scrollTo(0, 0);
+        return true;
+      },
+      open: ({ target, block }, tab = false) => goTo({ slug: target, block }, workspaceAddress(`/generated/${target}.html`), tab),
+      openFile: openFolderFile,
+      tabs: () => Boolean(workbench?.tabs?.()),
+    });
+    // A vault's page (served so: its <html> data-ge-obsidian): its internal links in Obsidian's look (the kit's obsidian.css), those
+    // that lead to nothing paler, as the folder's runtime says, the sheet it served kept as the page changes (folder-links.mjs paintFolderLinks).
+    paintFolderLinks({ slug: MAP.slug });
+    const main = document.querySelector("main");
+    if (main) showFolderPictures(main, MAP.slug);
+    // A vault's embeds of notes shown opened, read only, as Obsidian's reading view shows them (folder-embeds.mjs).
+    showFolderEmbeds({ slug: MAP.slug });
+    // Its front matter's property table (front-bar/, docs/folders.md "The properties"): a small editor of its own, whose
+    // events stop at the window before the editor's handlers; each change it writes a step of the page's undo, a change the
+    // file refused a card of the page's conflict panel, what someone else changed of it marked under review (stage P2f).
+    frontBar = propertyTable();
+    // A new document's file renamed once by its first title (stage P2c, folder-doc.mjs): the workbench reads its name again
+    // as the folder's column does (the server tells it); what the page says of an empty title follows.
+    renaming = renameByTitle({ slug: MAP.slug, token: MAP.token, told: () => workbench?.update() });
+  }
+  // A local folder's Gallery document (2b: its page's main carries data-doc-file, its file id): a new one's file renamed once by
+  // its first title too, while it has the name 新建 gave it (data-md-placeholder on its title, served so; folder-doc.mjs). Its
+  // properties (the script in its head, their bar served under its big title) the same property table as a Markdown file's
+  // front matter (docs/folders.md "The properties"): 添加属性 beside 添加图标, each change written into its head alone.
+  if (folderGallery()) {
+    if (MAP.token) bindCheckRepair(base => writeOwn({ base }, "/__gallery/workspace/check-repair"));
+    renaming = renameByTitle({ slug: MAP.slug, token: MAP.token, told: () => workbench?.update() });
+    frontBar = propertyTable();
+  }
+  // Its wikilinks (a vault's note made a Gallery document keeps [[笔记#标题]] as a read-only atom): followed as a Markdown page's are.
+  if (folderGallery()) followWikiAtoms((query, anchor, tab) => folderFollow(query, anchor, tab), () => Boolean(workbench?.tabs?.()));
+  // A vault's Gallery document (served so: data-ge-obsidian="gallery"): its wikilinks that lead to nothing paler, as a vault's Markdown
+  // page draws them (its own links are Gallery's).
+  if (folderGallery()) paintFolderLinks({ slug: MAP.slug });
   connectViews({
     say, recordStep, struct, assetUrl, slug: MAP.slug, unfurl: readPage,
     blocksAt: (host, range, made, kinds) => clipboard.blocksAt(host, range, made, kinds),
@@ -1746,12 +2337,150 @@ function painted() {
 // when the page does not edit (src/server/routes.mjs).
 function handOff() {
   window.__galleryEditReload = () => reloadView(MAP.slug);
-  keepWith(() => ({ modals: modalOps().kept() }));
+  // 整页打开 too (database-full.mjs), as the page is shown again (a write someone else made, the server back): never as the
+  // reader opens the document again (__galleryViewNow leaves it out).
+  keepWith(() => ({ modals: modalOps().kept(), databaseFull: fullKey() }));
   if (!workbench) return;
+  // A page that follows in a split window (or asks for the right: ./split-follow.mjs) stays usable as it goes (`live`): the reader's
+  // press there and the keys after it go to its field (nothing of the page's own acting on them), carried to the next page.
   setReloader(() => {
     autosave?.close();
-    workbench.reload();
+    goingAway = true;
+    const live = following || Boolean(follow?.claiming());
+    if (live) follow?.going();
+    workbench.reload(live ? { live: true } : {});
   });
+}
+
+// A split window's two views of the file side by side (split-live, ./split-follow.mjs): while the source beside writes, this page
+// follows (`following`), and asks for the edit right (the session's edit-here) at the reader's first press, key or focus here, what
+// they type meanwhile kept in a field over the caret and put in where the caret was once it writes (the block found again by its text
+// around the caret: the source's last words may have changed it); words typed as the page went (shown anew: a write that changed its
+// blocks) carried in this tab to the next page of the document (as the page goes: pagehide), which takes them as it starts, as it is
+// told to write, and as they come (the storage event: the next page starts before this one goes), put in where it writes, kept
+// first of what it puts in where it follows. Words the right never came for are said with 下载成文件 (the document's title the
+// file's name), the notice taken away where they were put in after all.
+let follow = null;
+let goingAway = false; // the page is being shown anew (its reloader ran): it writes nothing more
+const carryKey = () => `${MAP.slug}:document`;
+function tellHere() {
+  try {
+    channel?.postMessage(hereSaid(true));
+  } catch {}
+}
+const typedName = () => `${(titleNode() && namedTitle()) || "text"}.txt`;
+function startFollow() {
+  if (!workbench) return;
+  follow = createFollow({
+    following,
+    ask: () => workbench?.editHere(),
+    mark: (role) => (document.documentElement.dataset.splitRole = role),
+    keep: keepCaret,
+    put: async (text, kept, back, { focused = false } = {}) => putTyped(text, kept, back, focused),
+    say: (text) => say(t("另一栏还没交出编辑，这里打的字没有写进去：{0}", text), "error", 30000, { download: { text, name: typedName() } }),
+    unsay: () => settle(),
+  });
+  addEventListener("pagehide", () => carryTyped(carryKey(), follow?.typed()), { once: true });
+  void follow.adopt(takeCarried(carryKey()));
+  addEventListener("storage", (event) => {
+    if (event.key !== carryKeyOf(carryKey()) || event.newValue === null || goingAway) return;
+    void follow?.adopt(takeCarried(carryKey()));
+  });
+}
+// The file shown as the source's last write left it: every write the page's stream told taken in (autosave's known the version told
+// last, nothing heard waiting, no pull on its way), waited for up to `ms`. (The source's receipt names the file's version as the
+// DocumentService does, the stream as the edit engine does: the two are not compared.) A page shown anew meanwhile carries what the
+// reader typed to the next (startFollow).
+let reported = null; // the version the page's stream told last (doc-source-changed)
+let reportedAt = 0; // when
+// News of a write heard at `since` or after (the swap's written: split-role), of a version not `mine` (the page's own last commit:
+// its news may come a moment after the swap began, and then it is not the other pane's), waited for up to `ms`.
+async function heardSince(since, ms, mine = null) {
+  const until = Date.now() + ms;
+  const heard = () => reportedAt >= since && (mine === null || reported !== mine);
+  while (!heard() && !goingAway && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 15));
+  return heard();
+}
+async function caughtUp(ms) {
+  const until = Date.now() + ms;
+  const done = () => {
+    if (goingAway) return true; // (shown anew: what it shows is no longer the file's)
+    const state = autosave?.state;
+    return !state || (!state.foreign && !state.pulling && !state.reloading && (reported === null || state.version === reported));
+  };
+  while (!done() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 30));
+  return done();
+}
+function keepCaret() {
+  const selection = getSelection();
+  const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+  const host = range ? innerHost(editable(range.startContainer)) : null;
+  if (!host) return null;
+  const head = document.createRange();
+  head.setStart(host, 0);
+  head.setEnd(range.startContainer, range.startOffset);
+  const offset = head.toString().length;
+  const text = host.textContent;
+  const box = caretRect(range);
+  return { host, index: textHosts().indexOf(host), offset, text, before: text.slice(Math.max(0, offset - 40), offset), after: text.slice(offset, offset + 40), unit: host.closest("[data-block-id]")?.getAttribute("data-block-id") ?? null, rect: box ? { left: box.left, top: box.top, height: box.height } : null };
+}
+// Where caret `kept` stands in the page as it is now: its text block (changed meanwhile, by the other pane's last write: the caret
+// after what that put in at it, placeAfter), or the one holding the same words around it.
+function foundCaret(kept) {
+  const list = textHosts();
+  const both = kept.before + kept.after;
+  const unit = kept.unit ? document.querySelector(`[data-block-id="${CSS.escape(kept.unit)}"]`) : null;
+  const inUnit = unit ? list.filter((host) => unit.contains(host)) : [];
+  const own = kept.host?.isConnected ? kept.host : inUnit.length === 1 ? inUnit[0] : null;
+  const text = own?.textContent ?? "";
+  // (Still the block it was: the words on one side of the caret in it, or it was empty.)
+  if (own && typeof kept.text === "string" && (!kept.text || (kept.before && text.includes(kept.before)) || (kept.after && text.includes(kept.after)))) {
+    const change = changeBetween(kept.text, text);
+    return { host: own, offset: change ? placeAfter([change], kept.offset) : kept.offset };
+  }
+  const tries = [own, ...inUnit, list[kept.index], ...list].filter(Boolean);
+  for (const host of tries) {
+    const text = host.textContent;
+    if (text === kept.text) return { host, offset: kept.offset };
+    const at = both ? text.indexOf(both) : -1;
+    if (at >= 0) return { host, offset: at + kept.before.length };
+  }
+  const near = tries[0];
+  if (!near) return null;
+  const at = kept.before ? near.textContent.lastIndexOf(kept.before) : -1;
+  return { host: near, offset: at >= 0 ? at + kept.before.length : Math.min(kept.offset, near.textContent.length) };
+}
+// What the reader typed while the right was on its way, put in as typed (the page's own input: its spaces, its Markdown shortcuts).
+// The keyboard taken only where it is in this page now or the caret is to stay here (`focused`): words carried in, or put in once the
+// reader went on to the pane beside, go in where the caret was, the keyboard left where the reader is (the editor's input works on
+// the selection of a page without the focus; a focus taken would move the workbench's focus pane here, ReportView fromPage).
+async function putTyped(text, kept, back, focused = true) {
+  if (!text && !back && !focused) return;
+  if (!editing || following) {
+    if (text) say(t("另一栏还没交出编辑，这里打的字没有写进去：{0}", text), "error", 30000, { download: { text, name: typedName() } });
+    return;
+  }
+  const at = kept ? foundCaret(kept) : null;
+  if (at) {
+    if (focused || document.hasFocus()) at.host.focus({ preventScroll: true });
+    caretAtOffset(at.host, at.offset);
+  }
+  if (!text && !back) return;
+  const here = () => {
+    const selection = getSelection();
+    return selection.rangeCount ? innerHost(editable(selection.anchorNode)) : null;
+  };
+  for (let left = back; left > 0; left--) {
+    const host = here();
+    if (!host) break;
+    if (!(atEdge(host, false) && typing.backspace(host))) document.execCommand("delete");
+  }
+  text.split("\n").forEach((part, index) => {
+    const host = here();
+    if (index > 0 && host) typing.split(host);
+    if (part) document.execCommand("insertText", false, part);
+  });
+  showCaret();
 }
 
 // The workbench around the page, if any: it hears the page's state and notices, and asks it to save,
@@ -1760,19 +2489,28 @@ function connect() {
   // The look the page shows (字体与布局: its <html>'s, src/shared/document-look.mjs), which the workbench's
   // 更多 marks as chosen; told again when it changes (the kit's ui.js, doc-look-change).
   // `title`: null for a page with no title at all (the workbench names it by its doc.json); "" an untitled one (未命名文档).
-  workbench = connectWorkbench({ slug: MAP.slug, snapshot: () => ({ title: titleNode() ? currentTitle() : null, icon: pageIcon(), look: lookOfElement(document.documentElement), state: sessionState(), annotations: annotate?.count(), outline: outlineOpen(MAP.slug) }), commands: COMMANDS, modals: modalOps() });
+  workbench = connectWorkbench({ slug: MAP.slug, snapshot: () => ({ title: titleNode() ? namedTitle() : null, icon: pageIcon(), look: lookOfElement(document.documentElement), state: sessionState(), annotations: annotate?.count(), outline: outlineOpen(MAP.slug), databases: databaseList(), full: fullKey(), unrun: unrunPage() }), commands: COMMANDS, modals: modalOps() });
+  if (earlyLink) {
+    workbench?.open(earlyLink.place, earlyLink.tab);
+    earlyLink = null;
+  }
   addEventListener("doc-look-change", () => workbench?.update());
+  onFullChange(() => workbench?.update()); // a database over the whole page or back: the workbench's sidebar marks which of the page's rows is the open one
   onOutlineOpen(() => workbench?.update()); // the switch changed in another tab of this origin: the workbench's 目录 follows it (a draft's)
   // A block's context.workspace.open (the kit's runtime/workspace.js): a document, or a block of one, goes
   // where a link to it goes (goTo: in the workbench, its address; on its own, the page once saved); a custom
   // page, the workbench's #@<slug>, or /pages/<slug> once saved.
   addEventListener("doc-open-request", (event) => {
-    const { slug = null, block = null, page = null } = event.detail ?? {};
+    const { slug = null, block = null, page = null, folder = undefined } = event.detail ?? {};
     event.preventDefault();
     if (page) {
       if (window.parent !== window && !SOLO) workbench?.open({ hash: `@${page}` });
       else COMMANDS["prepare-close"]().then(() => location.assign(workspaceAddress(`/pages/${page}`)));
-    } else goTo({ slug, block }, `/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}`);
+    } else {
+      // A card's row of a registered folder's document (3e: `folder` its folder's project id, "" the home workspace's).
+      const there = typeof folder === "string" && folder !== currentFolder() ? folder : undefined;
+      goTo({ slug, block, folder: there }, `${there !== undefined ? baseOf(there) : ""}/generated/${slug}.html${block ? `#${encodeURIComponent(block)}` : ""}`);
+    }
   });
   relayTo(workbench ? workbench.notice : null, workbench ? workbench.noticeRoom : null); // the workbench shows the page's notices, above the page's bottom panels
   handOff();
@@ -1785,17 +2523,47 @@ function connect() {
   };
 }
 
+// The texts of the page's blocks, for checkLeft to look for what a page it recovered showed among (asked only when there is
+// something to look for): every block of a long page prepared first, a block that waits being no text the commits know
+// (commits.texts() reads the editable ones); the words of one that waits read off the page would not be what the file has
+// either (a formula the kit drew, not its TeX).
+const shownTexts = () => {
+  prepareAll();
+  return commits.texts();
+};
+
 async function start() {
   hideBlocks(MAP.hidden);
   const view = takeView(MAP.slug);
   given = view;
   // Where the reader is, for the workbench as it leaves the page (its state/recall.ts, which hands it back when the
   // reader comes back): the view the page was given while it is not there yet, else viewNow (the caret's block too).
-  if (!SOLO) window.__galleryViewNow = () => (given && !readerMoved ? given : viewNow());
+  if (!SOLO) window.__galleryViewNow = () => {
+    const now = given && !readerMoved ? given : viewNow();
+    return now?.databaseFull ? { ...now, databaseFull: null } : now; // a database over the whole page is not where a reader comes back to
+  };
+  // Words a source view no longer open left of this document in this browser (B2: its text page's kept words; ./drafts.mjs
+  // documentGate): this page writes nothing over them; the read-only document page shows the file instead (?hold=source: the
+  // server's, ./folder-page.mjs), those words on its card, until the source view writes them or the reader drops them. Where the
+  // editor left words of it too (its crash buffers), this page goes first (`first`): it puts them back as ever, saying the source
+  // view's wait (shown again once its own are written, it is held for them). Two sets of the reader's words that do not agree never
+  // both wait to be written at once, and neither view's button sends the reader back to the other (shared/handover.mjs draftsGate).
+  const gate = await documentGate(MAP.slug, { own: local });
+  if (gate.grant === "read" && /^\/~fp-/.test(location.pathname)) return void location.replace(`${location.pathname}?hold=source&why=drafts`);
   const own = await recover({ map: MAP, storage: local, keys: [pendingKey(MAP.slug, TAB)] }); // what this tab left unsaved, put back first
   const notice = own.outdated ? outdatedNotice() : view?.notice; // what a component wrote by a manifest that changed, given up
   const note = (words) => say(words, "note", 6000);
   if (own.sent) return reloadView(MAP.slug, view, own.outdated ? notice : null); // show what was put back
+  // What this tab left that could not be put back (the server busy or unreachable, the browser's storage refusing the list
+  // of what the file did not take, or another page writing it meanwhile: a duplicated tab's original) stays where it is, for a later page: this
+  // page keeps what it does under an id of its own from now on. Under the tab's, a page with nothing to keep took the buffer
+  // away (a store, the page left), and its first word typed wrote over it (GPT S1-5a). Not sent again by this page as one a
+  // gone tab left, a moment later (below): the next page of the tab, or of the document in another, sends it.
+  const keptBack = local.get(pendingKey(MAP.slug, TAB)) !== null ? pendingKey(MAP.slug, TAB) : null;
+  if (keptBack) {
+    TAB = newTab();
+    session.set(keys.tab, TAB);
+  }
   // The outline (目录) comes with the page, before its blocks are made editable: it reads the headings
   // by their units' kinds, which enter() marks (captureLayout), marked here first from the map (the same
   // marks); drawn at once while the page's layout is still clean (after enter() its first reading of
@@ -1815,14 +2583,17 @@ async function start() {
   enter();
   const restored = view ? restoreView(view) : null;
   if (notice) note(notice);
-  checkLeft(local, MAP.slug, commits.texts()); // words a page it recovered showed that this one does not
+  if (gate.why === "first") note(t("源码视图也留下了没写进文件的字，先放回这边的修改；那些字还留在这台电脑上，之后再处理。"));
+  checkLeft(local, MAP.slug, shownTexts); // words a page it recovered showed that this one does not
   showLost(); // what could not be put back, at every opening until the reader is done with it
   if (own.offline) say(t("有上次没保存的修改，但现在连不上预览服务器；连上后刷新页面即可放回。"), "error");
   else if (own.left) say(t("有上次没保存的修改还没能放回（文件正在被修改，或预览服务器出错）；稍后刷新页面会再试。"), "error");
   await reached("data-doc-ready");
   await restored; // ready (a workbench may show it now) once where the reader was
+  if (view?.databaseFull && !readerMoved) setFull(view.databaseFull, true); // a database over the whole page shown so again
   given = null;
   connect();
+  startFollow();
   // The "/" menu laid out once out of sight while the page is idle (slash-menu/ warm): what its first
   // opening paid only then (its words' fonts, its rows' styles) is paid before the reader types a "/".
   (window.requestIdleCallback ?? ((run) => setTimeout(run, 200)))(() => editing && slash?.warm(), { timeout: 2000 });
@@ -1847,12 +2618,12 @@ async function start() {
   // (its cards and list said through the workbench).
   autosave?.opened(open);
   const prefix = pendingKey(MAP.slug, "");
-  const left = local.keys().filter((key) => key.startsWith(prefix) && key !== pendingKey(MAP.slug, TAB) && !open.has(key.slice(prefix.length)));
+  const left = local.keys().filter((key) => key.startsWith(prefix) && key !== pendingKey(MAP.slug, TAB) && key !== keptBack && !open.has(key.slice(prefix.length)));
   if (left.length === 0) return;
   const others = await recover({ map: MAP, storage: local, keys: left });
   if (others.outdated) note(outdatedNotice());
   if (others.sent) autosave.heard(null, true); // shown once nothing waits here (checked then)
-  else checkLeft(local, MAP.slug, commits.texts());
+  else checkLeft(local, MAP.slug, shownTexts);
   if (readLost(local, MAP.slug).length > 0) showLost();
 }
 
@@ -1898,6 +2669,9 @@ function restoreView({ x, y, top = null, unit, self, nth = null, offset, modals 
   modalOps().reopen(modals);
   outside?.focus();
   const block = unit ? document.querySelector(`[data-block-id="${CSS.escape(unit)}"]`) : null;
+  // A long page's text blocks where it is put back and around the caret, where they wait (later.mjs).
+  prepareNear();
+  if (block) prepareNear(block);
   const host = caretHost(block, { self, nth });
   if (host && isHost(host) && offset !== null) {
     const caretBack = () => {
@@ -1918,7 +2692,7 @@ const LOST = {
   missing: t("文件里的这一块已被删除，你的版本如下："),
   insert: t("新建的这一块放不进文件（周围的块已被改动或删除）："),
   draft: t("还没写完、没能保存的块："),
-  reverted: t("被 Agent 的写入改回去的修改，你的版本如下："),
+  reverted: said(t("被 Agent 的写入改回去的修改，你的版本如下："), t("被外部修改改回去的修改，你的版本如下：")),
   rebase: t("上次没等到保存结果的新块里，后来写的内容："),
   refused: t("没能保存的修改："),
   unreadable: t("读不出来的暂存内容："),
@@ -1956,10 +2730,34 @@ function showLost() {
 function boot() {
   connectParts();
   addStyle(STYLE);
+  // A pointer over the paragraph being edited causes another hit test at every
+  // frame. Test that one ordinary paragraph before thousands of following boxes.
+  // Its place in the flow and its text rendering stay the same. The isolated main
+  // still stands below every overlay. Leave media, links and nested markup alone.
+  if (largeMarkdown(MAP)) addStyle(`
+    @media screen {
+      html[data-ge-editing] main > p[contenteditable="true"]:focus:not(:has(*)) { position: relative; z-index: 1; }
+    }
+  `);
+  // What waits saved first, as for 批注's ids: 下载为图片 and 复制为富文本 read the document's file.
+  const flushed = async () => {
+    checkAll();
+    return (await autosave?.flush()) ?? "nothing";
+  };
+  // 复制为富文本 (the block menu's, the format bar's, Ctrl+Shift+C over selected words): what is selected as other programs paste it (clipboard/rich.mjs); none on
+  // what ?solo shows (写作偏好: no document of a folder).
+  const copyRich = SOLO ? null : createRichCopy({ map: MAP, units, say, flush: flushed, kindOf: createBlockInfo({ units, boxes }).kindOf });
+  const richBlocks = copyRich && ((targets) => copyRich(clipboard.selectionData({ picked: targets, rich: true })));
+  const richText = copyRich && (() => {
+    const across = crossText.selected();
+    const selection = getSelection();
+    return copyRich(across ? clipboard.selectionData({ ...across, rich: true }) : selection.rangeCount > 0 && !selection.isCollapsed ? clipboard.selectionData({ range: selection.getRangeAt(0) }) : null);
+  });
   formatting = createFormatting({
     active: () => editing && !composing, say, recordStep, struct, convert: convertHost, cross: crossText,
     turnIntoAll: groupTargets, convertAll: (hosts, type) => convertAll(hosts, type, { select: false }), selectBlocks: (list) => blocks.select(list, { quiet: true }),
-    annotates: () => Boolean(annotate?.canSelection()), annotate: () => annotate?.annotateSelection(), // the bar's 批注
+    annotates: () => Boolean(annotate?.canSelection()), annotate: () => annotate?.annotateSelection(), notes: !SOLO, // the bar's 批注 (none on ?solo: below)
+    richCopy: richText, // 更多's 复制为富文本 and Ctrl+Shift+C
   });
   slash = createSlashMenu({
     convert: convertHost, insertBelow, inline: inlineInsert, composing: () => composing,
@@ -1969,7 +2767,7 @@ function boot() {
   });
   atMenu = createAtMenu({ composing: () => composing, page: thisPage, recordText, recordStep, over: () => setTimeout(settleMenu) });
   markdown = createMarkdown({ slash, at: atMenu, convert: convertHost, recordStep });
-  pageDrop = createPageDrop({ editing: () => editing, page: thisPage, recordStep, closeTyped, typed: (host) => typing.updatePlaceholder(host) });
+  pageDrop = createPageDrop({ editing: () => editing, active, blocks: () => blocks, page: thisPage, closeTyped, typed: (host) => typing.updatePlaceholder(host) });
   blocks = createBlocks({
     slug: MAP.slug, units, boxes, active, struct, look: lookStep, say, edit: editBlock, turnInto, convert: convertUnit, turnIntoAll: groupTargets, convertAll, add: insert.addAfter, after: insert.paragraphAfter,
     below: insertBelow, belowTypes: belowTargets,
@@ -1980,16 +2778,14 @@ function boot() {
     notes: { can: (units) => annotate?.canBlocks(units) ?? false, at: (unit) => annotate?.markerSpot(unit) ?? null, write: (units) => annotate?.annotateBlocks(units) },
     copyLink: SOLO ? null : copyBlockLink, // what ?solo shows (写作偏好) only its dialog opens: no address leads there
     linkAhead: () => holdPages(thisPage),
-    // 下载为图片 (a figure's, a whole block's): what waits saved first, as for 批注's ids.
-    picture: createBlockPicture({ map: MAP, units, say, flush: async () => {
-      checkAll();
-      return (await autosave?.flush()) ?? "nothing";
-    } }),
+    picture: createBlockPicture({ map: MAP, units, say, flush: flushed }), // 下载为图片 (a figure's, a whole block's)
+    rich: richBlocks,
     shiftHeadings: shiftAllHeadings, // a heading's level badge: 所有标题增大一级, 所有标题减小一级 (fold/)
   });
   resize = createResize({ units, active, look: lookStep, say, settle, owns: (node) => tables?.owns(node) ?? false });
   gaps = createColumnGaps({ active, struct, look: lookStep, say, settle });
   for (const page of pageObjects()) page.install?.(); // the round "+" at a flowchart node's right, renaming Sheet tabs
+  watchKit(MAP.kit); // what comes onto the page from now on brings the files of the kit it uses that the page lacks (kit.mjs)
   tables = createTableEditing({
     active, struct, look: lookStep, selectBlock: (unit) => blocks.select(unit), resizeTable: (event, unit, axis) => resize.startTable(event, unit, axis), say, settle, cellsOf: (data) => clipboard.cellsOf(data), upload: uploadTo, typedKey,
     recordStep,
@@ -1997,18 +2793,24 @@ function boot() {
   selectAll = createSelectAll({ blocks, say, cells: { table: () => tables.selectedTable, clear: () => tables.clear() } });
   createFrame(() => editing);
   createFlags(() => editing);
-  // A page of its own in a frame (?solo) has no session, and so no 批注: nothing would show them.
+  // A page of its own in a frame (?solo) has no session, and so no 批注: nothing would show them. A Markdown page's are a Gallery
+  // document's (docs/folders.md "Notes on a Markdown file"), its words looked for in the whole page where its blocks no longer hold
+  // them, as the server does (searchAll: its blocks' ids are worked out by their words).
   if (!SOLO) annotate = createAnnotate({
-    slug: MAP.slug, token: MAP.token, isEditing: () => editing, say,
+    slug: MAP.slug, token: MAP.token, isEditing: () => editing, say, searchAll: MARKDOWN,
     picked: () => blocks?.picked ?? [], wholePage: () => topStep(document).units, crossTexts: () => crossText.texts(),
     unpick() {
       crossText.letGo();
       if (blocks?.picked.length > 0) blocks.clear();
       if (messageKind() === "note") settle();
     },
-    // The blocks it is about are named with the next commit (commit.mjs idFor), at once.
+    // Whether the file holds a block's id (commit.mjs idWritten), and the commit that names it, now (a new one waits for it).
+    idWritten: (element) => commits?.idWritten(element) ?? null,
+    commitNow: () => autosave?.flush() ?? "nothing",
+    // The blocks it is about are named with the next commit (commit.mjs idFor), at once; never one for a block the file has an id of
+    // already (every block of a Markdown page: the shadow ids of its view, never in the .md), so that a 批注 alone changes nothing there.
     idFor(element) {
-      const named = element.getAttribute("data-block-id");
+      const named = element.getAttribute("data-block-id") || commits?.idWritten(element);
       const id = commits?.idFor(element) ?? null;
       if (!named) markChanged(true); // a commit names it now
       return id;
@@ -2021,6 +2823,7 @@ function boot() {
   // Read at once, drawn once the page is ready; commits and autosave are made as the page edits (enter).
   if (!SOLO) agentChanges = createAgentChanges({
     slug: MAP.slug, token: MAP.token, commits: () => commits, autosave: () => autosave, say, session,
+    front: () => frontBar, // a local folder's Markdown page's property table, marked too (front-bar/)
     across: crossText, // a selection across blocks, kept on its words as the marks go and come
     flush: async () => {
       checkAll();
@@ -2157,7 +2960,19 @@ function boot() {
     for (const node of [noticeNode(), panelNode(), conflicts?.node()]) if (node && node.parentNode !== beside) beside.append(node);
     for (const node of [formatting.node, ...linkNodes(), formulaBoxNode(), panelOpen()?.panel, ...slash.nodes, ...atMenu.nodes, ...blocks.nodes, ...resize.nodes, ...gaps.nodes, ...tables.nodes, ...pageObjects().flatMap((page) => page.nodes ?? [])]) if (node && node.parentNode !== target) target.append(node);
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", SURFACE_MARK] }); // a dialog opened, a surface of the document's shown (ui.mjs layer)
-  window.addEventListener("doc-source-changed", (event) => autosave?.heard(event.detail?.version ?? null));
+  // `other`: the server says the text is no write of its own (someone else's), whatever version the page wrote a moment ago;
+  // `early`: told while its writer writes on (src/server/announce.mjs), which the page takes in only as far as it can without
+  // committing first (autosave.mjs heardEarly).
+  // `source`: the reader's write of the file's source (B3: its source view, in another window or on another computer): no step of
+  // this page's undo knows what it changed, so none is kept (Q13 of the workbench plan: undo is never carried across the views).
+  window.addEventListener("doc-source-changed", (event) => {
+    if (event.detail?.version) {
+      reported = event.detail.version; // (split-live: caughtUp, heardSince)
+      reportedAt = Date.now();
+    }
+    if (event.detail?.source === true) history.clear();
+    autosave?.heard(event.detail?.version ?? null, false, Date.now(), event.detail?.other === true, undefined, event.detail?.early === true);
+  });
   window.addEventListener("doc-assets-changed", () => say(t("页面的样式或编辑器已更新，刷新页面即可看到。"), "note", 6000));
   // A component package the page holds an instance of changed: what it runs of it is another page's.
   window.addEventListener("doc-components-changed", () => autosave?.reloadSoon());

@@ -1,12 +1,12 @@
 // A calendar: a month of days, each record on the day of the view's date (`dateBy`); the month before and after,
 // today's; a record dragged to another day takes that date; a day's + (or a double click on it) a new record of
 // that date, opened; the records with no date in a card under 未排期, dragged from there onto a day.
-import { todayStr } from "../data/formula.js";
-import { isRowDone, monthStart, monthTitle, titleOf, weekdays, ymd } from "../data/values.js";
-import { h, kids } from "../ui/dom.js";
-import { icon } from "../ui/icons.js";
-import { pop } from "../ui/menu.js";
-import { valueView } from "../ui/values.js";
+import { todayStr } from "../../../../shared/grid/formula.mjs";
+import { isRowDone, monthStart, monthTitle, titleOf, weekdays, ymd } from "../../../../shared/grid/types.mjs";
+import { h, kids } from "../../../../shared/grid/dom.mjs";
+import { icon } from "../../../../shared/grid/icons.mjs";
+import { pop } from "../../../../shared/grid/menu.mjs";
+import { valueView } from "../../../../shared/grid/values.mjs";
 import { w } from "../words.js";
 import { appOf, cardProps, swallowClick } from "./cards.js";
 import { monthDays, recordsByDay } from "./model.js";

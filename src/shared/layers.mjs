@@ -18,6 +18,8 @@
 //   spin       a link's spinner
 //   guide      the line a resize drags
 //   label      its size label
+//   full       a database shown over the whole of the page (整页打开: the kit's database/app.js), over the page and all
+//              the editor draws on it, under what stands at the page's bottom (the panels, the notices) and every menu
 //   before     the page of a document under review as it was before the Agent's changes (page/changes/before.mjs),
 //              over the page and all it draws, under the bar that shows it
 //   panel      the format bar, the conflicts, the lost texts
@@ -27,7 +29,7 @@
 //   card       a card over the text it belongs to (a formula, a link)
 //   viewer     a window over the whole page (a picture viewed, an embed full screen, the crop)
 //   tooltip    the tooltip, over everything
-const LEVELS = ["checks", "outline", "layer", "marquee", "affordance", "note", "preview", "mark", "spin", "guide", "label", "before", "panel", "toast", "hint", "menu", "card", "viewer", "tooltip"];
+const LEVELS = ["checks", "outline", "layer", "marquee", "affordance", "note", "preview", "mark", "spin", "guide", "label", "full", "before", "panel", "toast", "hint", "menu", "card", "viewer", "tooltip"];
 const TOP = 2147483010;
 
 /** name -> z-index. */

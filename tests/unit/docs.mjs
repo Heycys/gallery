@@ -36,12 +36,15 @@ const problems = [];
 // checked where that folder is, against its files; elsewhere those names are skipped.
 const browserHarness = ["fuzz.mjs", "harness.mjs", "kit-diff.mjs", "scenarios.mjs"];
 const hasBrowser = fs.existsSync(path.join(projectRoot, "tests/browser"));
-const known = [...walk("src", () => true), ...walk("tests", () => true), ...walk("skills", () => true)];
+// desktop/ (docs/desktop.md): its own sources; its node_modules, stage/ and dist/ are installed or built, not the repository's.
+const desktopSources = ["main", "scripts", "tests", "bin", "nsis", "build"].map((name) => `desktop/${name}`).filter((directory) => fs.existsSync(path.join(projectRoot, directory))).flatMap((directory) => walk(directory, () => true));
+const known = [...walk("src", () => true), ...walk("tests", () => true), ...walk("skills", () => true), ...desktopSources];
 if (hasBrowser) for (const name of browserHarness) if (!known.includes(`tests/browser/${name}`)) problems.push(`tests/browser/${name} is gone: update browserHarness in tests/unit/docs.mjs`);
 const directories = new Set(known.flatMap((file) => { const parts = file.split("/"); return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/")); }));
 
-// 1. A custom property docs/render.md names is in the kit's stylesheets, or read by its scripts.
-const kitSources = [...walk("src/render/kit", (file) => /\.(css|js|ts)$/.test(file))].map(read).join("\n");
+// 1. A custom property docs/render.md names is in the kit's stylesheets, or read by its scripts (the scrollbar it draws, its rules
+// one copy for the kit and the editor's pages: src/shared/scrollbar/).
+const kitSources = [...walk("src/render/kit", (file) => /\.(css|js|ts)$/.test(file)), ...walk("src/shared/scrollbar", (file) => file.endsWith(".mjs"))].map(read).join("\n");
 for (const name of new Set(read("docs/render.md").match(/--doc-[a-z0-9-]+/g) ?? [])) {
   // A name ending in a hyphen stands for a family (`--doc-h1-*`): some property of it is defined.
   const held = name.endsWith("-") ? new RegExp(`${name}[a-z0-9][a-z0-9-]*\\s*:`).test(kitSources) : kitSources.includes(name);
@@ -202,7 +205,8 @@ for (const file of unitTests) {
 const run = read("tests/unit/run.mjs");
 for (const file of unitTests) {
   const name = path.posix.basename(file);
-  if (name === "run.mjs" || name === "page-harness.mjs") continue;
+  // folder-env.mjs: the folder tests' environment and helpers, imported by them alone (never in run.mjs).
+  if (name === "run.mjs" || name === "page-harness.mjs" || name === "folder-env.mjs") continue;
   if (!run.includes(`"./${name}"`)) problems.push(`tests/unit/run.mjs does not run ${file}`);
 }
 

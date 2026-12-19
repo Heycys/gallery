@@ -12,7 +12,7 @@ import { inLanguage, told } from "../../src/shared/i18n/index.mjs";
 import { readPackManifest } from "../../src/shared/pack-manifest.mjs";
 import { packsDirectory, projectRoot } from "../../src/shared/paths.mjs";
 import { fingerprintOf, recordOf, shippedBlocks, shippedPackIds } from "../../src/shared/shipped-blocks.mjs";
-import { ensureWorkspace } from "../../src/shared/workspace.mjs";
+import { layoutOf } from "../../src/shared/places.mjs";
 import { createPageService } from "../../src/editor/page-service.mjs";
 import { createComponentSettings } from "../../src/server/component-settings.mjs";
 import { packFilesAt, packFilesOfZip } from "../../src/transfer/pack-source.mjs";
@@ -35,9 +35,18 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-packs-"));
 const FIXTURE = path.join(projectRoot, "tests", "fixtures", "packs", "my-cards");
 const SOFT_NOTE = path.join(projectRoot, "tests", "fixtures", "packs", "soft-note");
 let made = 0;
+// The places of one folder's (layoutOf's, ./places.mjs): the asset folder (its components/), the data folder (blocks.json,
+// settings.json). Each "workspace" made below is really just a folder named the asset and data folders until the next (placesOf
+// names one again): there is no file that marks it as a workspace anymore. Put back at the end.
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
+const placesOf = (root) => {
+  process.env.GALLERY_ASSETS_DIR = root;
+  process.env.GALLERY_DATA_DIR = path.join(root, ".gallery");
+};
 const workspace = async (name = `ws-${made++}`) => {
   const root = path.join(temp, name);
-  await ensureWorkspace(root);
+  placesOf(root);
+  fs.mkdirSync(root, { recursive: true });
   return root;
 };
 const refusedWith = (code) => (error) => error.code === code;
@@ -66,7 +75,7 @@ try {
       [JSON.stringify({ name: "卡片", version: "1.0.0" }), "pack.json has no id"],
       [JSON.stringify({ ...good, id: "My Cards" }), "pack.json's id is lowercase letters, digits and hyphens, as my-cards"],
       [JSON.stringify({ ...good, id: "con" }), "pack.json's id is lowercase letters, digits and hyphens, as my-cards"],
-      [JSON.stringify({ ...good, id: "local" }), "local is kept for the workspace's own blocks: give the pack another id"],
+      [JSON.stringify({ ...good, id: "local" }), "local is kept for blocks with no pack of their own: give the pack another id"],
       [JSON.stringify({ ...good, version: "1.0" }), "pack.json's version is three numbers, as 1.0.0"],
       [JSON.stringify({ ...good, name: { zh: "卡片" } }), "pack.json's name is words, or { zh, en }: words in both languages"],
       [JSON.stringify({ ...good, homepage: "ftp://x" }), "pack.json's homepage is an address that starts with http or https"],
@@ -181,7 +190,7 @@ try {
     assert.throws(() => installPack(root, filesOf(official)), (error) => error.code === "official" && englishOf(error) === "gallery is the id of one of Gallery's own packs: give this pack another id", "one of Gallery's ids");
     fs.mkdirSync(path.join(root, "components", "my-cards", "mine"), { recursive: true });
     fs.writeFileSync(path.join(root, "components", "my-cards", "mine", "component.json"), "{}");
-    assert.throws(() => installPack(root, filesOf(FIXTURE)), (error) => error.code === "taken" && englishOf(error).startsWith("The workspace has components/my-cards already"), "a scope someone wrote there");
+    assert.throws(() => installPack(root, filesOf(FIXTURE)), (error) => error.code === "taken" && englishOf(error).startsWith("Gallery has components/my-cards already"), "a scope someone wrote there");
     assert.deepEqual(fs.readdirSync(path.join(root, "components", "my-cards")), ["mine"], "left as it was");
   }
 
@@ -289,11 +298,6 @@ try {
     addShipped(older, shippedBlocks(shipped).find(({ id }) => id === "gallery/today"));
     const adopted = await installOfficialPacks(older, { directory: shipped, env: {}, log: () => {} });
     assert.ok(adopted.packs[0].same.includes("gallery/today") && !adopted.packs[0].added.includes("gallery/today") && adopted.packs[0].added.length === gallery.length - 1, "the block added before kept as it is, the rest added");
-    // A gallery.json not Gallery's: none installed (nothing could switch 柔光风格 off).
-    const foreign = path.join(temp, "foreign");
-    fs.mkdirSync(foreign, { recursive: true });
-    fs.writeFileSync(path.join(foreign, "gallery.json"), "{ broken");
-    assert.deepEqual(await installOfficialPacks(foreign, { directory: shipped, env: {} }), { did: "unread", packs: [] });
   }
 
   // ---------- the switch ----------
@@ -311,7 +315,7 @@ try {
     assert.deepEqual(library(on).map(({ id, pack, of }) => [id, pack.name?.zh ?? null, of ?? null]), [["gallery/note", "Gallery 风格", null], ["my-cards/note", "我的卡片", null], ["my-cards/greet", "我的卡片", null]], "the library: a pack's blocks together (a section each in the menu), each saying its pack, no grey name");
     assert.deepEqual(library(on).filter(({ id }) => id === "my-cards/note").map(({ pack }) => pack), [{ id: "my-cards", name: { zh: "我的卡片", en: "My cards" } }]);
     await writeComponentSettings(root, { pack: "my-cards", enabled: false });
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "gallery.json"), "utf8")).components.packs, { "my-cards": { enabled: false } }, "gallery.json's components.packs");
+    assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).settings, "utf8")).components.packs, { "my-cards": { enabled: false } }, "gallery.json's components.packs (the data folder's settings.json with the switch on)");
     const off = readCatalog(root);
     assert.deepEqual([off.settings.packsOff, off.stamp === on.stamp], [["my-cards"], false], "the catalog's settings and stamp say it");
     assert.deepEqual(menuOf(off).filter(({ id }) => id.startsWith("my-cards/")).map(({ state }) => state), ["hidden", "hidden"], "no menu offers its blocks");
@@ -326,6 +330,17 @@ try {
     // 组件列表: read and write.
     const settings = createComponentSettings({ root, taken: () => forgetCatalog(root) });
     const read = settings.read();
+    const overview = settings.read({ pack: "" });
+    assert.deepEqual(overview.packs, read.packs, "the list counts the same blocks from the catalog");
+    assert.equal(overview.stamp, off.stamp, "the list and the event stream name the same catalog");
+    const extra = path.join(root, "components", "my-cards", "note", "local-edit.txt");
+    fs.writeFileSync(extra, "a local change");
+    const edits = (view) => view.packs.find(({ id }) => id === "my-cards").changed;
+    assert.deepEqual(edits(settings.read({ pack: "" })), [], "opening the list skips local edit checks");
+    assert.deepEqual(edits(settings.read({ pack: "gallery" })), [], "another pack skips them too");
+    assert.deepEqual(edits(settings.read({ pack: "my-cards" })), ["my-cards/note"], "the opened pack checks its files");
+    assert.deepEqual(edits(settings.read()), ["my-cards/note"], "the full answer still checks every pack");
+    fs.unlinkSync(extra);
     assert.deepEqual(read.packs.map(({ id, enabled, blocks }) => [id, enabled, blocks]), [["local", true, 1], ["gallery", true, 1], ["my-cards", false, 2]], "the pack cards: the default pack first, holding Gallery's metric");
     assert.deepEqual(read.packages.map(({ id, pack }) => [id, pack]), [["gallery/metric", "local"], ["gallery/note", "gallery"], ["my-cards/greet", "my-cards"], ["my-cards/note", "my-cards"]], "each row's pack");
     // A workspace whose Gallery's own blocks are those for documents alone (gallery block add card, no pack installed): no card of Gallery 风格, the block in the default pack's.
@@ -334,9 +349,12 @@ try {
     assert.deepEqual(workspacePacks(bare).map(({ id, blocks }) => [id, blocks]), [["local", 1]], "no Gallery 风格 card for a block that counts in the default pack");
     fs.writeFileSync(path.join(bare, "components", "gallery", "card", "component.json"), "{ broken");
     assert.deepEqual(workspacePacks(bare).map(({ id, blocks }) => [id, blocks]), [["local", 1]], "one whose manifest does not read counts by Gallery's");
+    placesOf(root); // the switch's workspace again (bare's above)
     const written = await settings.write({ pack: "my-cards", enabled: true });
+    assert.notEqual(written.stamp, overview.stamp);
+    assert.equal(settings.read({ pack: "" }).stamp, written.stamp, "the next list reflects the new setting");
     assert.equal(written.packs.find(({ id }) => id === "my-cards").enabled, true, "switched on, answering as read");
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "gallery.json"), "utf8")).components.packs, { "my-cards": { enabled: true } }, "written on, not taken out");
+    assert.deepEqual(JSON.parse(fs.readFileSync(layoutOf(root).settings, "utf8")).components.packs, { "my-cards": { enabled: true } }, "written on, not taken out");
     await assert.rejects(settings.write({ pack: "nothing", enabled: false }), (error) => englishOf(error) === "No such block pack");
     await assert.rejects(settings.write({ pack: "my-cards", enabled: "no" }), (error) => englishOf(error) === "That setting isn't valid");
     // 导入: by a path, and refused with why.
@@ -354,7 +372,7 @@ try {
     const run = promisify(execFile);
     const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
     const root = await workspace("command");
-    const gallery = (args) => run(process.execPath, [bin, "--workspace", root, "block", ...args], { cwd: temp, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: root, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" } }).then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+    const gallery = (args) => run(process.execPath, [bin, "block", ...args], { cwd: temp, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: root, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" } }).then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     const lines = (text) => text.trimEnd().split(/\r?\n/);
     const installed = await gallery(["pack", "install", FIXTURE]);
     assert.equal(installed.code, 0, installed.stderr);
@@ -363,7 +381,7 @@ try {
     assert.ok(again.code === 0 && again.stdout.startsWith("The pack my-cards 1.0.0 is in already, as installed:"), again.stdout);
     const listed = await gallery(["pack", "list"]);
     assert.deepEqual(lines(listed.stdout), [
-      `工作区：${root}`,
+      `Gallery 资产：${root}`,
       "默认块包 / Default pack  (local, the default pack: Gallery's own blocks for documents, and where a block made with no pack named goes, on, 0 blocks)",
       "  说明：文档里常用的卡片和指标，以及 Agent 写自定义块时没有指定块包的块。只写一个块，不用另建块包。 / The card and metric documents use, and an Agent's custom block when it names no pack: a single block needs no pack of its own.",
       "我的卡片 / My cards  (my-cards 1.0.0, a pack installed, on, 2 blocks, by 小林)",
@@ -384,9 +402,13 @@ try {
     const removed = await gallery(["pack", "remove", "my-cards"]);
     assert.deepEqual([removed.code, removed.stdout.trim()], [0, "Removed the pack my-cards 1.0.0 (2 blocks): what documents and pages hold of its blocks stays, shown as blocks that are not there."]);
     const empty = await gallery(["pack", "list"]);
-    assert.deepEqual(lines(empty.stdout).filter((line) => !line.startsWith("  ")), [`工作区：${root}`, "默认块包 / Default pack  (local, the default pack: Gallery's own blocks for documents, and where a block made with no pack named goes, on, 0 blocks)", "No other block packs: gallery block pack install <folder|zip> installs one."], "the default pack alone, and that no other is installed");
+    assert.deepEqual(lines(empty.stdout).filter((line) => !line.startsWith("  ")), [`Gallery 资产：${root}`, "默认块包 / Default pack  (local, the default pack: Gallery's own blocks for documents, and where a block made with no pack named goes, on, 0 blocks)", "No other block packs: gallery block pack install <folder|zip> installs one."], "the default pack alone, and that no other is installed");
   }
 } finally {
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
 }
 

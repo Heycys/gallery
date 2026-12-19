@@ -9,10 +9,13 @@ import { formulaMaker, loadKatex } from "../formula/index.mjs";
 import { FORMAT_KEYS } from "../format-bar/index.mjs";
 import { formatRange, markValue, outOfMarks, rangeAt, rangeOffsets } from "../marks.mjs";
 import { gestureLock } from "../gesture.mjs";
+import { layerOf } from "../overlay-layer.mjs";
 import { addStyle } from "../ui.mjs";
+import { createTypeCatch, isTypeCatch } from "../../../shared/type-catch.mjs";
 import { createCellBar } from "./cell-bar.mjs";
 import { createCellLists, listsIn, placeInCell } from "./lists.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../profile.mjs";
 
 // Selected cells of a table and the keys in a table (rules decided 2026-10-18),
 // with the cells' bar (cell-bar.mjs) over them.
@@ -29,7 +32,11 @@ import { t } from "../../../shared/i18n/index.mjs";
 //   (Shift+Enter in the last row puts a row below); Esc selects the cell's row, else the table;
 //   Backspace / Delete take out selected rows or columns, else empty the cells and take their color;
 //   a typed character goes at the end of the last cell, editing it; Ctrl+D fills down (copies rows or
-//   columns), Ctrl+R right; Ctrl+B / I / U / E and Ctrl+Shift+S format whole cells.
+//   columns), Ctrl+R right; Ctrl+B / I / U / E and Ctrl+Shift+S format whole cells. Meanwhile the focus
+//   rests on a field of the table's own (shared/type-catch.mjs; with the text selection gone, the focus
+//   on no field, an input method is off and its first key came as a plain letter: "甲n你好", the user's
+//   2026-12-14): an input method composes there from its first letter, drawn at the end of that last
+//   cell's words, and the word chosen goes in there as typed (the caret after it).
 // - Copied, cells are the page's own (their inline HTML), an HTML table and lines of tab-separated
 //   text (a cell in quotes holding its lines, as Excel writes one); pasted onto selected cells or with
 //   the caret in one, what the clipboard holds as cells (clipboard/ cellsOf: the page's own, another
@@ -61,6 +68,12 @@ const STYLE = `
   :is(td, th)[data-ge-kind="cell"]::selection, :is(td, th)[data-ge-kind="cell"] ::selection { background-color: var(--ge-cell-select); }
   :is(td, th)[data-ge-kind="cell"] :where(code, mark, span[class*="doc-highlight-"])::selection,
   :is(td, th)[data-ge-kind="cell"] :where(code, mark, span[class*="doc-highlight-"]) ::selection { background-color: var(--ge-select); }
+  /* The table's own field (createCells: catcher, shared/type-catch.mjs), in the layer over the table: unseen, at the end of
+     the last selected cell's words, where an input method's window opens; as it composes there, its words drawn there in the
+     cell's font, one line as wide as they are (placeCatch). */
+  .ge-type-catch { left: 0; top: 0; box-sizing: content-box; width: 0; height: 0; margin: 0; padding: 0 1px; border: 0; outline: 0; resize: none; overflow: hidden;
+    white-space: pre; font: inherit; color: inherit; background: transparent; opacity: 0; pointer-events: none; caret-color: transparent; }
+  .ge-type-catch.is-shown.is-composing { opacity: 1; caret-color: auto; }
 `;
 const MAX_PASTE = 5000; // cells a paste may fill (a table's limit: components/table/file.mjs)
 const same = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1];
@@ -94,6 +107,100 @@ export function createCells(tools) {
   const lists = createCellLists(tools);
   let press = null; // the main button down in a cell: { unit, start: [row, column], crossed }
   let swallow = false; // a Shift+click selected: the mousedown after it does nothing
+
+  // ---------- the table's own field ----------
+
+  // Where the focus rests while cells are selected (no caret: index.mjs select): an input method is on only in a field,
+  // and composes here from its first letter; the word chosen (or what it put in at once, a Chinese comma) goes in at the
+  // end of the last selected cell, as a key typed does (cellKey). A key that is no input method's is the table's as ever.
+  const catcher = createTypeCatch(document, { className: "ge-type-catch", start: () => placeCatch(true), typed: (words) => typedIn(words) });
+  catcher.element.setAttribute("data-doc-dev", "");
+  catcher.element.setAttribute("aria-label", t("单元格"));
+  // One line, as wide as what it composes.
+  catcher.element.addEventListener("input", () => {
+    const field = catcher.element;
+    field.style.width = "0px";
+    field.style.width = `${field.scrollWidth}px`;
+  });
+  let held = null; // the selection the focus was put on the field for (once a selection: a redraw leaves the focus be)
+
+  // The cell the composition goes into: the last of those selected (cellKey's), or null.
+  const lastCell = (sel = tools.sel) => {
+    if (!sel || sel.editing || !tools.active() || !sel.unit.isConnected) return null;
+    const b = tools.bounds(sel);
+    return tools.cellOf(tableSlots(sel.unit), [b.r1, b.c1]);
+  };
+  // The field at the end of that cell's words (its last line), in the cell's font and over its fill; `shown`: as it
+  // composes, drawn (where the cell takes words). Put in the layer over the table (overlay-layer.mjs) so that it moves with it.
+  function placeCatch(shown) {
+    const field = catcher.element;
+    const cell = lastCell();
+    field.classList.toggle("is-shown", Boolean(shown && cell && writable(cell)));
+    if (!cell) return;
+    const layer = layerOf(cell);
+    if (field.parentElement !== layer && !catcher.composing()) {
+      const focused = document.activeElement === field;
+      layer.append(field);
+      if (focused) catcher.focus();
+    }
+    // The end of its words: the last text's end (a range over them, its last line), else the start of its content box.
+    const style = getComputedStyle(cell);
+    let last = null;
+    for (const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT); walker.nextNode();) if (walker.currentNode.data.trim()) last = walker.currentNode;
+    const lines = last ? (() => {
+      const range = document.createRange();
+      range.selectNodeContents(last);
+      return [...range.getClientRects()].filter((rect) => rect.width > 0 || rect.height > 0);
+    })() : [];
+    const box = cell.getBoundingClientRect();
+    const line = lines.at(-1);
+    const words = last ? getComputedStyle(last.parentElement) : style;
+    const height = parseFloat(words.lineHeight) || line?.height || parseFloat(words.fontSize) * 1.5;
+    const at = line
+      ? { left: line.right, top: line.top + (line.height - height) / 2 }
+      : { left: box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft), top: box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) };
+    const origin = layer.getBoundingClientRect();
+    field.style.left = `${at.left - origin.left}px`;
+    field.style.top = `${at.top - origin.top}px`;
+    field.style.minHeight = `${height}px`;
+    field.style.lineHeight = `${height}px`;
+    for (const name of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "color"]) field.style[name] = words[name];
+    // Over the cell's fill (its own color's, else what is under it), so that what it composes past the cell reads.
+    let fill = "";
+    for (let node = cell; node && !fill; node = node.parentElement) {
+      const color = getComputedStyle(node).backgroundColor;
+      if (!/^(transparent|rgba\(0, 0, 0, 0\))$/.test(color)) fill = color;
+    }
+    field.style.backgroundColor = fill;
+  }
+  // What an input method put in the field: at the end of the last selected cell, typed there (the caret after it).
+  function typedIn(words) {
+    const sel = tools.sel;
+    const cell = lastCell(sel);
+    if (!cell || !writable(cell) || tools.menuOpen() || tools.dragging()) return;
+    tools.editCell(sel.unit, tools.placeOf(tableSlots(sel.unit), cell));
+    document.execCommand("insertText", false, words);
+  }
+  // The focus on the field as cells are selected (a key, a press let go, a grip), the field where an input method's
+  // window opens; given back to the page as none are (the page's keys, Ctrl+Z, a selected block's, with the focus on it).
+  // Only from the page itself: a field, the cells' bar or another frame (the workbench) keep it.
+  function own() {
+    const field = catcher.element;
+    const sel = tools.sel;
+    if (!lastCell(sel)) {
+      held = null;
+      if (catcher.composing()) return;
+      if (document.activeElement === field) field.blur();
+      field.remove();
+      return;
+    }
+    if (catcher.composing()) return;
+    placeCatch(false);
+    if (sel === held || press) return;
+    held = sel;
+    const active = document.activeElement;
+    if (document.hasFocus() && (!active || active === document.body || active === document.documentElement || active === field)) catcher.focus();
+  }
 
   // ---------- the pointer ----------
 
@@ -142,9 +249,11 @@ export function createCells(tools) {
     tools.selectCells(press.unit, press.start, at);
   }, true);
   const release = () => {
+    const was = press;
     press = null;
     document.documentElement.removeAttribute("data-ge-tcells");
     document.documentElement.removeAttribute("data-ge-tpress");
+    if (was) own(); // cells selected by the press: the focus on the table's own field now (none while the button is down)
   };
   document.addEventListener("pointerup", release, true);
   document.addEventListener("pointercancel", release, true);
@@ -174,7 +283,8 @@ export function createCells(tools) {
     const sel = tools.sel;
     if (!sel || !tools.active() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (tools.typedKey(event)) return void event.stopImmediatePropagation();
-    if (!sel.unit.isConnected || tools.menuOpen() || tools.dragging() || event.target?.closest?.("input, textarea, .ge-pop, .ge-popup-layer")) return;
+    // (The table's own field is the table's focus, no field: its keys are the selected cells'.)
+    if (!sel.unit.isConnected || tools.menuOpen() || tools.dragging() || (!isTypeCatch(event.target) && event.target?.closest?.("input, textarea, .ge-pop, .ge-popup-layer"))) return;
     if (sel.editing ? caretKey(event, sel) : cellKey(event, sel)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -244,7 +354,7 @@ export function createCells(tools) {
       return false; // copy, cut and paste come as their events
     }
     if (mod && event.altKey && key === "\\") {
-      format(tools.selectedCells(sel), [["bold", false], ["italic", false], ["underline", false], ["strike", false], ["code", false], ["text", null], ["highlight", null]], { [CELL_BOLD]: false });
+      format(tools.selectedCells(sel), [["bold", false], ["italic", false], ["underline", false], ["strike", false], ["code", false], ["text", null], ["highlight", null]], allows("tableCellLooks") ? { [CELL_BOLD]: false } : null);
       return true;
     }
     if (event.altKey) return false;
@@ -333,8 +443,10 @@ export function createCells(tools) {
   // Bold on whole cells is theirs (CELL_BOLD, a look: the words typed in them later bold too, as a
   // header's are); off, the look and their words' bold both.
   const isBold = (cell) => cell.classList.contains(CELL_BOLD) || (cell.textContent.trim() !== "" && markValue(cell, contents(cell), "bold") === true);
+  // Where the page's profile has no cell looks (a Markdown document's), bold is the words' alone, as Markdown writes it.
   function bold(list) {
     const cells = list.filter(writable);
+    if (!allows("tableCellLooks")) return format(cells, [["bold"]]);
     const on = !cells.every(isBold);
     return format(cells, on ? [] : [["bold", false]], { [CELL_BOLD]: on });
   }
@@ -372,6 +484,7 @@ export function createCells(tools) {
     if (!sel) return;
     const list = tools.selectedCells(sel);
     const b = tools.bounds(sel);
+    if ((command === "color" && !allows("tableColor")) || (command === "align" && !allows("tableCellLooks")) || ((command === "merge" || command === "split") && !allows("tableMerge"))) return;
     if (command === "color") {
       if (tools.look(list, colorLook(value ?? { kind: "text", color: null }, { only: true }))) tools.say(t("已设置颜色 · Ctrl+Z 撤销"));
     } else if (command === "align") {
@@ -398,6 +511,7 @@ export function createCells(tools) {
 
   // The bar over selected cells (not rows or columns, which have their menus; not the caret's cell).
   function update() {
+    own();
     const sel = tools.sel;
     if (!sel || sel.editing || sel.type !== "cell" || !tools.active() || !sel.unit.isConnected) return bar.hide();
     const list = tools.selectedCells(sel);
@@ -591,7 +705,7 @@ export function createCells(tools) {
     /** The bar shown or hidden as the selection is now (index.mjs draw). */
     update,
     /** A space typed into a cell: its line a list's item when it starts with "- " or "1. " (lists.mjs). */
-    typed: lists.typed,
+    typed: (cell, data) => allows("tableCellLists") && lists.typed(cell, data), // none where the page's profile has no lists in a cell
     get nodes() { return [bar.node]; },
   };
 }

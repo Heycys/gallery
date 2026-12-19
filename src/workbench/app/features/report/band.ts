@@ -1,6 +1,8 @@
 import { UI_ICONS } from '../../../../shared/ui-icons.mjs';
 import { setToastAside } from '../../components/Toast';
 import { command } from '../../session/sessionStore';
+import { paneOfFrame } from '../../session/frames';
+import { splitStore } from '../../state/split';
 
 /**
  * 多维表格的记录详情在侧边打开时，它的工具栏画在工作台的顶栏这一条里（用户 2026-11-29：面板的顶栏要正好和编辑区的顶栏重叠、一样高）：
@@ -11,12 +13,14 @@ import { command } from '../../session/sessionStore';
  * - 取消事件就是告诉页面「这一条我画了」；旧的工作台不取消，页面照旧在详情里画自己的工具栏；
  * - 点一个工具：会话命令 record-tool（哪一份详情、哪个工具；···还带按钮在 iframe 里的位置，菜单在那下面开），页面当作点了它自己的那个按钮；
  *   按下不抢焦点（焦点还在页面里，↑ ↓ Esc 照常）；提示是工作台的 data-tip；
- * - 只认显示着的那个 iframe：后台载入的不理，它被换下、拿走，或者报告区藏起来（打开的是网页链接）时这一块马上拿走或藏起来；
+ * - 只认显示着的那个 iframe：后台载入的不理，它被换下、拿走，或者报告区藏起来（打开的是扩展的条目：网页）时这一块马上拿走或藏起来；
  * - 盖在顶栏上（顶栏右端的按钮这时被盖住），在详情卡片的遮罩（.card-underlay）下面：卡片开着时它和顶栏一起变暗；
  * - 它在的时候工作台的提示条在窗口去掉它的宽以后剩下的那一段里居中（Toast.tsx setToastAside），不盖在详情上；它走了就回到正中；
  * - 左边拖宽度的那条边（用户 2026-11-29：要和左侧栏那条一模一样、顶到最上面）：页面说了 edge 就在这一块的左边画顶栏这一段（.record-band-edge），
  *   页面里那一段从框顶接着往下；指针在页面那段上或页面在拖时页面说 lit，两段一起亮；指针移上这一段、按下、拖、松开都用会话命令 record-edge 告诉页面
  *   （hover、press、move 带离按下处的 dx、release），页面当作在它自己那段上，宽度由页面改、再借回来，两段同一帧变宽。
+ * - 分屏（SV3，两栏都在时，折叠也算）时不借：顶栏只有一条，分不清是哪一栏的，所以不取消事件，页面照旧在详情里画自己的工具栏
+ *   （这是旧工作台的那条退路）；进分屏时画着的这一块马上拿走，页面的框跟着变窄、再说一次时（peek.js 的 tellAgain）就自己画了。
  * 返回停止的函数。
  */
 export function watchBand(view: HTMLElement): () => void {
@@ -33,9 +37,14 @@ export function watchBand(view: HTMLElement): () => void {
 
   const onBand = (event: Event) => {
     const frame = event.target;
-    if (!(frame instanceof HTMLIFrameElement) || !frame.classList.contains('report-frame') || frame.hasAttribute('data-pending')) return;
+    if (!(frame instanceof HTMLIFrameElement) || !paneOfFrame(frame)) return;
     const detail = (event as CustomEvent<Lent>).detail;
     if (!detail || typeof detail.key !== 'string') return;
+    // 分屏时不借（见上）：不取消，页面自己画
+    if (splitStore.get().other) {
+      if (owner) drop();
+      return;
+    }
     if (frame !== owner) {
       drop();
       owner = frame;
@@ -102,7 +111,8 @@ export function watchBand(view: HTMLElement): () => void {
     band.hidden = hidden;
     if (hidden || !frame) return setToastAside(0);
     const box = frame.getBoundingClientRect();
-    const bar = document.querySelector('.topbar')?.getBoundingClientRect();
+    // 这一栏的顶栏（分屏时每栏一条，第 88 条）
+    const bar = (frame.closest('.report-pane')?.querySelector(':scope > .topbar') ?? document.querySelector('.topbar'))?.getBoundingClientRect();
     const top = bar ? bar.top : 0;
     const width = Math.min(Number(band.dataset.width) || 0, box.width);
     band.style.top = `${top}px`;
@@ -150,10 +160,17 @@ export function watchBand(view: HTMLElement): () => void {
   });
   watch.observe(view, { childList: true, attributes: true, attributeFilter: ['class', 'data-pending'], subtree: true });
   window.addEventListener('resize', place);
+  // 报告区变高变矮（整页打开的多维表格让顶栏让出来、又回来，Topbar.tsx tb-full）：这一块跟着顶栏那一条重新放
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (band) place(); }) : null;
+  sized?.observe(view);
+  // 进了分屏：画着的这一块拿走（见上）
+  const unsplit = splitStore.subscribe(() => { if (splitStore.get().other && owner) drop(); });
 
   return () => {
     view.removeEventListener('gallery-record-band', onBand);
+    unsplit();
     watch.disconnect();
+    sized?.disconnect();
     window.removeEventListener('resize', place);
     drop();
   };

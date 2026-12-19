@@ -36,8 +36,9 @@ export default {
     // data-doc-views-width: on its drawing, the width its views take (its widest table view's, px: database/across.js), by which its own 宽多维表格 is offered.
     // Its pages while they are a record's details (data-doc-peek, a popover, a surface the page editor draws its tools in), the slot shown.
     attrs: { ".doc-database": ["data-doc-database"], ".doc-database-app": ["data-doc-views-width"], body: ["data-doc-database-drag"], ".doc-database-pages": ["data-doc-peek", "data-doc-surface", "popover", "role", "aria-label", "style"], "[data-doc-slot]": ["data-doc-shown"] },
-    // The page's own scrollbar out of sight while details stand at its side (kit/database/peek.js).
-    root: { classes: ["doc-peek-side", "doc-peek-gutter"] },
+    // The page's own scrollbar out of sight while details stand at its side (kit/database/peek.js), and while a database
+    // stands over the whole page, the page still under it (整页打开: kit/database/full.js).
+    root: { classes: ["doc-peek-side", "doc-peek-gutter", "doc-database-full", "doc-database-gutter"] },
     // What its drawing names in what it draws: its own classes, and the marks of its cells, rows, cards and days.
     internal: ["doc-database-*", "db-*", "data-placeholder", "data-cell", "data-head", "data-axis", "data-rowid", "data-chip", "data-col", "data-opt", "data-card", "data-day", "data-tok", "data-keep-popovers", "data-doc-keep-popovers", "data-key", "data-layout", "data-scroll", "data-field", "data-for", "data-prop", "data-type", "data-editor", "data-arrow", "data-group", "data-shows", "data-tool", "data-icon", "data-way"],
   },

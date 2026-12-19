@@ -8,8 +8,10 @@ import { promisify } from "node:util";
 import { readCommandLine } from "../../src/cli/gallery.mjs";
 import { BLOCK_SECTIONS, PAGE_SECTIONS, wholeUsage } from "../../src/cli/usage-sections.mjs";
 import { ALIASES, COMMANDS, PACK_SYNOPSIS, PAGE_TRY_SYNOPSIS, TRY_SYNOPSIS, USAGE, helpText, synopsisOf } from "../../src/cli/usage.mjs";
+import { globalPlaces, internalWorkspace } from "../../src/shared/gallery-paths.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { portIsFree } from "../../src/shared/preview-server.mjs";
+import { layoutOf } from "../../src/shared/places.mjs";
 import { createWorkspaceService } from "../../src/workbench/service.mjs";
 
 // What an Agent the user asks does to custom pages and the component list's switches (decided
@@ -22,7 +24,10 @@ import { createWorkspaceService } from "../../src/workbench/service.mjs";
 //    trash is not listed, and --json is one object;
 //  - gallery block list --json, pack list --json, pack on|off, menu on|off (a custom block, a block of pages
 //    alone, a built-in block, one that cannot be taken out) and net on|off (the websites printed first, only a
-//    block whose needs name some), each as the dialog's switches write gallery.json;
+//    block whose needs name some), each as the dialog's switches write settings.json;
+//  - what the user turned off in 设置 › 组件列表 (2026-12-12), a block's master switch or its pack's: gallery block list puts it on a
+//    line of its own (and takes a pack's blocks out of those to add), show says write none, gallery page add refuses it, page
+//    reset-cards skips it, nothing written; the switch on again, all as it was;
 //  - the help of a command with subcommands: gallery help block / page a line for each subcommand, gallery help
 //    block pack (and gallery block pack --help) that one in full, every option still said, a command with no
 //    sections printed whole.
@@ -125,9 +130,21 @@ const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 }
 
 // ---------- the commands, in a workspace of the test's own ----------
+// No workspace (gallery init and --workspace retired, GALLERY_WORKSPACE not read): the asset folder `workspace` (its
+// components/ and pages/), the data folder its .gallery/, 我的文档 a folder of its own, and the commands' root the internal
+// workspace (never made). The settings, the outline and what the page service keeps read of layoutOf(home) and
+// globalPlaces().workbench; the test's own process given the same places (its workbench service's trash), put back at the end.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-pages-blocks-"));
 const workspace = path.join(root, "home");
-const data = path.join(root, "data");
+const data = path.join(workspace, ".gallery");
+const documents = path.join(root, "documents");
+const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR, home: process.env.GALLERY_DEFAULT_WORKSPACE };
+process.env.GALLERY_ASSETS_DIR = workspace;
+process.env.GALLERY_DATA_DIR = data;
+process.env.GALLERY_DEFAULT_WORKSPACE = documents;
+const home = internalWorkspace(); // the root the commands work on
+const settingsFile = layoutOf(home).settings; // settings.json of the data folder
+const pageState = (slug) => path.join(layoutOf(home).pageState, "pages", slug); // what the page service keeps of a page's writes
 const [low, high] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 5320, 5399]).slice(1).map(Number);
 async function freePort() {
   for (let port = high; port >= low; port--) if (await portIsFree(port)) return port;
@@ -136,10 +153,12 @@ async function freePort() {
 let serverPort = null;
 // The command as a user runs it; the default workspace is the test's (gallery page and gallery block work in it).
 const gallery = async (args, env = {}) => {
+  const given = { ...process.env, GALLERY_WORKSPACE: workspace, GALLERY_ASSETS_DIR: workspace, GALLERY_DEFAULT_WORKSPACE: documents, GALLERY_DATA_DIR: data, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...(serverPort ? { GALLERY_PORT: String(serverPort) } : {}), ...env };
+  delete given.GALLERY_WORKSPACE; // not read: no workspace
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], {
       cwd: root,
-      env: { ...process.env, GALLERY_WORKSPACE: workspace, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_DATA_DIR: data, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", GALLERY_NO_DEFAULT_TREE: "1", GALLERY_NO_DEFAULT_HOME: "1", ...(serverPort ? { GALLERY_PORT: String(serverPort) } : {}), ...env },
+      env: given,
       maxBuffer: 1 << 24,
     });
     return { code: 0, stdout, stderr };
@@ -158,28 +177,30 @@ const read = (...parts) => fs.readFileSync(path.join(workspace, ...parts), "utf8
 const pageJson = (slug) => JSON.parse(read("pages", slug, "page.json"));
 const pageHtml = (slug) => read("pages", slug, "page.html");
 const slugsOf = async () => json(await gallery(["page", "list", "--json"])).pages.map((page) => page.slug);
-const settingsOf = () => JSON.parse(read("gallery.json"));
+const settingsOf = () => JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+// The key a --json list names where its things are: the asset folder's.
+const where = "assets";
 const cardsIn = (slug) => [...pageHtml(slug).matchAll(/<section\b[^>]*\bgallery-card\b[^>]*>/g)].map(([tag]) => Object.fromEntries([...tag.matchAll(/data-(card-id|x|y|w|h)="([^"]*)"/g)].map(([, key, value]) => [key, value])));
 const blockOf = (slug, id) => new RegExp(`<section[^>]*data-card-id="${id}"[\\s\\S]*?data-doc-component="([^"]+)"`).exec(pageHtml(slug))?.[1];
 const cardOf = (slug, id) => cardsIn(slug).find((card) => card["card-id"] === id);
 const cellsOf = (card) => ["x", "y", "w", "h"].map((key) => Number(card[key])).join(",");
 
 try {
-  assert.equal((await gallery(["init", workspace])).code, 0);
+  assert.match((await gallery(["init", workspace])).stderr, /^gallery init 在 0.5.0 去掉了/, "init retired, one line");
 
   // ===== gallery page: list, new, set =====
   for (const [slug, title] of [["board", "看板"], ["notes", "笔记"], ["inbox", "收件"]]) assert.equal((await gallery(["page", "new", slug, title])).code, 0);
   assert.deepEqual(await slugsOf(), ["board", "notes", "inbox"], "each page made last");
   const listing = json(await gallery(["page", "list", "--json"]));
-  assert.deepEqual(Object.keys(listing), ["workspace", "server", "pages", "homeNotMade"]);
-  assert.deepEqual([listing.workspace, listing.server, listing.homeNotMade], [path.resolve(workspace), null, false]);
+  assert.deepEqual(Object.keys(listing), [where, "server", "pages", "homeNotMade"]);
+  assert.deepEqual([listing[where], listing.server, listing.homeNotMade], [path.resolve(workspace), null, false]);
   assert.deepEqual(listing.pages[0], { slug: "board", title: "看板", icon: null, defaultCards: false, address: "/#@board", file: path.resolve(workspace, "pages", "board", "page.html") });
   const text = await gallery(["page", "list"]);
   assert.match(text.stdout, /^- board {2}看板\n {2}地址：\/#@board /m, "the text list is as it was");
   assert.equal((await gallery(["page", "list", "--json", "extra"])).code, 2);
   assert.match((await gallery(["page", "add", "board", "gallery/note", "--json"])).stderr, /^--json goes with list, not add\./);
-  // A page in the trash is not listed (the sidebar's 移至回收区, which gallery trash calls too).
-  assert.equal((await createWorkspaceService({ edits: {}, reports: {}, reportsDirectory: workspace }).run("trash", { slug: "inbox", kind: "page" }))[1].ok, true);
+  // A page in the trash is not listed (the sidebar's 移到回收区, which gallery trash calls too).
+  assert.equal((await createWorkspaceService({ edits: {} }).run("trash", { slug: "inbox", kind: "page" }))[1].ok, true);
   assert.deepEqual(await slugsOf(), ["board", "notes"], "a page in the trash is not listed");
   assert.ok(!(await gallery(["page", "list"])).stdout.includes("inbox"));
 
@@ -225,7 +246,7 @@ try {
   await gallery(["page", "new", "extra", "额外"]);
   assert.match((await gallery(["page", "move", "notes", "--after", "board"])).stdout, /^Moved the page notes after board in the sidebar's head\./);
   assert.deepEqual(await slugsOf(), ["board", "notes", "extra"]);
-  const head = JSON.parse(read(".gallery", "outline.json")).head;
+  const head = JSON.parse(fs.readFileSync(globalPlaces().workbench, "utf8")).head; // the data folder's workbench.json
   assert.deepEqual(head.filter((key) => key.startsWith("@")), ["@board", "@notes", "@extra"], "kept in the outline file");
   assert.ok(head.indexOf("new") < head.indexOf("@board") && head.indexOf("search") < head.indexOf("@board"), "新建 and 搜索 stay where they were");
   assert.equal((await gallery(["page", "move", "notes", "--after", "board"])).stdout, "notes is there already.\nPages, in the sidebar's order: board, notes, extra\n", "a page that is there changes nothing");
@@ -281,7 +302,7 @@ try {
   assert.equal(cellsOf(cardOf("board", "c1")), "4,0,4,2");
   assert.ok(pageHtml("board").includes("北京"));
   // The page service keeps page.html as it was before a write (the last 20), as add does.
-  assert.ok(fs.readdirSync(path.join(workspace, ".gallery", "state", "pages", "board")).some((name) => name.endsWith(".html")));
+  assert.ok(fs.readdirSync(pageState("board")).some((name) => name.endsWith(".html")));
   // Mistakes: nothing is written.
   const before = pageHtml("board");
   for (const [args, code, said] of [
@@ -324,7 +345,9 @@ try {
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(cardsIn("board").map((card) => card["card-id"]), ["c1", "c2"]);
   assert.equal(pageHtml("board").match(/<section[^>]*data-card-id="c1"[\s\S]*?<\/section>/)[0], c1, "the others byte for byte");
-  assert.match(done.stdout, /^Removed the card c3 \(local\/fixed, board main: x 2, y 6, w 2, h 2\) from .*page\.html\.\nIts data went with it \(page\.html as it was is kept in \.gallery\/state\/pages\/board\/, the last 20 versions\); gallery page add board local\/fixed puts a new card of its block in\.\n$/);
+  // Where the page service keeps page.html as it was: the data folder's pages/<slug>/, by its whole path.
+  const keptAt = `${pageState("board")}${path.sep}`.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  assert.match(done.stdout, new RegExp(`^Removed the card c3 \\(local/fixed, board main: x 2, y 6, w 2, h 2\\) from .*page\\.html\\.\\nIts data went with it \\(page\\.html as it was is kept in ${keptAt}, the last 20 versions\\); gallery page add board local/fixed puts a new card of its block in\\.\\n$`));
   // A card with no id: the id the page gives it is the one to name (c1 for the first).
   fs.writeFileSync(path.join(workspace, "pages", "extra", "page.html"), pageHtml("extra").replace('<div class="gallery-board" data-board-id="main">', '<div class="gallery-board" data-board-id="main">\n      <section class="gallery-card" data-x="0" data-y="0" data-w="2" data-h="2">' + pageHtml("board").match(/<section[^>]*data-card-id="c2"[^>]*>([\s\S]*?)<\/section>/)[1] + "</section>"));
   done = await gallery(["page", "card", "extra", "c1", "--move", "6,0"]);
@@ -351,21 +374,82 @@ try {
   // A default block turned off is said, not put back.
   const habit = cardsIn("notes").find((card) => blockOf("notes", card["card-id"]) === "gallery/habit")["card-id"];
   assert.equal((await gallery(["page", "card", "notes", habit, "--remove"])).code, 0);
-  fs.writeFileSync(path.join(workspace, "gallery.json"), JSON.stringify({ ...settingsOf(), components: { ...settingsOf().components, disabled: ["gallery/habit"] } }, null, 2));
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...settingsOf(), components: { ...settingsOf().components, disabled: ["gallery/habit"] } }, null, 2));
   const skipped = await gallery(["page", "reset-cards", "notes"]);
   assert.equal(skipped.code, 0, skipped.stderr);
   assert.match(skipped.stdout, /^No default card was put back on .*page\.html\.\n {2}Not put back: gallery\/habit \(turned off in 设置 › 组件列表\)\n$/, skipped.stdout);
   assert.equal((await gallery(["page", "reset-cards"])).code, 2);
   assert.equal((await gallery(["page", "reset-cards", "nowhere"])).code, 1);
-  fs.writeFileSync(path.join(workspace, "gallery.json"), JSON.stringify({ ...settingsOf(), components: { ...settingsOf().components, disabled: [] } }, null, 2));
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...settingsOf(), components: { ...settingsOf().components, disabled: [] } }, null, 2));
+
+  // ===== what the user turned off in 设置 › 组件列表: an Agent writes none (2026-12-12) =====
+  // A block's master switch (components.unlisted) or its pack's (components.packs): `block list` puts the block on a line of its
+  // own, `block show` says write none, `page add` refuses it and `page reset-cards` skips it; what a page holds already is as ever.
+  const switchesBefore = fs.readFileSync(settingsFile, "utf8");
+  const setSwitches = (extra) => fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(switchesBefore), components: { ...JSON.parse(switchesBefore).components, ...extra } }, null, 2));
+  const TURNED_OFF = "Turned off by the user in 设置 › 组件列表 (its switch or its pack's): write none into a document or onto a page; one already written shows and works as ever: ";
+  const turnedOffLine = (stdout) => stdout.split("\n").find((line) => line.startsWith(TURNED_OFF)) ?? "";
+  const boardHtml = pageHtml("board");
+  const notesHtml = pageHtml("notes");
+  assert.equal(turnedOffLine((await gallery(["block", "list"])).stdout), "", "nothing turned off: no such line");
+  const offAsk = (id) => `${id} is turned off by the user in 设置 › 组件列表 (its switch or its pack's): no menu offers it and an Agent puts in none. Tell the user: they turn it on there; or use another block.\n`;
+  // The master switch.
+  setSwitches({ unlisted: ["local/fixed", "gallery/note"] });
+  let off = await gallery(["block", "list"]);
+  assert.equal(off.code, 0, off.stderr);
+  assert.ok(turnedOffLine(off.stdout).includes("local/fixed (定 / Fixed)") && turnedOffLine(off.stdout).includes("gallery/note ("), off.stdout);
+  assert.ok(!/^local\/fixed {2}/m.test(off.stdout) && !/^gallery\/note {2}/m.test(off.stdout) && /^gallery\/weather {2}/m.test(off.stdout), "out of the two groups of blocks to write, the others stay");
+  const shownOff = (await gallery(["block", "show", "local/fixed"])).stdout;
+  assert.ok(shownOff.includes("turned off by the user in 设置 › 组件列表 (its switch or its pack's): write none; one already written shows and works as ever"), shownOff);
+  assert.ok(!shownOff.includes("In a document: write the element"), "and no way to write a new one is offered");
+  const listedOff = json(await gallery(["block", "list", "--json"]));
+  assert.deepEqual([listedOff.blocks.find((block) => block.id === "local/fixed").unlisted, listedOff.blocks.find((block) => block.id === "local/fixed").listedByDefault], [true, true], "--json: its fields as ever");
+  for (const id of ["local/fixed", "gallery/note"]) {
+    const refusedOff = await gallery(["page", "add", "board", id]);
+    assert.deepEqual([refusedOff.code, refusedOff.stdout, refusedOff.stderr], [1, "", offAsk(id)], id);
+  }
+  assert.equal(pageHtml("board"), boardHtml, "nothing written by a refusal");
+  // The switch on again: all as it was.
+  fs.writeFileSync(settingsFile, switchesBefore);
+  assert.equal(turnedOffLine((await gallery(["block", "list"])).stdout), "");
+  assert.ok(/^local\/fixed {2}/m.test((await gallery(["block", "list"])).stdout));
+  // A pack's switch: the blocks of Gallery 风格's cards (the pack gallery) of the workspace, not those of the default pack.
+  setSwitches({ packs: { gallery: { enabled: false } } });
+  off = await gallery(["block", "list"]);
+  const packLine = turnedOffLine(off.stdout);
+  assert.ok(["gallery/note (", "gallery/weather (", "gallery/habit ("].every((id) => packLine.includes(id)) && !packLine.includes("local/fixed"), off.stdout);
+  assert.ok(!/^gallery\/note {2}/m.test(off.stdout) && /^local\/fixed {2}/m.test(off.stdout), "the pack's blocks leave the groups, the default pack's stay");
+  const listedPackOff = json(await gallery(["block", "list", "--json"]));
+  assert.ok(!listedPackOff.available.some((one) => one.id.startsWith("gallery/") && one.places.includes("page")), "none of the pack's is to add");
+  assert.ok(listedPackOff.available.some((one) => one.id.startsWith("gallery-soft/")), "a pack of Gallery's own that no settings turned off still is (GALLERY_NO_PACKS: not installed yet)");
+  assert.ok((await gallery(["block", "show", "gallery/note"])).stdout.includes("turned off by the user in 设置 › 组件列表"), "show: its pack's switch");
+  const packRefused = await gallery(["page", "add", "board", "gallery/note"]);
+  assert.deepEqual([packRefused.code, packRefused.stderr], [1, offAsk("gallery/note")]);
+  const packReset = await gallery(["page", "reset-cards", "notes"]);
+  assert.equal(packReset.code, 0, packReset.stderr);
+  assert.match(packReset.stdout, /^No default card was put back on .*page\.html\.\n {2}Not put back: gallery\/habit \(turned off by the user in 设置 › 组件列表, its switch or its pack's\)\n$/, packReset.stdout);
+  assert.deepEqual([pageHtml("board"), pageHtml("notes")], [boardHtml, notesHtml], "nothing written by either");
+  // One of Gallery's own not added yet, its pack switched off: refused as turned off, not sent to `block add` first, nothing put in.
+  setSwitches({ packs: { "gallery-soft": { enabled: false } } });
+  const softRefused = await gallery(["page", "add", "board", "gallery-soft/note"]);
+  assert.deepEqual([softRefused.code, softRefused.stderr], [1, offAsk("gallery-soft/note")]);
+  assert.ok(!fs.existsSync(path.join(workspace, "components", "gallery-soft")), "nothing put into components/");
+  assert.ok((await gallery(["block", "show", "gallery-soft/note"])).stdout.includes("its pack is turned off by the user in 设置 › 组件列表: write none"), "show says so too");
+  // The pack on again: the add is as ever, the card as any (taken off again).
+  fs.writeFileSync(settingsFile, switchesBefore);
+  assert.equal(turnedOffLine((await gallery(["block", "list"])).stdout), "");
+  const onAgain = await gallery(["page", "add", "board", "local/fixed", "--x", "0", "--y", "6"]);
+  assert.equal(onAgain.code, 0, onAgain.stderr);
+  assert.equal((await gallery(["page", "card", "board", cardsIn("board").at(-1)["card-id"], "--remove"])).code, 0);
+  assert.deepEqual(cardsIn("board").map((card) => card["card-id"]), ["c1", "c2"], "the board as it was");
 
   // ===== gallery block: list --json =====
   fs.mkdirSync(path.join(workspace, "components", "local", "rates"), { recursive: true });
   fs.writeFileSync(path.join(workspace, "components", "local", "rates", "component.json"), JSON.stringify({ id: "local/rates", apiVersion: 1, version: "0.1.0", name: { zh: "汇率", en: "Rates" }, description: { zh: "汇率", en: "Rates" }, words: "rates", places: ["page", "document"], needs: ["net:api.example.com", "net:*.cdn.example.com"], card: { sizes: [[4, 3]] }, parts: { title: { at: ":scope > h3", edit: "none" } } }));
   fs.writeFileSync(path.join(workspace, "components", "local", "rates", "template.html"), '<div data-doc-component="local/rates"><h3>Rates</h3></div>\n');
   const listed = json(await gallery(["block", "list", "--json"]));
-  assert.deepEqual(Object.keys(listed), ["workspace", "blocks", "available", "builtin"]);
-  assert.equal(listed.workspace, path.resolve(workspace));
+  assert.deepEqual(Object.keys(listed), [where, "blocks", "available", "builtin"]);
+  assert.equal(listed[where], path.resolve(workspace));
   const rates = listed.blocks.find((block) => block.id === "local/rates");
   assert.deepEqual(rates, {
     id: "local/rates", pack: "local", name: { zh: "汇率", en: "Rates" }, description: { zh: "汇率", en: "Rates" }, version: "0.1.0", state: "normal", reason: null,
@@ -380,7 +464,7 @@ try {
   assert.deepEqual(listed.builtin.find((one) => one.id === "callout"), { id: "callout", name: { zh: "提示块", en: "Callout" }, hidden: false, hideable: true });
   assert.equal(listed.builtin.find((one) => one.id === "paragraph").hideable, false);
   // The text list is as it was, and --json goes with list alone.
-  assert.match((await gallery(["block", "list"])).stdout, /^工作区：/);
+  assert.match((await gallery(["block", "list"])).stdout, /^Gallery 资产：/);
   assert.equal((await gallery(["block", "list", "x"])).code, 2);
   assert.match((await gallery(["block", "show", "local/rates", "--json"])).stderr, /^--json goes with list and pack list, not show\./);
   assert.match((await gallery(["block", "pack", "install", "x", "--json"])).stderr, /^--json goes with pack list, not pack install\./);
@@ -411,7 +495,7 @@ try {
   assert.ok(quietList.includes("Off by default (Gallery keeps them out of the menus until the user turns one on in 设置 › 组件列表;") && quietList.includes("local/quiet (静 / Quiet)") && !/^local\/quiet {2}/m.test(quietList), quietList);
   assert.match((await gallery(["block", "show", "local/quiet"])).stdout, /off by default: Gallery keeps it out of the menus until the user turns it on/);
   assert.match((await gallery(["block", "menu", "on", "quiet"])).stdout, /^Put local\/quiet in the document's menus/);
-  assert.deepEqual([settingsOf().components.listed, json(await gallery(["block", "list", "--json"])).blocks.find((block) => block.id === "local/quiet").unlisted], [["local/quiet"], false], "its master switch on: in gallery.json's listed");
+  assert.deepEqual([settingsOf().components.listed, json(await gallery(["block", "list", "--json"])).blocks.find((block) => block.id === "local/quiet").unlisted], [["local/quiet"], false], "its master switch on: in settings.json's listed");
   assert.equal((await gallery(["block", "menu", "on", "quiet"])).stdout, "local/quiet is in the document's menus already: nothing changed.\n");
   fs.rmSync(path.join(workspace, "components", "local", "quiet"), { recursive: true });
   // A built-in block, by its id or its name; one that stays in the menus.
@@ -438,14 +522,14 @@ try {
     assert.match(refused.stderr, said, args.join(" "));
     if (code === 2) assert.ok(refused.stderr.includes(`Usage: gallery block ${args[1]} on|off <block>   (gallery block --help says more)`), `${args.join(" ")}: the usage line of ${args[1]}`);
   }
-  // net on: the websites first, then the consent in gallery.json; net off takes it back.
+  // net on: the websites first, then the consent in settings.json; net off takes it back.
   done = await gallery(["block", "net", "on", "rates"]);
   assert.equal(done.code, 0, done.stderr);
   const asked = done.stdout.split("\n");
   assert.equal(asked[0], "local/rates will reach these websites: api.example.com, *.cdn.example.com", "what it reaches, printed first");
   assert.match(asked[2], /^提示：turn this on only when the user asked for it; gallery block net off local\/rates takes it back\.$/);
   assert.match(asked[3], /^Allowed local\/rates to reach api\.example\.com, \*\.cdn\.example\.com /);
-  assert.deepEqual(settingsOf().components.net, { "local/rates": ["api.example.com", "*.cdn.example.com"] }, "gallery.json's components.net, as the consent dialog writes it");
+  assert.deepEqual(settingsOf().components.net, { "local/rates": ["api.example.com", "*.cdn.example.com"] }, "settings.json's components.net, as the consent dialog writes it");
   assert.deepEqual(json(await gallery(["block", "list", "--json"])).blocks.find((block) => block.id === "local/rates").net, { hosts: ["api.example.com", "*.cdn.example.com"], allowed: ["api.example.com", "*.cdn.example.com"], on: true });
   assert.match((await gallery(["block", "net", "on", "rates"])).stdout, /local\/rates is allowed to reach them already: nothing changed\.\n$/);
   done = await gallery(["block", "net", "off", "local/rates"]);
@@ -460,16 +544,16 @@ try {
   // ===== packs: list --json, on, off =====
   // The test's workspace has no pack installed (GALLERY_NO_PACKS): the default pack, and the scope gallery that its blocks added one by one made.
   const bare = json(await gallery(["block", "pack", "list", "--json"]));
-  assert.deepEqual(Object.keys(bare), ["workspace", "packs"]);
+  assert.deepEqual(Object.keys(bare), [where, "packs"]);
   assert.deepEqual(bare.packs.map((pack) => [pack.id, pack.kind, pack.enabled]), [["local", "default", true], ["gallery", "official", true]]);
   assert.deepEqual(Object.keys(bare.packs[0]), ["id", "name", "description", "version", "author", "homepage", "icon", "kind", "problem", "blocks", "enabled", "changed", "newer"]);
   const refusedPack = await gallery(["block", "pack", "on", "gallery-soft"]);
-  assert.deepEqual([refusedPack.code, refusedPack.stderr], [1, "No pack gallery-soft in this workspace (local, gallery): gallery block pack list says which there are.\n"], "under GALLERY_NO_PACKS none of Gallery's own is installed first");
+  assert.deepEqual([refusedPack.code, refusedPack.stderr], [1, "No pack gallery-soft among yours (local, gallery): gallery block pack list says which there are.\n"], "under GALLERY_NO_PACKS none of Gallery's own is installed first");
   // Without that: one of Gallery's own the workspace has not got is installed first, then switched (as a server's start installs them).
   const withPacks = { GALLERY_NO_PACKS: "" };
   done = await gallery(["block", "pack", "on", "gallery-soft"], withPacks);
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, /^Installed Gallery's own packs first, as gallery init and a server's start do \(gallery, gallery-soft\)\.\nSwitched the pack gallery-soft \(柔光风格 \/ Soft style\) on: its blocks are offered by "\/" and 添加自定义块 /);
+  assert.match(done.stdout, /^Installed Gallery's own packs first, as a server's start does \(gallery, gallery-soft\)\.\nSwitched the pack gallery-soft \(柔光风格 \/ Soft style\) on: its blocks are offered by "\/" and 添加自定义块 /);
   const packs = json(await gallery(["block", "pack", "list", "--json"]));
   assert.deepEqual(packs.packs.map((pack) => [pack.id, pack.enabled]), [["local", true], ["gallery", true], ["gallery-soft", true]]);
   assert.deepEqual(packs.packs.find((pack) => pack.id === "gallery-soft").name, { zh: "柔光风格", en: "Soft style" });
@@ -488,7 +572,7 @@ try {
     [["block", "pack", "on"], 2, /^gallery block pack on takes one pack's id/],
     [["block", "pack", "off", "a", "b"], 2, /^gallery block pack off takes one pack's id/],
     [["block", "pack", "on", "Bad_Id"], 2, /^Not a pack's id: Bad_Id/],
-    [["block", "pack", "on", "nope"], 1, /^No pack nope in this workspace \(local, gallery, gallery-soft\)/],
+    [["block", "pack", "on", "nope"], 1, /^No pack nope among yours \(local, gallery, gallery-soft\)/],
     [["block", "pack", "enable", "gallery-soft"], 2, /^No such pack command: enable \(install, list, remove, on, off\)\./],
     [["block", "pack"], 2, /^Say what to do with packs: install <folder\|zip>, list, remove <pack>, on <pack>, off <pack>\./],
   ]) {
@@ -498,7 +582,7 @@ try {
     if (code === 2) assert.ok(refused.stderr.includes("gallery block pack on|off <pack>   (gallery block --help says more)"), `${args.join(" ")}: pack's lines of the usage`);
   }
 
-  // ===== the same through the workspace's running server =====
+  // ===== the same through the running server =====
   // Its queue: an open page shows each change at once. A server of its own, on a port of the range, stopped in the end.
   serverPort = await freePort();
   const opened = await gallery(["open", "--no-browser"]);
@@ -507,26 +591,26 @@ try {
   assert.deepEqual([listedNow.server, listedNow.pages[0].address], [{ port: serverPort }, `http://127.0.0.1:${serverPort}/#@board`], "with a server running: its port, and the whole address");
   done = await gallery(["page", "card", "board", "c1", "--move", "0,4", "--set", "city=广州"]);
   assert.equal(done.code, 0, done.stdout + done.stderr);
-  assert.match(done.stdout, /^The card c1 of board \(gallery\/weather\) on board main: x 0, y 4, w 4, h 2 \(was x 4, y 0, w 4, h 2\) \(through the workspace's running server: an open page shows it at once\)\.\n {2}Settings written: city="广州" \(was "北京"\)/);
+  assert.match(done.stdout, /^The card c1 of board \(gallery\/weather\) on board main: x 0, y 4, w 4, h 2 \(was x 4, y 0, w 4, h 2\) \(through the running server: an open page shows it at once\)\.\n {2}Settings written: city="广州" \(was "北京"\)/);
   assert.equal(cellsOf(cardOf("board", "c1")), "0,4,4,2");
   assert.ok(pageHtml("board").includes("广州"));
   done = await gallery(["page", "card", "board", "c2", "--remove"]);
-  assert.match(done.stdout, /^Removed the card c2 \(gallery\/note, board main: x 0, y 0, w 4, h 2\) from .*page\.html \(through the workspace's running server: an open page shows it at once\)\./);
+  assert.match(done.stdout, /^Removed the card c2 \(gallery\/note, board main: x 0, y 0, w 4, h 2\) from .*page\.html \(through the running server: an open page shows it at once\)\./);
   assert.deepEqual(cardsIn("board").map((card) => card["card-id"]), ["c1"]);
   const stale = await gallery(["page", "card", "board", "c2", "--move", "0,0"]);
   assert.deepEqual([stale.code, stale.stderr.split("\n")[0]], [1, 'No card "c2" on the page board: its cards are c1 (gallery page check lists them).']);
   // (the habit card was taken off above and its block turned on again since)
-  assert.match((await gallery(["page", "reset-cards", "notes"])).stdout, /^Put back 1 default card on .*notes[\\/]page\.html \(through the workspace's running server: an open page shows them at once\):\n {2}data-card-id="c\d+" of gallery\/habit, /);
+  assert.match((await gallery(["page", "reset-cards", "notes"])).stdout, /^Put back 1 default card on .*notes[\\/]page\.html \(through the running server: an open page shows them at once\):\n {2}data-card-id="c\d+" of gallery\/habit, /);
   assert.match((await gallery(["page", "reset-cards", "notes"])).stdout, /^The page notes holds a card of every default block already/);
   fs.writeFileSync(path.join(workspace, "pages", "extra", "page.json"), `${JSON.stringify({ title: "额外", defaultCards: true })}\n`);
   done = await gallery(["page", "reset-cards", "extra"]);
-  assert.match(done.stdout, /^Put back (9|10) default cards on .*page\.html \(through the workspace's running server: an open page shows them at once\):\n/, done.stdout);
+  assert.match(done.stdout, /^Put back (9|10) default cards on .*page\.html \(through the running server: an open page shows them at once\):\n/, done.stdout);
   done = await gallery(["page", "move", "notes", "--first"]);
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(await slugsOf(), ["notes", "board", "extra"], "the head written through the server");
   assert.equal((await gallery(["page", "set", "board", "--title", "工作台"])).code, 0);
   assert.equal(json(await gallery(["page", "list", "--json"])).pages.find((page) => page.slug === "board").title, "工作台");
-  // The switches through the server: gallery.json written by its component settings.
+  // The switches through the server: settings.json written by its component settings.
   assert.match((await gallery(["block", "pack", "on", "gallery-soft"])).stdout, /^Switched the pack gallery-soft/);
   assert.equal(settingsOf().components.packs["gallery-soft"].enabled, true);
   assert.match((await gallery(["block", "menu", "off", "rates"])).stdout, /^Took local\/rates out of the document's menus/);
@@ -540,7 +624,11 @@ try {
   serverPort = null;
 } finally {
   if (serverPort) await gallery(["stop"]).catch(() => {});
+  for (const [key, value] of [["GALLERY_ASSETS_DIR", placesBefore.assets], ["GALLERY_DATA_DIR", placesBefore.data], ["GALLERY_DEFAULT_WORKSPACE", placesBefore.home]]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
-console.log("Checked gallery page and block for an Agent the user asks: the usage of block and page kept by subcommand (gallery help block / page a line for each subcommand, gallery help block pack and gallery block pack --help that one in full, an unknown subcommand a mistake that lists them, every option still said by the subcommand that takes it and every line of the old usage still there, a command with no sections printed whole, the synopses a mistake is said with); page list (--json one object, a page in the trash not listed), set (the title and the icon in page.json, the rest as it was, page.html untouched, a title or icon refused), move (--after, --first, the head in the outline file, there already, refused), card (--set held to the block's types, --move, --size, --remove, several at once, the cards it meets pushed down, a size the block gives the nearest, a card that cannot be resized, a card with no id, every mistake writing nothing) and reset-cards (the default cards put back, those turned off said), with no server and through a running one; block list --json, pack list --json, pack on and off (one of Gallery's own installed first), menu on and off (a custom block, a block of pages alone, a built-in block, one that stays) and net on and off (the websites printed first, a block that reaches none refused), each as the component list's switches write gallery.json.");
+console.log("Checked gallery page and block for an Agent the user asks: the usage of block and page kept by subcommand (gallery help block / page a line for each subcommand, gallery help block pack and gallery block pack --help that one in full, an unknown subcommand a mistake that lists them, every option still said by the subcommand that takes it and every line of the old usage still there, a command with no sections printed whole, the synopses a mistake is said with); page list (--json one object, a page in the trash not listed), set (the title and the icon in page.json, the rest as it was, page.html untouched, a title or icon refused), move (--after, --first, the head in the outline file, there already, refused), card (--set held to the block's types, --move, --size, --remove, several at once, the cards it meets pushed down, a size the block gives the nearest, a card that cannot be resized, a card with no id, every mistake writing nothing) and reset-cards (the default cards put back, those turned off said, and those the user turned off in 设置 › 组件列表 by a block's master switch or its pack's: block list on a line of its own, show saying write none, page add refusing and reset-cards skipping them, nothing written, all as it was with the switch on again), with no server and through a running one; block list --json, pack list --json, pack on and off (one of Gallery's own installed first), menu on and off (a custom block, a block of pages alone, a built-in block, one that stays) and net on and off (the websites printed first, a block that reaches none refused), each as the component list's switches write settings.json.");

@@ -1,12 +1,14 @@
 // What the layouts of cards work out before they draw, with no element of the page: a board's columns (its
-// select's options in their order, the records with none in a column of their own, the hidden ones apart) and what
-// each column's head shows before its name, the
+// select's options in their order, the records with none in a column of their own, the hidden ones apart; hidden
+// and shown again) and what each column's head shows before its name, the
 // options reordered by a column dragged, a card dropped (its cell and its place in one change; where a sort orders
 // the view, the place the sort gives it), a calendar's month (its weeks from Monday) and its records by day.
 // tests/unit/database-layouts.mjs holds them.
 import { isDate } from "../../../../shared/database.mjs";
-import { NONE, compareRows, groupRows } from "../data/query.js";
-import { getValue, ymd } from "../data/values.js";
+import { NONE, compareRows } from "../../../../shared/grid/query.mjs";
+import { groupRows } from "../data/query.js";
+import { getValue, ymd } from "../../../../shared/grid/types.mjs";
+import { w } from "../words.js";
 
 /** The key a hidden column of no value is written by in a view (`boardHidden`): a filter's "no value" too. */
 export const EMPTY_KEY = NONE;
@@ -38,6 +40,31 @@ export function columnMark(prop, key) {
 
 /** A column's key as a view's boardHidden writes it. */
 export const hiddenKey = (key) => (key === "" ? EMPTY_KEY : key);
+
+/**
+ * A board's columns as its settings list them (布局 › 显示哪些列): each `{ key, label, rows, hidden }`, in the columns'
+ * order; the column of no value only while it holds some records or is hidden (so that it can be shown again).
+ */
+export function boardColumnList(rows, prop, byId, hiddenKeys = []) {
+  const hide = new Set(hiddenKeys.map((key) => (key === EMPTY_KEY ? "" : key)));
+  const list = groupRows(rows, prop, byId, true)
+    .filter((group) => group.key !== "" || group.rows.length > 0)
+    .map((group) => ({ ...group, hidden: hide.has(group.key) }));
+  // Hidden while no record is without a value: still there to be shown again (after the options', where it stands).
+  if (hide.has("") && !list.some((group) => group.key === "")) list.push({ key: "", label: w("无{0}", prop.name), rows: [], hidden: true });
+  return list;
+}
+
+/**
+ * A view's boardHidden once column `key` ("" the column of no value) is hidden, or shown again where `hide` is false;
+ * undefined where none is hidden (the view then writes no boardHidden). The keys of columns gone stay as they were.
+ */
+export function hideColumn(hiddenKeys = [], key, hide = true) {
+  const one = hiddenKey(key);
+  const rest = hiddenKeys.filter((each) => each !== one);
+  const next = hide ? [...rest, one] : rest;
+  return next.length ? next : undefined;
+}
 
 /**
  * The options of a column in their new order, the one shown at `from` among `shownIds` (the options a board

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
+  <style>@import url("http://example.invalid/outside.css");</style>
+  <rect width="120" height="80" fill="#e8f0fe"/>
+  <circle cx="40" cy="40" r="24" fill="#4285f4"/>
+  <rect x="70" y="24" width="32" height="32" fill="#ea4335"/>
+  <image href="http://example.invalid/pixel.png" x="4" y="4" width="40" height="40"/>
+</svg>

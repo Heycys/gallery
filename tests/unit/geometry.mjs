@@ -187,6 +187,13 @@ const endsInPanel = box("main", "root", rect(100, 0, 700, 400), [
   unit("HP", "highlight", rect(100, 100, 700, 300), [{ type: "box", el: "HP", kind: "highlight", role: "flow", rect: rect(100, 100, 700, 300), children: [unit("e1", "paragraph", rect(112, 112, 688, 142), [], true)] }]),
 ]);
 assert.deepEqual(endOf(endsInPanel, 350), { focus: "e1" }, "below the page, which ends with a highlight block ending with an empty paragraph: the caret there");
+// A Markdown page's footnotes' area stays its last block (the unit's `last`, the user's 2026-12-13: 脚注后面就不应该支持还能新建什么块了).
+const notesPage = box("main", "root", rect(100, 0, 700, 600), [
+  unit("body1", "paragraph", rect(100, 100, 700, 130)),
+  unit("notes", "mdFootnotes", rect(100, 230, 700, 330), [{ type: "box", el: "notes", kind: "mdFootnotes", role: "notes", rect: rect(100, 260, 700, 330), children: [unit("fn1", "mdFootnote", rect(128, 260, 700, 290))] }]),
+]);
+assert.equal(endOf(notesPage, 450), null, "below the footnotes' area: no paragraph after it");
+assert.deepEqual(endOf(box("main", "root", rect(100, 0, 700, 600), [unit("body1", "paragraph", rect(100, 100, 700, 130))]), 450), { box: "main", after: "body1" }, "the same page without footnotes: a paragraph at its end");
 
 // Where dragged blocks go. A Sheet area whose panel holds two sections: S1 ends with a highlight
 // panel (their bottoms coincide), S2 ends with a paragraph, flush with the panel and the Sheet
@@ -233,6 +240,20 @@ const tabs = resolveDrop(sheet, 210, 115, { takes: (node) => node.el === "tabs",
 assert.deepEqual([tabs.box, tabs.slot, tabs.same, tabs.line.left < 210 && tabs.line.right > 200], ["tabs", 1, true, true], "a tab in its row: across, by the tabs' middles (here where it is)");
 assert.equal(drop(300, 195, { dragged: (node) => node.el === "p2" }).same, true, "where the block is already: the same place");
 assert.deepEqual(drop(300, 200, { takes: (node) => node.role === "root", dragged: (node) => node.el === "S1" }), { box: "P", slot: 0, nest: null, same: true, halo: true }, "nothing goes into a dragged block: over itself, a section is where it is");
+// Nothing dropped after a Markdown page's footnotes' area (`staysLast`): a place past it is the one before it.
+const footed = B("main", "main", "root", rect(100, 0, 700, 800), [
+  U("q1", "paragraph", rect(100, 100, 700, 130)),
+  U("q2", "paragraph", rect(100, 150, 700, 180)),
+  U("area", "mdFootnotes", rect(100, 276, 700, 400), [B("area", "mdFootnotes", "notes", rect(100, 306, 700, 400), [U("note1", "mdFootnote", rect(128, 306, 700, 336))])]),
+]);
+const footedDrop = (y) => {
+  const found = resolveDrop(footed, 300, y, { takes: flows });
+  return found && [found.box, found.slot];
+};
+assert.deepEqual(footedDrop(600), ["main", 2], "far below the footnotes' area: before it, not after");
+assert.deepEqual(footedDrop(405), ["main", 2], "just below it: before it too");
+assert.deepEqual(footedDrop(200), ["main", 2], "between the body and the area: before it, as it was");
+assert.deepEqual(footedDrop(140), ["main", 1], "between the body's blocks: there");
 
 // Lists by indentation.
 const items = (x, y) => drop(x, y, { takes: (node) => node.kind === "list", items: true });

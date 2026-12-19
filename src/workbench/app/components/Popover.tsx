@@ -11,7 +11,7 @@ import { MenuList, type MenuEntry } from './Menu';
 /**
  * 全局唯一的弹出层（侧栏条目菜单、重命名、移动到、回收区、面包屑菜单……）。
  * 同一时间只开一个；点外部 / Esc / 窗口缩放关闭。锚点在侧栏内时保持浮动侧栏不收回。
- * 不是菜单的（移动到、添加在线网页、添加其他 Gallery 项目这几张小卡片）：Tab 在卡片里转，关上时焦点还给打开它的那一行
+ * 不是菜单的（移动到、添加文件夹这几张小卡片）：Tab 在卡片里转，关上时焦点还给打开它的那一行
  * （锚点，或它所在的那一行、一栏标题的名字：lib/modalFocus.ts）；菜单的焦点归 MenuList 管
  */
 export type Placement = 'bottom-start' | 'bottom-end' | 'right-start' | 'top-start';
@@ -41,6 +41,18 @@ export function openPopover(opts: PopoverOptions) {
   popoverStore.set({ ...opts, id: ++seq });
 }
 
+/**
+ * 窗口失去焦点时不关：「添加文件夹…」卡片上的「选择文件夹」打开系统的对话框（另一个窗口，浏览器失去焦点）的那一阵（阶段 3c），选好了路径要填回这张卡片。
+ * 返回的函数放开它
+ */
+let blurHeld = 0;
+export function holdThroughBlur() {
+  blurHeld++;
+  let held = true;
+  return () => { if (held) { held = false; blurHeld--; } };
+}
+const closeOnBlur = () => { if (!blurHeld) closePopover(); };
+
 export function closePopover() {
   if (!popoverStore.get()) return;
   popoverStore.set(null);
@@ -55,8 +67,8 @@ export function togglePopover(opts: PopoverOptions & { ownerKey: string }) {
 }
 
 /** 右键菜单每次都在新的鼠标位置重新打开，不切换。菜单的焦点行由 MenuList 管（controlled：悬停高亮不靠 :hover） */
-export function openMenu(anchor: HTMLElement, entries: MenuEntry[], opts: Omit<PopoverOptions, 'anchor' | 'content'> = {}) {
-  const o = { ...opts, anchor, menu: true, className: cls(opts.className, 'controlled'), content: (close: () => void) => <MenuList entries={entries} onDone={close} /> };
+export function openMenu(anchor: HTMLElement, entries: MenuEntry[], { first = false, ...opts }: Omit<PopoverOptions, 'anchor' | 'content'> & { first?: boolean } = {}) {
+  const o = { ...opts, anchor, menu: true, className: cls(opts.className, 'controlled'), content: (close: () => void) => <MenuList entries={entries} onDone={close} first={first} /> };
   if (opts.ownerKey && !opts.point) togglePopover(o as PopoverOptions & { ownerKey: string });
   else openPopover(o);
 }
@@ -106,20 +118,30 @@ export function PopoverHost() {
     // 内容变化导致尺寸变化时（例如回收区恢复了一项）重新摆放
     const ro = new ResizeObserver(place);
     ro.observe(el);
-    return () => ro.disconnect();
+    // 缩放后的 resize 可能在新菜单定位后才到。只在定位依据真的变化时关闭。
+    const { innerWidth, innerHeight, devicePixelRatio } = window;
+    const onResize = () => {
+      if (window.innerWidth !== innerWidth || window.innerHeight !== innerHeight || window.devicePixelRatio !== devicePixelRatio) closePopover();
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
   }, [pop]);
 
   useEffect(() => {
     if (!pop) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || pop.anchor.contains(t) || (t as Element).closest?.('.menu-sub')) return; // 子菜单（MenuList）也算菜单里
+      if (ref.current?.contains(t) || (t as Element).closest?.('.menu-sub')) return;
+      // 只有触发按钮需要等 click 再切换。右键浮层按坐标打开，锚点可能是整个侧栏。
+      if (!pop.point && pop.anchor.contains(t)) return;
       closePopover();
     };
     document.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('resize', closePopover);
     // 点进报告 iframe 时父页面收不到 pointerdown，只会失去焦点
-    window.addEventListener('blur', closePopover);
+    window.addEventListener('blur', closeOnBlur);
     const popLayer = pushLayer(closePopover);
     // 不是菜单的卡片：它的内容已经把焦点给了自己的输入框（子组件的效果先跑），留在那里
     const el = ref.current;
@@ -132,8 +154,7 @@ export function PopoverHost() {
     });
     return () => {
       document.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('resize', closePopover);
-      window.removeEventListener('blur', closePopover);
+      window.removeEventListener('blur', closeOnBlur);
       popLayer();
       unsub();
       release?.();

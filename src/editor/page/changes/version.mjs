@@ -1,7 +1,7 @@
 import { rangeOf, readText } from "../annotate/anchors.mjs";
 import { nestedBlocks } from "../core.mjs";
 import { createBars, createFills, createFormulaFills } from "../fills.mjs";
-import { addStyle } from "../ui.mjs";
+import { addStyle, ownElement } from "../ui.mjs";
 import { GHOST_STYLE, createGhosts } from "./ghost.mjs";
 import { goneMark, placeOf, putMark, takeMark } from "./gone-words.mjs";
 import { WORDS_STYLE, formulaRanges, wordMarks } from "./words.mjs";
@@ -52,7 +52,8 @@ const readBlock = (block) => {
 // The groups of blocks deleted (markedVersion's JSON), [] when none reads.
 function groups() {
   try {
-    const value = JSON.parse(document.querySelector("script[data-ge-hist-ghosts]")?.textContent ?? "[]");
+    // The server's own, carrying the page's nonce (ui.mjs ownElement): one a document wrote is never it.
+    const value = JSON.parse(ownElement("script[data-ge-hist-ghosts]")?.textContent ?? "[]");
     return Array.isArray(value) ? value : [];
   } catch {
     return [];

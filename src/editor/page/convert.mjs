@@ -3,7 +3,8 @@ import { begin, done, made } from "./made.mjs";
 import { formatRange } from "./marks.mjs";
 import { HEADING, LEFT_OUT } from "./outline/read.mjs";
 import { menuEntry, pageOfType, variantKeys } from "./page-objects.mjs";
-import { ATTRIBUTES, BLOCK_TYPES, FRESH, HEADING_TYPES, HOLDERS, IDENTITY, TEXT_TYPES, TOGGLES, TURN_INTO, accepts, blockTypeOf, refusedWithin, textTypeOf, turnsEmpty } from "../components/registry.mjs";
+import { offers } from "./profile.mjs";
+import { ATTRIBUTES, BLOCK_TYPES, FRESH, HEADING_TYPES, HOLDERS, IDENTITY, PART_SELECTOR, TEXT_TYPES, TOGGLES, TURN_INTO, accepts, blockTypeOf, refusedWithin, textTypeOf, turnsEmpty } from "../components/registry.mjs";
 import { pageBuild } from "../components/builders.mjs";
 import { iconElement } from "../components/icon/index.mjs";
 import { retagList } from "../components/list/page.mjs";
@@ -13,7 +14,7 @@ import { isStep } from "../components/flowchart/index.mjs";
 import { asTitle, flowchartFromList, flowchartFromPanel, itemFromStep, listFromFlowchart, newStep, panelColors } from "../components/flowchart/page.mjs";
 
 // Turning blocks into other types on the page (DOM only; tested with jsdom): text, small text
-// (小字, the kit's .doc-note), four heading levels, bulleted, numbered and to-do lists and flow charts (流程图), disclosures
+// (小字, the kit's .doc-note), four heading levels (six in Markdown), bulleted, numbered and to-do lists and flow charts (流程图), disclosures
 // (折叠列表), highlight panels (高亮块: a container with the opening summary's look, whose blocks keep
 // their own types, lists and headings among them) and callouts (提示块: the same kind of container, its
 // look its own; a block turned into either, or into a disclosure, goes into it as it is), code blocks, quotes and
@@ -60,9 +61,17 @@ const TAKES_AS_IS = new Set(Object.keys(typesWith("takesAsIs")));
 const GATHERS = new Set(Object.keys(typesWith("gathers")));
 
 // Whether a box takes the block of a type: what its role accepts, and none of a type that does not
-// nest (`nests`) in a box of its own kind. Kept here (not in `accepts`, which the server and the drop
-// check share): a drop or a file may still nest one.
-const takesType = (box, type) => accepts(box, BLOCK_TYPES[type].kind) && (BLOCK_TYPES[type].nests !== false || BLOCK_TYPES[type].box !== box);
+// nest (`nests`) in a box of its own kind, of a type the page offers (its profile: profile.mjs offers; a Markdown
+// document's none of Gallery's own blocks). Kept here (not in `accepts`, which the server and the drop
+// check share): a drop or a file may still nest one. Every list of types a block can be turned into or made as
+// comes through here, so the page's profile is asked once for them all. `key`: a key of a menu of blocks, a type or another
+// entry of one ("type:variant", page-objects.mjs menuEntry: a custom block's, a view's), the type's rule for each (5a-L: a
+// custom block made by "/" in a quote's line, convertBlock's `stays`, read its key as a type of its own, which no type is).
+const takesType = (box, key) => {
+  const type = menuEntry(key).type;
+  const spec = BLOCK_TYPES[type];
+  return Boolean(spec) && offers(type) && accepts(box, spec.kind) && (spec.nests !== false || spec.box !== box);
+};
 
 const wraps = (node, type) => Boolean(CONTAINERS[type]) && node?.nodeType === 1 && node.matches(CONTAINERS[type]);
 
@@ -75,9 +84,10 @@ export const typeLabel = (element) => BLOCK_TYPES[textTypeOf(element)]?.label ??
 /** The type a text block shows as (TURN_INTO, or heading4 and a classed leaf of the author's); null for others. */
 export function typeOf(host) {
   const wrapper = host.parentElement;
-  if (host.tagName === "LI") return LIST_TYPES.find((type) => wraps(wrapper, type)) ?? null;
+  // An item a type holds wherever it stands (`holds`: a task among other items, a to-do), else its list's.
+  if (host.tagName === "LI") return LIST_TYPES.find((type) => BLOCK_TYPES[type].holds?.(host)) ?? LIST_TYPES.find((type) => wraps(wrapper, type)) ?? null;
   if (host.tagName === "P") return wraps(wrapper, "quote") ? "quote" : textTypeOf(host);
-  if (HEADING_TYPES[host.tagName]) return HEADING_TYPES[host.tagName];
+  if (HEADING_TYPES[host.tagName]) return textTypeOf(host);
   if (host.getAttribute("data-ge-kind") === "code") return "code";
   const own = blockTypeOf(host);
   return TEXT_TYPES.has(own) ? own : null;
@@ -145,7 +155,7 @@ const withFresh = (types, box) => [...types, ...FRESH.filter((type) => !types.in
 
 // The variants a box takes (keyed "type:variant"): what is a whole block goes where a block of
 // its own stands.
-const variantsIn = (box) => variantKeys().filter((key) => takesType(box, menuEntry(key).type));
+const variantsIn = (box) => variantKeys().filter((key) => takesType(box, key));
 
 /**
  * The types a block made below `target` may be ("/" in a block with text, the block menu's
@@ -185,7 +195,10 @@ export function ownTypeOf(unit) {
   const container = containerType(unit);
   if (container) return container;
   if (unit.localName === "p") return textTypeOf(unit);
-  if (HEADING_TYPES[unit.tagName]) return HEADING_TYPES[unit.tagName];
+  // A saved layout holds a detached copy of the start tag. Its unit kind still
+  // identifies Markdown headings (H5/H6 no longer have a main[data-md-page] ancestor).
+  const heading = HEADING_TYPES[unit.tagName];
+  if (heading) return textTypeOf(unit) ?? (unit.getAttribute("data-ge-unit-kind") === BLOCK_TYPES[heading].kind ? heading : unit.localName);
   const own = blockTypeOf(unit);
   return TEXT_TYPES.has(own) ? own : unit.localName;
 }
@@ -205,11 +218,12 @@ const contentOf = (unit) => BLOCK_TYPES[containerType(unit)]?.content?.(unit) ??
 const heldBy = (unit) => heldIn(contentOf(unit));
 
 // The disclosure, quote and highlight block `unit` (one of them) can become: those its box takes,
-// which take every block it holds (a disclosure's title a paragraph).
-const holderTargets = (unit, type) => HOLDERS.filter((other) => other !== type
+// which take every block it holds (a disclosure's title a paragraph); none no menu turns a block into (an Obsidian
+// callout, made by a quote's 类型: components/quote/page.mjs).
+const holderTargets = (unit, type) => HOLDERS.filter((other) => other !== type && BLOCK_TYPES[other].turn !== undefined
   && takesType(boxKind(unit.parentElement), other)
   && heldBy(unit).every((child) => accepts(other, child.getAttribute("data-ge-unit-kind") ?? unitKindOf(child))));
-const unitKindOf = (node) => (node.localName === "p" ? "paragraph" : /^h[1-4]$/.test(node.localName) ? "heading" : node.localName === "li" ? "item" : null);
+const unitKindOf = (node) => (node.localName === "p" ? "paragraph" : /^h[1-6]$/.test(node.localName) ? "heading" : node.localName === "li" ? "item" : null);
 const kindOf = (node) => node.getAttribute("data-ge-unit-kind") ?? unitKindOf(node);
 
 // Whether a node can leave its flowchart as a list's item (itemFromStep): its title a block the page
@@ -251,12 +265,14 @@ export function containerTargets(unit) {
   const flat = accepts(boxKind(unit.parentElement), "paragraph");
   // A highlight block turns into a flowchart of one node holding its blocks, as they are.
   const flows = type === "highlight" && takesType(boxKind(unit.parentElement), "flowchart") && heldIn(unit).every((child) => accepts("node", kindOf(child))) ? ["flowchart"] : [];
-  if (TAKES_AS_IS.has(type)) return [type, ...holderTargets(unit, type), ...flows, ...(flat ? ["paragraph"] : [])];
+  // A type that shows as another in the menu (`turnsAs`: an Obsidian callout, a quote of its type) is that one there.
+  const shown = BLOCK_TYPES[type].turnsAs ?? type;
+  if (TAKES_AS_IS.has(type)) return [shown, ...holderTargets(unit, type).filter((other) => other !== shown), ...flows, ...(flat ? ["paragraph"] : [])];
   const all = blocksIn(unit).every((child) => convertible(child));
   if (type === "quote") return [type, ...holderTargets(unit, type), ...(all && flat ? ["paragraph"] : [])];
   // A flowchart: the kinds of list, its nodes their items, when each node can be one.
-  if (type === "flowchart") return [...LIST_TYPES].filter((other) => other === type || [...unit.children].filter(isStep).every(itemable));
-  const lists = unit.hasAttribute("data-ge-new") || unit.getAttribute("data-ge-box-kind") === "list" ? LIST_TYPES.filter((other) => other !== "flowchart" || steppable(unit)) : [];
+  if (type === "flowchart") return [...LIST_TYPES].filter((other) => other === type || (offers(other) && [...unit.children].filter(isStep).every(itemable)));
+  const lists = unit.hasAttribute("data-ge-new") || unit.getAttribute("data-ge-box-kind") === "list" ? LIST_TYPES.filter((other) => other === type || (offers(other) && (other !== "flowchart" || steppable(unit)))) : [];
   return all && flat ? [...lists, "paragraph"] : lists;
 }
 
@@ -379,11 +395,20 @@ const makerOf = (key) => menuEntry(key).variant?.create ?? BLOCK_TYPES[key]?.cre
 // module makes one, its title empty.
 const newHolder = (doc, type) => made(pageBuild(type)({ doc, block: { html: "", blocks: [] }, inline: () => [], inner: () => [] }));
 
+// A new holder's content given `blocks` (its own empty paragraph gone): its content region's children, or, where its blocks
+// stand straight in it after its title's part (an Obsidian callout's title row), after that part.
+function fill(holder, type, blocks) {
+  const content = made(BLOCK_TYPES[type].content(holder));
+  if (content !== holder) return content.replaceChildren(...blocks);
+  for (const child of [...holder.children]) if (!child.matches(PART_SELECTOR)) child.remove();
+  holder.append(...blocks);
+}
+
 // Such a block at `place`, its content holding `blocks` (none of its own empty paragraph): it and its
 // content are containers the change made (undo records their child lists).
 function holderAt(place, type, blocks) {
   const holder = newHolder(place.parent.ownerDocument, type);
-  made(BLOCK_TYPES[type].content(holder)).replaceChildren(...blocks);
+  fill(holder, type, blocks);
   place.parent.insertBefore(holder, place.before);
   return holder;
 }
@@ -399,14 +424,24 @@ const paragraphFor = (host) => (isOfType(host, "paragraph") ? host : standIn(hos
  * text and emptiness still readable. A highlight block and a disclosure take the block into them as it is (TAKES_AS_IS), unless it
  * is `fresh`: an empty block the "/" menu or 在下方新建 makes the new block of, which the new one
  * stands for (the empty block itself becomes it), an empty paragraph in it. `text`: what a type made by its
- * `create` takes as the block's text (a group's texts gathered: convertGroup), the block's own without.
+ * `create` takes as the block's text (a group's texts gathered: convertGroup), the block's own without. `out`: a
+ * quote's paragraph leaves the quote whatever it turns into (a whole quote turned with others: convertGroup).
  */
-export function convertBlock(host, type, { fresh = false, text = null } = {}) {
+export function convertBlock(host, type, { fresh = false, text = null, out = false } = {}) {
   begin();
   const from = typeOf(host);
   if (type === from) return done(null);
   const doc = host.ownerDocument;
-  const wrapper = WRAPS[from] ? host.parentElement : null;
+  // Turned where it stands, its container as it is, where its type says so (`turnsInPlace`: an item of a list turned
+  // into a to-do on a page that has tasks among other items, a task into its list's own kind).
+  if (BLOCK_TYPES[from]?.turnsInPlace?.(host, type, { offers })) return done(host);
+  // A block of a wrapped type turned into another block its wrapper holds stays in it where it was when the type says
+  // so (`keeps(wrapper)`: a quote's paragraph, the quote a box of blocks since stage P2e of the local folders' plan, as
+  // Notion's quote has children); turned into its leaf (body text) it leaves the wrapper, as before.
+  const keeps = BLOCK_TYPES[from]?.keeps;
+  const box = boxKind(host.parentElement);
+  const stays = !out && Boolean(keeps?.(host.parentElement)) && type !== LEAF[from] && Boolean(box) && takesType(box, type);
+  const wrapper = WRAPS[from] && !stays ? host.parentElement : null;
   const place = wrapper ? takeOut(host) : { parent: host.parentElement, before: host.nextSibling };
   host.remove();
   const make = makerOf(type);
@@ -416,6 +451,7 @@ export function convertBlock(host, type, { fresh = false, text = null } = {}) {
       put: (node) => place.parent.insertBefore(node, place.before),
       stand: (block) => standsFor(block, host),
       paragraph: () => newHost(doc, "paragraph"),
+      holder: (kind) => newHolder(doc, kind), // a new block of a type with a content region (a disclosure), as its page module makes one
     }));
   }
   // A node of a flowchart (the one before or after the place when there is one, else a new one): an
@@ -458,6 +494,7 @@ export function convertBlock(host, type, { fresh = false, text = null } = {}) {
   }
   const leaf = TAKES_AS_IS.has(type) ? from : LEAF[type];
   const block = isOfType(host, leaf) ? host : standIn(host, leaf);
+  BLOCK_TYPES[type].enters?.(block); // what the block sheds going into a container of the type (an item a list's)
   putAt(place, block, type);
   return done(block);
 }
@@ -505,7 +542,8 @@ export function turnInto(unit) {
   }
   const empty = turnedEmpty(unit);
   const types = isHost(unit) ? turnTargets(unit) : empty ? emptyTargets(unit) : containerTargets(unit);
-  return types.length > 0 ? { current: isHost(unit) ? typeOf(unit) : empty ? ownEmptyType(unit) : containerType(unit), types } : null;
+  const own = isHost(unit) ? typeOf(unit) : empty ? ownEmptyType(unit) : containerType(unit);
+  return types.length > 0 ? { current: BLOCK_TYPES[own]?.turnsAs ?? own, types } : null;
 }
 
 /** The containers whose child lists turning a block from its menu may change. */
@@ -530,7 +568,7 @@ export function turnUnit(unit, type) {
 export function convertContainer(unit, type) {
   begin();
   const from = containerType(unit);
-  if (type === from) return done(null);
+  if (type === from || type === BLOCK_TYPES[from]?.turnsAs) return done(null);
   // A flowchart and a list (or a highlight block) are made of each other, node by item (components/flowchart/page.mjs).
   if (from === "flowchart" && LIST_TYPES.includes(type)) return done(blocksIn(listFromFlowchart(unit, type))[0] ?? null);
   if (type === "flowchart") return done(firstLineOf(blocksIn(from === "highlight" ? flowchartFromPanel(unit) : flowchartFromList(unit))[0]) ?? null);
@@ -560,7 +598,7 @@ export function convertContainer(unit, type) {
     if (content) {
       next = newHolder(doc, type);
       // Its content is a container the change made too: undo and redo move the blocks out of it and back.
-      if (kept.length > 0) made(content(next)).replaceChildren(...kept);
+      if (kept.length > 0) fill(next, type, kept);
     } else {
       next = made(newContainer(doc, type));
       next.append(...(kept.length > 0 ? kept : [newHost(doc, "paragraph")]));
@@ -746,8 +784,8 @@ export function convertGroup(units, type) {
     changed = true;
     return focus;
   };
-  const turn = (host) => {
-    const focus = take(convertBlock(host, type));
+  const turn = (host, options = {}) => {
+    const focus = take(convertBlock(host, type, options));
     hosts.set(host, focus); // one by one (no TAKES_AS_IS type): its text is in the text block convertBlock gives
     after.push(isFirstLine(focus) ? focus.parentElement : unitElement(focus)); // made a node: the node, which joins its flowchart's neighbours
   };
@@ -842,7 +880,7 @@ export function convertGroup(units, type) {
         after.push(focus);
       }
     } else if (containerType(member) === type) after.push(member);
-    else if (containerType(member) === "quote") blocksIn(member).forEach(turn); // a whole quote: paragraph by paragraph
+    else if (containerType(member) === "quote") blocksIn(member).forEach((host) => turn(host, { out: true })); // a whole quote: paragraph by paragraph, out of it
     else if (LIST_TYPES.includes(type) || type === "paragraph") {
       // A whole list chosen as a block: another kind of list, or paragraphs in its place.
       const items = itemsIn(member);
@@ -887,8 +925,8 @@ export function convertGroup(units, type) {
 // editor.mjs shiftAllHeadings, one undo step): every heading of the document's flows, those the outline
 // lists (outline/read.mjs: in sections, highlight blocks, columns, disclosures and tab panels; not the
 // report's title, nor a detail card's, which is the card's own title, nor one in a list item or a table;
-// an empty one too) that its block menu could turn (convertible; an author's h5 or h6 is no type and
-// stays), one level larger ("up": h3 to h2, 标题 1 staying) or smaller ("down": h2 to h3, 标题 4
+// an empty one too) that its block menu could turn (convertible), one level larger ("up": h3 to h2, 标题 1 staying)
+// or smaller ("down": h2 to h3, 标题 4 in Gallery or 标题 6 in Markdown
 // becoming a paragraph whose words are bold throughout, the <strong> Ctrl+B on all of them makes), as
 // its type's `levels` say (components/heading/: up, down, boldDown). Each is turned as its block menu
 // turns it (convertBlock: a new element standing for it, its block id, colors and words with their
@@ -909,8 +947,8 @@ export function headingShifts(root, way) {
   for (const host of root.querySelectorAll(HEADING)) {
     if (host.closest(LEFT_OUT) || !isHost(host) || !convertible(host)) continue;
     const levels = BLOCK_TYPES[typeOf(host)]?.levels;
-    const type = levels?.[way];
-    if (type && targetsOf(host).includes(type)) shifts.push({ host, type, bold: way === "down" && Boolean(levels.boldDown) });
+    const type = way === "down" && levels?.markdownDown && offers(levels.markdownDown) ? levels.markdownDown : levels?.[way];
+    if (type && targetsOf(host).includes(type)) shifts.push({ host, type, bold: type === "paragraph" && Boolean(levels.boldDown) });
   }
   return shifts;
 }

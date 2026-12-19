@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>template, noscript and friends</title>
+<style>
+  .note { color: #555; }
+  /* a comment with <b>tags</b> in it */
+</style>
+</head>
+<body>
+<p class="note">Ordinary text first.</p>
+<template id="row">
+  <tr><td>text inside a template is not page text</td></tr>
+</template>
+<noscript>
+  <p>Text inside noscript: scripting is on in the page, off in a projection.</p>
+</noscript>
+<textarea rows="3">
+ the first newline of a textarea is dropped by the parser
+ and this &amp; stays an entity in the value</textarea>
+<pre>
+the first newline of a pre is dropped too
+  and the indentation is text
+</pre>
+<svg viewBox="0 0 120 40" width="120" height="40">
+  <text x="4" y="24">svg text node</text>
+</svg>
+<iframe srcdoc="&lt;p&gt;text inside an srcdoc attribute&lt;/p&gt;" width="200" height="40"></iframe>
+<script type="application/json" id="data">{"title": "a JSON block is data, not text", "html": "<p>no</p>"}</script>
+<p>Ordinary text last.</p>
+</body>
+</html>
