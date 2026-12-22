@@ -170,7 +170,9 @@ const registrationProblems = (tree, exe) => {
   const same = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}: ${JSON.stringify(got)} (wanted ${JSON.stringify(want)})`); };
   for (const type of fileTypes) {
     same(value(`Classes\\${type.progId}\\shell\\open\\command`), ["String", `"${exe}" -- "%1"`], `${type.progId}'s command`);
-    same(value(`Classes\\${type.progId}\\DefaultIcon`), ["String", `"${exe}",0`], `${type.progId}'s icon`);
+    // The format's document icon the installer put beside the app (resources\doc-icons\<name>.ico, 0.5.2), else the app's own.
+    const icon = type.icon ? path.win32.join(path.win32.dirname(exe), "resources", "doc-icons", `${type.icon}.ico`) : exe;
+    same(value(`Classes\\${type.progId}\\DefaultIcon`), ["String", `"${icon}",0`], `${type.progId}'s icon`);
     const name = value(`Classes\\${type.progId}`)?.[1];
     if (![type.names.zh, type.names.en].includes(name)) wrong.push(`${type.progId}'s name: ${name}`);
     same(value(`Classes\\${type.ext}\\OpenWithProgids`, type.progId), ["None", ""], `${type.ext}\\OpenWithProgids\\${type.progId}`);
