@@ -9,10 +9,10 @@ A Gallery document is ordinary HTML that you write; the `gallery` command turns 
 
 ## Before anything: the gallery command
 
-This skill is Gallery 0.5.2's. It needs `@heycys/gallery` ^0.5.2: 0.5.2 or a later 0.5.x.
+This skill is Gallery 0.5.3's. It needs `@heycys/gallery` ^0.5.3: 0.5.3 or a later 0.5.x.
 
 - Update on request: `gallery update --json`. Check only: `gallery update --check --json`, then stop. See [install.md](references/install.md).
-- Run `gallery --version` once per conversation. Missing? Check desktop first, then ask the user (no need when they already said to install) before `npm i -g @heycys/gallery@^0.5.2`. Fallback: `npx -y @heycys/gallery@^0.5.2 doctor`. If older than `^0.5.2` takes, ask the user before updating. A version newer than `^0.5.2` takes means this skill is the older one: install nothing.
+- Run `gallery --version` once per conversation. Missing? Check desktop first, then ask the user (no need when they already said to install) before `npm i -g @heycys/gallery@^0.5.3`. Fallback: `npx -y @heycys/gallery@^0.5.3 doctor`. If older than `^0.5.3` takes, ask the user before updating. A version newer than `^0.5.3` takes means this skill is the older one: install nothing.
 - `技能：已把…` updated a skill to match it: tell the user. For `技能：…` or `新版本：…`, tell the user once, and update nothing without their yes unless they already said to. Continue the task.
 - Every command names a document by its file's path or an address the user gives: no workspace, slug, `--workspace` or `gallery init` (Gallery 0.4's).
 - Run commands in the foreground without `timeout`, background job or `Start-Process`. Ask the user to allow `gallery *` (`gallery.cmd *` in PowerShell); in PowerShell 5.1 give no `2>&1`. Resolve `references/` and `sdk/` from this file's folder.

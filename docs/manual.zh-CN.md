@@ -23,9 +23,9 @@ gallery skill install
 
 `gallery skill install` 把和这个版本配套的 Skill 写到 Agent 读 Skill 的地方：Claude Code 是 `~/.claude/skills/gallery`（设置了 `CLAUDE_CONFIG_DIR` 时是它下面的 `skills/gallery`），Codex 是 `~/.codex/skills/gallery`（设置了 `CODEX_HOME` 时是它下面的）；两个都装了就两个都写，都没有就写 Claude Code 的。`--agent claude|codex` 只写一个，`--project` 写进当前项目的 `.claude/skills/gallery`（或 `.codex/skills/gallery`，Codex 是否读项目里的 Skill 还没有验证），`--dir <文件夹>` 写到任意文件夹（用于别的 Agent）。写过的文件夹都记在本机的一个小清单里（`skill-folders.json`，放在 Gallery 的数据文件夹里，见下面的“文件夹和文档”：Windows 在 `%LOCALAPPDATA%\gallery`），`gallery --version` 连同它们一起检查。以后升级 `gallery` 不用再运行这条命令，旧的 Skill 会跟上来（见下面的“更新”）；Skill 没变时它什么都不做。也可以不用命令，把 `gallery-skill-<版本>.zip` 解压到 Agent 的 Skill 目录。
 
-只给 Agent 装了 Skill 也可以。Agent 会先找 `gallery` 命令，找不到时再查桌面版自带的命令。如果两处都没有，Agent 会在你同意后用 `npm i -g @heycys/gallery@^0.5.2` 安装。
+只给 Agent 装了 Skill 也可以。Agent 会先找 `gallery` 命令，找不到时再查桌面版自带的命令。如果两处都没有，Agent 会在你同意后用 `npm i -g @heycys/gallery@^0.5.3` 安装。
 
-- macOS、Linux 上 `npm i -g` 报 `EACCES`（npm 的全局目录属于系统）：不要用 `sudo`，执行 `npm config set prefix ~/.npm-global`，把 `~/.npm-global/bin` 加进 `PATH`，重开终端再装；或者每个命令都写成 `npx -y @heycys/gallery@^0.5.2 <命令>`（每次慢几秒，适合不能全局安装的沙箱和 CI）。
+- macOS、Linux 上 `npm i -g` 报 `EACCES`（npm 的全局目录属于系统）：不要用 `sudo`，执行 `npm config set prefix ~/.npm-global`，把 `~/.npm-global/bin` 加进 `PATH`，重开终端再装；或者每个命令都写成 `npx -y @heycys/gallery@^0.5.3 <命令>`（每次慢几秒，适合不能全局安装的沙箱和 CI）。
 - Windows PowerShell 提示“禁止运行脚本”（`gallery.ps1`）：改用 `gallery.cmd`，或者执行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
 - 命令名很短，在 Agent 的权限设置里允许一次 `gallery *` 就够了。
 
@@ -39,8 +39,8 @@ gallery skill install
 
 桌面版自带运行环境和 Gallery 命令，可以直接安装。它和 npm 版默认共用同一个本地服务和数据文件夹。请从 [Gallery 发布页](https://github.com/Heycys/gallery/releases) 下载对应版本的安装包，在发布说明中查看这一版的签名和公证情况。
 
-- Windows x64 下载 `Gallery-Setup-<版本>-x64.exe`。0.5.2 的 Windows 安装包为未签名预览版。
-- Mac 打开苹果菜单里的“关于本机”查看芯片。Apple 芯片下载 `Gallery-<版本>-arm64.dmg`，Intel 下载 `Gallery-<版本>-x64.dmg`。0.5.2 的两个 Mac 安装包都使用 Developer ID 签名并通过 Apple 公证。
+- Windows x64 下载 `Gallery-Setup-<版本>-x64.exe`。0.5.3 的 Windows 安装包为未签名预览版。
+- Mac 打开苹果菜单里的“关于本机”查看芯片。Apple 芯片下载 `Gallery-<版本>-arm64.dmg`，Intel 下载 `Gallery-<版本>-x64.dmg`。0.5.3 的两个 Mac 安装包都使用 Developer ID 签名并通过 Apple 公证。
 - 附件里的 `SHA256SUMS.txt` 列着每个安装包的 SHA-256，下载后可以核对：Mac 在终端里 `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`，Windows 用 `Get-FileHash <文件>`，再和它比。装了 GitHub CLI 的，`gh attestation verify <文件> -R Heycys/gallery` 能证明它是公开仓库的 GitHub Actions 从这个标签构建出来的。
 - 一个版本刚在 Release 页发布的二三十分钟里，安装包可能还没传完。
 

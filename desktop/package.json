@@ -1,7 +1,7 @@
 {
   "name": "gallery-desktop",
   "productName": "Gallery",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "description": "Gallery's desktop app: an Electron window around the local Gallery server (docs/desktop.md).",
   "author": "Heycys",
