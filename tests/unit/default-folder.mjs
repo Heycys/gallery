@@ -194,7 +194,7 @@ try {
   assert.equal(readFolders().folders.length, 1, "registered once");
 
   // The starter passes gallery check; gallery new with no path says to name one (or to add a folder) and makes nothing.
-  const env = { ...process.env, GALLERY_NO_BROWSER: "1" };
+  const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" };
   const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { env, encoding: "utf8", timeout: 120_000, cwd: base });
   const checked = gallery("check", path.join(missing.folder, zh));
   assert.equal(checked.status, 0, checked.stderr + checked.stdout);
@@ -342,7 +342,7 @@ try {
   const contents = reads.filter((file) => path.basename(file) !== ".gitignore").map((file) => path.relative(library, file).split(path.sep).join("/")).sort();
   assert.ok(reads.some((file) => path.basename(file) === ".gitignore"), "the .gitignore read");
   assert.deepEqual([...new Set(contents)], ["旧文档/doc.html", "看板/report.html"], `only the .gitignore files and, of a folder holding a pair, its .html (its first 64 KB): ${contents.join(", ")}`);
-  assert.deepEqual({ ...preview, folders: undefined }, { documents: 9, html: 3, data: 2, text: 1, legacy: 1, folders: undefined, gitignored: 1, obsidian: true, cut: false, workspaces: 1 }, "two Markdown, three pages (a Gallery one among them, unread; the plain page with its data one), two tables, one plain text file (that data: the old document's doc.json none apart), one old document; the old workspace passed over, counted apart");
+  assert.deepEqual({ ...preview, folders: undefined }, { documents: 9, html: 3, data: 2, text: 1, legacy: 1, folders: undefined, gitignored: 1, obsidian: true, cut: false, coverage: { state: "complete" }, workspaces: 1 }, "two Markdown, three pages (a Gallery one among them, unread; the plain page with its data one), two tables, one plain text file (that data: the old document's doc.json none apart), one old document; the old workspace passed over, counted apart");
 
   // ---------- 4. 选择文件夹's hook (the scenarios'): the dialog's answer without a dialog ----------
   assert.deepEqual(await pickFolder({ env: { GALLERY_FOLDER_PICKER: library } }), { ok: true, path: library });

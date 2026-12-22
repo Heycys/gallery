@@ -5,14 +5,15 @@ import { preference, setPreference } from "../../../shared/preferences.mjs";
 // 支持把更多的拖出来，或外面的拖进更多选项卡里面，这个是全局，这样用户就可以自己自定义这个面板了): which buttons stand on the bar, in
 // its rows of four (two, one for three or fewer: barRows; one button at least), and which are rows of its 更多, in their
 // order. 更多 itself is always the last place of the bar's last row and the type row (转换为) below the rows is not one of them. Two kinds of page, two orders, each with its own buttons: a Gallery
-// document's and a Markdown page's (a page whose profile has neither colors nor underline: profile.mjs). The reader's order
+// document's and a Markdown page's (a page of a profile: profile.mjs). The reader's order
 // is a preference of the UI (shared/preferences.mjs formatBarOrder, formatBarOrderMarkdown), one for every document, in
 // localStorage, which the workbench and every page share. Pure but for read() and keep(); tests/unit/format-bar-order.mjs holds it.
 //
 // An order is { bar: [id], more: [id] }, an id a button's (its data-tool): the brush, a mark, a panel's button, a block made
 // from the selected text (a type of FROM_SELECTION), 复制为富文本 (rich) and 批注 (annotate). A Markdown page of an Obsidian vault has
 // 高亮 (highlight, ==…==) too, first in 更多 (the bar's seven places the user's order of 2026-12-16): a page of no vault has not that
-// button (bar.mjs `has`), its place none of what it shows.
+// button (bar.mjs `has`), its place none of what it shows. Since 052-md-marks a Markdown page has 文字颜色 and 下划线 too (<span
+// style>, <u>), the last rows of its 更多: the bar the user's order as it was, a reader's kept order given them there (parseOrder).
 
 /** The bar's places for buttons: two rows of four, the last 更多's. */
 export const BAR_PLACES = 7;
@@ -37,7 +38,7 @@ export const ORDERS = {
   markdown: {
     key: "formatBarOrderMarkdown",
     bar: ["brush", "bold", "italic", "strike", "clear", "code", "formula"],
-    more: ["highlight", "link", "annotate"],
+    more: ["highlight", "link", "annotate", "color", "underline"],
   },
 };
 

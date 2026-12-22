@@ -541,7 +541,7 @@ export async function folderEmbedPictures(t, context) {
 
   // A Markdown picture of Obsidian's width: 50 wide no side (its HTML would be an icon's); a corner dragged ![替代|N](pic.svg).
   await select(4);
-  t.check(JSON.stringify(await toolsShown()) === JSON.stringify(["展开", "更多"]) && (await page.$$(".ge-image-grip")).length === 4, "50 wide: no 对齐方式, four grips", JSON.stringify(await toolsShown()));
+  t.check(JSON.stringify(await toolsShown()) === JSON.stringify(["标题", "展开", "更多"]) && (await page.$$(".ge-image-grip")).length === 4, "50 wide: no 对齐方式 (its 标题 a figure's, 052-md-image), four grips", JSON.stringify(await toolsShown()));
   await drag(60);
   const before = text;
   text = await file();
@@ -573,7 +573,7 @@ export async function folderEmbedPictures(t, context) {
   t.check(Math.abs(box.w - shaped) <= 1 && Math.abs(box.h - (shaped * 80) / 120) <= 1, "drawn at its width, its picture's own shape", JSON.stringify({ box, shaped }));
   text = now;
   await select(5);
-  t.check(JSON.stringify(await toolsShown()) === JSON.stringify(["展开", "更多"]), "a Markdown picture of a height: no 对齐方式 (the HTML of a side says no height)", JSON.stringify(await toolsShown()));
+  t.check(JSON.stringify(await toolsShown()) === JSON.stringify(["展开", "更多"]), "a Markdown picture of a height: no 对齐方式 and no 标题 (the HTML of a side or a figure says no height)", JSON.stringify(await toolsShown()));
   await drag(40);
   now = await file();
   const tall = Number(/^!\[200x100\|(\d+)\]\(pic\.svg\)$/m.exec(now)?.[1]);

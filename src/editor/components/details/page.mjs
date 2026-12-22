@@ -2,7 +2,7 @@ import { firstHost, newHost } from "../../page/core.mjs";
 import { caretAt, editable } from "../../page/caret.mjs";
 import { addStyle } from "../../page/ui.mjs";
 import { capsFor } from "../registry.mjs";
-import { detailsContent, detailsTitle } from "./index.mjs";
+import { FILE_OPEN, detailsContent, detailsTitle } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // 折叠列表 on the page. A block turned into one goes into its content, the title left empty with the
@@ -16,6 +16,7 @@ export function build({ doc, block, inline, inner, one }) {
   // own type's build (a quote of its type).
   if (typeof block.callout === "string") return one({ ...block, type: "obsidianCallout" });
   const details = newDetails(doc);
+  if (block.open === true) details.setAttribute(FILE_OPEN, ""); // a copy of one its file has open: written open
   detailsTitle(details).append(...inline(block.html));
   if (block.blocks.length > 0) detailsContent(details).replaceChildren(...inner(block.blocks));
   return details;

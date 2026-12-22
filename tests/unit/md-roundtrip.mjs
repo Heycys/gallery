@@ -173,7 +173,9 @@ try {
     const marked = await converted('<p id="x" data-block-id="b1">甲<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="1"><sup>1</sup></span></p><section class="doc-md-footnotes"><div class="doc-md-footnote" data-md-footnote="1"><p>注</p></div></section>');
     assert.equal(marked.text.trim(), "甲[^1]\n\n[^1]: 注");
     assert.deepEqual(marked.counts, { looks: 1 });
-    assert.deepEqual(await converted('<p class="doc-align-center" data-block-id="b2">居中</p>'), { text: "居中\n", counts: { looks: 1 } });
+    // A paragraph of an alignment (052-md-align): in a run's <div align>, nothing said lost; one of a color besides, its color lost.
+    assert.deepEqual(await converted('<p class="doc-align-center" data-block-id="b2">居中</p>'), { text: '<div align="center">\n\n居中\n\n</div>\n', counts: {} });
+    assert.deepEqual(await converted('<p class="doc-text-red doc-align-center" data-block-id="b2">居中</p>'), { text: '<div align="center">\n\n居中\n\n</div>\n', counts: { looks: 1 } });
     // A span of a style alone (the page shows it in the nearest color of the kit's): its tags as written, not its words.
     assert.deepEqual(await converted('<p>有 <span style="color:red">红字</span> 的段落</p>'), { text: '有 <span style="color:red">红字</span> 的段落\n', counts: {} });
     // A table of the file's own HTML whose first row is no header (Markdown's table has one): as written; one with a header

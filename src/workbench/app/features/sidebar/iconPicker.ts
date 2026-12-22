@@ -31,6 +31,8 @@ interface Request {
   pictures: boolean;
   /** 能用图片时，那份文档的 slug */
   slug?: string;
+  /** 从设置窗口里打开（设置 › 组件列表 › 高亮块的新建图标）：框要盖在设置窗口上面 */
+  overDialog?: boolean;
   onPick: (value: string | null) => void;
 }
 
@@ -66,7 +68,7 @@ addEventListener('message', event => {
 function finish(refocus: boolean) {
   const was = current;
   current = null;
-  frame?.classList.remove('open');
+  frame?.classList.remove('open', 'over-dialog');
   pickerStore.set({ owner: null });
   if (!was) return;
   was.release();
@@ -85,6 +87,7 @@ export async function openIconPicker(request: Request) {
   closePopover();
   const id = ++serial;
   current = { ...request, id, release: holdPeek() };
+  frame?.classList.toggle('over-dialog', Boolean(request.overDialog));
   pickerStore.set({ owner: request.owner });
   // 框 10 秒还没好（连不上本地服务）：不等了，说一声，下次重新建
   const ready = Promise.race([ensureFrame().then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 10000))]);
@@ -98,6 +101,7 @@ export async function openIconPicker(request: Request) {
   }
   if (current?.id !== id || !frame?.contentWindow) return;
   if (!request.anchor.isConnected) { finish(false); return; }
+  frame.classList.toggle('over-dialog', Boolean(request.overDialog));
   const box = request.anchor.getBoundingClientRect();
   frame.focus();
   frame.contentWindow.postMessage({

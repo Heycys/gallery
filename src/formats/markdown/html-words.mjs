@@ -51,7 +51,16 @@ export function htmlWordsSplice(md, node, part, was, now) {
   if (source !== node.value) return { reason: "readonly" };
   const place = sanitizeHtml(source, { words: true }).words[part];
   if (!place) return { reason: "map" };
-  const read = readText(md, start + place.start, start + place.end);
+  return wordsSpliceAt(md, start + place.start, start + place.end, was, now);
+}
+
+/**
+ * The splice of the words in md[from, to) (a text of HTML: its escapes read as HTML reads them) changed from `was` to `now`:
+ * the characters that changed, where they are (htmlWordsSplice's; a figure's caption's, put.mjs, where the block stands in a
+ * container, its line's prefix before it). { start, end, text } or { reason: "map" } (its words are not `was`).
+ */
+export function wordsSpliceAt(md, from, to, was, now) {
+  const read = readText(md, from, to);
   if (read.map((each) => each.ch).join("") !== was) return { reason: "map" };
   let head = 0;
   while (head < was.length && head < now.length && was[head] === now[head]) head++;
@@ -61,7 +70,7 @@ export function htmlWordsSplice(md, node, part, was, now) {
   // the whole reference, written again as the characters it reads as.
   while (head > 0 && head < read.length && read[head - 1].start === read[head].start) head--;
   while (tail > 0 && was.length - tail > 0 && read[was.length - tail - 1].start === read[was.length - tail].start) tail--;
-  const from = head < read.length ? read[head].start : start + place.end;
-  const to = was.length - tail > head ? read[was.length - tail - 1].end : from;
-  return { start: from, end: to, text: escapeWords(now.slice(head, now.length - tail)) };
+  const first = head < read.length ? read[head].start : to;
+  const last = was.length - tail > head ? read[was.length - tail - 1].end : first;
+  return { start: first, end: last, text: escapeWords(now.slice(head, now.length - tail)) };
 }

@@ -25,6 +25,8 @@ export const startRename = (slug: string, scope: RenameScope) => renamingStore.s
 /** 改名框收起（换了页面，输入框随它被拿掉时没有失焦事件）：不然回到那一页时框又冒出来 */
 export const stopRename = () => renamingStore.set(null);
 export const useRenaming = (slug: string, scope: RenameScope) => useStore(renamingStore, key => key === keyOf(slug, scope));
+/** 开着的改名框是哪一处的（`<scope>:<slug>`，没有时 null）：一栏的视口窗口让那一行一直画着（columnWindow.ts） */
+export const useRenamingKey = () => useStore(renamingStore, key => key);
 /** 有没有改名框开着（哪一处都算）：普通网页的「修改网页标题」没写成要重开框时，别处已经开着一个就不重开（hi-title） */
 export const renamingNow = () => renamingStore.get() !== null;
 

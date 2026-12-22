@@ -254,7 +254,7 @@ export async function folderCodeFile(t, { openHome, waitFor, workbenchPost }) {
   t.check(bare.status === 200 && bare.body.opened === false && bare.body.why === "refused", "a .sh asked for by its path: refused with no program set", JSON.stringify(bare));
 
   // A code file dropped on the desktop app or opened by its full path, in no folder of the sidebar: a file opened by itself (the
-  // sidebar's 单独打开的文件), the same text page, its colours, edited as any.
+  // sidebar's 临时文件), the same text page, its colours, edited as any.
   const loosePath = path.join(t.root, "loose-code", "tool.ts");
   await write(loosePath, "export const loose: boolean = true; // alone\n");
   const loose = await workbenchPost(t, "loose", { path: loosePath });

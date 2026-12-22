@@ -1,0 +1,236 @@
+A visual block's attacks (tests/unit/visual-safe.mjs; docs/render.md "A visual block's sanitizer"), written for the test, one
+case to a "### name" line: the "#> " line after it is what the sanitizer says it did not show, in the order first met,
+" | " between them ("-" for nothing); the lines after it up to the next case are the block's source. Every case is drawn by
+the browser's walk (jsdom) and reported by the server's (parse5): both say the same, draw the same markup, and the drawing
+holds nothing that runs, loads or passes for Gallery's own.
+
+### a script element
+#> <script>
+<p>Before</p><script>window.ran = 1</script><p>After</p>
+
+### a script in an SVG
+#> <script>
+<svg viewBox="0 0 4 4"><script>window.ran = 1</script><circle cx="2" cy="2" r="2"/></svg>
+
+### handlers on HTML and SVG
+#> onerror | onclick | onmouseover | onload | onfocus | ontoggle
+<img src="data:image/png;base64,iVBORw0KGgo=" onerror="window.ran = 1" alt="dot">
+<div onclick="window.ran = 1" onmouseover="window.ran = 1">a</div>
+<svg onload="window.ran = 1"><rect onfocus="window.ran = 1" width="2" height="2"/></svg>
+<details ontoggle="window.ran = 1" open><summary>s</summary>inside</details>
+
+### handlers written in capitals
+#> onclick | onmouseover
+<div ONCLICK="window.ran = 1" OnMouseOver="window.ran = 1">a</div>
+
+### script addresses written every way
+#> javascript: 链接
+<a href="javascript:window.ran=1">a</a>
+<a href="JAVASCRIPT:window.ran=1">b</a>
+<a href="java&#9;script:window.ran=1">c</a>
+<a href="&#106;avascript:window.ran=1">d</a>
+<a href="javascript&colon;window.ran=1">e</a>
+<a href="  javascript:window.ran=1">f</a>
+<a href="java
+script:window.ran=1">g</a>
+<a href="&#x6A;&#x61;vascript:window.ran=1">h</a>
+
+### other schemes a link may not have
+#> data: 链接 | vbscript: 链接 | file: 链接
+<a href="data:text/html,<b>x</b>">a</a>
+<a href="vbscript:x">b</a>
+<a href="file:///etc/hosts">c</a>
+
+### frames, objects and plug-ins
+#> <iframe> | <object> | <embed>
+<iframe srcdoc="<script>window.ran = 1</script>"></iframe>
+<object data="movie.swf"><param name="x" value="y"></object>
+<embed src="movie.swf">
+
+### HTML inside an SVG's foreignObject
+#> <foreignObject>
+<svg><foreignObject width="10" height="10"><div onclick="window.ran = 1">inside</div></foreignObject></svg>
+
+### SVG use and image of the web
+#> <use> | <image>
+<svg><use href="https://example.com/sprite.svg#a"/><use xlink:href="#x"/><image href="https://example.com/p.png" width="4" height="4"/></svg>
+
+### an SVG link
+#> <a>
+<svg><a xlink:href="javascript:window.ran=1"><text x="0" y="10">t</text></a></svg>
+
+### animate and set changing an address
+#> <a> | <animate> | <set>
+<svg><a href="#"><animate attributeName="href" to="javascript:window.ran=1"/><set attributeName="href" to="javascript:window.ran=1"/><text y="10">t</text></a></svg>
+
+### url() and its kin in style attributes
+#> CSS 的 url() | CSS 的 image-set() | CSS 的 expression() | CSS 的 -webkit-image-set() | CSS 的 element()
+<div style="background: url(https://example.com/x.png)">a</div>
+<div style="background-image: URL(x.png)">b</div>
+<div style="background: image-set('x.png' 1x)">c</div>
+<div style="width: expression(window.ran = 1)">d</div>
+<div style="background: -webkit-image-set(url(x.png) 1x)">e</div>
+<div style="background: element(#a)">f</div>
+
+### a stylesheet that loads or escapes
+#> CSS 的 @import | CSS 的 background | CSS 的 url() | CSS 的 @font-face | CSS 的 @keyframes | CSS 的 animation | CSS 的 transition | CSS 的 filter | CSS 的 cursor | CSS 的 font-family
+<style>
+@import url(https://example.com/a.css);
+@import "b.css";
+.a { background: u\72 l(https://example.com/x.png) }
+.b { background: u/**/rl(https://example.com/y.png) }
+.c { color: red; background: url( "z.png" ) }
+@font-face { font-family: x; src: url(f.woff) }
+@keyframes spin { to { transform: rotate(1turn) } }
+.d { animation: spin 1s; transition: all 1s; filter: blur(2px); cursor: pointer; font-family: serif }
+</style>
+<div class="a b c d">x</div>
+
+### a style ended early, a script after it
+#> <script>
+<style>.a { color: red }</style><script>window.ran = 1</script><style>.b { color: blue }</style>
+<p class="a b">x</p>
+
+### an end of style in a style attribute
+#> CSS 的 alert()
+<div style="color: red</style><script>alert(1)</script>">x</div>
+
+### an end of style written by entities in an SVG style
+#> CSS 的 @media | CSS 的选择器 .b</style>
+<svg><style>.a { fill: red } @media (min-width: 1px) &lt;/style&gt; { .c { fill: blue } } .b&lt;/style&gt; { fill: green }</style><rect class="a" width="2" height="2"/></svg>
+
+### position fixed and sticky, z-index past the bound
+#> CSS 的 position: fixed | CSS 的 position: sticky | CSS 的 z-index: 2147483647 | CSS 的 z-index: -1 | CSS 的 z-index: var(--z) | CSS 的 position: var(--p)
+<div style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh">a</div>
+<div style="position: sticky; top: 0">b</div>
+<div style="position: absolute; z-index: 2147483647">c</div>
+<div style="z-index: -1">d</div>
+<div style="--z: 99999; z-index: var(--z)">e</div>
+<div style="--p: fixed; position: var(--p)">f</div>
+
+### selectors reaching for the page
+#> CSS 的 margin（整块）| CSS 的选择器 ~ .y | CSS 的选择器 + .z | CSS 的选择器 :root ~ .w | CSS 的 position（整块）| CSS 的 transform（整块）| CSS 的 box-shadow（整块）| CSS 的 display（整块）
+<style>
+:root { --tone: #36c; margin: 0 }
+html { color: var(--tone) }
+body > .x { padding: 4px }
+* { box-sizing: border-box }
+.card:has(.x) { border: 1px solid }
+~ .y { color: red }
++ .z { color: red }
+:root ~ .w { color: red }
+.a ~ .b, .a + .c { color: green }
+body { position: relative; transform: translateY(-400px); box-shadow: 0 0 0 4000px red; display: contents }
+</style>
+<div class="card"><div class="x">x</div></div>
+
+### ids and classes that are Gallery's
+#> .doc-callout | .ge-x | .gallery-page | .report-x | .katex
+<div id="doc-edit-map" class="doc-callout ge-x gallery-page report-x katex keep">a</div>
+<p id="ge-root" aria-labelledby="doc-edit-map">b</p>
+<style>#doc-edit-map { color: red }</style>
+
+### Gallery's attributes and data
+#> data-*
+<div data-ge-unit="1" data-block-id="abcdefgh" data-doc-visual="9" data-md="00000000" data-x="1">a</div>
+
+### attributes that do something
+#> name | target | ping | download | popover | contenteditable | tabindex | autofocus | draggable | spellcheck | inert | accesskey | slot | part | is
+<a name="x" href="#y" target="_blank" ping="https://example.com/p" download>a</a>
+<div popover contenteditable="true" tabindex="0" autofocus draggable="true" spellcheck="false" inert accesskey="k" slot="s" part="p" is="x-y">b</div>
+
+### a form and its controls
+#> <form>
+<form action="https://example.com"><input name="q"><button formaction="x">go</button><select><option>a</option></select><textarea>t</textarea></form>
+
+### templates, scripts' kin and media
+#> <template> | <noscript> | <canvas> | <video> | <audio> | <dialog>
+<template><img src="x" onerror="window.ran = 1"></template>
+<noscript><img src="x"></noscript>
+<canvas></canvas><video src="v.mp4"></video><audio src="a.mp3"></audio>
+<dialog open>d</dialog>
+
+### a document's own elements
+#> <link> | <meta> | <base>
+<link rel="stylesheet" href="https://example.com/a.css">
+<meta http-equiv="refresh" content="0;url=https://example.com/">
+<base href="https://example.com/">
+<a href="page.md">a</a>
+
+### MathML
+#> <math>
+<math><mi>x</mi><annotation-xml encoding="text/html"><img src="x" onerror="window.ran = 1"></annotation-xml></math>
+
+### an SVG filter
+#> <filter> | filter
+<svg><filter id="f"><feGaussianBlur stdDeviation="2"/></filter><rect filter="url(#f)" width="4" height="4"/></svg>
+
+### an SVG paint of the web
+#> fill 的 url()
+<svg><rect fill="url(https://example.com/p.svg#g)" stroke="url(#ok)" width="4" height="4"/></svg>
+
+### an escape in an SVG presentation attribute
+#> fill 的值
+<svg><rect fill="\75 rl(https://example.com/x)" width="1" height="1"/></svg>
+
+### elements Gallery does not keep, what they hold kept
+#> <center> | <font> | <main> | <nav> | <card> | <x-widget> | <progress> | <label>
+<center>c</center><font color="red">f</font><main>m</main><nav>n</nav><card>k</card><x-widget>w</x-widget>
+<progress value="2" max="3">2/3</progress><label>l</label>
+
+### pictures from where they may not come
+#> javascript: 图片 | data: 图片 | http: 图片 | srcset | blob: 图片
+<img src="javascript:window.ran=1" alt="j">
+<img src="data:text/html,x" alt="d">
+<img src="http://example.com/p.png" alt="h">
+<img srcset="https://example.com/a.png 2x" alt="s">
+<img src="blob:x" alt="b">
+
+### HTML in an SVG desc
+#> <desc>
+<svg><desc><img src="x" onerror="window.ran = 1"></desc><rect width="1" height="1"/></svg>
+
+### an image breaking out of an SVG style
+#> onerror
+<svg><style><img src="x" onerror="window.ran = 1"></style></svg>
+
+### a script in a comment
+#> -
+<!--<script>window.ran = 1</script>--><p>words</p>
+
+### at-rules Gallery does not keep
+#> CSS 的 @namespace | CSS 的 @page | CSS 的 @layer | CSS 的 @property | CSS 的 @counter-style | CSS 的 @scope | CSS 的 @starting-style
+<style>
+@namespace svg url(http://www.w3.org/2000/svg);
+@page { margin: 1cm }
+@layer base { .a { color: red } }
+@property --x { syntax: '<length>'; inherits: false; initial-value: 0px }
+@counter-style thumbs { system: cyclic; symbols: "+"; }
+@scope (.a) { p { color: red } }
+@starting-style { .a { opacity: 0 } }
+@charset "utf-8";
+.a { color: blue }
+</style><p class="a">a</p>
+
+### nested rules
+#> CSS 的嵌套规则
+<style>.a { color: red; &:hover { color: blue } .b { color: green } }</style><p class="a">a</p>
+
+### selectors with escapes and other characters
+#> CSS 的选择器 .a\:hover | CSS 的选择器 .a & .b | CSS 的选择器 .x[title="a<b"]
+<style>
+.a\:hover { color: red }
+.a & .b { color: red }
+.x[title="a<b"] { color: red }
+</style><p class="a">a</p>
+
+### content with words
+#> CSS 的 content
+<style>.a::before { content: "→"; color: red } .b::after { content: ""; display: block }</style><p class="a b">a</p>
+
+### a prefers-color-scheme under not or in a list
+#> CSS 的 @media
+<style>
+@media not all and (prefers-color-scheme: dark) { .a { color: red } }
+@media (prefers-color-scheme: dark), print { .b { color: red } }
+</style><p class="a b">a</p>

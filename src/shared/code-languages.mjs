@@ -3,9 +3,15 @@
 // without one looks like (自动识别). In src/shared, so that what reads it is one: the kit's code.js, a code block
 // pasted from Notion (the page editor's clipboard/import/to-blocks.mjs) and the editor's tests.
 
-/** In the order the language menu lists them; id: what data-language holds; words: what finds it. */
+/**
+ * In the order the language menu lists them; id: what data-language holds; words: what finds it. `gallery` is the visual block
+ * (可视化块, 0.5.2): a code block of that language whose code is empty or starts with `<` the kit draws as HTML, CSS and SVG
+ * (src/render/kit/visual.js); its code is colored as HTML. Only a block's own data-language says it, never 自动识别 (no title's
+ * extension, no look of its code: code-grammars.mjs autoLanguage).
+ */
 export const LANGUAGES = [
   { id: 'text', name: '纯文本', words: 'text plain txt 纯文本 chunwenben cwb' },
+  { id: 'gallery', name: '可视化块', words: 'gallery 可视化 keshihua ksh visual' },
   { id: 'bash', name: 'Bash', words: 'bash shell sh zsh shellscript' },
   { id: 'css', name: 'CSS', words: 'css' },
   { id: 'html', name: 'HTML', words: 'html htm' },
@@ -36,8 +42,13 @@ export const languageId = (name) => {
 /** Whether the kit knows a language by this name. */
 export const knownLanguage = (name) => LANGUAGES.some((language) => language.id === languageId(name));
 
+/** The language of a visual block (可视化块): what its data-language holds, any case. */
+export const VISUAL_LANGUAGE = 'gallery';
+/** Whether a language (any case) is the visual block's. */
+export const visualLanguage = (name) => languageId(name) === VISUAL_LANGUAGE;
+
 /**
- * The language code looks like: one of LANGUAGES but text, or null when it looks like none of them
+ * The language code looks like: one of LANGUAGES but text and gallery (HTML looks like HTML), or null when it looks like none of them
  * (or is too short to tell). What a code block without a language of its own is highlighted as.
  */
 export function guessLanguage(text) {

@@ -7,6 +7,13 @@
 /** The class of a code block (div.doc-code) whose long lines scroll, each on one line. */
 export const NOWRAP = "doc-code--nowrap";
 
+/**
+ * The class of a code block (div.doc-code) whose title row is hidden (0.5.2, notes 6.4: 显示标题 off): its title kept, its code
+ * from its top edge as a block of no title's, never folded, no fold of its lines' structures (src/shared/code-view.mjs). A Markdown
+ * fence writes it showtitle=false, a fence of no title is one (src/shared/code-fence.mjs).
+ */
+export const NOTITLE = "doc-code--notitle";
+
 /** The attribute on a code block that says the lines whose structure is folded: their numbers (1-based), ascending, spaces between. */
 export const FOLDED_LINES = "data-folded-lines";
 const FOLDED_NUMBERS = /^[1-9]\d{0,5}( [1-9]\d{0,5}){0,499}$/;

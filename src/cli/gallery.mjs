@@ -69,6 +69,8 @@ const MODULES = {
   revert: () => import("./revert.mjs"),
   doctor: () => import("./doctor.mjs"),
   emoji: () => import("./emoji.mjs"),
+  // 设置 › 组件列表 › 文件图标: Gallery 原生 and the file icon themes imported from VS Code extensions.
+  "icon-theme": () => import("./icon-theme.mjs"),
   // The folders in the sidebar (docs/folders.md "The commands").
   folder: () => import("./folder.mjs"),
   // The hosts that show Gallery's documents in windows of their own (docs/folders.md "The hosts"): their keys, grants, and what a panel can do with a file.
@@ -78,10 +80,10 @@ const MODULES = {
 };
 // The commands that never make 我的文档 (the default folder, src/server/default-folder.mjs ensureDefaultFolder): stop only stops
 // what runs; skill, preview, doctor and status read; folder changes the machine's registry of folders alone; migrate turns old
-// workspaces into folders (and must not make 我的文档 where it is one). Nor does a command whose words are files alone
+// workspaces into folders (and must not make 我的文档 where it is one); icon-theme changes the file icons alone. Nor does a command whose words are files alone
 // (namesFilesAlone: check, set, history, revert, notes, export of a file; list of a folder), but new and open of one, which may
 // make it in 我的文档.
-const MAKES_NOTHING = new Set(["stop", "startup", "update", "skill", "preview", "doctor", "status", "read", "folder", "migrate", "host"]);
+const MAKES_NOTHING = new Set(["stop", "startup", "update", "skill", "preview", "doctor", "status", "read", "folder", "migrate", "host", "icon-theme"]);
 // A word naming a file (./markdown-docs.mjs namesFile's rule, spelt out here so that nothing more is loaded than the format rows,
 // pure data): an .html (a page's whole address, http://…, is none: a folder's ~fp- address in it is), a file of an extension of
 // another format's row (a .md, a .csv, .tsv, .jsonl or .ndjson, a plain text file: .txt, .log, .json, .yaml, .yml, isTextName's rule;

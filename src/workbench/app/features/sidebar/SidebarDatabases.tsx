@@ -14,7 +14,8 @@ import { setMobileOpen } from '../../state/sidebar';
  * 这篇文档在侧栏里出现的每一行（文件夹那一栏、收藏、合集、单独打开的文件）下面都列；换到别的文档就没了。一个多维表格一行，缩进比文档深一级，没有箭头、不能收起，
  * 行首是多维表格的图标，名字是页面按前面最近的标题定的（重名的带 2、3）。点一下（回车、空格也行）是把它整页打开（命令 database-full，页面报回 full），
  * 这时那一行是当前项（灰底），文档那一行不再是当前项；退出整页（Esc、整页按钮、再点文档那一行）后当前项回到文档那一行。没有 ＋ 和 ···，右键没有菜单，不能拖、不能改名、不能移动：
- * 行上没有 data-id、data-scope，useTreeDnd.ts 和别的认条目的地方都认不出它。钩子：.row.db-row[data-database=块 id 或 #n]，外面一层 .db-rows[data-doc=条目]
+ * 行上没有 data-id、data-scope，useTreeDnd.ts 和别的认条目的地方都认不出它。钩子：.row.db-row[data-database=块 id 或 #n][data-doc=条目]；收藏、合集、「临时文件」里
+ * 外面还有一层 .db-rows[data-doc=条目]，本地文件夹那一栏里没有（一栏是扁平的一列：它们是行模型里文档那一行后面的几行，SidebarFolder.tsx ColumnDatabaseRow，树里的一项）
  */
 const NONE: PageDatabase[] = [];
 
@@ -63,7 +64,8 @@ export function DatabaseRows({ entry, rows, depth }: { entry: string; rows: { li
   );
 }
 
-function DatabaseRow({ entry, one, depth, selected }: { entry: string; one: PageDatabase; depth: number; selected: boolean }) {
+/** 一个多维表格那一行；level（本地文件夹那一栏给）：它是树里的一项（role="treeitem"、aria-level），别处是一个按钮 */
+export function DatabaseRow({ entry, one, depth, selected, level }: { entry: string; one: PageDatabase; depth: number; selected: boolean; level?: number }) {
   const open = () => void openDatabase(entry, one.key);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -72,11 +74,13 @@ function DatabaseRow({ entry, one, depth, selected }: { entry: string; one: Page
   return (
     <div
       className={cls('row db-row', selected && 'selected')}
-      role="button"
+      role={level === undefined ? 'button' : 'treeitem'}
+      aria-level={level}
       tabIndex={0}
       aria-current={selected ? 'page' : undefined}
       style={{ '--depth': depth } as CSSProperties}
       data-database={one.key}
+      data-doc={entry}
       onClick={open}
       onContextMenu={e => e.preventDefault()}
       onKeyDown={onKeyDown}

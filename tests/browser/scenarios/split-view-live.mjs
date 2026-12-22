@@ -766,7 +766,7 @@ export async function splitLiveBackSoon(t, helpers) {
 
 // splitLiveRefusedTyping (the visual check's V1, V4): the document view's words not written (its saves failing), the source pressed:
 // the swap refused (said under the source); typed in the source slowly after, a character each 150 ms, twelve: each said with all
-// of them (the same notice, with 下载成文件), none lost. The document's warning stays on both plain bars and on the shared tab
+// of them (the same notice, with 下载成文件), none lost. The document's warning stays on both panes' strips (the dot of the one shared tab) and on the shared tab
 // when folded, even with focus on the source. The server back and the source pressed again: all twelve put in where they were typed.
 export async function splitLiveRefusedTyping(t, helpers) {
   const { waitFor } = helpers;
@@ -778,26 +778,25 @@ export async function splitLiveRefusedTyping(t, helpers) {
   t.check(await waitFor(t, async () => (await f.read("甲.md")).includes("丁的第二段。左"), 8000), "左 in the file: the document view writes", await f.read("甲.md"));
   const before = await f.read("甲.md");
   const warning = "离线：修改暂存在浏览器";
+  // Each pane's bar is a strip of the one shared tab since 0.5.2 (not the plain bar with its saved-state words): the state is the dot after the tab's name.
   const badges = () => t.page.evaluate(() => ["a", "b"].map((pane) => {
-    const badge = document.querySelector(`.report-pane[data-pane="${pane}"] > .topbar:not(.tb-tabbed) .session-badge`);
-    if (!badge) return null;
-    const visible = badge.getClientRects().length > 0 && getComputedStyle(badge).visibility === "visible";
-    const bar = badge.closest(".topbar");
-    const style = getComputedStyle(bar);
-    const width = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    return { text: badge.textContent, warn: badge.classList.contains("warn"), visible, width };
+    const bar = document.querySelector(`.report-pane[data-pane="${pane}"] > .topbar.tb-tabbed`);
+    if (!bar) return null;
+    const dot = bar.querySelector(".doc-tab.active .doc-tab-dot");
+    const visible = Boolean(dot) && dot.getClientRects().length > 0 && getComputedStyle(dot).visibility === "visible";
+    return { dot: Boolean(dot), text: dot?.getAttribute("aria-label") ?? null, warn: Boolean(dot?.classList.contains("warn")), visible };
   }));
-  const warned = async () => (await badges()).every((badge) => badge?.visible && badge.warn && badge.text === warning);
+  const warned = async () => (await badges()).every((badge) => badge?.dot && badge.visible && badge.warn && badge.text === warning);
   const fail = await holdBack(t, (request) => posted(request, "/edit/commit"), "fail");
   const typed = "一二三四五六七八九十甲乙";
   try {
     t.check(await pressEnd(t, "a", "丁的第二段。左"), "the document view pressed again");
     await t.page.keyboard.type("离线");
-    t.check(await waitFor(t, warned, 8000), "the failed save is visible on both panes' plain bars", say(await badges()));
+    t.check(await waitFor(t, warned, 8000), "the failed save is visible on both panes' strips", say(await badges()));
     t.check(await pressEnd(t, "b", "丁的第一段。"), "the source pressed");
     t.check(await waitFor(t, async () => (await state(t)).focus === "b", 3000), "the focus on the source");
     await t.sleep(600);
-    t.check(await warned(), "both bars still warn with focus on the source", say(await badges()));
+    t.check(await warned(), "both strips still warn with focus on the source", say(await badges()));
     for (const ch of typed) {
       await t.page.keyboard.type(ch);
       await t.sleep(150);
@@ -813,7 +812,7 @@ export async function splitLiveRefusedTyping(t, helpers) {
       return dot?.getAttribute("aria-label") === warning && dot.getClientRects().length > 0;
     }, warning), "folded: the visible source tab still warns of the document's failed save");
     await wide();
-    t.check(await waitFor(t, warned, 3000), "both plain bars still warn after unfolding", say(await badges()));
+    t.check(await waitFor(t, warned, 3000), "both strips still warn after unfolding", say(await badges()));
   } finally {
     await fail.stop();
   }
@@ -822,9 +821,8 @@ export async function splitLiveRefusedTyping(t, helpers) {
   t.check(await pressEnd(t, "b", "丁的第一段。"), "the source pressed again");
   t.check(await waitFor(t, async () => (await f.read("甲.md")).includes(`丁的第一段。${typed}`), 10000), "the right come: all twelve in the file where they were typed", await f.read("甲.md"));
   t.check((await f.read("甲.md")) === doc("甲", `丁的第一段。${typed}`, "丁的第二段。左离线"), "each side's text saved exactly once, in its own paragraph", await f.read("甲.md"));
-  // A narrow split bar hides the muted saved label, never a warning.
-  t.check(await waitFor(t, async () => (await badges()).every((badge) =>
-    badge?.text === "已保存" && !badge.warn && badge.visible === (badge.width > 440)), 5000), "both bars clear the warning and show saved where space allows", say(await badges()));
+  // Saved is no dot at all on a strip: both strips clear the warning.
+  t.check(await waitFor(t, async () => (await badges()).every((badge) => badge && !badge.dot), 5000), "both strips clear the warning (saved: no dot)", say(await badges()));
   t.check(await waitFor(t, async () => !(await toastWords(t)).includes(NOT_WRITTEN), 4000), "the notice taken away", await toastWords(t));
   const errors = t.takeErrors().filter((text) => !/Failed to load resource: net::ERR_FAILED/.test(text)); // (the commits failed on purpose)
   t.check(errors.length === 0, "no page errors but the commits failed on purpose", errors.join(" | "));

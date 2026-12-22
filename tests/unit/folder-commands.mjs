@@ -37,7 +37,7 @@ const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 // The process's own data folder, put back at the end (a part below reads the commands' registry in this process: 5a-F2 found that,
 // left, it made folder-activity's home read another data folder than its runtime's in kit:check's one process).
 const dataBefore = process.env.GALLERY_DATA_DIR;
-const env = { GALLERY_DATA_DIR: data, GALLERY_WORKSPACE: workspace, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" };
+const env = { GALLERY_DATA_DIR: data, GALLERY_WORKSPACE: workspace, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" };
 const gallery = async (args, { cwd = notes, extra = {} } = {}) => {
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd, env: { ...process.env, ...env, ...extra } });
@@ -77,7 +77,7 @@ const findingsOf = (text, dialect = {}) => {
   // HTML block that shows nothing or stands in a quote; the footnotes' area and each footnote (of any number of paragraphs) editable.
   const named = (text, dialect = {}) => [...unitTags(renderView(parseMarkdown(text), { doc: "doc-abcdefgh", name: "t.md", dialect }).text).values()].map((unit) => unit.name);
   let names = named("# T\n\n段落\n\n- [ ] 待办\n\n<div>x</div>\n\n> 引\n> - 列\n\n```js\nx\n```\n\n1. 一\n\n> [!NOTE]\n> 注意\n\n[^1]: 一段。\n\n[^2]: 一段\n\n    二段\n\n</div>\n\n> <div>\n> 引里\n> </div>\n");
-  assert.deepEqual(names, ["文本", "待办列表", "待办项", "HTML 块", "引用", "文本", "列表", "列表项", "代码块", "编号列表", "列表项", "GitHub 提示（note）", "文本", "HTML 块（只读）", "引用", "HTML 块（只读）", "脚注区", "脚注的定义", "文本", "脚注的定义", "文本", "文本"], names.join("、"));
+  assert.deepEqual(names, ["文本", "待办列表", "待办项", "HTML 块", "引用", "文本", "列表", "列表项", "代码块", "编号列表", "列表项", "提示块（note）", "文本", "HTML 块（只读）", "引用", "HTML 块（只读）", "脚注区", "脚注的定义", "文本", "脚注的定义", "文本", "文本"], names.join("、"));
   names = named("> [!tip] 标题\n> 内容\n", { wikilinks: true, obsidian: true });
   assert.deepEqual(names, ["Obsidian 标注（tip）", "文本"], names.join("、"));
 

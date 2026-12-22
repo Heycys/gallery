@@ -248,7 +248,7 @@ button.row-icon:hover, .row.picking button.row-icon { background: var(--bacTerTr
   display: flex; align-items: center; justify-content: flex-end; color: var(--sidIco);
 }
 .row-chevron svg { width: 12px; height: 12px; stroke-width: 1.8; transition: transform .13s ease-out; }
-.node.open > .row .row-chevron svg { transform: rotate(90deg); }
+.row[aria-expanded="true"] > .row-chevron svg { transform: rotate(90deg); } /* 展开着的行（本地文件夹那一栏是扁平的一列，没有包着它和下一层的 .node；合集、扩展的行上也有 aria-expanded） */
 .row-chevron:hover { color: var(--texPri); }
 /* 标题优先：它要多宽给多宽，放不下时由样式在末尾用 … 收住；右边的灰字（.row-tag）只用标题剩下的地方，也一样（下面）。
    ＋ 和 ··· 靠右（margin-left: auto），和一栏标题右边的两个按钮（.sec-actions）同一个右边距，竖直对齐 */
@@ -320,6 +320,10 @@ body.dragging button.row-icon:hover { background: transparent; }
   opacity: .9; font-size: 14px; white-space: nowrap; overflow: hidden;
 }
 .drag-ghost .t { overflow: hidden; text-overflow: ellipsis; }
+/* 拖出窗口（useTreeDnd.ts、dragOut.ts）：指针出了窗口，影子贴在窗口边上淡下去（和标签拖出窗口时一样淡，tab-bar.css [data-leaving]）；
+   桌面版交给系统以后影子收起（系统画它的拖动图） */
+.drag-ghost[data-leaving] { opacity: var(--off, .45); }
+.drag-ghost[hidden] { display: none; }
 /* 本地文件夹的条目拖着时影子上的徽标（3p，照用户确认的合集设计稿 9.7 第 7 条：「移动文件」，灰底小字，不另起颜色；只排顺序时没有徽标，用户 2026-12-17 让去掉了「调整位置」）。
    影子下面不带字（用户 2026-12-18 第 86 条：原来的 .drag-where 那一行「移到「…」」拿掉了） */
 .drag-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; margin-left: -2px; border-radius: 10px; background: var(--fill); color: var(--texPri); font-size: 12px; font-weight: 500; }
@@ -337,8 +341,9 @@ body.dragging button.row-icon:hover { background: transparent; }
 :is(.ws-btn,.g-sidebar-row) svg { flex: none; width: 18px; height: 18px; color: var(--sidIco); }
 :is(.ws-btn,.g-sidebar-row):hover, :is(.ws-btn,.g-sidebar-row).menu-open { background: var(--fillQuiet); }
 body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillStrong); }
+/* 列表密度（设置 › 外观）：紧凑 26、标准 30、宽松 34，每档差 4px（用户 2026-12-21：宽松原来 36，“比紧凑到标准的跨度大，应该一致”） */
 .sidebar[data-density="compact"] .sb-scroll .row { height: 26px; padding-block: 2px; }
-.sidebar[data-density="roomy"] .sb-scroll .row { height: 36px; }
+.sidebar[data-density="roomy"] .sb-scroll .row { height: 34px; }
 .ws-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 768px) {
@@ -346,8 +351,25 @@ body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillS
 }
 
 /* 状态提示与数据源连接状态 */
+/* 一栏的视口窗口（0.5.2 文件树 ⑤，SidebarFolder.tsx ColumnRows、columnWindow.ts）：300 行以下每一行外面的 .row-slot 不生成盒子，排版和原来一样；
+   超过 300 行时 .folder-rows 撑着整栏的高度，.row-slot 绝对定位在它那一行的位置上（flow-root：行下面的 1px、说明的上下边距算在里面） */
+.row-slot { display: contents; }
+.folder-rows.windowed { position: relative; }
+.folder-rows.windowed > .row-slot { display: flow-root; position: absolute; left: 0; right: 0; }
+/* 分页的层里还没读到的一行（WaitRow）：和别的行一样高、一样往里缩，图标那一格一个淡灰的小方块，名字那里一段淡灰的条；不能选、不能拖，悬停、按下都没有底色 */
+.row.row-wait { cursor: default; background: none !important; }
+.row-wait-icon { flex: none; width: 14px; height: 14px; margin: 0 10px 0 4px; border-radius: 4px; background: var(--fillQuiet); }
+.row-wait-bar { flex: 0 1 auto; width: 45%; max-width: 160px; height: 8px; border-radius: 4px; background: var(--fillQuiet); }
 .sb-note { margin: 4px 16px; font-size: 13px; color: var(--texSec); }
 .sb-note.inset { margin: 2px 8px 4px; padding-left: 8px; }
+/* 一栏没读全（①，SidebarFolder.tsx FolderGaps）：第一层最后一两行小一号的淡灰字，路径长了在任意处折行 */
+.sb-note.folder-gaps { font-size: 12px; line-height: 1.5; color: var(--texTer); overflow-wrap: anywhere; }
+.sb-note.folder-gaps[data-kind="root"] { font-size: 13px; color: var(--texSec); }
+/* 展开的一层自己还没读到（③，SidebarFolder.tsx FolderDirect）：这一层最后一行小一号的淡灰字，缩进跟着这一层 */
+.sb-note.folder-direct { font-size: 12px; color: var(--texTer); padding-left: calc(8px + var(--depth, 0) * 16px); }
+/* 还没读到的文件夹（③，FolderUnknownRow）：名字淡一些，右边一个淡灰的「?」，悬停时也不让给按钮（它没有） */
+.row.folder-unknown .row-title { color: var(--texSec); }
+.row-tag.row-unknown-mark { color: var(--texTer); }
 /* 本地文件夹的根换成了另一个文件夹：一句话下面两个扁平的按钮（接回、重新添加） */
 .folder-replaced-acts { display: flex; gap: 2px; margin: 4px 0 0 -8px; }
 .folder-replaced-acts .dialog-btn { height: 26px; padding: 0 8px; font-size: 13px; }
@@ -446,6 +468,8 @@ body:not(.dragging) .sb-add-folder:active { background: var(--fillStrong); }
    关着时完全透明、不接指针（不用 visibility：焦点要能进去），框说它的选择器摆好了（shown）才显出来。在弹出菜单那一层（1000），提示条（2500）和提示（3000）在它上面 */
 .icon-picker-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1000; background: transparent; opacity: 0; pointer-events: none; }
 .icon-picker-frame.open { opacity: 1; pointer-events: auto; }
+/* 从设置窗口里打开（新建高亮块的图标，ComponentSettings.tsx）：盖在设置窗口（settings.css 1400）上面 */
+.icon-picker-frame.over-dialog { z-index: 1500; }
 
 /* 文件夹设置…（FolderSettings.tsx，P4b；2026-12-06 照用户的话整理了三回：“感觉有些乱，保存按钮放到右上角”、“字太多了，这些灰色字，都不要写，光标可以停那一会以黑色框提示词出现”、
    “这个选项卡不需要加保存按钮”；2026-12-13：“太宽了”，改成宽 300）：菜单一样的卡片，宽 300。最上面一行是「文件夹设置」（14px、500）和文件夹的名字（灰，放不下时 … 收住）。
@@ -488,7 +512,19 @@ body:not(.dragging) .sb-add-folder:active { background: var(--fillStrong); }
 .folder-check svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .folder-check.on svg { opacity: 1; }
 .folder-switch .folder-field-error { margin-top: 0; padding-bottom: 4px; }
-.folder-formats + .folder-field-error { margin-top: 6px; }
+.folder-formats + .folder-field-error, .folder-format-add + .folder-field-error { margin-top: 6px; }
+/* 添加新格式（0.5.2，用户 2026-12-21）：小块下面一个淡灰的文字按钮（加号 16px 和字，次要的字色），扁平、没有边框、平时没有底，指针在上面灰底（--bacIntTra）、
+   字深一档，按下去再深一点；和小块的左边对齐（灰底伸出去 6px）。点了在设置卡片旁边开一张小卡片（.folder-format-draft，菜单一样的外壳 .menu.menu-sub）：
+   宽 260，名称、后缀两项和设置卡片里的「附件位置」一样（名字 14px，输入框在它下面 6px），红字在下面，按钮靠右（保存是淡蓝底的主按钮，编辑时左边多一个淡红底的删除） */
+.folder-format-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 0 -6px; height: 28px; padding: 0 8px 0 6px; border-radius: 8px; font: inherit; font-size: 14px; line-height: 20px; color: var(--texSec); cursor: pointer; }
+.folder-format-add svg { width: 16px; height: 16px; }
+.folder-format-add:hover, .folder-format-add[aria-expanded="true"] { background: var(--bacIntTra); color: var(--texPri); }
+.folder-format-add:active { background: var(--bacPre); }
+.menu.folder-format-draft { width: 260px; min-width: 0; padding: 12px 12px 10px; }
+.folder-format-draft-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.folder-format-draft-actions .dialog-btn { height: 28px; padding: 0 12px; }
+.folder-format-draft-delete { margin-right: auto; }
+.menu.folder-format-menu { min-width: 0; width: max-content; }
 
 /* 合集（3b，SidebarCollections.tsx，照用户确认的合集设计稿第二版：B 的结构、A 的克制）：行就是侧栏条目的样子（.row），行上没有来源（来源在悬停提示、
    菜单底部、打开后的顶部路径里）。合集那一行（子合集也是）收着时右边是它引用了几个文件（淡灰），悬停时让给 ＋ ···；普通文件夹收着时右边的数字同一个样子；

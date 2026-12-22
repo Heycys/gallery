@@ -502,7 +502,7 @@ try {
 // ---------- the commands: read numbers its lines; check skips it ----------
 try {
   const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-  const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_LANGUAGE: "zh", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "default"), GALLERY_ASSETS_DIR: path.join(temporary, "assets") };
+  const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_LANGUAGE: "zh", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "default"), GALLERY_ASSETS_DIR: path.join(temporary, "assets") };
   const file = path.join(root, "refs.bib");
   const read = await run(process.execPath, [bin, "read", file], { env });
   assert.match(read.stdout, /^refs\.bib（LaTeX 源文件，3 行）/, read.stdout);

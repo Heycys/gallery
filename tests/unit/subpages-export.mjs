@@ -306,7 +306,7 @@ try {
     const run = promisify(execFile);
     const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
     const cli = path.join(outside, "cli");
-    const env = { ...process.env, GALLERY_DATA_DIR: path.join(cli, "data"), GALLERY_ASSETS_DIR: path.join(cli, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(cli, "home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_PREVIEW: "1" };
+    const env = { ...process.env, GALLERY_DATA_DIR: path.join(cli, "data"), GALLERY_ASSETS_DIR: path.join(cli, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(cli, "home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_PREVIEW: "1" };
     delete env.GALLERY_WORKSPACE;
     const gallery = async (args) => {
       try {

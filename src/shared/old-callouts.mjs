@@ -1,6 +1,7 @@
 import { attr, elementsOf } from "./html-tree.mjs";
 import { escapeAttribute } from "./escape.mjs";
-import { CALLOUT, CALLOUT_FOLD, CALLOUT_FOLDED, CALLOUT_HEAD, CALLOUT_LABEL, CALLOUT_TYPE, calloutName } from "./components/markdown.mjs";
+import { ALERT, CALLOUT, CALLOUT_FOLD, CALLOUT_FOLDED, CALLOUT_HEAD, CALLOUT_LABEL, CALLOUT_TYPE, calloutName } from "./components/markdown.mjs";
+import { CALLOUT_KIND, CALLOUT_KINDS } from "./components/callout.mjs";
 
 // An Obsidian callout as Gallery wrote one before 2026-12-17, in the weeks 0.5.0 was being made (never released): a
 // disclosure's shell, details.doc-details marked with its type (data-md-callout, data-md-meta, data-md-fold), `open` unless its
@@ -87,4 +88,29 @@ export function oldCalloutSplices(node, source) {
     splices.push({ start: end(content).startOffset, end: end(content).endOffset, text: "" });
   }
   return splices;
+}
+
+// GitHub's alert as a Gallery document held it before 0.5.2: a quote marked with its type (blockquote[data-md-alert], the block
+// menu's 类型 of a quote then, or what an Agent wrote as the skill taught it), its blocks in it. Since 0.5.2's notes 6.2 (a quote
+// has no type; 提示块 has GitHub's five) it is the callout of that type, div.doc-callout[data-callout] (src/shared/components/
+// callout.mjs): seen so by the page (src/editor/source/natural.mjs, silently, as the older callout above), the file changing
+// where the reader's edit writes it, by the in-place write's ladder.
+//
+//   <blockquote data-md-alert="warning" data-block-id="b1">…its blocks…</blockquote>
+// is seen as
+//   <div class="doc-callout" data-callout="warning" data-block-id="b1">…its blocks…</div>
+// Its other attributes as written, a class of its after the kit's; a type that is none of the five left as it is (a quote).
+
+/** Whether an element (parse5's) is such a quote, whole: its start and end tags, its type one of GitHub's five. */
+export const isOldAlert = (node) => node?.tagName === "blockquote" && CALLOUT_KINDS.includes(attr(node, ALERT)) && complete(node);
+
+/** The splices of `source` that make such a quote the callout of its type (above): [{ start, end, text }], or null for one that is none. */
+export function oldAlertSplices(node, source) {
+  if (!isOldAlert(node)) return null;
+  const at = node.sourceCodeLocation;
+  const names = ["doc-callout", ...classesOf(node).filter((name) => name !== "doc-callout")].join(" ");
+  return [
+    { start: at.startTag.startOffset, end: at.startTag.endOffset, text: `<div class="${escapeAttribute(names)}" ${CALLOUT_KIND}="${attr(node, ALERT)}"${keptAttributes(node, source, [ALERT, CALLOUT_KIND])}>` },
+    { start: at.endTag.startOffset, end: at.endTag.endOffset, text: "</div>" },
+  ];
 }

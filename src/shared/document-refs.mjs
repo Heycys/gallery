@@ -30,6 +30,36 @@ export function ruleRefs(name) {
 const OLD = ruleRefs("assets");
 let current = OLD;
 
+/**
+ * A Markdown document's tests (052-md-table-cells; the format's `refsOf`, editor/formats.mjs markdownFormat): the old layout's
+ * for everything (its pictures, files, links and page blocks checked as before: a Markdown page's own picture test is its
+ * format's `pictures`), but a picture amid a table cell's words (`cellPicture`, source/blocks.mjs cellPictureProblem, the
+ * page's components/table/ and page/table/pictures.mjs), which is any picture its .md names by a path from its folder, as
+ * GitHub and Obsidian read `![alt](src)` there: the relative rule's, by its text alone (../figures/x.png; the folder's media
+ * route holds it to the folder's root when it serves it, as it does an image block's). The same object always (`byText`: its
+ * tests are its text's alone, so that a scan made under them is kept across requests, editor/service.mjs keepScanOf, as one
+ * made under none was before), its page told so by name (`told`: its edit map's `rule`, toldRefs).
+ */
+// So are a file block's file and an embed's (052-md-links, 0.5.2's notes 6.5: `[报告.pdf](附件/报告.pdf)<!-- gallery:file -->`, an HTML or PDF
+// file's `<!-- gallery:embed -->`), by the relative rule's text (its hidden parts and secrets refused, an embed's an HTML or PDF file:
+// resource-rules.mjs partsRefusal, TAKES) and no character an attribute written as the components write it would break on (`"`,
+// `<`, `>`); and a page block's address (`[页面](其他.md)<!-- gallery:mention -->`), the relative rule's (mentionTakes: a web
+// page, `#block`, a document by a path from the folder; its Native ID, where the page gives one, taken but never written: a
+// Markdown file keeps none, src/shared/degrade.mjs degradeInline).
+const RELATIVE = rulesOf("relative");
+const CARDS = new Set(["file", "embed"]);
+export const MARKDOWN_REFS = Object.freeze({
+  ...OLD, told: "markdown", byText: true, cellPicture: (value) => RELATIVE.file(value, "picture"),
+  file: (value, purpose = "any") => (CARDS.has(purpose) ? typeof value === "string" && !/["<>]/.test(value) && RELATIVE.file(value, purpose) : OLD.file(value, purpose)),
+  mention: (href, target = null) => RELATIVE.mention(href, target),
+});
+
+/** The tests a page is told by name (its edit map's `rule`): a Markdown document's (MARKDOWN_REFS), else a rule's (ruleRefs). */
+export const toldRefs = (name) => (name === MARKDOWN_REFS.told ? MARKDOWN_REFS : ruleRefs(name));
+
+/** Whether a cell's picture may name `value` by the tests of now: `cellPicture` where they have one, else a picture file of theirs. */
+export const cellPictureFile = (value) => (current.cellPicture ? current.cellPicture(value) : current.file(value, "picture"));
+
 /** The tests of the document being worked on (the old layout's unless setRefs or withRefs said otherwise). */
 export const refs = () => current;
 

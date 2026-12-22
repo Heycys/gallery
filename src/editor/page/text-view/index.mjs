@@ -197,6 +197,8 @@ const barOf = () => ({
   tools: surface ? [{ id: "search", label: t("查找"), icon: "search", on: findShown() }, ...(json?.mode === "tree" ? [] : [{ id: "view", label: t("显示"), icon: "font", open: reading.menuOpen }]), ...(parts?.tools() ?? []), ...(mdOutline?.tools() ?? []), ...(texOutline?.tools() ?? [])] : [],
   facts: factsOf(),
   ...(locked() ? { readOnly: locked() } : {}),
+  // A JSON's tree's 展开层级 (0.5.2, ./json.mjs levels): the top bar's 更多 › 展开层级 draws its card of it, while the tree shows.
+  ...(json?.levels() ? { levels: json.levels() } : {}),
   // A Markdown file shown as its raw text for want of being read as a document (A6): the top bar keeps the source view's tools and
   // facts but offers no document view to switch to.
   ...(fallback ? { fallback } : {}),
@@ -1071,6 +1073,9 @@ function ready() {
         // 复制引用给 Agent from the top bar's 更多: the reference's text for the workbench to write (./line-ref.mjs); a long one, or one
         // with a line cut, asked on this page ({ ok: false, reason: "asking" }), its card writing it. Not of a JSON's tree.
         "copy-ref": async () => (lineRef && surface && json?.mode !== "tree" ? lineRef.command() : { ok: false, reason: "missing" }),
+        // A JSON's tree's 展开层级 from the top bar's 更多 (0.5.2, ./json.mjs level): { level } chosen for this file (1…, "all"), or
+        // { apply: true }: the level shown made every JSON's (应用到全部).
+        ...(json ? { "json-level": async (fields = {}) => json.level(fields) } : {}),
         // A split window's role for this page (split-live, ../split-follow.mjs; docs/workbench.md "Split view, the writer follows the
         // focus"): `follow` (the file's other view beside writes, the focus there; this page handed in what waited first, the
         // workbench's prepare-close): read at once (./gate.mjs lend), the file shown as each write leaves it; `write` (the focus here, the
@@ -1369,6 +1374,8 @@ events.onmessage = (event) => {
   const text = String(event.data);
   // 字体大小 (T3): another tab of this file chose one, or the default of every text page changed (设置为全局默认).
   if (text.startsWith("text-look ")) return void reading.toldSize(text.slice(10).trim());
+  // A JSON's tree's 展开层级 (0.5.2): another tab of this file chose one, or the default of every JSON changed (应用到全部).
+  if (text.startsWith("json-level ")) return void json?.toldLevel(text.slice(11).trim());
   // The source view's own stream (src/server/folder-source.mjs): the hash of the bytes its page reads, read again when it is another.
   if (source) {
     // Its notes written (another tab, the document view, an Agent's gallery notes): read again where the version is another.

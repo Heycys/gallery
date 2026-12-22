@@ -10,8 +10,8 @@ import { ReportView } from './features/report/ReportView';
 import { CollectionMissing, FavoriteMissing } from './features/report/CollectionMissing';
 import { SearchModal } from './features/search/SearchModal';
 import { TransferHost } from './features/transfer/TransferDialogs';
+import { AgentSendHost } from './features/annotate/AgentSend';
 import { WritingPreferencesHost } from './features/preferences/WritingPreferences';
-import { FileAssocHost } from './features/preferences/FileAssoc';
 import { followUpdateCheck } from './features/preferences/update-check';
 import { PresentationHost } from './features/present/Presentation';
 import { IsolatedPreviewHost } from './features/isolated/IsolatedPreview';
@@ -28,6 +28,7 @@ import { sidebarStore } from './state/sidebar';
 import { followUpdates } from './state/updates';
 import { followWorkspace } from './workspace/live';
 import { followDesktop } from './desktop';
+import { miniWindow } from './windowKind';
 import { refreshWorkspace, workspaceStore } from './workspace/store';
 import { followLanguage } from './workspace/commands';
 import { t } from '../../shared/i18n/index.mjs';
@@ -44,11 +45,13 @@ function supportsEditing() {
 /**
  * 工作台布局：侧栏（报告目录）+ 主区（顶栏 + 报告 iframe）；各种浮层挂在最外层。
  * React 只管工作台；报告正文由 iframe 里报告页自己的编辑器管理。
+ * 桌面版的小窗口（windowKind.ts，0.5.2）没有侧栏：不画它（连同左边缘浮出的感应条），顶栏照侧栏收起的样子，左头是返回箭头（Topbar.tsx）
  */
 export function App() {
   const sb = useStore(sidebarStore);
   const sandbox = useStore(workspaceStore, state => state.sandbox);
-  const collapsed = sb.mobile || !sb.expanded;
+  const mini = miniWindow();
+  const collapsed = mini || sb.mobile || !sb.expanded;
   useGlobalShortcuts();
 
   useEffect(() => {
@@ -95,8 +98,8 @@ export function App() {
 
   return (
     <>
-      <div className={cls('app', collapsed && 'sb-collapsed', !sb.mobile && !sb.expanded && 'peekable')}>
-        <Sidebar />
+      <div className={cls('app', collapsed && 'sb-collapsed', !mini && !sb.mobile && !sb.expanded && 'peekable')}>
+        {!mini && <Sidebar />}
         <main className="main">
           {sandbox && <div className="sandbox-banner" title={sandbox}>{t('沙盒')}</div>}
           <ReportView />
@@ -107,9 +110,9 @@ export function App() {
       <PopoverHost />
       <SearchModal />
       <TransferHost />
+      <AgentSendHost />
       <WritingPreferencesHost />
       <SettingsHost />
-      <FileAssocHost />
       <PresentationHost />
       <IsolatedPreviewHost />
       <HistoryHost />

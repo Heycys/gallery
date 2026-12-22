@@ -111,7 +111,8 @@ The workbench script is an ES module that exports `activate(api)`. Gallery impor
 
 - `api.slot('topbar-end')`: this extension's own container before the favorite button (also on custom pages). No topbar is added to online webpages.
 - `api.slot('sidebar-footer')`: its own container above Settings.
-- `api.onRoute(callback)`: immediately reports the current route, then changes; returns an unsubscribe function. Value: `{kind, ws, slug, link, title}`. For a document `ws` is its folder's id (`fp-…`) and `slug` the document's id in it; `link` is the workbench URL.
+- `api.onRoute(callback)`: immediately reports the current route, then changes; returns an unsubscribe function. Value: `{kind, ws, slug, link, title, document}`. For a document in a folder `ws` is its folder's id (`fp-…`) and `slug` the document's file id; for a file opened by itself (临时文件) `ws` is `fp-` followed by that file's own id, not a folder's. Treat `ws` as opaque: never check its shape. `document` (Gallery 0.5.2) is `{ ref, fileId, folder, loose, format }` for an open document (`folder` null for a file opened by itself), and null for anything else; `link` is the workbench URL.
+- `api.version`: `2` from Gallery 0.5.2, which added `api.documents`, `api.notes` and `api.selection` (below); absent before.
 - `await api.token()`: the token for authenticated API requests.
 - `api.fetch(path, init)`: a request to this extension's backend (below), with the token added; returns the browser's `Response`. `api.backend` is the backend's address, an absolute URL ending in `/`.
 - `api.settings`: the current values of the extension's settings (below), a frozen `{ key: value }` (`{}` with none). `api.onSettings(callback)`: immediately reports the values, then each change; returns an unsubscribe function.
@@ -177,6 +178,67 @@ At most 50 settings. The controls are greyed while the extension is disabled; th
 - **Command line:** `gallery extension settings <id>` prints each setting with its value and the file; `gallery extension settings <id> uniformLook=false` sets one as the switch does (`true`/`false`, `on`/`off`), refused while the extension is disabled; `--json` for a program. `gallery extension list --json` gives each extension's `settings` values.
 
 A user's value equal to the default is not kept, so a default changed in a later version reaches those who never changed it. A key removed from `settings` drops its value; renaming a key starts it again from its default.
+
+## Documents, notes and the selection
+
+From Gallery 0.5.2 (`api.version === 2`) the workbench script reads documents through `api.documents`, `api.notes` and `api.selection`. Each resolves to `{ ok: true, … }` or `{ ok: false, reason, message? }`, and never throws for a bad reference. The reasons are:
+
+- `offline`: Gallery is not reachable, or it refused the token.
+- `ref`: not a reference Gallery reads.
+- `missing`: the document is gone (deleted, or its folder removed).
+- `rebind`: an old 0.4 reference that the migration records do not name exactly once.
+
+A reference is any of these:
+
+- `route.document`, or the route itself;
+- resolve's `ref`: `~fp-<folder id>/<file id>`, or `~fp-<file id>/<file id>` for a file opened by itself;
+- a file id;
+- the workbench's address (`#…`, `http://127.0.0.1:<port>/#…`);
+- an old binding `{ ws: "ws-…", slug }`.
+
+Store the `fileId`. It stays the same when the file is renamed or moved to another folder, while the folder part of `ref` follows the file, so resolve it again before each use.
+
+- `await api.documents.resolve(ref?)` (no ref: the current route's document) answers `{ ok, ref, fileId, folder, loose, path, title, format, version, via, actions, open }`:
+  - `folder`: `{ id, name, default? }`, or null for a file opened by itself.
+  - `path`: relative to the folder; for a file opened by itself, its name alone. No answer carries an absolute path.
+  - `version`: the first 16 hex characters of the SHA-256 of the file's bytes, the version `gallery status` and `gallery read --format json` give (null past 64 MB).
+  - `via`: `current`; `merged` (the id was merged into another record: store the new `fileId`); or `migration` (an old reference matched one migration record).
+  - `actions`: what can be asked of the document (`read`, `notes`, `export`).
+  - `open`: `{ saved, conflict }` while a pane shows the document, else null.
+- `await api.documents.list({ folder?, cursor?, limit? })` answers `{ ok, items: [{ ref, fileId, folder, loose, path, title, format }], cursor, total, coverage }`, by folder and path:
+  - `limit` is 100 by default, 200 at most. Pass the answer's `cursor` for the next page; it is null after the last.
+  - With no `folder` (`fp-…`), it lists every added folder's documents, then the files of 临时文件.
+  - `coverage` is `{ complete, folders: [{ id, name, there, complete, state, … }] }`. If `complete` is still false after the last page, a folder was not read whole (`state: "partial"` with its `gaps`, or `"running"` while its first read is on its way). Never take what is not listed for deleted.
+- `await api.documents.export(ref, { format, version? })` answers `{ ok, ref, name, blob, version }`:
+  - `format` is `html` (the offline file), `markdown`, `pdf` or `docx`.
+  - With `version`, a file that is no longer that version is refused: `{ ok: false, reason: "version", version }`, with the version now.
+  - Gallery first saves the open page, as its 导出 does, and compares the version again after exporting.
+  - Hand the blob to the backend with `api.fetch`. For `--allow-images` and `--embeds-as-links` (below), run `gallery export <ref>` in the backend.
+- `await api.notes.list(ref?)` answers `{ ok, ref, fileId, kind, version, notes }`, every note, open and resolved:
+  - Each note is as `gallery notes <file> --json` lists it: `id`, `text`, `quote`, `status` (`open` or `resolved`), and where it is (`blocks` in a Gallery document, `lines` in a Markdown file).
+  - The API only reads. Mark notes done with `gallery notes done <ref> <id>…`.
+- `api.notes.onChange(ref, callback)` reports the notes now, then again whenever the version, a note's id or its status changes. It checks every 3 seconds while the window is visible, and at once when an open page's notes change. A change missed is caught at the next check. Returns an unsubscribe function.
+- `await api.selection.current(ref?)` gives what the user selected in the focused pane: `{ ok, ref, kind: "text" | "blocks", text, truncated, blocks, lines?, version? }`, `text` cut to 200 characters and at most 20 block ids.
+  - It answers only inside a user gesture, such as your button's click handler. Outside one, the reason is `gesture`.
+  - A `ref` other than the focused pane's document gives `other`; nothing selected gives `empty`; no document there gives `none`.
+  - Nothing is broadcast to extensions in the background.
+
+The backend uses the commands, which take the same `ref` (a file opened by itself too): `gallery read <ref>`, `gallery notes <ref> --json`, `gallery export <ref>`.
+
+## Moving an extension from Gallery 0.4
+
+Gallery 0.5 keeps documents as files in folders, and an old workspace's `ws-…` address no longer opens anything. Change an extension written for 0.4 as follows:
+
+| Gallery 0.4 | Gallery 0.5.2 |
+| --- | --- |
+| Checking `route.ws` against `ws-[0-9a-f]{6}` | Treat `ws` as opaque. Use `route.document` (null when no document is open) or `api.documents.resolve(route)`. |
+| `gallery workspaces` | `api.documents.list()`, or `gallery folder list --json` in the backend. |
+| `gallery export <slug> --workspace <ws>` | `gallery export <ref>` in the backend, or `api.documents.export(ref, …)`. |
+| Reading `doc.json` or `report.json` | `api.documents.resolve(ref)`: title, format, version, path. |
+| Reading `annotations.json` | `api.notes.list(ref)`, or `gallery notes <ref> --json` in the backend. Mark notes done with `gallery notes done <ref> <id>…`. |
+| A binding stored as `ws` + `slug` | Call `api.documents.resolve({ ws, slug })` once. On `via: "migration"`, store its `fileId` and use that from then on. On `reason: "rebind"`, ask the user to choose the document again. |
+
+An old reference resolves only where a finished migration recorded what that document became, exactly once. Gallery never guesses by title, by name or by content.
 
 ## Publishing a document on another platform
 

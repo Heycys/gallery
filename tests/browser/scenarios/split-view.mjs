@@ -10,8 +10,8 @@
 //   swapped (order only, nothing loaded); a card open in one pane lifts that pane alone over the dim; a record's bar not borrowed.
 // - splitNarrowCollapse: the window narrowed to 700: only the focus pane shown, the other one hidden but alive (its page not loaded
 //   again, the words typed in it still there, inert, as wide as it was); widened: both back. The line under the top bar (topbar.css
-//   .tb-tabbed and .scrolled) follows each page independently, in --borSec in both themes. It stays under a tab strip,
-//   including the strip for both panes when folded.
+//   .tb-tabbed and .scrolled) is --borSec in both themes: a single pane has it only once scrolled; it stays under a tab strip, so under each
+//   pane's strip side by side (even of one tab, 0.5.2) and under the strip for both panes when folded.
 // - splitWarmBudget: a Markdown page kept behind a tab (C2's warm page) dropped as the window splits; web pages in a pane: the one
 //   shown kept, none behind it.
 import fs from "node:fs/promises";
@@ -313,20 +313,19 @@ export async function splitNarrowCollapse(t, helpers) {
   t.check(await openToSide(t, entries["乙.md"]), "乙 opened to the side");
   const b = await paneFrame(t, waitFor, "b", ids["乙.md"]);
   if (!b) return void t.check(false, "乙 shown in b");
-  // Each side has one tab. Scrolling one of them only shows the line there.
+  // Each side has one tab, and (0.5.2) a strip of it, so each bar has its line at the top as any strip's does; scrolling a page changes nothing.
   for (const pane of ["a", "b"]) {
-    t.check(await scrollPane(t, pane, 0) === 0 && await lineIs(t, waitFor, "0", pane) && (await barLine(t, pane)).split,
-      `pane ${pane} starts at the top without a line`, JSON.stringify(await barLine(t, pane)));
+    t.check(await scrollPane(t, pane, 0) === 0 && await lineIs(t, waitFor, "1", pane) && (await barLine(t, pane)).split && (await barLine(t, pane)).tabbed,
+      `pane ${pane} starts at the top with its strip's line`, JSON.stringify(await barLine(t, pane)));
   }
   for (const [value, pane, other] of [["light", "b", "a"], ["dark", "a", "b"]]) {
     await scheme(t, value);
-    t.check(await scrollPane(t, pane, 300) > 0 && await lineIs(t, waitFor, "1", pane), `${pane} scrolled down: the line`);
     const line = await barLine(t, pane);
-    t.check(line.colour === quietLine[value] && line.shape === scrolledShape && line.scrolled && !line.tabbed,
+    t.check(line.colour === quietLine[value] && line.shape === scrolledShape && line.tabbed,
       `the same thin line as a single pane, ${value}`, JSON.stringify(line));
-    t.check((await barLine(t, other)).opacity === "0", `${other} stays at the top without a line`);
+    t.check(await scrollPane(t, pane, 300) > 0 && await lineIs(t, waitFor, "1", pane) && (await barLine(t, other)).opacity === "1", `${pane} scrolled down: both lines still there`);
     await scrollPane(t, pane, 0);
-    t.check(await lineIs(t, waitFor, "0", pane), `${pane} back at the top: the line fades`);
+    t.check(await lineIs(t, waitFor, "1", pane), `${pane} back at the top: the line stays`);
   }
   await scheme(t, "light");
   // Words typed in a (the focus there), then the focus back on b.
@@ -358,7 +357,7 @@ export async function splitNarrowCollapse(t, helpers) {
   t.check(await waitFor(t, async () => !(await state(t)).folded, 3000), "not folded once wide again");
   now = await panes(t);
   t.check(now.every((pane) => pane.visibility === "visible" && !pane.inert) && Math.abs(now[0].width - now[1].width) <= 1 && (await t.page.$$(".split-divider")).length === 1, "both panes back, half each, the divider between", JSON.stringify(now));
-  t.check((await lineIs(t, waitFor, "0")) && (await barLine(t)).split, "side by side again with one tab each: no line at the top", JSON.stringify(await barLine(t)));
+  t.check((await lineIs(t, waitFor, "1")) && (await barLine(t)).split && (await barLine(t)).tabbed, "side by side again with one tab each: the strip's line at the top", JSON.stringify(await barLine(t)));
   t.check((await origin(a)) === originA, "a's page still the one it was");
   t.check(await waitFor(t, async () => (await fs.readFile(path.join(made.root, "甲.md"), "utf8")).includes("折叠前的字"), 6000), "a's words in its file");
   // Closing the split leaves both tabs in one pane. Only after closing the other tab does the line fade.
@@ -441,9 +440,9 @@ const tabIdOf = (t, slug) => t.page.evaluate(async (slug) => (await import("/src
 
 // splitBars (the user's 2026-12-18 item 88: 左右分屏的时候就是把顶栏也左右分屏了，也就是两个独立的顶栏……每一个屏都没有多标签页的时候，
 // 就是正常的那种显示状态; docs/workbench.md "Split view, the top bars"): two tabs in one pane, a third opened to the side: two bars, the
-// left one with the strip of its own two tabs (the sidebar side, tb-start), the right one plain (its crumb, tb-end, clear of the window's
-// buttons), the same height and bottom, each with its line; each ··· its own; a tab opened in the right pane joins its strip alone;
-// Ctrl+Tab goes round the focus pane's; a tab closed there leaves the split and the right bar plain again; the focus moved by a press
+// left one with the strip of its own two tabs (the sidebar side, tb-start), the right one a strip of its one tab (tb-end, clear of the window's
+// buttons; plain, with its crumb, until 0.5.2), the same height and bottom, each with its line; each ··· its own; a tab opened in the right pane joins its strip alone;
+// Ctrl+Tab goes round the focus pane's; a tab closed there leaves the split and the right bar a strip of its one tab again; the focus moved by a press
 // keeps each pane's tabs; the divider dragged to the left pane's least: its bar does not overflow; a table in the right pane at its least:
 // its tools go into ··· (data-fold, the first rows of the menu), back on the bar once wide; folded at 700 one bar with every tab (the
 // hidden pane's .aside), the hidden pane's bar not drawn; wide again, two bars as before.
@@ -468,7 +467,7 @@ export async function splitBars(t, helpers) {
   let right = barOf(now, "b");
   t.check(left.start && !left.end && left.tabbed && names(left) === "甲,乙" && left.tabs.find((tab) => tab.name.includes("乙"))?.active && !left.tabs.some((tab) => tab.aside),
     "the left bar: the strip of its own two tabs, 乙 shown, nothing marked aside", JSON.stringify(left));
-  t.check(right.end && !right.start && !right.tabbed && right.crumb?.includes("丙") && right.tabs.length === 0, "the right bar: one tab, the plain bar with its crumb", JSON.stringify(right));
+  t.check(right.end && !right.start && right.tabbed && names(right) === "丙" && right.tabs[0].active && right.crumb === null, "the right bar: a strip of its one tab (0.5.2), not the crumb", JSON.stringify(right));
   t.check(left.split && right.split && left.line === "1" && right.line === "1", "each bar side by side with its own line", JSON.stringify(now));
   t.check(left.top === right.top && left.bottom === right.bottom && Math.abs(left.right - right.left) <= 2 && right.right === (await t.page.evaluate(() => innerWidth)),
     "the same height and bottom; the left bar ends where the right one starts, the right one at the window's edge", JSON.stringify(now));
@@ -516,17 +515,17 @@ export async function splitBars(t, helpers) {
   await call(t, "cycleTab", 1);
   t.check(await waitFor(t, async () => (await state(t)).current?.endsWith(ids["丁.md"]), 3000), "and round to 丁, not to a's tabs", JSON.stringify(await state(t)));
 
-  // 丁 closed: the split stays, 丙 shown in b, its bar plain again.
+  // 丁 closed: the split stays, 丙 shown in b, its bar a strip of its one tab again.
   const fourth = await tabIdOf(t, (await state(t)).current);
   await call(t, "closeTab", fourth);
   t.check(await waitFor(t, async () => { const s = await state(t); return s.current?.endsWith(ids["丙.md"]) && s.other?.pane === "a"; }, 5000), "丁 closed: 丙 shown in b, still split", JSON.stringify(await state(t)));
-  t.check(await waitFor(t, async () => { const b = barOf(await bars(t), "b"); return !b.tabbed && b.crumb?.includes("丙"); }, 3000), "the right bar plain again", JSON.stringify(await bars(t)));
+  t.check(await waitFor(t, async () => { const b = barOf(await bars(t), "b"); return b.tabbed && names(b) === "丙" && b.crumb === null; }, 3000), "the right bar a strip of 丙 alone again", JSON.stringify(await bars(t)));
 
   // A press in the left page: the focus there, each pane's tabs as they were.
   t.check(await pressAtEnd(t, "a", "乙的第 1 段"), "a press in a");
   t.check(await waitFor(t, async () => (await state(t)).focus === "a", 3000), "the focus on a");
   now = await bars(t);
-  t.check(names(barOf(now, "a")) === "甲,乙" && !barOf(now, "b").tabbed && barOf(now, "a").start && barOf(now, "b").end, "each pane's tabs and place kept as the focus moves", JSON.stringify(now));
+  t.check(names(barOf(now, "a")) === "甲,乙" && names(barOf(now, "b")) === "丙" && barOf(now, "a").start && barOf(now, "b").end, "each pane's tabs and place kept as the focus moves", JSON.stringify(now));
 
   // The divider at the left pane's least: its bar does not overflow.
   await t.page.evaluate(async (module) => (await import(module)).setRatio(0.05), SPLIT);
@@ -550,7 +549,9 @@ export async function splitBars(t, helpers) {
   t.check((await state(t)).focus === "b", "the table's folded tools take focus in b");
   const rows = await waitFor(t, async () => (await t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item, .menu [role=menuitem]")].map((row) => row.textContent.trim()))).length > 0, 2000)
     ? await t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item, .menu [role=menuitem]")].map((row) => row.textContent.trim())) : [];
-  t.check(rows[0]?.startsWith("搜索") && rows.some((row) => row.startsWith("筛选")) && rows.some((row) => row.startsWith("历史版本")), "··· starts with the table's tools, then its own rows", JSON.stringify(rows));
+  // (pathEntries.ts moreEntries: the copy rows first, the folded tools after the file's own actions; the check said "starts with" and failed on main before 0.5.2)
+  const toolAt = rows.findIndex((row) => row.startsWith("搜索"));
+  t.check(toolAt > rows.findIndex((row) => row.startsWith("历史版本")) && rows.slice(toolAt).some((row) => row.startsWith("筛选")) && rows.some((row) => row.startsWith("历史版本")), "··· has the table's tools after the file's own rows", JSON.stringify(rows));
   await shots(t, "split-bars-folded-tools");
   await t.page.keyboard.press("Escape");
   await t.sleep(300);

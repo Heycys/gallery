@@ -14,7 +14,9 @@ import { unresolvedSheet } from "../../src/shared/folder-link-sheet.mjs";
 // many links refused, the click's resolve finding what the page draws as found (a wikilink's picture, a link of no .md, one of its
 // name alone; a plain folder's link as written), a vault's page served in its look (its <html> marked, the sheet of the links that
 // lead to nothing in its head, viewLinks and unresolvedSheet: drawn so from the first paint), and its pages told "links" as a file comes;
-// a folder of a vault added alone (K2) drawing, opening and checking each link alike, by its path in the vault.
+// a folder of a vault added alone (K2) drawing, opening and checking each link alike, by its path in the vault; a link out of a vault's folder
+// into a document of another registered folder (052-across-read) not drawn paler, a click opening it by the heading it names, one into no
+// such document paler, a folder slow to read waited for no longer than a page block's.
 
 const docs = [
   { id: "d1", path: "首页.md" },
@@ -51,6 +53,24 @@ const exists = async (relative) => files.has(relative);
   });
   assert.deepEqual(filed.wiki, ["没有的图.png", "files", "pic"], "a wikilink to a file: by its path or its name, any case, its subpath none of it, several of a name lead somewhere; a folder, a file not there and a name of no ending (a note's) missing");
   assert.deepEqual(filed.href, ["没有", "没有.png", "../外面"], "a Markdown link of no .md, of its name alone, to a file by its name: found as Obsidian finds it; a name of nothing and one out of the folder missing");
+}
+
+// A link out of the folder (052-across-read): missing unless `across` says it leads into a document of another registered folder; asked of
+// links out of the folder alone, each address once, never of one inside it; none given: as it always was.
+{
+  const asked = [];
+  const across = async (address) => {
+    asked.push(address);
+    return address.startsWith("../乙/");
+  };
+  const links = ["../乙/笔记.md", "../乙/笔记.md#结论", "../丙/笔记.md", "../../外面.md", "../乙/笔记.md", "另一篇.md", "没有.md", "https://example.com/x"];
+  const found = await missingLinks({ docs, from: "首页.md", exists, wiki: [], href: links, across });
+  assert.deepEqual(found.href, ["../丙/笔记.md", "../../外面.md", "没有.md"], "a link into another registered folder's document not missing; one out of every registered folder, and one inside not there, missing");
+  assert.deepEqual(asked, ["../乙/笔记.md", "../乙/笔记.md#结论", "../丙/笔记.md", "../../外面.md"], "asked of the links out of the folder alone, each once");
+  const before = await missingLinks({ docs, from: "首页.md", exists, wiki: [], href: links });
+  assert.deepEqual(before.href, ["../乙/笔记.md", "../乙/笔记.md#结论", "../丙/笔记.md", "../../外面.md", "没有.md"], "none given: every link out of the folder missing, as before");
+  const refused = await missingLinks({ docs, from: "首页.md", exists, wiki: [], href: ["../乙/笔记.md"], across: async () => false });
+  assert.deepEqual(refused.href, ["../乙/笔记.md"], "the answer no: missing");
 }
 
 // The links of a page the server reads (viewLinks: its main's, as written, escapes undone; a Gallery document's wikilinks alone) and the
@@ -251,4 +271,93 @@ try {
   }
 }
 
-console.log("Checked which links of a vault's note lead to nothing: wikilinks by the click's rule (from the note's folder, the root, .md left out, any case, the one of a name; several lead somewhere; a file of the vault by its ending, its path or its name), Markdown links (from the note's folder, / from the root, %-escapes, #fragments, a file or folder there, out of the folder missing; not there, read as Obsidian reads them), the runtime's link-status over a real vault and a plain folder, too many or too long refused, the click finding what the page draws as found, a vault's pages served in its look (the mark on <html>, the sheet in the head), the vault's pages told as a note comes, and a folder of a vault added alone drawing, opening and checking each link alike (its path in the vault: into the folder found, the vault root's elsewhere paler, nowhere, a note).");
+// A vault's link out of its folder into a document of another registered folder (052-across-read): not drawn paler, a click opens it, and
+// by the heading it names (the folder it is in finds the block); one into no document of any registered folder paler, as a click finds
+// nothing there. The library (src/server/document-library.mjs) of three folders, 甲库 and 丙库 vaults, 乙 a plain folder; a registered folder
+// slow to read waited for no longer than a page block's (CHIPS_WAIT): the links then drawn as before the library was asked.
+{
+  const { createDocumentLibrary } = await import("../../src/server/document-library.mjs");
+  const { CHIPS_WAIT } = await import("../../src/server/folder-runtime.mjs");
+  const nodePath = await import("node:path");
+  const above = nodePath.join(process.env.GALLERY_DATA_DIR, "across-folders");
+  const runtimes = new Map();
+  let slow = null;
+  const library = createDocumentLibrary({ folderIds: () => [...runtimes.keys()], runtimeOf: async (id) => runtimes.get(id) ?? null, rootOf: () => null, logger: { warn() {} } });
+  const open = async (name, files) => {
+    const at = await openFolder({ root: nodePath.join(above, name), files, library });
+    runtimes.set(at.id, at.runtime);
+    return at;
+  };
+  const note = (title) => `# ${title}\n\n## 结论\n\n完毕。 ^abc\n`;
+  const vaultFiles = { ".obsidian/app.json": "{}" };
+  const hrefs = [
+    "../乙/笔记.md", "../乙/笔记.md#结论", "../乙/%E7%AC%94%E8%AE%B0.md#%E7%BB%93%E8%AE%BA", "../乙/笔记.md#没有的标题", "../丙库/笔记.md#^abc", "../丙库/笔记.md",
+    "../乙/没有.md", "../乙/资料.pdf", "../乙/子/", "../没有这个文件夹/x.md", "../../外面.md",
+  ];
+  const lost = ["../乙/没有.md", "../乙/资料.pdf", "../乙/子/", "../没有这个文件夹/x.md", "../../外面.md"];
+  const one = await open("甲库", { ...vaultFiles, "首页.md": `# 首页\n\n${hrefs.map((each, at) => `[l${at}](${each.replaceAll(" ", "%20")})`).join(" ")}\n` });
+  const plainOne = await open("乙", { "笔记.md": note("乙的笔记"), "资料.pdf": "%PDF-1.4\n%%EOF\n", "子/里面.md": "# 里面\n" });
+  const vaultTwo = await open("丙库", { ...vaultFiles, "笔记.md": note("丙的笔记") });
+  try {
+    const from = one.idOf("首页.md");
+    const ask = (query) => one.get(`/__gallery/folder/link-status?${query}`);
+    const status = await ask(`from=${encodeURIComponent(from)}${hrefs.map((each) => `&href=${encodeURIComponent(each)}`).join("")}`);
+    assert.equal(status.status, 200, JSON.stringify(status.body));
+    assert.deepEqual(status.body.missing, { wiki: [], href: lost }, "a link into another registered folder's document not paler (a heading of it, a block of it, any escapes); a file that is none, a folder, a folder no registered one and one out of every registered folder paler");
+    // A click finds what the page draws: each found one opens, each paler one goes nowhere.
+    const click = (href) => one.get(`/__gallery/folder/resolve?${new URLSearchParams({ from, href })}`);
+    for (const href of hrefs) {
+      const led = await click(href);
+      assert.equal(led.status, lost.includes(href) ? 404 : 200, `(${href}): ${JSON.stringify(led.body)}`);
+    }
+    // The heading it names, as the folder's own link names it (the block id of that heading's, a vault's `#^id` a block's), a heading not there said so.
+    const own = async (at, relative, href) => (await at.get(`/__gallery/folder/resolve?${new URLSearchParams({ from: at.idOf(relative), href })}`)).body;
+    const [heading, block] = [await own(plainOne, "笔记.md", "#结论"), await own(vaultTwo, "笔记.md", "#^abc")];
+    assert.ok(heading.block && heading.block !== "结论" && block.block && block.block !== "abc", `the folders' own: ${JSON.stringify([heading, block])}`);
+    for (const href of ["../乙/笔记.md#结论", "../乙/%E7%AC%94%E8%AE%B0.md#%E7%BB%93%E8%AE%BA"]) {
+      const led = (await click(href)).body;
+      assert.deepEqual([led.doc?.id, led.folder, led.block, led.anchor], [plainOne.idOf("笔记.md"), plainOne.id, heading.block, undefined], `(${href}): ${JSON.stringify(led)}`);
+    }
+    const inVault = (await click("../丙库/笔记.md#^abc")).body;
+    assert.deepEqual([inVault.doc?.id, inVault.folder, inVault.block, inVault.anchor], [vaultTwo.idOf("笔记.md"), vaultTwo.id, block.block, undefined], "a block of a vault's note by its id: the block of the vault's own answer");
+    const gone = (await click("../乙/笔记.md#没有的标题")).body;
+    assert.deepEqual([gone.doc?.id, gone.block, gone.anchor], [plainOne.idOf("笔记.md"), null, "missing"], "a heading not there: the document, said so (the link still not paler: Obsidian draws it resolved)");
+
+    // The page served: the sheet of its head names the same links paler, none of the others.
+    const served = await one.page(from);
+    const sheet = served.match(/<style data-doc-dev data-ge-folder-links data-ge-asked="([^"]*)" data-ge-missing="([^"]*)">/);
+    assert.ok(sheet, "the sheet in its head");
+    const unquote = (words) => JSON.parse(words.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+    assert.deepEqual(unquote(sheet[2]).href.sort(), [...lost].sort(), "the served sheet: the same links paler");
+
+    // A registered folder not read in time: the page's asks answered all the same, the links as drawn before the library was asked.
+    const hold = new Promise((resolve) => {
+      slow = resolve;
+    });
+    const slowId = `fp-${(await import("../../src/core/ids.mjs")).newFolderId()}`;
+    runtimes.set(slowId, { root: nodePath.join(above, "慢"), referable: () => hold.then(() => []), describe: async () => null });
+    try {
+      const started = Date.now();
+      const late = await ask(`from=${encodeURIComponent(from)}&href=${encodeURIComponent("../乙/笔记.md")}&href=${encodeURIComponent("../乙/笔记.md#结论")}&href=${encodeURIComponent("没有.md")}`);
+      const took = Date.now() - started;
+      assert.deepEqual(late.body.missing, { wiki: [], href: ["../乙/笔记.md", "../乙/笔记.md#结论", "没有.md"] }, "waited for, then drawn as before the library was asked");
+      assert.ok(took >= CHIPS_WAIT - 100 && took < CHIPS_WAIT + 2500, `answered once the wait ran out, once for all the links (${took} ms)`);
+    } finally {
+      slow();
+      runtimes.delete(slowId);
+    }
+    const after = await ask(`from=${encodeURIComponent(from)}&href=${encodeURIComponent("../乙/笔记.md")}&href=${encodeURIComponent("没有.md")}`);
+    assert.deepEqual(after.body.missing.href, ["没有.md"], "the next ask, the folder read: the link found");
+    // The neighbour not registered (none of the library's any more): the link leads nowhere, as a click finds it.
+    runtimes.clear();
+    runtimes.set(one.id, one.runtime);
+    const alone = await ask(`from=${encodeURIComponent(from)}&href=${encodeURIComponent("../乙/笔记.md")}`);
+    assert.deepEqual(alone.body.missing.href, ["../乙/笔记.md"], "its neighbour taken away from the library: the link leads nowhere");
+  } finally {
+    await one.close();
+    await plainOne.close();
+    await vaultTwo.close();
+  }
+}
+
+console.log("Checked which links of a vault's note lead to nothing: wikilinks by the click's rule (from the note's folder, the root, .md left out, any case, the one of a name; several lead somewhere; a file of the vault by its ending, its path or its name), Markdown links (from the note's folder, / from the root, %-escapes, #fragments, a file or folder there, out of the folder missing; not there, read as Obsidian reads them), the runtime's link-status over a real vault and a plain folder, too many or too long refused, the click finding what the page draws as found, a vault's pages served in its look (the mark on <html>, the sheet in the head), the vault's pages told as a note comes, and a folder of a vault added alone drawing, opening and checking each link alike (its path in the vault: into the folder found, the vault root's elsewhere paler, nowhere, a note), a link out of a vault's folder into another registered folder's document not paler (a heading or a block of it opened by its own block, a click and the drawing agreeing, none of a registered folder's paler, a slow folder waited for no longer than a page block's).");

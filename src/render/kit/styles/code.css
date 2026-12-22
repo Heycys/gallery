@@ -2,9 +2,15 @@
    header (the kit's fold arrow, the block's title, an excerpt's range of lines, the kit's toolbar
    shown while the pointer is over the block: its language, copy and wrap) above its code (the pre),
    its lines numbered and its long lines wrapped. Folded (doc-code--folded) it shows its header
-   alone; doc-code--nowrap scrolls its long lines instead. A diff (.doc-diff) looks the same,
+   alone; doc-code--nowrap scrolls its long lines instead; doc-code--notitle hides its title row (its code from its top edge,
+   never folded). A diff (.doc-diff) looks the same,
    its lines drawn in .doc-diff-body, its header showing its counts. The code's frame height is a
-   size (--doc-code-height, sizes.css). */
+   size (--doc-code-height, sizes.css).
+   On the page that edits, folded, wrapped and the frame's height are the reader's (0.5.2,
+   src/shared/code-view.mjs): the editor's data-ge-view-fold ("1" folded, "0" open),
+   data-ge-view-wrap ("1" wrapped, "0" scrolled) and --ge-view-code-height (data-ge-view-height="auto":
+   no height of its own) stand over the file's classes and size wherever these rules read them; a
+   page without them (an export, a reading view) is as its file says. */
 
 :is(.doc-code, .doc-diff) {
   position: relative;
@@ -58,8 +64,8 @@
 .doc-code-fold:active { background: var(--doc-code-pressed); }
 :is(.doc-code, .doc-diff):hover > .doc-code-fold,
 .doc-code-fold:focus-visible,
-.doc-code--folded > .doc-code-fold { opacity: 1; }
-.doc-code--folded > .doc-code-fold svg { transform: rotate(-90deg); }
+:is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) > .doc-code-fold { opacity: 1; }
+:is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) > .doc-code-fold svg { transform: rotate(-90deg); }
 
 /* The title takes the header's room up to the toolbar (the place to click into it in the page editor),
    or, beside a range, as much as its words: body text's size and line (a disclosure's title too,
@@ -82,13 +88,20 @@
 .doc-code-title:empty::before { content: var(--doc-word-code-title); }
 .doc-code:has(> .doc-code-range) > .doc-code-title { grid-column-end: 3; }
 
-/* A code block written without a title (a local folder's Markdown: a fence has no place for one) has no header: its
+/* A code block written without a title (an Agent's div.doc-code of a pre alone) has no header: its
    code from its top edge, as far from it as its last line from its bottom edge is (the room below that line kept: the
    place to edit it), its toolbar over its top right corner while the pointer is over it, no fold arrow (folded, nothing
    of it would show). */
 .doc-code:not(:has(> .doc-code-title)) > pre { grid-area: 1 / 1 / 2 / -1; border-radius: 10px; padding-top: 14px; scroll-padding-top: 14px; }
 .doc-code:not(:has(> .doc-code-title)) > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
 .doc-code:not(:has(> .doc-code-title)) > .doc-code-fold { display: none; }
+/* Its title row hidden (doc-code--notitle: 显示标题 off in its "…" menu, a fence's showtitle=false, a Markdown fence of no
+   title): drawn as a block of no title, its title kept out of sight, and so an excerpt's range beside it; never folded (the
+   folded rules above leave it out), nor are its lines' structures (code.js). Rules of their own, not one list with the
+   :has() rules above (a browser that reads no :has() would drop the list). */
+.doc-code--notitle > :is(.doc-code-title, .doc-code-range, .doc-code-fold) { display: none; }
+.doc-code.doc-code--notitle > pre { grid-area: 1 / 1 / 2 / -1; border-radius: 10px; padding-top: 14px; scroll-padding-top: 14px; }
+.doc-code--notitle > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
 
 /* An excerpt's lines (data-line-start), beside its title: 第 120–139 行 (code.js, from its first
    line's number and its count), after a dot, in its line numbers' color, never cut: the title's
@@ -155,8 +168,8 @@
 
 /* Folded, its toolbar is its language and copy alone, with no bar (its language is
    not picked then), shown under the pointer as an open block's. */
-.doc-code--folded .doc-code-toolbar { background: none; box-shadow: none; }
-.doc-code--folded :is(.doc-code-separator, .doc-code-wrap) { display: none; }
+:is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) .doc-code-toolbar { background: none; box-shadow: none; }
+:is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) :is(.doc-code-separator, .doc-code-wrap) { display: none; }
 
 /* The code: the monospace at 85%, lines numbered in a gutter of their own. */
 .doc-code > pre,
@@ -165,9 +178,10 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  /* Its frame's height, set on the block, else 40 lines (with its padding): past it the code scrolls,
-     its padding below the last line kept as when it does not (the room to edit that line). */
-  max-height: var(--doc-code-height, calc(40 * var(--doc-code-line-height) + 20px));
+  /* Its frame's height, set on the block (the reader's over the file's), else 40 lines (with its padding):
+     past it the code scrolls, its padding below the last line kept as when it does not (the room to edit
+     that line). */
+  max-height: var(--ge-view-code-height, var(--doc-code-height, calc(40 * var(--doc-code-line-height) + 20px)));
   margin: 0;
   overflow: auto;
   border: 0;
@@ -189,7 +203,9 @@
    (4px more: the caret's box is a little short of its line). */
 .doc-code > pre { padding: 2px 22px 18px 6px; scroll-padding-block: 2px 22px; }
 .doc-diff-body { padding: 0 0 12px; scroll-padding-block: 0 16px; }
-.doc-code--folded > :is(pre, .doc-diff-body) { display: none; }
+:is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) > :is(pre, .doc-diff-body) { display: none; }
+/* The reader's "no height of its own" (显示全部代码) over a height its file sets: the file's taken out of the rules above. */
+.doc-code[data-ge-view-height="auto"] { --doc-code-height: initial !important; }
 /* Its code is in the block's font, not the browser's monospace for a code element. */
 :is(.doc-code > pre, .doc-diff-body) code { font: inherit; }
 
@@ -209,8 +225,8 @@
   user-select: none;
 }
 .doc-code-content { flex: 1; min-width: 0; padding-inline: 2px; white-space: pre-wrap; word-break: break-word; }
-.doc-code--nowrap .doc-code-lines { width: max-content; }
-.doc-code--nowrap .doc-code-content { white-space: pre; }
+:is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-lines { width: max-content; }
+:is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-content { white-space: pre; }
 
 /* Folding a line's structure: a code block's lines keep a column left of their numbers,
    under the block's own fold arrow (their centers 14px from its edge, as the header's), for the
@@ -294,7 +310,7 @@
    header's right end, taking no room from the title; where nothing hovers it stands in the row, always
    shown, and the title wraps before it. */
 @media (max-width: 420px) {
-  .doc-code > pre { max-height: var(--doc-code-height, none); }
+  .doc-code > pre { max-height: var(--ge-view-code-height, var(--doc-code-height, none)); }
   .doc-code-title { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 }
 @media (max-width: 420px) and (hover: hover) {
@@ -310,7 +326,7 @@
    the rest away, its long lines wrapped where it scrolled them, and a folded block open. */
 @media print {
   .doc-code > pre, .doc-diff-body { max-height: none; overflow: visible; }
-  .doc-code--nowrap .doc-code-lines { width: auto; }
-  .doc-code--nowrap .doc-code-content { white-space: pre-wrap; }
-  .doc-code--folded > :is(pre, .doc-diff-body) { display: block; }
+  :is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-lines { width: auto; }
+  :is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-content { white-space: pre-wrap; }
+  :is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) > :is(pre, .doc-diff-body) { display: block; }
 }

@@ -89,9 +89,10 @@ import { leaveView } from "../../shared/kept-view.mjs";
 import { copiedPage, heldList, holdPages, readPages } from "./links/pages.mjs";
 import { hideBlocks } from "./offered.mjs";
 import { setProfile } from "./profile.mjs";
-import { ruleRefs, setRefs } from "../../shared/document-refs.mjs";
+import { setRefs, toldRefs } from "../../shared/document-refs.mjs";
 import { said, setOutside } from "./outside.mjs";
 import { storageOf } from "./storage.mjs";
+import { startViewState } from "./view-state.mjs";
 import { documentGate } from "./drafts.mjs";
 import { createKeptRoom, openTextPages } from "./text-view/kept.mjs";
 import { createTodoWrites } from "./todo-writes.mjs";
@@ -142,8 +143,9 @@ mapElement.remove();
 setProfile(MAP.profile ?? null, MAP.dialect ?? null);
 // Whose writes someone else's are, as the page says them (outside.mjs: a local folder's 外部修改).
 setOutside(MAP.outside === true);
-// What its references may name (shared/document-refs.mjs: its map's `rule`, the server's of its place; none, the old layout's), before any tool is made.
-setRefs(ruleRefs(MAP.rule ?? null));
+// What its references may name (shared/document-refs.mjs: its map's `rule`, the server's of its place, "markdown" a Markdown document's;
+// none, the old layout's), before any tool is made.
+setRefs(toldRefs(MAP.rule ?? null));
 
 const keys = { tab: "gallery-edit:tab" };
 const units = new Map((MAP.units ?? []).map((unit) => [unit.id, unit]));
@@ -164,6 +166,7 @@ let outline = null; // the page's headings at its right (outline/), not on a pag
 let annotate = null; // 批注 (annotate/), on every page of a session
 let agentChanges = null; // what an Agent changed, under review (changes/), on every page of a session
 let editing = false;
+let viewState = null; // what the reader keeps of reading this document in this browser (view-state.mjs)
 let composing = false; // an input method is composing
 let composedIn = null; // the text block the composition under way began in (compositionstart)
 let composedText = ""; // what it held last (compositionupdate)
@@ -653,7 +656,7 @@ function enter() {
   markFrames(document, layout, hosts, corners, waiting);
   // A text block holding a long run (a path, a URL) breaks anywhere, judged now and as its text changes (long-runs.mjs).
   followLongRuns(document.querySelector("main") ?? document.body);
-  commits = createCommits({ root: document, map: MAP, baselines, units, boxes, getLayout: () => layout, setLayout: (next) => (layout = next) });
+  commits = createCommits({ root: document, map: MAP, baselines, units, boxes, getLayout: () => layout, setLayout: (next) => (layout = next), arrived: (element) => viewState?.arrived(element) });
   // Commits wait while an input method composes, a formula is being edited (formula/), the "/" menu
   // or the "@" menu stands on what is typed for it (half of it is no text of the file's) or a gap
   // between a flowchart's nodes is dragged (columns/: the row is shown at the weights being dragged,
@@ -2253,7 +2256,9 @@ function connectParts() {
         scrollTo(0, 0);
         return true;
       },
-      open: ({ target, block }, tab = false) => goTo({ slug: target, block }, workspaceAddress(`/generated/${target}.html`), tab),
+      // A document of another registered folder (`folder`, its project id: the runtime's answer to a link out of this one's) is opened there;
+      // without it the workbench looked for it in this page's folder and said 找不到这份文档 (052-across-read).
+      open: ({ target, block, folder }, tab = false) => goTo({ slug: target, block, folder }, folder !== undefined ? `${baseOf(folder)}/generated/${target}.html` : workspaceAddress(`/generated/${target}.html`), tab),
       openFile: openFolderFile,
       tabs: () => Boolean(workbench?.tabs?.()),
     });
@@ -2574,6 +2579,10 @@ async function start() {
   // was at the top of the window (the scroll position where it gave none), so that frame has the page and the
   // outline's current row there (restoreView puts it there again once the page edits). A page the workbench came
   // back to may be shown already (it put it there as it swapped it in): this moves nothing then.
+  // What the reader keeps of reading this document in this browser (view-state.mjs: a code block folded, wrapped or of a
+  // height of their own, a disclosure or a callout opened or closed), drawn over what the file says before the page is scrolled
+  // to where the reader was: never written to the file.
+  viewState = startViewState({ slug: MAP.slug });
   if (!SOLO) {
     if (view && !readerMoved) (view.top ? goBackTo(window, view) : scrollTo(view.x, view.y));
     markKinds(document, MAP);
@@ -2765,7 +2774,13 @@ function boot() {
     closed: (host) => { if (host.hasAttribute("data-ge-placeholder")) typing.updatePlaceholder(host); },
     over: () => setTimeout(settleMenu), // after what a row chosen does with the "、" and its query
   });
-  atMenu = createAtMenu({ composing: () => composing, page: thisPage, recordText, recordStep, over: () => setTimeout(settleMenu) });
+  atMenu = createAtMenu({
+    composing: () => composing, page: thisPage, recordText, recordStep, over: () => setTimeout(settleMenu), say,
+    // Its 新建「…」 (0.5.2): a local folder's Gallery document's new page under it, as a page block's box makes one; a Markdown page's
+    // note under it, as the "/" menu's 子页面 makes one (a vault's none: its note is made as the pale link is clicked).
+    subpage: !SOLO && folderGallery() ? newSubpage : null,
+    note: notesHere() ? newNote : null,
+  });
   markdown = createMarkdown({ slash, at: atMenu, convert: convertHost, recordStep });
   pageDrop = createPageDrop({ editing: () => editing, active, blocks: () => blocks, page: thisPage, closeTyped, typed: (host) => typing.updatePlaceholder(host) });
   blocks = createBlocks({

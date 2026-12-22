@@ -37,7 +37,7 @@ await fs.mkdir(path.join(project, "docs"), { recursive: true });
 const [low] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4400]).slice(1).map(Number);
 const env = {
   ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(base, "我的文档"), GALLERY_ASSETS_DIR: path.join(base, "assets"), GALLERY_SYSTEM_TRASH: path.join(base, "trash"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_PORT: String(low + 33), TMPDIR: temp, TEMP: temp, TMP: temp,
 };
 for (const name of ["GALLERY_SANDBOX", "GALLERY_NO_PREVIEW", "GALLERY_UNIFIED", "GALLERY_WORKSPACE"]) delete env[name];

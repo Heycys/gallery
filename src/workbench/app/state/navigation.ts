@@ -21,6 +21,7 @@ import { DEFAULT_RATIO, groupOf, groupOfTab, otherSlot, readSplit, splitOf, spli
 import { blocksPairedView, closeSide, focusPane, keysTo, openToSide, pairedSourcePane } from './splitNav';
 import { closeGuarded, confirmClose } from './tabGuard';
 import { faceChange, handFace, takeRefused } from './handoff';
+import { takeHandoff } from './windowHandoff';
 import { tabHistory, type HistoryEntry } from './tabHistory';
 import { formatById } from '../../../shared/format-rows.mjs';
 import { revealLine } from './revealLine';
@@ -251,8 +252,11 @@ function stepState(target: Current): Record<string, unknown> {
   return { slug, ...(target.face ? { face: target.face } : {}) };
 }
 
-/** target 在地址栏里的样子（#…，writeHistory 写的就是它）：自定义页 #@<slug>，扩展的条目它的键，文件的信息页、单独查看的文件 fileHash，文档它的链接（带视图） */
-function hashOf(target: Current) {
+/**
+ * target 在地址栏里的样子（#…，writeHistory 写的就是它）：自定义页 #@<slug>，扩展的条目它的键，文件的信息页、单独查看的文件 fileHash，文档它的链接（带视图）。
+ * 另开窗口、移到另一个窗口（state/windowHandoff.ts）的地址也照它
+ */
+export function hashOf(target: Current) {
   const { slug } = target;
   if (target.kind === 'page') return `#${pageKey(slug)}`;
   if (target.kind === 'extension') return `#${slug}`;
@@ -464,12 +468,19 @@ export function stepWithin(slug: string, block: string, place: PageSpot) {
  * state/tabOpen.ts openInWindow）。
  * 浏览器版带 noopener（2026-12-17 web-split 的评审）：不带的话 Chrome 把开它的那个标签页的 sessionStorage 整份复制过去，里面有编辑页的标签 id
  * （editor.mjs 的 gallery-edit:tab，崩溃缓冲按它分槽）、这个窗口的标签和分屏（tabSession.ts），新标签页里同一份文档的编辑页就会把原标签页还没提交的字
- * 当成自己上次留下的发出去。带 noopener 的新标签页从空的 sessionStorage 起，相对的 # 地址照样能开；返回值本来就不用。桌面版照旧不带：外壳的
- * setWindowOpenHandler 和 did-create-window 对 noopener 的窗口怎么样没在 Electron 里验过
+ * 当成自己上次留下的发出去。带 noopener 的新标签页从空的 sessionStorage 起，相对的 # 地址照样能开；返回值本来就不用。
+ * 桌面版（0.5.2，规格 03 §4「不要复制整份 sessionStorage」）：外壳有 galleryDesktop.openWindow 时请主进程新开一个主窗口载入这个地址
+ * （不经 window.open，没有 opener，新窗口的 sessionStorage 是空的）；外壳说没开成时提示一句。外壳比工作台旧、没有它时照旧 window.open
+ * 不带 noopener（外壳的 setWindowOpenHandler 和 did-create-window 对 noopener 的窗口怎么样没在 Electron 里验过）
  */
 export const openInBrowserTab = (target: Current) => {
-  const desktop = (window as Window & { galleryDesktop?: unknown }).galleryDesktop;
-  if (desktop && typeof desktop === 'object') window.open(hashOf(target), '_blank');
+  const desktop = (window as Window & { galleryDesktop?: { openWindow?: (address: string) => Promise<unknown> } }).galleryDesktop;
+  if (desktop && typeof desktop === 'object' && typeof desktop.openWindow === 'function') {
+    const said = () => { toast(t('没能打开{0}。', t('新窗口')), { tone: 'error', duration: 6000 }); };
+    try {
+      void Promise.resolve(desktop.openWindow(`${location.origin}${location.pathname}${hashOf(target)}`)).then(opened => { if (opened !== true) said(); }, said);
+    } catch { said(); }
+  } else if (desktop && typeof desktop === 'object') window.open(hashOf(target), '_blank');
   else window.open(hashOf(target), '_blank', 'noopener');
 };
 
@@ -1272,7 +1283,9 @@ function restoredActive(hash: string): Current | null {
 
 /**
  * 外壳从系统打开的文件（文件 › 打开文件…、第二次启动、拖进窗口、Finder，desktop/main/open.cjs）：它给的是工作台自己的地址（同源、同一个路径，# 后面是那份文档），
- * 在新标签里打开（已经开着的换过去），和页面里按着 Ctrl 点的链接一样（openPage）；别的地址不认
+ * 在新标签里打开（已经开着的换过去），和页面里按着 Ctrl 点的链接一样（openPage）；别的地址不认。
+ * 地址带着跨窗口的交接（?handoff=<id>，state/windowHandoff.ts：外壳把小窗口的标签交回这个主窗口）：先接下交接（读者的位置），再照样打开，
+ * 打开以后它自己说接管了没有
  */
 export async function openAddress(address: string): Promise<boolean> {
   let url: URL;
@@ -1282,7 +1295,9 @@ export async function openAddress(address: string): Promise<boolean> {
   try { hash = decodeURIComponent(url.hash.slice(1)); } catch { return false; }
   if (!splitDocumentHash(hash).hash) return false;
   restoredFresh = false;
-  await openPage({ hash }, 'new');
+  const handed = takeHandoff(url.search, url.hash, () => openPage({ hash }, 'new'));
+  if (handed) await handed;
+  else await openPage({ hash }, 'new');
   return true;
 }
 

@@ -1,7 +1,10 @@
 import { projectBase, projectOfPath, workspaceAddress } from "../../shared/workspace-address.mjs";
-import { t } from "../../shared/i18n/index.mjs";
+import { t, told } from "../../shared/i18n/index.mjs";
 import { unresolvedSheet } from "../../shared/folder-link-sheet.mjs";
+import { wikiParts } from "../../shared/wikilinks.mjs";
 import { embedLinkAt, inEmbed } from "./folder-embeds.mjs";
+import { folderFinder, linkIntent, startPeek } from "./links/peek.mjs";
+import { failure, postAnswer } from "./post.mjs";
 
 // The links of a local folder's document page (docs/folders.md "Links"), on its read-only page (./folder-page.mjs) and,
 // from stage P2a-1, on the page the editor runs on (editor.mjs, a page whose edit map says profile "markdown"), until
@@ -12,6 +15,10 @@ import { embedLinkAt, inEmbed } from "./folder-embeds.mjs";
 // in a tab of its own; anything else said in a notice (several documents of that name, none, out of the folder, a file
 // Gallery does not open, a file of its folder when the document is opened by itself). A folder's Gallery page (2b) follows its
 // relative links to other documents of the folder by the same resolution (folderLinkFollower, which links/ asks: editor.mjs).
+// A wikilink of a vault's Markdown page to a note not there yet (drawn pale) makes that note where Obsidian would and opens it
+// (0.5.2 双链: makeNote). Resting on any of these links brings a peek of what it leads to (./links/peek.mjs); a click with Ctrl or ⌘,
+// or the middle button, opens it in a tab of the workbench's, one with Alt in the split's other side, in the desktop app and the
+// browser alike (the workbench's keys said `tabs`).
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 const openTab = (href) => window.open(href, "_blank", "noopener");
@@ -39,7 +46,7 @@ const SAID = {
  * opened in the workbench's file view by `openFile({ file: its path in the folder, folder: its project id }, tab)`, where there is
  * one (a page in the workbench); else a picture in a tab of its own, as before.
  */
-export function folderLinkFollower({ slug, show, open = null, openFile = null, say, choose = null }) {
+export function folderLinkFollower({ slug, show, open = null, openFile = null, say, choose = null, token = null }) {
   const folder = projectOfPath(location.pathname);
 
   // What the folder's runtime says of a link: its answer, or { ok: false, reason: "offline" }.
@@ -87,14 +94,71 @@ export function folderLinkFollower({ slug, show, open = null, openFile = null, s
     else if (into) location.assign(`${projectBase(into)}/generated/${answer.doc.id}.html`);
   }
 
-  return (query, anchor = null, tab = false, from = null) => resolved(query, from).then((answer) => follow(answer, anchor, tab));
+  // A document of this folder opened by its id (a note just made, or made meanwhile): the workbench's, else the page goes there.
+  function openDoc(id, doc, tab) {
+    if (open) open({ target: id, block: null, ...(doc ? { doc } : {}) }, tab);
+    else if (folder) location.assign(`${projectBase(folder)}/generated/${id}.html`);
+  }
+
+  // The token a write carries (the page's map's, else the server's: GET /__gallery/workspace/info, which any page of this origin
+  // may read; a read-only page has no map's), "" where none is had.
+  let asked = null;
+  async function tokenOf() {
+    const given = typeof token === "function" ? token() : token;
+    if (given) return given;
+    asked ??= fetch("/__gallery/workspace/info", { cache: "no-store" }).then((response) => response.json()).then((info) => (typeof info?.token === "string" ? info.token : ""), () => "");
+    const got = await asked;
+    if (!got) asked = null;
+    return got;
+  }
+
+  // A vault's wikilink to a note not there yet, clicked (its link drawn pale: paintFolderLinks): the note made as Obsidian makes it,
+  // empty, where the folder's runtime says it goes (GET /__gallery/folder/link-place: app.json's newFileLocation, a path the link
+  // writes from the vault's root; a note made meanwhile `exists`, opened, none made), then opened as the link opens a note (`tab`).
+  // What the runtime refuses (a file of another ending, a name no file may have, a folder not there) is said, nothing made. False
+  // where it is no vault's Markdown page, or the runtime makes none for it (an older server's, a Gallery document's): the link is
+  // said missing as before.
+  async function makeNote(wiki, from, tab) {
+    if (document.documentElement.getAttribute("data-ge-obsidian") !== "markdown") return false;
+    const name = wikiParts(wiki).target;
+    if (!name) return false;
+    let place = null;
+    try {
+      const response = await fetch(workspaceAddress(`/__gallery/folder/link-place?${new URLSearchParams({ from: from ?? slug, name })}`), { cache: "no-store" });
+      place = response.status === 404 ? null : await response.json().catch(() => null);
+    } catch {
+      say(t("连不上本地服务"), "error");
+      return true;
+    }
+    if (!place || (!place.ok && (place.reason === "vault" || place.reason === "missing"))) return false;
+    if (place.ok && typeof place.exists === "string") {
+      openDoc(place.exists, null, tab);
+      return true;
+    }
+    if (!place.ok || typeof place.dir !== "string" || typeof place.name !== "string") {
+      say(told(place) ?? t("没能新建这篇笔记。"), "error");
+      return true;
+    }
+    const made = await postAnswer("/__gallery/folder/new", await tokenOf(), { dir: place.dir, name: place.name, format: "markdown" });
+    if (!made.ok || typeof made.doc?.id !== "string") {
+      say(failure(made, t("没能新建这篇笔记。")), "error");
+      return true;
+    }
+    openDoc(made.doc.id, made.doc, tab);
+    return true;
+  }
+
+  return (query, anchor = null, tab = false, from = null) => resolved(query, from).then(async (answer) => {
+    if (answer?.reason === "missing" && typeof query.wiki === "string" && (await makeNote(query.wiki, from, tab))) return;
+    return follow(answer, anchor, tab);
+  });
 }
 
 // An editable page selects an inline atom as one character on mousedown. A
-// wikilink needs a plain click to open, even when that selection isn't collapsed.
+// wikilink needs a plain click to open (or one with Ctrl, ⌘ or Alt: a tab, the side), even when that selection isn't collapsed.
 // Remember the down position so a drag to or across the link never opens it.
 function wikiPress(event, atom) {
-  if (!atom || event.button !== 0 || event.shiftKey || event.altKey) return null;
+  if (!atom || event.button !== 0 || event.shiftKey) return null;
   event.preventDefault();
   return { atom, x: event.clientX, y: event.clientY };
 }
@@ -107,11 +171,21 @@ const clickedWiki = (event, atom, press) =>
  * another document of the folder opened (the workbench's; null: the page goes there itself); `say(text, kind)`: a notice;
  * `editing`: a page the editor runs on, where a click in its text is the editor's but on a folder's link (taken before
  * the editor's handler, in the window's capture), a click that ends a drag or selects, or one with Shift or Alt, left to it.
- * `tabs()`: the workbench's window opens documents in tabs of its own (the desktop app's, the session's tabs: TB3), where a link
- * the runtime resolves clicked with Ctrl or ⌘, or by the middle button, asks it for one (`open`'s `tab`).
+ * `tabs()`: the workbench's window opens documents in tabs of its own (the session's tabs: the desktop app's, TB3, and the browser's,
+ * 0.5.2), where a link the runtime resolves clicked with Ctrl or ⌘, or by the middle button, asks it for one (`open`'s `tab` true),
+ * and one clicked with Alt for the split's other side (`tab` "side"). `token`: what a write carries (a vault's note made at a
+ * click: folderLinkFollower), a string or a function giving it; none, the server's.
+ * Resting on a link the runtime resolves (a wikilink, an embed not opened, a page block, a relative address; one of a note an embed
+ * shows opened from that note) brings a peek of it (./links/peek.mjs), whose 打开 follows it as a click does.
  */
-export function followFolderLinks({ slug, show, open = null, openFile = null, say, editing = false, tabs = () => false }) {
-  const go = folderLinkFollower({ slug, show, open, openFile, say });
+export function followFolderLinks({ slug, show, open = null, openFile = null, say, editing = false, tabs = () => false, token = null }) {
+  const go = folderLinkFollower({ slug, show, open, openFile, say, token });
+  // What a click's keys ask for where the link opens (`go`'s `tab`): a tab of the workbench's, its other side, or here.
+  const intentOf = (event) => {
+    const intent = linkIntent(event, tabs());
+    return intent === true ? tabs() : intent;
+  };
+  startPeek({ slug, find: folderFinder(), tabs, say, open: (found, intent) => void go(found.query, found.node, intent === true ? tabs() : intent, found.from) });
   // A link of the page's (the text's, an HTML block's preview's, a badge's) an element is in, or null.
   const linkAt = (target) => target?.closest("main a[href]") ?? null;
   let pressed = null;
@@ -145,12 +219,12 @@ export function followFolderLinks({ slug, show, open = null, openFile = null, sa
       if (!embedded && (web || scheme === "mailto")) return;
       event.stopImmediatePropagation();
       if (!embedded || !(web || scheme === "mailto")) event.preventDefault();
-      if (event.shiftKey || event.altKey || event.detail > 1) return;
+      if (event.shiftKey || (event.altKey && intentOf(event) !== "side") || event.detail > 1) return;
       if (atom && event.detail) {
         if (!clickedWiki(event, atom, press)) return;
       } else if (!embedded && !getSelection()?.isCollapsed) return;
     }
-    const tab = (event.ctrlKey || event.metaKey) && tabs();
+    const tab = intentOf(event);
     if (wiki !== null) {
       event.preventDefault();
       void go({ wiki }, null, tab, from);
@@ -207,11 +281,13 @@ export function followFolderLinks({ slug, show, open = null, openFile = null, sa
  * capture). A Gallery document's own inline element is one character to the editor, which a press would select whole, so a
  * plain press on the atom puts no caret in it, as a link chip's does (links/): the click follows when it ends that press where
  * it began. One with Shift or Alt (the selection reaching it, as over any text), a double one, and one that ends a drag go nowhere.
- * In a window of tabs (`tabs()`, the desktop app's: TB3) one with Ctrl or ⌘, and the middle button, open it in a tab of the workbench's
- * (`follow`'s third argument).
+ * In a window of tabs (`tabs()`: the desktop app's, TB3, and the browser's, 0.5.2) one with Ctrl or ⌘, and the middle button, open it
+ * in a tab of the workbench's (`follow`'s third argument true), one with Alt in the split's other side ("side"). Resting on one brings
+ * a peek of what it leads to (./links/peek.mjs, asked from the page's document: the editor's links give its id).
  */
 export function followWikiAtoms(follow, tabs = () => false) {
   const atomOf = (target) => (target instanceof Element ? target.closest("main [data-md-href]") : null);
+  startPeek({ find: folderFinder({ atoms: true }), tabs, open: (found, intent) => void follow(found.query, found.node, intent === true ? tabs() : intent) });
   let pressed = null; // { atom, x, y }: the atom the last plain press came down on
   addEventListener("mousedown", (event) => {
     if (event.button === 1 && tabs() && atomOf(event.target)) event.preventDefault();
@@ -225,8 +301,9 @@ export function followWikiAtoms(follow, tabs = () => false) {
     if (!atom) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.shiftKey || event.altKey || event.detail > 1 || !clickedWiki(event, atom, press)) return;
-    void follow({ wiki: atom.getAttribute("data-md-href") ?? "" }, atom, (event.ctrlKey || event.metaKey) && tabs());
+    const intent = linkIntent(event, tabs());
+    if (event.shiftKey || (event.altKey && intent !== "side") || event.detail > 1 || !clickedWiki(event, atom, press)) return;
+    void follow({ wiki: atom.getAttribute("data-md-href") ?? "" }, atom, intent === true ? tabs() : intent);
   }, true);
   addEventListener("auxclick", (event) => {
     const atom = event.button === 1 && tabs() ? atomOf(event.target) : null;

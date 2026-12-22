@@ -38,6 +38,17 @@ export const pageDocument = (doc = globalThis.document) => {
   return page?.dataset.docFile || page?.dataset.docId || null;
 };
 
+/**
+ * The global a page the server makes of a document holds the start of a local folder's picture route in (shared/media.mjs
+ * FOLDER_FILE_ROUTE: a script of the server's, server/page-pipeline.mjs picturesScript, that no export or copy of the view
+ * keeps), where the kit finds a visual block's picture of a path (render/kit/visual.js): so that the kit's own files name no
+ * address of the server's, as context.workspace's route (shared/workspace-query.mjs WORKSPACE_GLOBAL), and a page with none
+ * (an export) shows its alt.
+ */
+export const PICTURES_GLOBAL = "__galleryPictures";
+/** Document `docId`'s picture written `src` under picture route `route` (`wiki`: an embed of Obsidian's): media.mjs folderPictureUrl's shape. */
+export const pictureAddress = (route, docId, src, wiki = false) => `${route}${docId}?src=${encodeURIComponent(src)}${wiki ? "&wiki=1" : ""}`;
+
 /** Browser state is shared by origin, so a document's owner is part of its identity. */
 export const documentKey = (slug, base = currentProjectBase()) => base && typeof slug === "string" && slug && !slug.startsWith("~") ? base.slice(1) + "/" + slug : slug;
 export const workspaceStoragePrefix = (base = currentProjectBase()) => base ? "gallery-project:" + base.slice(1) + ":" : "";

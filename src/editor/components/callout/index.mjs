@@ -1,11 +1,17 @@
-import { svg } from "../icons.mjs";
+import { CALLOUT_ICON } from "../icons.mjs";
 import { CALLOUT } from "../kit.mjs";
 import { setApart } from "../set-apart.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { boxed, flowRows } from "../read-rows.mjs";
+import { CALLOUT_KIND, calloutKindOf, isCalloutKind } from "../../../shared/components/callout.mjs";
 
 // 提示块: the kit's .doc-callout, a box of blocks that keep their own types set apart on a fill, a
-// line at its left (the user's, 2026-11-07: a container as the highlight block is). It is the
+// line at its left (the user's, 2026-11-07: a container as the highlight block is). Of a type (data-callout, 0.5.2's
+// notes 6.2: one of GitHub's five, note tip important warning caution, the block menu's 类型 in page.mjs) it is drawn as
+// GitHub draws its alert, its type's line, icon and name, no fill and no 颜色 (`uncolored`); of none, Gallery's fill. A
+// local folder's Markdown page makes the same element of `> [!WARNING]` and `> [!callout]` (src/formats/markdown/), a
+// GitHub alert a Gallery document held as a quote before 0.5.2 (blockquote[data-md-alert]) reads as one (source/natural.mjs).
+// It is the
 // highlight block's kind of block in every rule but its look: no icon leads it, its line, its square
 // corners. One written the old way, words straight in it (every callout before 2026-11-07, and what
 // an Agent may still write), holds them as one paragraph: natural HTML makes them one in the file
@@ -20,10 +26,30 @@ import { boxed, flowRows } from "../read-rows.mjs";
 // only, the palette's blue when it has none (`colorDefaults`: that blue is the one 颜色 › marks, and
 // picking it writes no class).
 
-// Its type's icon: a rounded box whose left side is a bar more than twice as thick as its lines (the
-// callout's line), the text's T in the middle of the room right of it. Drawn on the 20-unit grid
-// as the other types' are.
-const CALLOUT_ICON = svg('<rect x="3.25" y="3.25" width="13.5" height="13.5" rx="2.5"/><path d="M5.5 3.26A2.5 2.5 0 0 0 3.25 5.75v8.5a2.5 2.5 0 0 0 2.25 2.49z" fill="currentColor" stroke="none"/><path d="M7.65 7.6v-.85h6.2v.85M10.75 6.75v6.75M9.65 13.5h2.2"/>');
+// Its type's icon: ../icons.mjs CALLOUT_ICON, a vault's Obsidian callout's too (one drawing for 提示块 in every format, the
+// user's 2026-12-21).
+
+// The clipboard's hooks of set-apart.mjs, the callout's type with what they describe (`alert`: a name of CALLOUT_KINDS),
+// checked, and a callout made again of a description with it (its blocks; holding none, an empty paragraph: holdsOne).
+const typed = (hooks) => ({
+  ...hooks,
+  describe(node, helpers) {
+    const block = hooks.describe(node, helpers);
+    return block && calloutKindOf(node) ? { ...block, alert: calloutKindOf(node) } : block;
+  },
+  endsIn(unit, helpers) {
+    const blocks = hooks.endsIn(unit, helpers);
+    return blocks && calloutKindOf(unit) ? blocks.map((block) => ({ ...block, alert: calloutKindOf(unit) })) : blocks;
+  },
+  check: (block, context) => hooks.check(block, context) && (block.alert === undefined || isCalloutKind(block.alert)),
+  build({ block, box, inner, host, colored }) {
+    const callout = box("callout");
+    callout.append(...inner(block.blocks ?? []));
+    if (!callout.children.length) callout.append(host("paragraph"));
+    if (isCalloutKind(block.alert)) callout.setAttribute(CALLOUT_KIND, block.alert);
+    return colored(callout);
+  },
+});
 
 export default {
   name: "callout",
@@ -34,11 +60,21 @@ export default {
       boxed: true,
       removedEmpty: true, // Backspace on its one empty block deletes it whole (typing/)
       colors: ["background"], colorDefaults: { background: "blue" },
-      // gallery read (../read-rows.mjs): boxed with its blocks; the export's Markdown writes it as GitHub's alert, a note
-      // (`> [!NOTE]`; in an Obsidian vault its callout, `> [!note]`), its color none.
+      uncolored: (element) => calloutKindOf(element) !== null, // one of a type: its type's color, no fill
+      // Its type (the block menu's 类型, page.mjs), which the page writes as any attribute.
+      attributes: { [CALLOUT_KIND]: isCalloutKind },
+      // gallery read (../read-rows.mjs): boxed with its blocks, its type as Markdown writes it (提示块 [!WARNING]); the export's
+      // Markdown writes it as GitHub's alert of its type (`> [!WARNING]`), one of none `> [!callout]` (an Obsidian vault's
+      // the same words in small letters, `[!callout]` a callout Obsidian draws as a note: src/transfer/convert/documents.mjs
+      // counts that), its color none.
       // `quoted`: its blocks' words written as Markdown's under its mark, a quote's (转换为 › Markdown escapes them so and looks
       // for them after: src/transfer/convert/documents.mjs).
-      read: { name: "提示块", rows: (node, view) => boxed(node, `提示块${view.tools.looks(node.el)}`, flowRows(node.children, view)), lost: () => "提示块 {n} 个（写成 [!NOTE]）", quoted: true },
+      read: {
+        name: "提示块",
+        rows: (node, view) => boxed(node, `提示块${calloutKindOf(node.el) ? ` [!${calloutKindOf(node.el).toUpperCase()}]` : ""}${view.tools.looks(node.el, { skip: [CALLOUT_KIND] })}`, flowRows(node.children, view)),
+        data: (node) => (calloutKindOf(node.el) ? { type: calloutKindOf(node.el) } : null),
+        quoted: true,
+      },
     },
   },
   boxes: {
@@ -60,12 +96,14 @@ export default {
       takesAsIs: true, holder: 4,
       nests: false, // none inside another (a drop or a file may still nest one)
       joins: false, // a block turned into one is one of its own, never another's
-      // Its blocks, one with words straight in it a paragraph of them (set-apart.mjs, the highlight block's rule too).
-      // Copied as Markdown `> [!NOTE]` (clipboard/own/writers.mjs `callout`).
-      clipboard: { kind: "callout", claims: CALLOUT.match, ...setApart("callout", CALLOUT.match) },
+      // Its blocks, one with words straight in it a paragraph of them (set-apart.mjs, the highlight block's rule too), its type
+      // (`alert`). Copied as Markdown `> [!WARNING]`, one of no type `> [!callout]` (clipboard/own/writers.mjs `callout`).
+      clipboard: { kind: "callout", claims: CALLOUT.match, ...typed(setApart("callout", CALLOUT.match)) },
+      // Its type with a new one (file.mjs writes it).
+      extras: (element) => (calloutKindOf(element) ? { alert: calloutKindOf(element) } : {}),
       label: t("提示块"), icon: CALLOUT_ICON,
       words: "提示块 提示框 提示 注意 警告 tishi zhuyi jinggao tsk ts callout tip warning notice",
-      glance: { row: 12, name: "提示块", write: "`div.doc-callout` holding `<p>`", rule: "Kit blocks" },
+      glance: { row: 12, name: "提示块", write: "`div.doc-callout` holding `<p>` (`data-callout`: note, tip, important, warning, caution)", rule: "Kit blocks" },
     },
   },
 };

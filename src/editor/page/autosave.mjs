@@ -297,6 +297,14 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
   // goes away says it; null while a question about what earlier pages kept is not answered yet.
   let seen = map.version;
   let asking = false; // what earlier pages kept, taken, is to be asked of (the file not the version they last knew)
+  // Each block this load or an earlier one made or moved, by its file id: the newest version a revert check answered about that
+  // held it (answered neither gone nor replaced), which the server kept as it answered (service.mjs handleReverted). Each is asked
+  // of with its own (a unit's `knew`): where it stood there, not where the page shows it, tells what a write that took it out put
+  // in its place (source/commit.mjs standingIn), since a page held by a card shows an older version, and what writes since it
+  // left beside the block is none of that write's. Not `seen`: the page's own commits move that on to versions the server never
+  // kept, and a check moves it on to one without the block once its card is up, whose next check would withdraw the card
+  // (052-md-align-loss's review). Forgotten as the page takes a write in (took): the place it shows is the file's then.
+  const keptWith = new Map();
   const adopt = (departures) => {
     let ask = false;
     for (const { known, entries } of departures) {
@@ -500,6 +508,11 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
       // Someone else wrote the file before this commit: what that put back is asked now, as when
       // the live-reload channel tells of a write (heard).
       if (receipt.foreign) checkReverted().then((answered) => answered !== null && maybeReload());
+      // A block placed (made: a text's new parts, `pending.made`; or a unit's op) while the page shows an older version than the
+      // file (someone else's write not taken in: held by a card, or not yet): asked of now, so that a version holding it is one a
+      // check answered about (keptWith), where a write taking it out later is judged by; the version this commit wrote the server
+      // never keeps.
+      else if (foreign && ((sent.pending?.made?.size ?? 0) > 0 || (Array.isArray(sent.request.units) && sent.request.units.length > 0))) checkReverted().then((answered) => answered !== null && maybeReload());
     } else if (receipt.reason === "offline" || receipt.reason === "busy" || receipt.reason === "server") {
       parked = sent;
       offline = receipt.reason === "offline";
@@ -727,7 +740,8 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
   // texts as they were before, blocks it made taken out, blocks it moved back where they were, parts
   // components wrote as they were before. Each one is held for the reader (reverted) until decided.
   // Resolves with whether the server answered; null while another check runs (that one asks again
-  // when it is done).
+  // when it is done). Asked with the version the page last knew (`seen`, `knew`): a page held by a card shows an
+  // older one, and where a block it made stood is that version's (source/commit.mjs standingIn).
   let recheck = false;
   async function checkReverted() {
     if (checking) {
@@ -752,13 +766,20 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
     let answer = null;
     let seenAs = null; // commits.shapeIndex(), made once the first text of a block of its own asks
     const index = () => (seenAs ??= commits.shapeIndex());
+    let unitsAsked = []; // the units asked of, each as the request names it
     try {
-      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier, shapes, base, baseCount, baseIndex }) => ({ key, block, original, ...(earlier ? { earlier } : {}), ...shapesFor(block, shapes, index), ...baseOf({ base, baseCount, baseIndex }) })), units: [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...madeWhen(entry), ...besideMade(entry.id, entry) }))], instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
+      unitsAsked = [...units, ...made.map((entry) => ({ key: entry.key, id: entry.id, parent: entry.parent, ...madeWhen(entry), ...besideMade(entry.id, entry) }))];
+      const response = await postJson("/__gallery/edit/reverted", map.token, { slug: map.slug, opening: map.version, texts: texts.map(({ key, block, original, earlier, shapes, base, baseCount, baseIndex }) => ({ key, block, original, ...(earlier ? { earlier } : {}), ...shapesFor(block, shapes, index), ...baseOf({ base, baseCount, baseIndex }) })), units: unitsAsked.map((entry) => (keptWith.has(entry.id) ? { ...entry, knew: keptWith.get(entry.id) } : entry)), instances: instances.map(({ key, id, parts }) => ({ key, id, parts })), pageIds: commits.pageIds(), taken: commits.takenOut() });
       answer = await response.json();
     } catch {}
     checking = false;
     if (closed) return false;
     const theirs = judgeLate(serial, answer?.ok && typeof answer.version === "string" ? answer.version : null);
+    if (answer?.ok && typeof answer.version === "string") {
+      const goneKeys = new Set((Array.isArray(answer.units) ? answer.units : []).filter((entry) => entry?.gone).map((entry) => entry.key));
+      const replacedIds = new Set(Array.isArray(answer.replaced) ? answer.replaced : []);
+      for (const entry of unitsAsked) if (typeof entry.id === "string" && !goneKeys.has(entry.key) && !replacedIds.has(entry.id)) keptWith.set(entry.id, answer.version);
+    }
     if (answer?.ok) {
       // A block an earlier page made that the file no longer has is no block of this load's to hold a
       // card for: its words are listed (lostKey), as what a page could not put back is; the others are
@@ -1053,6 +1074,7 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
     // same (a page that takes writes in lives on, where a page shown anew had no writes of its own yet).
     heardUpTo = own.length - 1;
     if (!asking) seen = result.version;
+    keptWith.clear();
     carried.push(...(result.journal ?? []).map((entry) => ({ ...entry, key: `c${textSerial++}`, time: Date.now() })));
     foreign = result.outcome === "partial" || (heardCount !== heardBefore && heardVersion !== result.version);
     storedFrom = null;

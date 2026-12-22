@@ -17,6 +17,12 @@
   background: color-mix(in srgb, var(--doc-fill, light-dark(#e5f2fc, #233850)) 70%, var(--doc-bg));
 }
 
+/* One of a type (data-callout: note, tip, important, warning, caution) is drawn as GitHub draws its alert (markdown.css, the
+   rule a Gallery document's old blockquote[data-md-alert] shares): its type's line, icon and name, no fill, whatever
+   background it was given while it had none (that comes back with 无类型). Another value (an Agent's `info`, `WARNING`) is
+   none of a type, as the editor and the export read it (src/shared/components/callout.mjs calloutKindOf): the fill. */
+.doc-callout:is([data-callout="note"], [data-callout="tip"], [data-callout="important"], [data-callout="warning"], [data-callout="caution"]) { background: none; }
+
 /* Its text blocks stand compact (--doc-quote-gap: about a paragraph's own line spacing), as a quote's do: its paragraphs,
    lists and headings (of no weight: its first and last keep no margin outside them, highlight.css); a framed block in it
    (a code block, a table, a card) keeps its own room, as in a highlight block. */

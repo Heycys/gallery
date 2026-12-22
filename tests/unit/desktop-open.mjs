@@ -198,10 +198,13 @@ assert.equal(open.MOST, 20, "20 at once (Explorer asks the person first from 15 
     serverOrigin: () => origin, show: (address, target, options) => seen.push({ address, target, ...options }), tell: () => {}, words: WORDS.en, log: () => {}, check: (file) => ({ file }),
   });
   await withIds.open(["C:\\a\\a.md", "C:\\a\\b.md"], { how: "second start", find: true });
-  assert.deepEqual(seen.map(({ fileId, find, first }) => [fileId, find, first]), [["a".repeat(26), true, true], [null, true, false]], "the file id when it is one, find handed on");
+  assert.deepEqual(seen.map(({ fileId, find, first, how }) => [fileId, find, first, how]), [["a".repeat(26), true, true, "second start"], [null, true, false, "second start"]], "the file id when it is one, find and the way it came handed on (0.5.2: the small window goes by it)");
   seen.length = 0;
   await withIds.open(["C:\\a\\a.md"], { window, how: "drop" });
-  assert.deepEqual(seen.map(({ target, find }) => [target, find]), [[window, false]], "a drop: its window, nothing looked for");
+  assert.deepEqual(seen.map(({ target, find, how }) => [target, find, how]), [[window, false, "drop"]], "a drop: its window, nothing looked for");
+  seen.length = 0;
+  await withIds.open(["C:\\a\\a.md"], { how: "Finder", find: true });
+  assert.deepEqual(seen.map(({ how }) => how), ["Finder"], "Finder's");
 }
 // `more`: files of the burst left out already (createBurst), said with the batch's; a batch of none but them says them alone.
 ran.length = 0;

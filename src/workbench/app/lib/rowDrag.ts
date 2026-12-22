@@ -21,6 +21,11 @@ import { reduceMotion } from './motion';
  *   滑完（约 0.15 秒）才跟到它的位置上，这一会儿它自己的位置上有一条能拖窗口。滑完再去掉 row-held：这一下改了 app-region，Chromium 重新收集，
  *   各个标签已经在位（desktop/tests/tab-drag.mjs 查的）。没有动画的（少动画、没拖起来）松开就放开。
  * 读者要求少动画（prefers-reduced-motion）时什么都不滑，直接到位。
+ * - 给了 out 的（顶栏的标签条：0.5.2，排查记录 5.4「将标签拖出当前窗口独立打开」）：拖起来以后指针出了窗口（clientX、clientY 不在 0..innerWidth、
+ *   0..innerHeight 里），这一行别的让过位的滑回原位，拿起的那个也滑回它自己的位置、淡一点（[data-leaving]，样子各自的 css 给）：松开就不改顺序，
+ *   它要离开这一行；不再自动滚。指针回到窗口里又照常跟着走、排序。在窗口外松开：照放弃那样各自滑回（不改顺序），随后的那一下点击不算，然后调
+ *   out(key, 松开那一点的 screenX、screenY)。没拖起来（不到 4px）的不算；Esc、失焦、页面藏起来照旧放弃，什么也不调。给了 out 的一行只有一个也能拿起
+ *   （分屏时一栏自己的标签条：它只能拖出去）。没给 out 的（侧栏头部的选项卡）照旧：窗口外松开也按横坐标排序。
  */
 
 /** 让位、松开后滑到位：和 pills.mjs、grid/reorder.mjs 的 EASE 一样 */
@@ -57,7 +62,12 @@ export interface RowDrag {
   drop: (key: string, before: string | null) => void;
   /** 拿起来了（过了 4px）：回一个收尾的，放下、取消时调 */
   lifted?: () => (() => void) | void;
+  /** 拖着在窗口外松开：key 那个要离开这一行（标签条：移到新窗口）；at 是松开那一点在屏幕上的位置（PointerEvent 的 screenX、screenY）。不给的：窗口外松开照常排序 */
+  out?: (key: string, at: { screenX: number; screenY: number }) => void;
 }
+
+/** 指针在不在窗口（视口）外 */
+const outside = (e: { clientX: number; clientY: number }) => e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
 
 /** 这一行自己横着滚不滚（放不下的标签条）：滚的话两头自动滚 */
 const scrolls = (row: HTMLElement) => row.scrollWidth - row.clientWidth > 1 && /(auto|scroll)/.test(getComputedStyle(row).overflowX);
@@ -71,8 +81,9 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     type Box = { start: number; end: number };
     // 按着的：拿的是哪一个、哪个指针、按下的地方；cancelled：拖着时 Esc 了，等松开（那一下点击不算）
     type Press = { item: HTMLElement; pointer: number; x: number; y: number; cancelled: boolean };
-    // 拖着的：拿起时这一行的元素、键、各自的位置，拿起的那个的下标和它现在要去的位置（placeInRow），别的让多远，自己滚不滚、拿起时滚到哪里
-    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void };
+    // 拖着的：拿起时这一行的元素、键、各自的位置，拿起的那个的下标和它现在要去的位置（placeInRow），别的让多远，自己滚不滚、拿起时滚到哪里；
+    // leaving：指针在窗口外（给了 out 的一行），松开就离开这一行
+    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void; leaving: boolean };
     let press: Press | null = null;
     let moving: Moving | null = null;
     // 松开（或 Esc）以后还在滑、没到位的那一次（runs 的号；0：没有）：到位以前 row-held 不放
@@ -80,6 +91,8 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     const me = {};
     let swallow = false;
     let lastX = 0;
+    // 拖着的指针从窗口外回来的时刻（performance.now；0：没出去过）：拿起的那个从自己的位置滑到指针下面
+    let backAt = 0;
     const edges = edgeScroll(() => (moving?.scroller ? [{ el: moving.scroller, axis: 'x' }] : []), () => follow());
 
     const endPress = () => {
@@ -103,13 +116,13 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       const held = press!;
       const els = latest.current.items(row);
       const from = els.indexOf(held.item);
-      if (from < 0 || els.length < 2) return false;
+      if (from < 0 || (els.length < 2 && !latest.current.out)) return false;
       const rects = els.map(el => along(el.getBoundingClientRect(), 'x') as Box);
       const own = rects[from], next = rects[from + 1], previous = rects[from - 1];
       const gap = next ? next.start - own.end : previous ? own.start - previous.end : 0;
       const scroller = scrolls(row) ? row : null;
       const still = reduceMotion();
-      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined };
+      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined, leaving: false };
       row.setAttribute('data-moving', '');
       held.item.setAttribute('data-lifted', '');
       held.item.style.transition = 'none';
@@ -122,11 +135,13 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
 
     // 拿起的那个跟着指针（加上拿起以后这一行滚过的）横着走，两头最多越过 6px；它的位置按它自己（前沿过了别的中点），经过的让位
     const follow = () => {
-      if (!moving || !press) return;
+      if (!moving || !press || moving.leaving) return;
       const { els, rects, from, step } = moving;
       const own = rects[from];
       const raw = lastX - press.x + (moving.scroller ? moving.scroller.scrollLeft - moving.scroll0 : 0);
       const shift = Math.max(rects[0].start - own.start - OVERSHOOT, Math.min(rects[rects.length - 1].end - own.end + OVERSHOOT, raw));
+      // 刚从窗口外回来的这一会儿（SETTLE 以内）：从它自己的位置滑到指针下面，不一下跳过去
+      if (backAt) press.item.style.transition = !moving.still && performance.now() - backAt < SETTLE ? EASE : 'none';
       press.item.style.transform = `translateX(${shift}px)`;
       const to = placeInRow(rects, from, { start: own.start + shift, end: own.end + shift });
       moving.to = to;
@@ -135,6 +150,27 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
         const by = from < to && index > from && index <= to ? -step : from > to && index >= to && index < from ? step : 0;
         el.style.transform = by ? `translateX(${by}px)` : '';
       });
+    };
+
+    // 指针出了窗口（给了 out 的一行）：让过位的滑回原位，拿起的那个也滑回自己的位置、淡一点（松开就离开这一行，顺序不改），不再自动滚；
+    // 回到窗口里：照常跟着指针走（从它自己的位置滑过去）
+    const away = (out: boolean) => {
+      if (!moving || !press || moving.leaving === out) return;
+      moving.leaving = out;
+      if (out) {
+        backAt = 0;
+        edges.stop();
+        moving.to = moving.from;
+        press.item.setAttribute('data-leaving', '');
+        for (const el of moving.els) {
+          el.style.transition = moving.still ? 'none' : EASE;
+          el.style.transform = '';
+        }
+      } else {
+        press.item.removeAttribute('data-leaving');
+        backAt = performance.now();
+        follow();
+      }
     };
 
     // 放下（commit）或放弃：先记下各自现在在哪里，样式收回，改顺序（挪了的话），再各自从记下的地方滑到位
@@ -156,6 +192,8 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
         el.style.transform = '';
       }
       held.item.removeAttribute('data-lifted');
+      held.item.removeAttribute('data-leaving');
+      backAt = 0;
       row.removeAttribute('data-moving');
       document.body.classList.remove('dragging');
       try { if (held.item.hasPointerCapture(held.pointer)) held.item.releasePointerCapture(held.pointer); } catch { /* 已经不在了 */ }
@@ -216,9 +254,13 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     const onUp = (e: PointerEvent) => {
       if (!press || e.pointerId !== press.pointer) return;
       const dragged = Boolean(moving) || press.cancelled;
-      finish(true);
+      // 拖着在窗口外松开（给了 out 的一行；松开的那一点为准）：照放弃那样各自滑回、不改顺序，随后的点击不算，再说拿起的那个要离开
+      const out = latest.current.out;
+      const leaving = moving && out && outside(e) ? moving.keys[moving.from] : null;
+      finish(leaving === null);
       endPress();
       if (dragged) swallowClick();
+      if (leaving !== null && out) out(leaving, { screenX: e.screenX, screenY: e.screenY });
     };
     const onMove = (e: PointerEvent) => {
       if (!press || e.pointerId !== press.pointer) return;
@@ -229,7 +271,10 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
         if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= START) return;
         if (!lift()) { endPress(); return; }
       }
-      follow();
+      // 给了 out 的一行：指针出了窗口就是要离开这一行（各自回到原位），回来了照常
+      if (latest.current.out && outside(e)) { away(true); return; }
+      if (moving?.leaving) away(false);
+      else follow();
       edges.at(e.clientX, e.clientY);
     };
     // 放弃：浏览器取消了指针、窗口失焦、页面藏起来，指针不再被抓着（拿起的那个不在了）

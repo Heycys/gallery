@@ -310,7 +310,7 @@ assert.ok(!isHtmlWord(path.join(temporary, "old", "doc.html")) && isHtmlWord(pat
 assert.ok(isHtmlWord(path.join(temporary, "lone", "report.html")) && isHtmlWord(path.join(temporary, "lone-doc", "doc.html")), "a report.html or doc.html with no .json beside it, in no old workspace: a file like any (MF-16c)");
 
 // ---------- 5. the commands ----------
-const env = { ...process.env, GALLERY_DATA_DIR: path.join(temporary, "cli-data"), GALLERY_NO_BROWSER: "1", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "cli-home") };
+const env = { ...process.env, GALLERY_DATA_DIR: path.join(temporary, "cli-data"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "cli-home") };
 const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { env, encoding: "utf8", timeout: 120_000 });
 const before = await fs.readFile(file, "utf8");
 const exported = gallery("export", file);

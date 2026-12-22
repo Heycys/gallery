@@ -1,0 +1,126 @@
+Visual blocks as an Agent or a reader writes them (tests/unit/visual-safe.mjs), written for the test, in the attacks' form
+(attacks.txt): each is drawn with nothing left out ("#> -"), by the browser's walk and the server's alike.
+
+### a figure block
+#> -
+<figure class="doc-figure">
+  <h3>本周进度</h3>
+  <svg viewBox="0 0 120 40" role="img" aria-label="进度条">
+    <rect x="0" y="12" width="120" height="16" rx="8" style="fill: color-mix(in srgb, var(--doc-text) 8%, transparent)"/>
+    <rect x="0" y="12" width="84" height="16" rx="8" style="fill: var(--doc-series-1)"/>
+    <text x="60" y="8" text-anchor="middle" font-size="8" style="fill: var(--doc-muted)">70%</text>
+  </svg>
+  <figcaption class="doc-figure-caption">七成的任务已经完成。</figcaption>
+</figure>
+
+### a whole block with its own rules
+#> -
+<style>
+  .stat { display: flex; gap: 16px; }
+  .stat > div { flex: 1; padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, var(--doc-text) 4%, transparent); }
+  .stat small { color: var(--doc-muted); }
+  .stat b { font-size: 24px; font-variant-numeric: tabular-nums; }
+</style>
+<div class="stat">
+  <div><small>完成</small><div><b>18</b></div></div>
+  <div><small>进行中</small><div><b>5</b></div></div>
+  <div><small>受阻</small><div><b style="color: var(--doc-danger)">2</b></div></div>
+</div>
+
+### a card that follows the theme
+#> -
+<style>
+  :root { --card-ground: #fafaf7; --card-line: #e4e2dc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --card-ground: #23231f; --card-line: #3a3a34; }
+    .card .tag { color: light-dark(#7a5b00, #f0c95a); }
+  }
+  @media (prefers-color-scheme: light) { .card .tag { font-weight: 600 } }
+  .card { border: 1px solid var(--card-line); background: var(--card-ground); border-radius: var(--doc-radius-card, 12px); padding: 16px; }
+  .card .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, currentColor 10%, transparent); }
+  @media (min-width: 640px) and (prefers-color-scheme: dark) { .card { padding: 20px } }
+</style>
+<div class="card"><span class="tag">新</span> 一张卡片</div>
+
+### an SVG with gradients, markers, clips and masks
+#> -
+<svg viewBox="0 0 200 80" width="200" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <linearGradient id="g" x1="0" x2="1" y1="0" y2="0" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#4c8bf5"/><stop offset="1" stop-color="#4c8bf5" stop-opacity="0.2"/>
+    </linearGradient>
+    <radialGradient id="r" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+    <clipPath id="clip"><rect width="100" height="80" rx="6"/></clipPath>
+    <mask id="fade"><rect width="200" height="80" fill="url(#r)"/></mask>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1"/></pattern>
+  </defs>
+  <rect width="200" height="80" fill="url(#g)" clip-path="url(#clip)" mask="url('#fade')"/>
+  <rect x="120" width="80" height="80" fill="url(#dots)"/>
+  <line x1="10" y1="70" x2="190" y2="70" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 2" marker-end="url(#arrow)"/>
+  <polyline points="10,60 50,40 90,50 130,20" fill="none" stroke="#e5484d" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="150,10 160,30 140,30" fill="#30a46c"/>
+  <ellipse cx="170" cy="55" rx="12" ry="6" fill-opacity="0.5"/>
+  <g transform="translate(10 10) rotate(5)"><text font-weight="600" dominant-baseline="hanging">标题<tspan dx="4" fill="#888">说明</tspan></text></g>
+</svg>
+
+### a table
+#> -
+<table>
+  <caption>三个月</caption>
+  <colgroup><col span="2"><col></colgroup>
+  <thead><tr><th scope="col" id="m">月份</th><th scope="col" id="n">数量</th><th>备注</th></tr></thead>
+  <tbody><tr><td headers="m">十月</td><td headers="n" align="right">12</td><td rowspan="2">平稳</td></tr>
+  <tr><td>十一月</td><td colspan="1">14</td></tr></tbody>
+  <tfoot><tr><td colspan="3">共 26</td></tr></tfoot>
+</table>
+
+### lists, details and words
+#> -
+<details open><summary>展开</summary>
+  <ol start="3" reversed type="a"><li value="5">第一</li><li>第二</li></ol>
+  <ul type="square"><li>一</li></ul>
+  <dl><dt>词</dt><dd>解释</dd></dl>
+</details>
+<p><b>粗</b> <strong>重</strong> <i>斜</i> <em>强调</em> <mark>标记</mark> <small>小</small> H<sub>2</sub>O x<sup>2</sup> <code>code</code> <kbd>Ctrl</kbd>
+<abbr title="缩写">AB</abbr> <time datetime="2026-12-21">今天</time> <del>旧</del> <ins>新</ins> <q>引</q> <cite>书名</cite> <s>划</s> <u>下</u></p>
+<blockquote><p>引用</p></blockquote><pre>  preformatted</pre><hr><br>
+<section><header>头</header><article>文</article><aside>旁</aside><footer>尾</footer></section>
+<h1>一</h1><h2>二</h2><h4>四</h4><h5>五</h5><h6>六</h6>
+
+### links
+#> -
+<p><a href="https://example.com/a" title="外链">网页</a> <a href="http://example.com/b">旧网页</a> <a href="mailto:?subject=hi" rel="noopener">邮件</a>
+<a href="pages/other.md">同一个文件夹</a> <a href="../up.md#part">上一层</a> <a href="#part">这一块里</a> <a id="part">锚点</a></p>
+
+### pictures
+#> -
+<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" alt="一个点" width="8" height="8">
+<img src="https://example.com/photo.png" alt="网上的照片" width="120" height="80" loading="lazy" decoding="async">
+<img src="pictures/local.png" alt="文件夹里的图">
+<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="矢量">
+
+### an SVG style in CDATA
+#> -
+<svg viewBox="0 0 10 10"><style><![CDATA[ .dot { fill: var(--doc-accent) } ]]></style><circle class="dot" cx="5" cy="5" r="4"/></svg>
+
+### CSS functions and conditions
+#> -
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: clamp(8px, 2vw, 16px); }
+  .grid > div { width: calc(100% - (2 * 4px)); min-height: max(40px, 3em); color: rgb(20 20 20 / 80%); background: linear-gradient(90deg, hsl(210 80% 60%), oklch(70% 0.1 200)); }
+  .grid > div:nth-child(2n + 1) { transform: translateX(2px) rotate(1deg) scale(1.02); transform-origin: 50% 50%; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1) !important; }
+  .grid > div:first-child::before { content: ""; display: block; height: 2px; background: var(--doc-accent); }
+  .grid [data-x], .grid :is(b, strong):not(.quiet) { font-weight: 700; }
+  .grid a:hover, .grid a:focus-visible { text-decoration: underline 1px; }
+  @supports (display: grid) { .grid { align-items: start; } }
+  @container (min-width: 400px) { .grid { gap: 20px; } }
+  @media print { .grid { gap: 4px; } }
+  html > body .grid { padding: 4px; }
+  #lead { font-size: 18px; }
+</style>
+<div class="grid"><div id="lead">一</div><div>二</div><div><b>三</b></div></div>
+
+### a block with nothing but a style
+#> -
+<style>.unused { color: red }</style>

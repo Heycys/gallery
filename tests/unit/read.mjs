@@ -34,7 +34,7 @@ import { FORMATS, VIEWS, allOf, fullRows, nodesOf, openForReading, unwritten, vi
 const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-read-"));
-const quiet = { GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_CACHE_DIR: path.join(root, "cache") };
+const quiet = { GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_CACHE_DIR: path.join(root, "cache") };
 const gallery = async (args, { cwd = root, env = {} } = {}) => {
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd, timeout: 120000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...quiet, ...env } });

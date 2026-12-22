@@ -6,6 +6,7 @@
 import { COLOR_NAMES } from "../../shared/colors.mjs";
 import { HELD_TAGS } from "../../shared/components/list.mjs";
 import { ZWSP, blank } from "../../shared/inline-spacing.mjs";
+import { FILE_UNDERLINE } from "../../shared/degrade.mjs";
 import { allows } from "./profile.mjs";
 
 // The kit's nine colors (styles/base.css, src/shared/colors.mjs), in the order the toolbar's panel shows them.
@@ -107,6 +108,9 @@ export function markAround(host, node, name) {
  * Returns the range covering the same text afterwards.
  */
 export function formatRange(host, range, name, value) {
+  // A page of no underline looks (a Markdown page's, 052-md-marks: its <u> the text's color and thin, as its view draws a file's,
+  // FILE_UNDERLINE): an underline's color or weight is the underline itself, on or off.
+  if ((name === "underlineColor" || name === "underlineWeight") && !allows("underlineLooks")) return formatRange(host, range, "underline", value !== null && value !== false);
   const family = FAMILIES[name];
   const doc = host.ownerDocument;
   // The other facet of an underline (its weight when its color changes, and the other way round)
@@ -154,7 +158,7 @@ export function formatRange(host, range, name, value) {
   }
   if (value !== null && value !== false) {
     const wrapper = doc.createElement(family.tag ?? "span");
-    const classes = family.prefix && value !== "default" ? [family.prefix + value] : [];
+    const classes = family.prefix && value !== "default" ? [family.prefix + value] : name === "underline" && !allows("underlineLooks") ? FILE_UNDERLINE.split(" ") : [];
     for (const [facet, facetValue] of kept) if (facetValue && facetValue !== "default") classes.push(facet.prefix + facetValue);
     if (classes.length > 0) wrapper.className = classes.join(" ");
     const content = between();

@@ -237,7 +237,7 @@ try {
   assert.equal((await scanFolder(tree, { settings: { exclude: [], gitignore: false } })).docs.has("secret.md"), true, "the settings can say .gitignore does not count");
   const preview = await previewFolder(tree, settings);
   // The preview counts the old workspaces below the root too (inside-ws: one).
-  assert.deepEqual(preview, { documents: 7, html: 0, data: 0, text: 0, legacy: 0, folders: 3, gitignored: 4, obsidian: true, cut: false, workspaces: 1 }, "the card's preview: documents (none of them .html, none CSV or JSONL, none a plain text file, none an old Gallery document), the folders they are in, skipped, Obsidian");
+  assert.deepEqual(preview, { documents: 7, html: 0, data: 0, text: 0, legacy: 0, folders: 3, gitignored: 4, obsidian: true, cut: false, coverage: { state: "complete" }, workspaces: 1 }, "the card's preview: documents (none of them .html, none CSV or JSONL, none a plain text file, none an old Gallery document), the folders they are in, skipped, Obsidian");
   assert.deepEqual(FORMATS.map(({ id: format }) => format), ["markdown", "gallery-html", "web-html", "csv", "jsonl", "xlsx", "text", "json", "yaml", "latex", "code", "gallery-legacy"], "Markdown, from 2a a Gallery HTML document (never by its name: tests/unit/gallery-html.mjs), from stage P5 plain .html (tests/unit/folder-web.mjs), from stage P7 CSV and JSONL (tests/unit/folder-data.mjs), from X2 an Excel workbook (tests/unit/sheet-readonly.mjs), from MF-1 plain text, JSON and YAML (tests/unit/folder-formats.mjs), a LaTeX source (tests/unit/latex-files.mjs), from A2 code files (found when opened, never scanned: tests/unit/code-files.mjs), from 2b an old Gallery document in a folder (by its folder's names alone: tests/unit/gallery-file.mjs)");
   assert.equal(formatOf("a/B.MARKDOWN").id, "markdown");
   assert.equal(formatOf("a.mdx"), null, ".mdx is not listed in this version");
@@ -370,6 +370,9 @@ try {
   {
     const heard = [];
     const watcher = watchFolder(tree, (relative) => heard.push(relative), { folders: true });
+    // 0.5.2: no walk of its own: the root as it starts, a folder once the runtime is about to read it (addDirs: tests/unit/folder-watch-dirs.mjs).
+    assert.deepEqual(watcher.dirs, [""], "the root alone as it starts");
+    watcher.addDirs(["journal", "journal/deep", "node_modules", "node_modules/pkg", ".git"]);
     assert.ok(watcher.folders.some((folder) => folder.endsWith(path.join("journal", "deep"))) && !watcher.folders.some((folder) => folder.includes("node_modules")), "one watch a folder, never of a folder passed over by name");
     await fs.writeFile(path.join(tree, "journal", "deep", "b.MD"), "b again");
     await fs.writeFile(path.join(tree, "journal", "deep", ".gitignore"), "*.tmp\n");
@@ -379,19 +382,14 @@ try {
     assert.ok(heard.includes("journal/deep/.gitignore"), "a nested .gitignore can change the listing");
     assert.ok(heard.includes("journal/deep/b.MD"), `a change told by its path: ${heard.join(", ")}`);
     assert.ok(!heard.some((relative) => relative?.startsWith("node_modules")), "news of node_modules never told");
-    // Out of watches (Linux's ENOSPC): read again every `every` ms instead.
-    const real = nodeFs.watch;
-    nodeFs.watch = () => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); };
-    let polled = 0;
-    let warned = false;
-    try {
-      const polling = watchFolder(tree, (relative) => { if (relative === null) polled++; }, { folders: true, every: 20, onPoll: () => { warned = true; } });
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      polling.close();
-      assert.ok(polling.polling && warned && polled >= 2, "ENOSPC: polls the folder instead, and says so once");
-    } finally {
-      nodeFs.watch = real;
-    }
+    // Out of watches (Linux's ENOSPC): since 0.5.2 degraded (the levels kept looked at again), never the whole folder read again every 5 s.
+    let whole = 0;
+    let warned = 0;
+    const noMore = () => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); };
+    const degraded = watchFolder(tree, (relative) => { if (relative === null) whole++; }, { folders: true, watch: noMore, every: 20, recheckEvery: 20, onPoll: () => { warned = 100; }, onDegrade: () => { warned++; } });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    degraded.close();
+    assert.ok(!degraded.polling && degraded.mode === "degraded" && warned === 1 && whole === 0, "ENOSPC: degraded and said once, the folder never read again whole");
   }
 
   // ---------- the outline's folder columns ----------
@@ -472,7 +470,7 @@ try {
   assert.deepEqual(outline.outline.groups.map(({ id: column }) => column), ["docs", libraryId, "g-user"], "right after the column the menu was opened on");
   // The outline also says 我的文档 (unified: here an old workspace to migrate).
   const { unified: unifiedFacts, ...shownFolders } = outline.folders;
-  assert.deepEqual(shownFolders, { on: true, list: { [libraryId]: { name: "library", root: library, there: true } }, loose: {}, previews: [], pageConflicts: {} }, "the folders, and the files opened by themselves (2b: none here; nor a picture, PDF or media file granted by itself)");
+  assert.deepEqual(shownFolders, { on: true, list: { [libraryId]: { name: "library", root: library, there: true } }, loose: {}, previews: [], pageConflicts: {}, recent: { limit: 10, hidden: false, ids: [] } }, "the folders, the files opened by themselves (2b: none here; nor a picture, PDF or media file granted by itself) and the 临时文件 list (empty, its default limit)");
   assert.equal(unifiedFacts?.default?.old?.workspace, true, "我的文档, an old workspace");
   assert.equal((await post("folder-add", { path: library, after: "g-user" })).body.existing, true, "added before: only answered");
   assert.deepEqual((await appOutlineAndFile()).outline.groups.map(({ id: column }) => column), ["docs", libraryId, "g-user"], "and left where it is");

@@ -9,7 +9,8 @@
 //   click still going there in the tab; a double click on a row of a file open nowhere gives it a tab of its own, the tab clicked in back
 //   on what it showed; then the browser (the user's 2026-12-17, items 54–56, item 46's browser's tabs taken back): Ctrl+click and the
 //   middle button on a row open a tab of the window's as in the desktop app and no browser's tab, the strip showing; a double click the
-//   same as in the desktop app; the row's menu has 在右侧打开 alone; a link's Ctrl+click in a page opens a browser's tab as before.
+//   same as in the desktop app; the row's menu has 在右侧打开 alone; a link's Ctrl+click in a page opens a tab of the window's as in the
+//   desktop app and no browser's tab (0.5.2 双链: the browser's workbench tells its pages `tabs` too).
 // GALLERY_TEST_SHOTS=<folder>: pictures of the window at 1280×800, 2x (three tabs opened from the sidebar, the row's menu), light and dark.
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -322,8 +323,8 @@ export async function docTabsOpenIntents(t, { openHome, waitFor }) {
 
     // The browser (the user's 2026-12-17, items 54–56; item 46 had them open a browser's tab): Ctrl+click and the middle button on a row
     // open a tab of the window's, as in the desktop app, no browser's tab, the strip showing (像 vscode.dev); the row's menu has 在右侧打开
-    // alone; a double click as in the desktop app; a link's Ctrl+click in a page opens a browser's tab, as before (the page not told the
-    // window takes tabs).
+    // alone; a double click as in the desktop app; a link's Ctrl+click in a page a tab of the window's too, no browser's tab (0.5.2 双链:
+    // the browser's workbench tells the page it takes tabs, as the desktop app's does).
     await t.page.evaluate(() => sessionStorage.setItem("test:browser", "1"));
     await openHome(t);
     t.check(await t.page.evaluate(() => window.galleryDesktop === undefined), "a browser's window now");
@@ -362,9 +363,10 @@ export async function docTabsOpenIntents(t, { openHome, waitFor }) {
       const count = (await tabsNow(t)).keys.length;
       await t.page.mouse.move(5, 5);
       await pressIn(t, frame, ".to-linked", { key: "Control" });
-      t.check(await waitFor(t, () => born.length > 0, 5000), "the browser: Ctrl+click on a link in a page opens a browser's tab, as before");
+      t.check(Boolean(await shownFrame(t, waitFor, t.fileId("linked"))), "the browser: Ctrl+click on a link in a page: its document shown");
       now = await tabsNow(t);
-      t.check(now.keys.length === count && now.keys[now.active] === key("sample"), "the page stays, no tab of the window's added", JSON.stringify(now));
+      t.check(now.keys.length === count + 1 && now.keys[now.active] === key("linked"), "…in a new tab of the window's, as in the desktop app", JSON.stringify(now));
+      t.check(born.length === 0, "…and no browser's tab", String(born.length));
       while (born.length > 0) await (await born.shift().page())?.close();
       await t.page.bringToFront();
     }

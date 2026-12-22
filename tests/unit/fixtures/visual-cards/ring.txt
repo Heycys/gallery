@@ -1,0 +1,35 @@
+<card gap={3}>
+  <title size="md">本季读书会进度</title>
+  <row align="center" gap={4}>
+    <svg viewBox="0 0 100 100" width="96px">
+      <circle cx="50" cy="50" r="40" fill="none" stroke="#8080801F" strokeWidth={10}/>
+      <circle cx="50" cy="50" r="40" fill="none" stroke="#2F80ED" strokeWidth={10} strokeDasharray="181 251.3" strokeLinecap="round" transform="rotate(-90 50 50)"/>
+      <text x="50" y="56" fontSize={20} fontWeight="600" textAnchor="middle" fill="currentColor">72%</text>
+    </svg>
+    <box flex={1} gap={1}>
+      <text weight="semibold">已读完的章节</text>
+      <caption>按每人登记的页数算，周日晚上更新。</caption>
+    </box>
+  </row>
+  <divider/>
+  <box gap={1}>
+    <row align="center">
+      <text size="sm">小说组</text>
+      <spacer/>
+      <text color="success">**九成**</text>
+    </row>
+    <box height={8} radius="full" background="surface-tertiary" clip>
+      <box width="90%" height={8} radius="full" background="success"/>
+    </box>
+  </box>
+  <box gap={1}>
+    <row align="center">
+      <text size="sm">历史组</text>
+      <spacer/>
+      <text color="warning">**四成**</text>
+    </row>
+    <box height={8} radius="full" background="surface-tertiary" clip>
+      <box width="40%" height={8} radius="full" background="#E2A03F"/>
+    </box>
+  </box>
+</card>

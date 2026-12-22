@@ -13,20 +13,23 @@ import { referencesTo, relinkHtml } from "./folder-relink.mjs";
 //
 //   POST /__gallery/workspace/folder-batch-across { step: "plan", from, to, into?, items: [{ doc } | { dir } | { file }] }
 //        read only: each item's verdict as a column's own plan gives it (its identity kept the same way), against the new
-//        folder's names and rules; `ask: "links"` when links will lead nowhere, counted over the whole batch
+//        folder's names and rules; `ask: "links"` when other documents' links lead into what moves (or links will lead nowhere
+//        that nothing writes), asked over the whole batch (`impact.links`: the lifecycle's acrossQuestion)
 //   … { step: "run", batch, links?, only? }
 //        the batch's own items, one after another, each by the lifecycle's moveAcross (its copies, its checks and its way back
-//        are its own; what the plan saw looked at again under its hold), asked about the links once (`links: "keep"`)
+//        are its own; what the plan saw looked at again under its hold), asked about the links once (`links` "keep" | "update"),
+//        then the links written once for where everything is (the lifecycle's relinkMovedAcross, the two folders held)
 //   … { step: "cancel", batch }          the item being moved is finished (a page whose folder is across, too), the rest left where they are
 //   GET  …?id=                           { total, done, running, cancelled }
 //
-// Links (linksOf): a relative link reaches no other column, so that what leads out of the batch or into it from what stays
-// breaks, and is asked about once. A link between two of the batch that reads the same from its new place (both chosen from one
-// folder) is none of them; one that does not (chosen from two folders, moved into one) is: no link between documents is written
-// by a move across columns, as none is by a single one; one a folder chosen whole writes from the root to a page of its own is
-// one too where the folder lies deeper or higher. What a document draws from that is no page (a picture, a data file; an <img>
+// Links (052-across-links, docs/folders.md "Moved into another folder"): as a single move writes them. The links of what moves to
+// pages are always written for where they lead after the batch (a relative path across folders, between two of the batch as they
+// lie in the new folder); the other documents' of the two folders that lead into what moves asked about once (`links` absent:
+// the question; "keep" left, "update" written). Each item moves with its links to pages as they were (moveAcross `pages` false);
+// once all that go are across, the two folders held, they are read again and written for where everything is (one that failed or
+// was stopped where it stayed). What a document draws from that is no page (a picture, a data file; an <img>
 // of a Markdown file's HTML, a vault's embed by a bare name) always goes with it: copied as a single move copies it, written to
-// where it went with a folder chosen whole, or, where it is of the batch, its item moved first (ordered) and the
+// where it went with a folder chosen whole, or, where it is of the batch, its item moved first (ordered: linksOf's `within`) and the
 // reference written to where it is. What an earlier batch between the same two columns took across counts as this one's (acrossOf):
 // what failed is tried again as a batch of its own, the pictures it draws from across already. Not undone: as a single move
 // across columns.
@@ -40,16 +43,11 @@ import { referencesTo, relinkHtml } from "./folder-relink.mjs";
 const LINKING = new Set(["markdown", "gallery-html", "web-html"]);
 // The reasons that say an item is not what was chosen any more: skipped, never failed (as ./folder-batch.mjs's).
 const SKIPPED = new Set(["missing", "renamed", "changed", "registered"]);
-const NAMES_SAID = 5;
 const nameOf = (relative) => relative.slice(relative.lastIndexOf("/") + 1);
 const joinPath = (dir, name) => (dir ? `${dir}/${name}` : name);
 const absolute = (side, relative) => path.join(side.root, ...relative.split("/").filter(Boolean));
 const no = (status, reason, message, extra = {}) => [status, { ok: false, reason, ...saying(message), ...extra }];
 const refuse = (entry, reason, message) => ({ ...entry, verdict: "refused", reason, message });
-const firstNames = (names) => {
-  const each = [...new Set(names)];
-  return { names: each.slice(0, NAMES_SAID), more: each.length > NAMES_SAID };
-};
 
 /**
  * Where a path is once `moves` ([{ from, to }], none inside another) are made: `(relative)` -> { item (the move it is, or lies
@@ -143,14 +141,25 @@ export async function linksOf(source, target, moves) {
   return links;
 }
 
-/** What `links` (linksOf's) will break, as the question says it: a document that stays once, each page a moving one names once. */
-function askOf({ inbound, outbound, within, pages = 0 }) {
-  const apart = within.filter((each) => each.page && !each.holds);
-  return {
-    inbound: inbound.length, outbound: outbound.length, within: apart.length, count: inbound.length + outbound.length + apart.length, ...(pages ? { pages } : {}),
-    ...firstNames([...inbound.map(nameOf), ...outbound.map((each) => nameOf(each.target)), ...apart.map((each) => nameOf(each.target))]),
-  };
-}
+// The question as the plan's `impact.links` and the run's say it (the lifecycle's acrossQuestion, ./document-lifecycle.mjs; none:
+// nothing to ask, its count 0). `within` (the links between two of the batch that broke, before 052-across-links) kept for the
+// old readers, always 0 now: those are written for where both are.
+const NOTHING_ASKED = { inbound: 0, outbound: 0, within: 0, count: 0, names: [], more: false };
+const linksSaid = (question) => {
+  if (!question) return NOTHING_ASKED;
+  const { ok: _, ask: __, broken: ___, asked: ____, ...said } = question;
+  return { ...said, within: 0 };
+};
+// What of `entries` (the batch's, each ok) moves into `into` of the new folder, as documents: [{ docId, from, to, format }] (`side`'s).
+const insideOf = (side, entries, into) => entries.flatMap((entry) => {
+  const dest = joinPath(into, entry.name);
+  if (entry.kind === "doc") {
+    const record = side.store.recordOf(entry.fileId);
+    return record ? [{ docId: entry.fileId, from: entry.path, to: dest, format: record.format }] : [];
+  }
+  const key = `${side.nameKey(entry.path)}/`;
+  return side.store.list().filter((doc) => side.nameKey(doc.path).startsWith(key)).map((doc) => ({ docId: doc.id, from: doc.path, to: `${dest}${doc.path.slice(entry.path.length)}`, format: doc.format }));
+});
 
 /**
  * The order `entries` ([{ key, kind, name }]) are moved in: an item another's documents draw a picture or a file from goes before it (it is
@@ -273,7 +282,8 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       else if (entry.verdict === "refused" && item.verdict === "ok") Object.assign(item, refuse(item, entry.reason, entry.message));
     }
     const live = free();
-    const links = askOf(live.length ? await linksOf(own, there, movesIn(live, into)) : { inbound: [], outbound: [], within: [] });
+    const question = live.length ? await lifecycle.acrossQuestion(own, there, { moves: movesIn(live, into), inside: insideOf(own, live, into) }) : null;
+    const links = linksSaid(question);
     prune();
     const id = randomBytes(9).toString("base64url");
     batches.set(id, { id, from, to, into, at: Date.now(), entries, running: false, cancelled: false, total: 0, done: 0, results: new Map(), ran: false, made: [], copies: new Map(), folder: null });
@@ -293,7 +303,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
         inside: live.reduce((sum, entry) => sum + (entry.files ?? 0), 0),
         refused: entries.filter((entry) => !entry.covered && entry.verdict === "refused").length, links,
       },
-      ...(links.count ? { ask: "links" } : {}),
+      ...(question ? { ask: "links" } : {}),
     }];
   }
 
@@ -369,7 +379,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
   async function moveBack(batch, result) {
     const [source, target] = await bothOf(batch).catch(() => []);
     if (!source || !target) return { ok: false };
-    const back = await lifecycle.moveAcross(target.side(), source.side(), { dir: result.to, to: result.from.includes("/") ? result.from.slice(0, result.from.lastIndexOf("/")) : "", links: "keep" }).catch((error) => ({ ok: false, message: error.message }));
+    const back = await lifecycle.moveAcross(target.side(), source.side(), { dir: result.to, to: result.from.includes("/") ? result.from.slice(0, result.from.lastIndexOf("/")) : "", links: "keep", pages: false }).catch((error) => ({ ok: false, message: error.message }));
     if (!back.ok) logger.warn?.(`[gallery] ${absolute(target.side(), result.to)}: a page's subpages' folder not moved back: ${back.message?.message ?? back.message ?? back.reason}`);
     return back;
   }
@@ -379,7 +389,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
     const batch = batchOf(id);
     if (!batch) return gone();
     if (batch.running) return no(409, "busy", "这批操作正在进行");
-    if (links !== null && links !== "keep") return no(400, "links", "链接怎么处理没说对");
+    if (links !== null && links !== "keep" && links !== "update") return no(400, "links", "链接怎么处理没说对");
     if (only !== null && (!Array.isArray(only) || only.some((key) => typeof key !== "string"))) return no(400, "only", "选中的项不对");
     if (batch.ran) return no(409, "ran", "这一批已经移动过了：要再移动请重新选择");
     if (folder === "with" || folder === "without") batch.folder = folder;
@@ -393,10 +403,14 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
     try {
       const [source, target] = await bothOf(batch);
       if (!source || !target) return no(404, "folder", "找不到这个本地文件夹");
-      // Counted again: a link written since the plan is asked about too.
-      const found = await linksOf(source.side(), target.side(), movesIn(todo, batch.into));
-      const breaking = askOf(found);
-      if (breaking.count && links !== "keep") return [200, { ok: true, batch: batch.id, ask: "links", broken: true, ...breaking }];
+      const [own, there] = [source.side(), target.side()];
+      // Asked again: a link written since the plan is asked about too.
+      const question = await lifecycle.acrossQuestion(own, there, { moves: movesIn(todo, batch.into), inside: insideOf(own, todo, batch.into) });
+      if (question && links !== "keep" && links !== "update") return [200, { ok: true, batch: batch.id, ask: "links", broken: true, ...linksSaid(question) }];
+      // The order: what a document draws from goes first (linksOf's `within`).
+      const found = await linksOf(own, there, movesIn(todo, batch.into));
+      // The old folder's documents as they were before: what the links read once all are across.
+      const before = own.store.list();
       batch.ran = true;
       const ids = [];
       for (const entry of ordered(todo, found.within)) {
@@ -437,13 +451,24 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
           docs: done.inside.map(({ docId, from, to }) => ({ id: docId, from, to })), copied: done.copied, missed: done.missed, across: done.across, kept: done.kept ?? null,
         });
       }
-      // Stopped or failed half way: the links between two of the batch that only held with both across, or with both where they
-      // were, lead nowhere now, and no one was asked about them.
-      const across = (key) => batch.results.get(key)?.state === "done";
-      const apart = found.within.filter((each) => (!each.page || each.holds) && across(each.from) !== across(each.to) && (across(each.to) ? !existsSync(absolute(source.side(), each.target)) : each.page));
+      // The links, once all that go are across (stopped or failed half way: where each is now), the two folders held: what moved
+      // its links to pages, with "update" the other documents' too (relinkMovedAcross).
+      const moved = todo.map((entry) => batch.results.get(entry.key)).filter((result) => result?.state === "done");
+      const byId = new Map(before.map((doc) => [doc.id, doc]));
+      const written = await lifecycle.relinkMovedAcross(own, there, {
+        moves: moved.map((result) => ({ from: result.from, to: result.to })),
+        inside: moved.flatMap((result) => result.docs.map(({ id: docId, from, to }) => ({ docId, from, to, format: byId.get(docId)?.format ?? "markdown" }))),
+        before, links, asked: question?.asked ?? [],
+      }).catch((error) => {
+        logger.warn?.(`[gallery] links of a batch across folders not written: ${error.message}`);
+        return { updated: 0, missed: moved.flatMap((result) => result.docs.map(({ to }) => nameOf(to))), propsLeft: [], wikis: 0, left: {}, unasked: [] };
+      });
       const now = await open(batch.to).catch(() => null);
       const facts = now ? (await Promise.all(ids.map((docId) => now.factsOf(docId).catch(() => null)))).filter(Boolean) : [];
-      return [200, { ok: true, batch: batch.id, results: resultsOf(batch), docs: facts, undo: false, ...(apart.length ? { unasked: { count: apart.length, ...firstNames(apart.map((each) => nameOf(each.doc))) } } : {}) }];
+      const missed = [...new Set([...moved.flatMap((result) => result.missed ?? []), ...written.missed])];
+      // Stopped or failed half way: the links of one that stayed to one that went lead nowhere now, and no one was asked about them.
+      const unasked = written.unasked.length ? { count: written.unasked.reduce((sum, each) => sum + each.count, 0), names: written.unasked.slice(0, 5).map((each) => each.name), more: written.unasked.length > 5 } : null;
+      return [200, { ok: true, batch: batch.id, results: resultsOf(batch), docs: facts, undo: false, updated: written.updated, missed, propsLeft: written.propsLeft, wikis: written.wikis, left: written.left, ...(unasked ? { unasked } : {}) }];
     } finally {
       batch.at = Date.now();
       batch.running = false;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup } from './rowGroup';
-import { Icon, PageIcon } from '../../components/Icon';
+import { FileIcon, Icon, parentName } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { useStore } from '../../lib/store';
@@ -150,7 +150,7 @@ export function FavoriteFileRow({ entry, ws, current }: { entry: string; ws: Wor
         <button className="row-icon" tabIndex={-1} aria-label={missing ? t('打开') : t('更换图标')} data-tip={missing ? undefined : t('更换图标')} onClick={e => { e.stopPropagation(); onChangeIcon(); }}>
           <span className="pg-icon">{missing
             ? <Icon name="fileMissing" />
-            : icon?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(icon)} alt="" draggable={false} /> : <PageIcon icon={icon ?? undefined} fallback={FORMAT_ICONS[format ?? ''] ?? 'page'} />}</span>
+            : icon?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(icon)} alt="" draggable={false} /> : <FileIcon icon={icon ?? undefined} fallback={FORMAT_ICONS[format ?? ''] ?? 'page'} file={{ name: name || title, parent: parentName(path) }} />}</span>
         </button>
         {renaming
           ? <RenameInput title={name} label={t('文件名')} selection={[0, stem.length]} onSave={value => void renameFolderEntry(folder!, { doc: file }, value, name).then(() => loadFavoriteFiles())} />

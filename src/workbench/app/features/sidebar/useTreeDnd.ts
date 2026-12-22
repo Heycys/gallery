@@ -3,9 +3,12 @@ import { clamp } from '../../lib/util';
 import { can } from '../../session/sessionStore';
 import { paneFrame } from '../../session/frames';
 import { bindPane, panesShown, paneState, type PaneHandle, type SessionState } from '../../session/panes';
-import { holdPeek } from '../../state/sidebar';
+import { clearSuppressPeek, holdPeek, showPeek, sidebarStore } from '../../state/sidebar';
 import { setExpandedKey, toggleExpandedKey } from '../../state/tree';
-import { folderKey, foldersStore } from '../../state/folders';
+import { folderKey } from '../../state/folders';
+import { columnModel, levelOrderOf } from '../../state/treeModel';
+import { dragSourceStore } from '../../state/columnWindow';
+import type { OrderBody, OrderMove } from '../../workspace/api';
 import { moveColumn, moveExtensionEntry, moveFolderEntry, moveFolderEntryAcross, orderFolderRows, placeFavorite } from '../../workspace/commands';
 import { ICONS } from '../../components/icons';
 import { t } from '../../../../shared/i18n/index.mjs';
@@ -13,13 +16,14 @@ import { columnTitle, workspaceStore } from '../../workspace/store';
 import { projectItem } from '../../../../shared/workspace-address.mjs';
 import { collectionKey } from '../../state/collections';
 import { addToCollection, moveInCollection, nestCollection, orderCollection } from '../../workspace/collections';
-import { coveredIn, pickingIn, rowsOf, selectionStore, togglePick } from '../../state/selection';
+import { coveredIn, keysOf, pickingIn, selectionStore, togglePick } from '../../state/selection';
 import { movePicks, pickedSet, type BatchPlace } from '../../workspace/batch';
 import { keyKind, placeKeys } from '../../../../shared/selection.mjs';
-import { pageStem } from '../../../../shared/subpages.mjs';
+import { END, HEAD, allIn, nameOf, parentOf, type DragFrom, type DropAt } from '../../../../shared/tree-rows.mjs';
 import type { DropZone } from '../../state/dropZones';
 import type { PaneId } from '../../state/split';
 import { openAtZone, showZone, zoneAt } from './splitDrop';
+import { dragOutShell, isDesktop, listenOwn, outPaths, outsideWindow, preparedOk, saveShowing, sayRefused, webHintOnce, type DragOutShell, type OutSource, type Prepared, type Started } from './dragOut';
 
 /**
  * 侧栏拖拽：
@@ -31,7 +35,7 @@ import { openAtZone, showZone, zoneAt } from './splitDrop';
  *   类似 VS Code；落点怎么算在 state/dropZones.ts，蓝框和松手后的打开在 ./splitDrop.ts）：
  *   - 一栏的左右边缘（各 28% 宽）：在左侧、右侧分屏打开，蓝框盖住将要成为那一栏的那一半；分屏时是指针下的那一栏（开在那一栏，另一栏不动）；
  *     顶部那一条（顶栏，标签条出来时就是它）：开成新标签；
- *   - 中间：显示着 Gallery 文档（页面会 drop-page）时整个页面都是插入：页面在两块之间画一条横的插入线（标题上是第一块前面，最后一块下面是它后面），
+ *   - 中间：显示着 Gallery 文档或 Markdown（页面会 drop-page）时整个页面都是插入：页面在两块之间画一条横的插入线（标题上是第一块前面，最后一块下面是它后面），
  *     松手插进一段放着这一页的页面块的段落（页面块和在那里输入「@」选这一页一样）；页面说哪里插不进（Sheet 的选项卡那一行这种），那一点照两半分屏；
  *     别的格式整栏左右各一半是分屏的热区。
  *   拖动期间 iframe 不接收鼠标（report.css：body.dragging iframe），指针一直是这里的；指针在插入的那一块上时用会话的 drop-page
@@ -54,6 +58,14 @@ import { openAtZone, showZone, zoneAt } from './splitDrop';
  *   都在同一层、又落回这一层两行之间 = 只排顺序（folder/order 一次给整层的新顺序，不动文件）；落在文件夹那一行上、别的文件夹的两行之间 = 移进去
  *   （workspace/batch.ts movePicks，和「移动到…」同一套预检、执行、结果、撤销，落在两行之间的再排顺序）；落到另一栏 = 跨栏（全是没登记的文件时那一栏不是落点，
  *   徽标说为什么）；收藏、合集不是落点，也不插进文档。不在多选里、拖的是一行没选中的行（随选中的文件夹一起的也是）：和原来一样只拖这一行
+ * - 拖出窗口（0.5.2，./dragOut.ts，docs/workbench.md「Dragging rows out of the window」）：指针出了窗口（页面的可见区域外），影子淡下去（[data-leaving]），
+ *   落点、插入线、蓝框都收起来；回到窗口里照常。桌面版（外壳有 prepareFileDrag、startFileDrag）拖的是文件夹里的东西时（文档、文件夹、「全部文件」里的其他文件、
+ *   多选的整批、收藏和合集里的一篇），拖起来那一刻请外壳核对路径；按着键出了窗口就交给系统（startFileDrag），影子收起，这次拖动“挂起”：拖着的行还淡着、
+ *   文档的框照旧不接指针，交出去以后的 pointerup、pointercancel 都不结束它。系统的拖动拖回这个窗口：认出是自己的文件（./dragOut.ts listenOwn），
+ *   拖放事件的坐标喂同一套 computeDrop、overMain，松开照常提交（finish(true)），侧栏收着时到了左边缘就浮出来。结束：Windows 外壳回答以后再等 2 秒（页面的 drop
+ *   可能后到）；macOS 等下一次不按键的指针移动，最多 60 秒。请外壳开始 0.3 秒以后还收到按着键的指针移动：系统拖动没接上，当没交出去，接着在窗口里拖（后备）。
+ *   在窗口外松开（没交出去的）：什么都不改；外壳没让拖出时说为什么，网页版第一次时说怎么办。「全部文件」里没登记的文件、侧栏不列的文件夹那一行（data-scope="entry"）
+ *   只在桌面版能拖：窗口里没有落点，只能拖出窗口
  */
 type Target =
   | { type: 'extension'; ref: string; pos: 'before' | 'after'; el: Element; level: number; linePos: 'before' | 'after' }
@@ -61,8 +73,8 @@ type Target =
   | { type: 'column'; index: number; el: Element; level: number; linePos: 'before' | 'after' }
   // 本地文件夹：dir 是落进的文件夹（根是 ""）；before / after 是挨着 ref（文档的 id、文件夹的名字）那一行，start / end 是那一层的第一个 / 最后，inside 是放进去不定位置
   // folder：落进的是另一个本地文件夹（它的 fp- id，3p）；没有时是它自己那一个
-  // under（子页面，S3）：落在一页那一行的中间，成为它的子页面（它的文件 id；dir 是它的同名文件夹，可能还没有）；page：那一页的名字
-  | { type: 'folder'; dir: string; pos: 'before' | 'after' | 'start' | 'end' | 'inside'; ref?: string; el: Element; level: number; linePos?: 'before' | 'after'; folder?: string; under?: string; page?: string }
+  // under（子页面，S3）：落在一页那一行的中间，成为它的子页面（它的文件 id；dir 是它的同名文件夹，可能还没有）
+  | { type: 'folder'; dir: string; pos: 'before' | 'after' | 'start' | 'end' | 'inside'; ref?: string; el: Element; level: number; linePos?: 'before' | 'after'; folder?: string; under?: string }
   // 合集（3b）：放进合集 collection（顶层的或子合集），挨着 ref 那一项（before / after），放进它下面（inside 不定位置、inside-start 第一个），
   // ref 为 null 时是它自己那一层的第一个 / 最后
   | { type: 'coll'; collection: string; ref: string | null; pos: 'before' | 'after' | 'inside' | 'inside-start' | 'start' | 'end'; el: Element; level: number; linePos?: 'before' | 'after' }
@@ -94,9 +106,31 @@ interface FolderDrag { id: string; path: string; dir: boolean; doc?: string; kid
 /** kids：选中的页面的同名文件夹（子页面随它一起：不是落点，S3） */
 interface ManyDrag { count: number; paths: ReadonlySet<string>; dirs: string[]; kids: string[]; parents: ReadonlySet<string>; docs: string[]; loose: boolean; rows: HTMLElement[] }
 
+/** 等系统拖动结束：Windows 外壳回答以后再留多久（页面的 drop 走另一条路，可能后到）；macOS 最多等多久（系统不说）；请外壳开始以后多久还收到按着键的移动算没接上；外壳的核对多久算过期（外壳留 60 秒） */
+const HOLD_AFTER_END = 2000;
+const HOLD_MOST = 60_000;
+const LATE_MOVES = 300;
+const CHECK_KEPT = 55_000;
+
+/** 交给系统以后（桌面版拖出）：since 请外壳开始的时刻，paths 交出去的真实路径，answer 外壳的回答（undefined：还没回答），fallback 系统拖动没接上、接着在窗口里拖，
+ * up 交出去以后松过键，timer 等结束的计时，stopOwn 拆掉认回来的文件的监听 */
+interface Handed { since: number; paths: string[]; answer?: Started | null; fallback?: boolean; up?: boolean; timer?: number; stopOwn: () => void }
+/** 桌面版拖出：外壳，核对（什么时候问的，回答：undefined 还没回来），交给系统以后的状态；spent：交过一次（没开始、没接上、结束了），这次拖动不再交 */
+interface OutState { shell: DragOutShell; check: { at: number; answer: Prepared | null | undefined }; handed?: Handed; spent?: boolean }
+
 interface DragState {
   id: string;
-  kind: 'fav' | 'column' | 'extension' | 'folder' | 'coll' | 'collection';
+  kind: 'fav' | 'column' | 'extension' | 'folder' | 'coll' | 'collection' | 'entry';
+  /** 「全部文件」里侧栏不列的一行（data-scope="entry"，只在桌面版拖：窗口里没有落点，只拖得出窗口）：哪一栏（fp- id）、相对路径 */
+  entry?: { id: string; path: string };
+  /** 最近一次指针事件按着的键（PointerEvent.buttons；没记时当按着左键） */
+  buttons?: number;
+  /** 指针在窗口外：影子淡着、落点收着 */
+  leaving?: boolean;
+  /** 拖出窗口带得出去的那几项在电脑上的路径（./dragOut.ts outPaths）；null：拖不出去（栏的标题、扩展的条目、合集、缺失的…） */
+  outPaths?: string[] | null;
+  /** 桌面版拖出的状态 */
+  out?: OutState;
   /** 本地文件夹的条目 */
   folder?: FolderDrag;
   /** 多选里按在一行选中的行上：拖的是整批（folder 是按下的那一行，落点照它的认法） */
@@ -128,7 +162,7 @@ interface DragState {
 /**
  * 拖着的这一行在显示着的文档里能链接到的页面，和那份文档里输入「@」能选到的一样：它的文件 id。显示着的文件夹文档（5a-N）的「@」列出每个登记了的
  * 文件夹里的文档（跨文件夹也行），所以拖来的是这样一篇（文件夹那一栏里的文档行、收藏里的、合集里的）就给它的文件 id，页面再按「@」的列表核对
- * （附件、Markdown 页面不收）；文件夹那一行、缺失的、栏、扩展的条目，显示着的是自定义页或页面不会 drop-page 时：null
+ * （附件不收）；文件夹那一行、缺失的、栏、扩展的条目，显示着的是自定义页或页面不会 drop-page 时：null
  */
 function linkablePage(d: DragState): string | null {
   if (!panesShown().some(pane => takesPages(paneState(pane)))) return null; // 哪一栏都插不进（分屏时任一栏能插就算，落在哪一栏由 dropZones.ts 看）
@@ -156,14 +190,15 @@ function folderEntry(entry: string | null | undefined) {
 }
 
 /**
- * 这一栏显示着文件夹里的 Gallery 文档、页面会 drop-page（能插页面块）。Markdown 的页面也有 drop-page（同一个编辑器），只是一律回 unavailable
- * （它的 profile 没有 mentions：page-drop/index.mjs），所以先看侧栏知道的格式：知道、又不是 Gallery 文档的不算（拖到它中间是分屏的热区，
- * 用户 2026-12-17 第 71 条）；不知道格式的（侧栏还没读到）照页面说的
+ * 这一栏显示着文件夹里的 Gallery 文档或 Markdown、页面会 drop-page（能插页面块）。先看侧栏知道的格式：知道、又不是这两种的不算（拖到它中间是分屏的热区，
+ * 用户 2026-12-17 第 71 条）；不知道格式的（侧栏还没读到）照页面说的。Markdown 的页面和 Gallery 文档是同一个编辑器，052-md-links 起它的
+ * profile 有 mentions，拖到它中间和 Gallery 文档一样插页面块，写法和在那一页输入「@」选它一样（[标题](地址)<!-- gallery:mention -->，
+ * Obsidian 库里的也是）。0.5.2 以前侧栏知道它是 Markdown 以后就不问它（中间是分屏），还没读到格式的那一瞬间又会插入，同一个动作的结果看时机
  */
 const takesPages = (state: SessionState) => {
   if (!state.slug || state.slug.startsWith('@') || !folderEntry(state.slug) || !can('drop-page', state)) return false;
   const format = workspaceStore.get().reports[state.slug]?.format;
-  return !format || format === 'gallery-html';
+  return !format || format === 'gallery-html' || format === 'markdown';
 };
 
 /** 窗口里的一点在框里的位置（页面的窗口坐标） */
@@ -172,33 +207,57 @@ function inFrame(frame: HTMLIFrameElement, x: number, y: number) {
   return { x: x - r.left - frame.clientLeft, y: y - r.top - frame.clientTop };
 }
 
-const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
-
 /**
- * 一栏里文件夹 dir 的落点那一行：它自己那一行；和一页配上的同名文件夹（子页面，S3）没有自己那一行，是那一页的行（data-kids）
+ * 模型给的落点那一行（spot：一行的 key，栏的标题 HEAD，最后一行下面 END）在这一栏的页面上的元素：画插入线、铺淡蓝用（src/shared/tree-rows.mjs resolveDrop）
  */
-function spotOf(section: HTMLElement, dir: string) {
-  return section.querySelector<HTMLElement>(`.row.folder-dir[data-path="${CSS.escape(dir)}"]`) ?? section.querySelector<HTMLElement>(`.row.folder-doc[data-kids="${CSS.escape(dir)}"]`);
+function spotElement(section: HTMLElement, spot: string) {
+  if (spot === HEAD) return section.querySelector<HTMLElement>(':scope > .sec-head');
+  if (spot === END) return section.querySelector<HTMLElement>(':scope > .tree');
+  return section.querySelector<HTMLElement>(`.row[data-pick="${CSS.escape(spot)}"]`);
 }
-/** 一页那一行还没有同名文件夹时，那个文件夹会在哪（去掉扩展名，和它同一层）；不是一页时 null */
-function kidsDirOf(row: HTMLElement): string | null {
-  const path = row.dataset.path ?? '';
-  const stem = pageStem(path.slice(path.lastIndexOf('/') + 1), row.dataset.format ?? '');
-  if (!stem) return null;
-  const dir = parentOf(path);
-  return dir ? `${dir}/${stem}` : stem;
-}
-/** 一页那一行显示的名字（不带扩展名） */
-function pageName(row: HTMLElement) {
-  const title = row.querySelector('.row-title');
-  const ext = title?.querySelector('.row-ext')?.textContent ?? '';
-  const text = title?.textContent ?? '';
-  return ext && text.endsWith(ext) ? text.slice(0, -ext.length) : text;
+/**
+ * 放进一个文件夹、那个文件夹那一行这时没画着（一栏超过 300 行时只画看得见的几行，0.5.2 文件树 ⑤：拖一个文件夹到很深的文档上，落进的是它上面那一层）：
+ * 照样能放，只是没有那一行可以铺淡蓝。按落点的 key 记一个不在页面上的元素，同一个落点是同一个（落点没变就不重算）
+ */
+const offPage = new Map<string, HTMLElement>();
+const offPageSpot = (spot: string) => { let el = offPage.get(spot); if (!el) { el = document.createElement('div'); offPage.clear(); offPage.set(spot, el); } return el; };
+/** 模型给的落点（DropAt）换成这里的 Target：页面上没有那一行时（放进去的除外，上面）不是落点。folder：落进的是另一个本地文件夹（3p） */
+function folderAt(section: HTMLElement, at: DropAt | null, folder?: string): Target | null {
+  const el = at && (spotElement(section, at.spot) ?? (at.pos === 'inside' ? offPageSpot(at.spot) : null));
+  if (!at || !el) return null;
+  return { type: 'folder', dir: at.dir, pos: at.pos, el, level: at.level, ...(at.ref !== undefined ? { ref: at.ref } : {}), ...(at.linePos ? { linePos: at.linePos } : {}), ...(at.under !== undefined ? { under: at.under } : {}), ...(folder ? { folder } : {}) };
 }
 
 /**
- * 本地文件夹的条目落下（阶段 P6，docs/folders.md「Dragging」）：落在它本来的文件夹里 = 只换顺序（那一层按新顺序的全部 id 或名字）；
- * 落在别的文件夹 = 移动（落在两行之间的，连同那一层的新顺序；放进文件夹那一行的不定位置）
+ * 挪到挨着的那一行前后其实就是原地（分页读着的层没有整层的顺序可比：看模型里它同一层、同一种的上一个和下一个；隔着没读到的行就当不是原地）
+ */
+function stays(column: string, key: string, anchor: Omit<OrderMove, 'move'>): boolean {
+  const model = columnModel(column);
+  const index = model.indexOf(key);
+  if (index < 0 || anchor.at !== undefined) return false;
+  const own = model.rowAt(index);
+  const beside = (by: 1 | -1) => {
+    for (let at = index + by; at >= 0 && at < model.size; at += by) {
+      const row = model.rowAt(at);
+      if (row.kind === 'hole' || row.depth < own.depth) return null;
+      if (row.depth === own.depth && row.parent === own.parent) return row.kind === own.kind ? row.key : null;
+    }
+    return null;
+  };
+  return (anchor.before !== undefined && beside(1) === anchor.before) || (anchor.after !== undefined && beside(-1) === anchor.after);
+}
+/** 文件夹 dir 里名字是 name 的那一个的路径 */
+const pathIn = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+/** 落点挨着的那一行的 key（文档：doc:<文件 id>，文件夹：dir:<路径>）和放的位置（folder/order 的锚点 move：before | after | at） */
+function anchorOf(t: Extract<Target, { type: 'folder' }>, folders: boolean): Omit<OrderMove, 'move'> | null {
+  if (t.pos === 'start' || t.pos === 'end') return { at: t.pos };
+  if ((t.pos !== 'before' && t.pos !== 'after') || t.ref === undefined) return null;
+  return { [t.pos]: folders ? `dir:${pathIn(t.dir, t.ref)}` : `doc:${t.ref}` };
+}
+
+/**
+ * 本地文件夹的条目落下（阶段 P6，docs/folders.md「Dragging」）：落在它本来的文件夹里 = 只换顺序（0.5.2 文件树 ⑤ 起发锚点 move：挪这一行到挨着的那一行前后，
+ * 那一层读全了的先在侧栏里照新顺序画）；落在别的文件夹 = 移动（落在两行之间的，连同那一层的新顺序；那一层分页读着的移好以后按锚点挪；放进文件夹那一行的不定位置）
  */
 function dropFolderEntry(own: FolderDrag, t: Extract<Target, { type: 'folder' }>) {
   const from = parentOf(own.path);
@@ -212,9 +271,9 @@ function dropFolderEntry(own: FolderDrag, t: Extract<Target, { type: 'folder' }>
   const kind = own.dir ? 'folders' : 'docs';
   let place: { docs?: string[]; folders?: string[] } | undefined;
   if (t.pos !== 'inside') {
-    const level = foldersStore.get().levels[own.id]?.[t.dir];
-    if (level && level !== 'loading' && !('error' in level)) {
-      const now = own.dir ? level.folders.map(folder => folder.name) : level.documents.map(doc => doc.id);
+    const level = levelOrderOf(own.id, t.dir);
+    if (level) {
+      const now = own.dir ? level.folders : level.docs;
       const list = now.filter(each => each !== key);
       const at = t.pos === 'start' ? 0 : t.pos === 'end' ? list.length : Math.max(0, list.indexOf(t.ref!)) + (t.pos === 'after' && list.includes(t.ref!) ? 1 : 0);
       list.splice(at, 0, key);
@@ -222,8 +281,14 @@ function dropFolderEntry(own: FolderDrag, t: Extract<Target, { type: 'folder' }>
       place = { [kind]: list };
     }
   }
-  if (t.dir === from) { if (place) void orderFolderRows(own.id, t.dir, place); return; }
-  void moveFolderEntry(own.id, target, t.dir, place);
+  const anchor = t.pos === 'inside' ? null : anchorOf(t, own.dir);
+  if (t.dir === from) {
+    const moving = own.dir ? `dir:${own.path}` : `doc:${own.doc}`;
+    if (!anchor || Object.values(anchor).includes(moving) || (!place && stays(own.id, moving, anchor))) return;
+    void orderFolderRows(own.id, t.dir, { move: [moving], ...anchor }, place);
+    return;
+  }
+  void moveFolderEntry(own.id, target, t.dir, place, undefined, place ? undefined : anchor ?? undefined);
 }
 
 /** 按下的这一行在多选里选着（那一栏在多选里、它是选中的一项）：整批，和按下的那一行自己（落点照它的认法）；不是时 null，照旧只拖这一行 */
@@ -234,7 +299,7 @@ function manyOf(row: HTMLElement): { own: FolderDrag; many: ManyDrag } | null {
   if (!column || !key || path === undefined || row.classList.contains('renaming')) return null;
   const state = selectionStore.get();
   if (!pickingIn(column, state) || !state.set.has(key)) return null;
-  const rank = new Map(rowsOf(column).map((each, at) => [each.dataset.pick!, at]));
+  const rank = new Map(keysOf(column).map((each, at) => [each, at]));
   const keys = [...state.keys].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
   const pathOf = (each: string) => state.facts[each]?.path ?? each.slice(each.indexOf(':') + 1);
   const kind = keyKind(key);
@@ -253,11 +318,7 @@ function manyOf(row: HTMLElement): { own: FolderDrag; many: ManyDrag } | null {
   };
 }
 
-/** 路径 path 的那一行是不是拖着的（选中的一项，或在选中的文件夹里）：它不是落点 */
-const heldIn = (many: ManyDrag, path: string) => many.paths.has(path) || many.dirs.some(dir => path.startsWith(`${dir}/`)) || many.kids.some(dir => path === dir || path.startsWith(`${dir}/`));
-/** 拖着的都已经在文件夹 dir 里 */
-const allIn = (many: ManyDrag, dir: string) => many.parents.size === 1 && many.parents.has(dir);
-const nameOf = (relative: string) => relative.slice(relative.lastIndexOf('/') + 1);
+// 拖着的是不是都已经在文件夹 dir 里（allIn）、路径 path 的那一行是不是拖着的（heldIn，模型的 resolveDrop 用）：src/shared/tree-rows.mjs
 
 /** 整批的影子：选择条的勾选图标和「N 项」（样子和拖一行的一样）；只有一项时照旧是那一行的图标和名字 */
 function manyGhost(ghost: HTMLElement, many: ManyDrag) {
@@ -273,21 +334,37 @@ function manyGhost(ghost: HTMLElement, many: ManyDrag) {
 }
 
 /**
- * 整批落在文件夹 t.dir 的两行之间（或一层的最前、最后）：那一层的新顺序，交给 movePicks（移完再写）或直接写（只排顺序）。
- * 落点挨着的那一行是哪一种就排哪一种（按下的是文档：文档挨着文档那一行；是文件夹：文件夹挨着文件夹），最前、最后两种都排；另一种照原来的顺序。
- * 那一层还没读到时 null（和拖一行一样，不排）
+ * 整批落在文件夹 t.dir 的两行之间（或一层的最前、最后）：挪到落下的地方（folder/order 的锚点 move，0.5.2 文件树 ⑤），交给 movePicks（移完再挪）或直接发（只排顺序）。
+ * 落点挨着的那一行是哪一种就挪哪一种（按下的是文档：选中的文档挪到挨着的那一篇前后；是文件夹：文件夹挨着文件夹），最前、最后两种一起挪；另一种照原来的顺序
  */
 function manyOrder(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: 'folder' }>): BatchPlace['order'] | null {
+  const anchor = t.pos === 'inside' ? null : anchorOf(t, own.dir);
+  if (!anchor) return null;
+  const edge = anchor.at !== undefined;
+  return (here): OrderBody | null => {
+    const docs = many.docs.filter(id => here.has(`doc:${id}`)).map(id => `doc:${id}`);
+    const dirs = many.dirs.filter(dir => here.has(`dir:${dir}`)).map(dir => `dir:${pathIn(t.dir, nameOf(dir))}`);
+    const move = edge ? [...dirs, ...docs] : own.dir ? dirs : docs;
+    const ref = anchor.before ?? anchor.after;
+    return move.length && (ref === undefined || !move.includes(ref)) ? { move, ...anchor } : null;
+  };
+}
+
+/**
+ * 整批落回它们所在的那一层两行之间（只排顺序）时，那一层读全了（没分页）先在侧栏里照新顺序画（和原来一样，不等服务器）：那一层的新顺序（全部文档 id、子文件夹名字），
+ * 没变时 null（什么都不发）。那一层分页读着时也是 null：只发锚点 move
+ */
+function manyLists(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: 'folder' }>) {
   if (t.pos === 'inside') return null;
-  const level = foldersStore.get().levels[own.id]?.[t.dir];
-  if (!level || level === 'loading' || 'error' in level) return null;
+  const level = levelOrderOf(own.id, t.dir);
+  if (!level) return null;
   const pos = t.pos;
   const edge = pos === 'start' || pos === 'end';
-  const docsNow = level.documents.map(doc => doc.id);
-  const foldersNow = level.folders.map(folder => folder.name);
+  const docsNow = level.docs;
+  const foldersNow = level.folders;
   const docsStay = many.docs.filter(id => docsNow.includes(id));
   const foldersStay = many.dirs.filter(dir => parentOf(dir) === t.dir).map(nameOf);
-  return here => {
+  return (here: ReadonlySet<string>) => {
     const lists: { docs?: string[]; folders?: string[] } = {};
     if (edge || !own.dir) {
       const docs = placeKeys(docsNow, docsStay, many.docs.filter(id => here.has(`doc:${id}`)), pos, edge ? undefined : t.ref);
@@ -311,8 +388,12 @@ function dropMany(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: 'f
   if (t.folder && t.folder !== own.id) { void movePicks(set, { column: t.folder, dir: t.dir }); return; }
   const order = manyOrder(own, many, t);
   if (allIn(many, t.dir)) {
-    const lists = order?.(new Set([...many.docs.map(id => `doc:${id}`), ...many.dirs.map(dir => `dir:${dir}`)]));
-    if (lists) void orderFolderRows(own.id, t.dir, lists);
+    const all = new Set([...many.docs.map(id => `doc:${id}`), ...many.dirs.map(dir => `dir:${dir}`)]);
+    const local = manyLists(own, many, t)?.(all) ?? null;
+    // 那一层读全了、顺序没变：什么都不发（和原来一样）
+    if (levelOrderOf(own.id, t.dir) && !local) return;
+    const body = order?.(all);
+    if (body) void orderFolderRows(own.id, t.dir, body, local ?? undefined);
     return;
   }
   void movePicks(set, { column: own.id, dir: t.dir, ...(order ? { order } : {}) });
@@ -349,81 +430,35 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       return y < r.top + r.height / 2 ? { type: 'column', index: at, el: over, level: 0, linePos: 'before' } : { type: 'column', index: at + 1, el: over, level: 0, linePos: 'after' };
     }
 
-    // 本地文件夹的条目落在哪（只在它自己那一栏里；规则见文件开头）
+    // 本地文件夹的条目落在哪（只在它自己那一栏里；规则见文件开头）：指针下的是哪一行（页面上的行元素和它的 key）、在那一行的什么高度，
+    // 落进哪个文件夹、排在谁前后、能不能放，由这一栏的行模型答（state/treeModel.ts，src/shared/tree-rows.mjs resolveDrop）
     function folderTarget(el: Element, y: number): Target | null {
       const own = drag!.folder!;
       const section = el.closest<HTMLElement>('.section[data-folder]');
       if (!section?.dataset.folder) return null;
       if (section.dataset.folder !== own.id) return otherFolderTarget(section, el);
-      const from = parentOf(own.path);
-      // 拖的是一页：它的同名文件夹（子页面跟着它走）和里面的也不是落点（不能拖进它自己的子页面里：服务器 409 inside）
-      const mine = (path: string) => (own.dir && (path === own.path || path.startsWith(`${own.path}/`))) || Boolean(own.kids && (path === own.kids || path.startsWith(`${own.kids}/`)));
-      // 拖着整批（batch-drag）：选中的行、选中的文件夹里面的都不是落点；「放进」它们都已经在的那个文件夹不是落点
-      const many = drag!.many;
-      const held = (path: string) => (many ? heldIn(many, path) : mine(path));
-      const there = (dir: string) => (many ? allIn(many, dir) : dir === from);
-      // 放进文件夹 dir（不定位置）：落点是它那一行，根是栏的标题；它本来就在那里时不是落点
-      // 子页面的文件夹（S3）没有自己那一行：落点是那一页的行，成为它的子页面（under：放在最后）
-      const into = (dir: string): Target | null => {
-        if (there(dir) || held(dir)) return null;
-        const spot = dir ? spotOf(section, dir) : section.querySelector<HTMLElement>(':scope > .sec-head');
-        if (!spot) return null;
-        return spot.classList.contains('folder-doc') ? intoPage(spot) : { type: 'folder', dir, pos: 'inside', el: spot, level: 0 };
-      };
-      // 一页那一行的中间：成为它的子页面（同名文件夹还没有时服务器先建）；整批只能放进已经有的文件夹（批量的移动没有 under）
-      const intoPage = (row: HTMLElement): Target | null => {
-        const path = row.dataset.path!;
-        const dir = row.dataset.kids ?? kidsDirOf(row);
-        if (dir === null || (many && row.dataset.kids === undefined) || there(dir) || held(dir) || held(path)) return null;
-        return { type: 'folder', dir, pos: 'inside', el: row, level: Number(row.dataset.depth), ...(many ? {} : { under: row.dataset.id!.slice(row.dataset.id!.indexOf('/') + 1) }), page: pageName(row) };
-      };
-      const row = el.closest<HTMLElement>('.row[data-scope="folder"]');
-      if (row) {
-        const path = row.dataset.path!;
-        if (row === drag!.srcRow || held(path)) return null;
-        const r = row.getBoundingClientRect(), ratio = (y - r.top) / r.height, depth = Number(row.dataset.depth);
-        const dir = parentOf(path);
-        // 一页那一行（Gallery 文档、Markdown，S3）：上 25% 插到前面，下 25% 插到后面（展开着的下沿 = 它的子页面里的第一个），中间 50% 成为它的子页面；
-        // 文件夹拖到它的上下 25% 照旧是放进它所在的那个文件夹
-        if (row.dataset.page !== undefined) {
-          if (ratio >= 0.25 && ratio <= 0.75) { const inside = intoPage(row); if (inside || !many) return inside; }
-          if (own.dir) return into(dir);
-          if (ratio > 0.75 && row.getAttribute('aria-expanded') === 'true' && row.dataset.kids && !held(row.dataset.kids)) return { type: 'folder', dir: row.dataset.kids, pos: 'start', el: row, level: depth + 1, linePos: 'after', page: pageName(row) };
-          return { type: 'folder', dir, pos: ratio < 0.5 ? 'before' : 'after', ref: row.dataset.id!.slice(row.dataset.id!.indexOf('/') + 1), el: row, level: depth };
-        }
-        if (row.classList.contains('folder-dir')) {
-          const name = path.slice(path.lastIndexOf('/') + 1);
-          if (own.dir && ratio < 0.25) return { type: 'folder', dir, pos: 'before', ref: name, el: row, level: depth };
-          if (own.dir && ratio > 0.75) {
-            return row.getAttribute('aria-expanded') === 'true'
-              ? { type: 'folder', dir: path, pos: 'start', el: row, level: depth + 1, linePos: 'after' }
-              : { type: 'folder', dir, pos: 'after', ref: name, el: row, level: depth };
-          }
-          return into(path);
-        }
-        if (!own.dir) return { type: 'folder', dir, pos: ratio < 0.5 ? 'before' : 'after', ref: row.dataset.id!.slice(row.dataset.id!.indexOf('/') + 1), el: row, level: depth };
-        return into(dir);
+      const model = columnModel(own.id);
+      // 拖的是一页：它的同名文件夹（子页面跟着它走）和里面的也不是落点；拖着整批（batch-drag）：选中的行、选中的文件夹里面的都不是落点
+      const from: DragFrom = { key: drag!.srcRow.dataset.pick, path: own.path, dir: own.dir, ...(own.kids ? { kids: own.kids } : {}), ...(drag!.many ? { many: drag!.many } : {}) };
+      const row = el.closest<HTMLElement>('.row[data-pick]');
+      if (row?.dataset.pick) {
+        const r = row.getBoundingClientRect();
+        return folderAt(section, model.resolveDrop(row.dataset.pick, (y - r.top) / r.height, from));
       }
-      if (el.closest('.sec-head')) return into('');
+      if (el.closest('.sec-head')) return folderAt(section, model.resolveDrop(HEAD, 0, from));
       // 这一栏最后一行下面：文档 = 根目录那一层的最后；文件夹 = 放进根目录
       const tree = section.querySelector<HTMLElement>(':scope > .tree');
-      if (tree && y >= tree.getBoundingClientRect().bottom) return own.dir ? into('') : { type: 'folder', dir: '', pos: 'end', el: tree, level: 0, linePos: 'after' };
+      // 栏底的「其他文件 / 隐藏文件」（ScopeToggle）也算最后一行下面的空白
+      if (tree && (y >= tree.getBoundingClientRect().bottom || el.closest('.sb-extras'))) return folderAt(section, model.resolveDrop(END, 1, from));
       return null;
     }
 
-    // 落进另一个本地文件夹的栏（3p）：落点总是「放进」一个文件夹（不定位置）：文件夹那一行 = 它，文档那一行和两行之间 = 那一行所在的文件夹，
-    // 标题和最后一行下面 = 根目录
+    // 落进另一个本地文件夹的栏（3p）：落点总是「放进」一个文件夹（不定位置）：文件夹那一行 = 它，文档那一行和两行之间 = 那一行所在的文件夹
+    // （有子页面的一页：它的同名文件夹；跨栏的移动不新建文件夹），标题和最后一行下面 = 根目录（模型的 resolveAcross）
     function otherFolderTarget(section: HTMLElement, el: Element): Target | null {
       const folder = section.dataset.folder!;
-      const into = (dir: string): Target | null => {
-        const spot = dir ? spotOf(section, dir) : section.querySelector<HTMLElement>(':scope > .sec-head');
-        return spot ? { type: 'folder', dir, pos: 'inside', el: spot, level: 0, folder, ...(spot.classList.contains('folder-doc') ? { page: pageName(spot) } : {}) } : null;
-      };
-      // 一页那一行（S3）：有子页面的放进它的同名文件夹（跨栏的移动不新建文件夹，没有的放进它所在的那个文件夹）
-      const row = el.closest<HTMLElement>('.row[data-scope="folder"]');
-      if (row?.dataset.path) return into(row.classList.contains('folder-dir') ? row.dataset.path : row.dataset.kids ?? parentOf(row.dataset.path));
-      if (el.closest('.sec-head') || section.contains(el)) return into('');
-      return null;
+      const row = el.closest<HTMLElement>('.row[data-pick]');
+      return folderAt(section, columnModel(folder).resolveAcross(row?.dataset.pick ?? null), folder);
     }
 
     // 拖着本地文件夹的条目时影子上的徽标（照用户确认的合集设计稿：「移动文件」；只排顺序时没有徽标，tree-place）。影子下面不带字（第 86 条）
@@ -647,8 +682,8 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       const el = document.elementFromPoint(x, y);
       if (!el || !scroller.contains(el)) return setTarget(null);
       const t = resolveTarget(el, y);
-      // 条目之间 1px 的缝隙：保持上一个目标，避免闪烁
-      if (!t && drag!.kind !== 'extension' && !el.closest('.row, .sec-head') && el.closest('.tree, .kids')) return;
+      // 条目之间 1px 的缝隙（一栏里的行、合集和扩展的下一层，都在这一节的 .tree 里）：保持上一个目标，避免闪烁
+      if (!t && drag!.kind !== 'extension' && !el.closest('.row, .sec-head') && el.closest('.tree')) return;
       setTarget(t);
     }
 
@@ -730,13 +765,156 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
     function autoScroll() {
       if (!drag?.started) return;
       const r = scroller.getBoundingClientRect(), x = drag.lastX, y = drag.lastY, edge = 40;
-      if (x >= r.left && x <= r.right) {
+      // 指针在窗口外（拖出窗口、交给系统以后）不滚：从窗口上边、下边出去时侧栏不会一直滚到头
+      if (x >= r.left && x <= r.right && !drag.leaving) {
         let dy = 0;
         if (y < r.top + edge) dy = -Math.ceil((r.top + edge - y) / 4);
         else if (y > r.bottom - edge) dy = Math.ceil((y - (r.bottom - edge)) / 4);
         if (dy) { scroller.scrollTop += clamp(dy, -18, 18); computeDrop(x, y); }
       }
       drag.raf = requestAnimationFrame(autoScroll);
+    }
+
+    // ---- 拖出窗口（./dragOut.ts；规则见文件开头） ----
+
+    /** 这次拖动带得出去的东西：文件夹那一栏的一行或多选的整批、「全部文件」里不列的一行、收藏和合集里的一篇；别的 null */
+    function outSourceOf(d: DragState): OutSource | null {
+      if (d.many && d.folder) return { kind: 'many', folder: d.folder.id, paths: d.many.paths };
+      if (d.kind === 'folder' && d.folder) return { kind: 'row', folder: d.folder.id, path: d.folder.path };
+      if (d.kind === 'entry' && d.entry) return { kind: 'row', folder: d.entry.id, path: d.entry.path };
+      const entry = d.kind === 'fav' || d.kind === 'coll' ? openableEntry(d) : null;
+      return entry ? { kind: 'entry', entry } : null;
+    }
+
+    /** 请外壳核对（拖起来时；核对过期了出窗口时再一次）。回来时指针已经在窗口外、还按着键，就交出去 */
+    function prepareOut(d: DragState) {
+      const out = d.out!;
+      const check: OutState['check'] = { at: performance.now(), answer: undefined };
+      out.check = check;
+      void out.shell.prepare(d.outPaths!).then(answer => {
+        if (out.check !== check) return;
+        check.answer = answer ?? null;
+        if (drag === d && d.leaving && !out.handed && !out.spent && ((d.buttons ?? 1) & 1) && preparedOk(answer)) handOff(d);
+      });
+    }
+
+    /** 收起落点：侧栏的插入线、淡蓝，报告区的蓝框，页面里的插入线 */
+    function dropNowhere(d: DragState) {
+      setTarget(null);
+      showZone(null);
+      d.zone = null;
+      leaveFrame();
+    }
+
+    /** 影子淡着，贴在窗口里离指针最近的地方（指针在窗口外，跟着它就看不见了） */
+    function fadeGhost(d: DragState) {
+      const ghost = d.ghost;
+      if (!ghost) return;
+      ghost.hidden = false;
+      ghost.setAttribute('data-leaving', '');
+      const r = ghost.getBoundingClientRect();
+      const x = clamp(d.lastX - d.offX!, 0, Math.max(0, window.innerWidth - r.width));
+      const y = clamp(d.lastY - d.offY!, 0, Math.max(0, window.innerHeight - r.height));
+      ghost.style.transform = `translate(${x}px, ${y}px)`;
+    }
+
+    /** 指针出了窗口：落点收起；桌面版核对过了就交给系统（还没回来就等，过期了再核对），不然影子淡着 */
+    function leaveWindow(d: DragState) {
+      if (!d.leaving) {
+        d.leaving = true;
+        dropNowhere(d);
+      }
+      const out = d.out;
+      if (out && !out.handed && !out.spent && ((d.buttons ?? 1) & 1) && preparedOk(out.check.answer)) {
+        if (performance.now() - out.check.at < CHECK_KEPT) { handOff(d); return; }
+        prepareOut(d);
+      }
+      fadeGhost(d);
+    }
+
+    /** 交给系统：影子收起、落点收起，这次拖动挂起（拖着的行淡着、body.dragging 留着）；认回来的文件的监听从这里挂到确定结束 */
+    function handOff(d: DragState) {
+      const out = d.out!;
+      const answer = out.check.answer as { id: string; paths: string[] };
+      const handed: Handed = { since: performance.now(), paths: answer.paths, stopOwn: () => {} };
+      out.handed = handed;
+      handed.stopOwn = listenOwn({
+        paths: answer.paths, platform: out.shell.platform, pathOf: file => out.shell.pathOf(file),
+        alive: () => drag === d,
+        over: (x, y) => systemOver(d, x, y),
+        leave: () => { d.leaving = true; dropNowhere(d); },
+        drop: (x, y) => systemDrop(d, x, y),
+        foreign: () => endHeld(d, handed),
+      });
+      d.leaving = true;
+      if (d.ghost) d.ghost.hidden = true;
+      dropNowhere(d);
+      void out.shell.start(answer.id).then(reply => {
+        handed.answer = reply ?? null;
+        if (!reply || reply.refused || (!reply.ended && !reply.started)) {
+          // 系统的拖动没开始：当没交出去（这次不再交），影子淡着回来；交出去以后已经松了键的，这次拖动到此为止
+          clearTimeout(handed.timer);
+          handed.stopOwn();
+          if (out.handed === handed) out.handed = undefined;
+          out.spent = true;
+          if (drag !== d || handed.fallback) return;
+          if (handed.up) { finish(false); return; }
+          if (d.leaving) fadeGhost(d);
+          else if (d.ghost) d.ghost.hidden = false;
+          return;
+        }
+        // Windows：拖动已经结束，再等一会儿页面的 drop；macOS：系统不说什么时候结束，等下一次不按键的移动，最多 60 秒
+        clearTimeout(handed.timer);
+        handed.timer = window.setTimeout(() => endHeld(d, handed), reply.ended ? HOLD_AFTER_END : HOLD_MOST);
+      });
+    }
+
+    /** 交出去的那次确定结束了：拆掉监听；还挂着（没转成窗口里拖）的拖动结束（什么都不做） */
+    function endHeld(d: DragState, handed: Handed) {
+      clearTimeout(handed.timer);
+      handed.stopOwn();
+      if (d.out?.handed === handed) { d.out.handed = undefined; d.out.spent = true; }
+      if (!handed.fallback && drag === d) finish(false);
+    }
+
+    /** 系统的拖动在这个窗口上（自己交出去的文件拖回来了）：和指针在这一点一样算落点；返回有没有落点 */
+    function systemOver(d: DragState, x: number, y: number) {
+      d.lastX = x;
+      d.lastY = y;
+      d.leaving = false;
+      // 侧栏收着：拖到左边缘那一条上浮出来（拖放时浏览器不发鼠标事件，.sb-edge 的 mouseenter 不会来；dragover 每 50ms 一次，等的时间不能比它长）
+      const edge = document.getElementById('sbEdge')?.getBoundingClientRect();
+      if (edge && edge.width > 0 && x >= edge.left && x < edge.right && y >= edge.top && y < edge.bottom && !sidebarStore.get().peek) {
+        clearSuppressPeek(); // 拖着回来是有意的，点击收起后「等鼠标离开一次」的规矩不适用（和从系统拖文件进来一样，state/sidebar.ts filesOverSidebar）
+        showPeek(0);
+      }
+      const into = overMain(x, y);
+      if (!into) computeDrop(x, y);
+      return into || Boolean(d.target && d.target.type !== 'no');
+    }
+
+    /** 拖回来在这个窗口里松开：照常提交（移动、插页面块、分屏打开），和用指针拖过去一样 */
+    function systemDrop(d: DragState, x: number, y: number) {
+      const handed = d.out?.handed;
+      if (handed) {
+        clearTimeout(handed.timer);
+        handed.stopOwn();
+        d.out!.handed = undefined;
+        d.out!.spent = true;
+      }
+      systemOver(d, x, y);
+      finish(true);
+    }
+
+    /** 在窗口外松开（没交出去的）：外壳没让拖出时说为什么；网页版这个页面里第一次时说怎么办 */
+    function letGoOutside(d: DragState) {
+      if (!d.outPaths) return;
+      if (d.out) {
+        const answer = d.out.check.answer;
+        if (answer && 'refused' in answer && !d.out.spent) sayRefused(answer.refused, answer.name);
+        return;
+      }
+      if (!isDesktop()) webHintOnce();
     }
 
     function start() {
@@ -782,22 +960,37 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
         d.many.rows = [...document.querySelectorAll<HTMLElement>(`.section[data-folder="${CSS.escape(d.folder!.id)}"] .row.picked, .section[data-folder="${CSS.escape(d.folder!.id)}"] .row.covered`)];
         for (const row of d.many.rows) row.classList.add('drag-src');
       }
+      // 拖着的那一行一直画着（一栏超过 300 行时只画看得见的几行，滚远了也不拿掉：features/sidebar/columnWindow.ts）
+      if (d.folder && d.srcRow.dataset.pick) dragSourceStore.set({ column: d.folder.id, key: d.srcRow.dataset.pick });
       d.release = holdPeek();
       d.page = linkablePage(d);
       if (d.many) d.page = null; // 整批不插进文档（一次只插一页）
       d.open = openableEntry(d);
       d.raf = requestAnimationFrame(autoScroll);
+      // 拖出窗口：带得出去的路径；桌面版先请外壳核对，开着它们的栏存一次（拖到别的程序的是磁盘上的文件）
+      const source = outSourceOf(d);
+      d.outPaths = source ? outPaths(source) : null;
+      const shell = d.outPaths ? dragOutShell() : null;
+      if (shell && d.outPaths) {
+        d.out = { shell, check: { at: 0, answer: undefined } };
+        prepareOut(d);
+        saveShowing(d.outPaths, shell.platform);
+      }
     }
 
     function finish(commit: boolean) {
       const d = drag!;
       drag = null;
+      // 交出去的系统拖动可能还没结束（Windows 还没回答、后备以后才到）：认回来的文件的监听留到它回答（再 2 秒），最多 60 秒；那时拖回来的只认、什么都不做
+      const handed = d.out?.handed;
+      if (handed && handed.answer === undefined && handed.timer === undefined) handed.timer = window.setTimeout(() => handed.stopOwn(), HOLD_MOST);
       if (!d.started) return;
       cancelAnimationFrame(d.raf!);
       clearTimeout(d.expandTimer);
       d.ghost?.remove();
       document.body.classList.remove('dragging', 'drag-into');
       d.srcRow.classList.remove('drag-src');
+      if (dragSourceStore.get()) dragSourceStore.set(null);
       for (const row of d.many?.rows ?? []) row.classList.remove('drag-src');
       clearUI();
       suppressClick = true;
@@ -836,7 +1029,7 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
         else if (t.type === 'fav') placeFavorite(d.id, t.ref, t.pos);
       } else if (commit && d.kind !== 'column' && d.kind !== 'extension' && document.elementFromPoint(d.lastX, d.lastY)?.closest('.row') === d.srcRow) {
         // 已开始拖动，落回原行也不打开文档或切换标签。保留多选的勾选和文件夹、合集的展开收起。
-        if (d.folder && d.srcRow.dataset.pick && pickingIn(d.folder.id)) { if (!coveredIn(d.folder.id, d.folder.path)) togglePick(d.srcRow); }
+        if (d.folder && d.srcRow.dataset.pick && pickingIn(d.folder.id)) { if (!coveredIn(d.folder.id, d.folder.path)) togglePick(d.folder.id, d.srcRow.dataset.pick); }
         else if (d.folder?.dir) toggleExpandedKey(d.id);
         else if (d.kind === 'collection') toggleExpandedKey(collectionKey(d.id));
         else if (d.coll?.sub) toggleExpandedKey(collectionKey(d.coll.item));
@@ -844,6 +1037,10 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
     }
 
     const onDown = (e: PointerEvent) => {
+      // 交给系统的那次拖动还挂着（macOS 上系统不说已经结束；Windows 等外壳回答的那 2 秒）又按下：那一次已经结束了
+      if (drag?.out?.handed && !drag.out.handed.fallback) { drag.out.spent = true; finish(false); }
+      // 交过一次的拖动（后备以后系统的拖动才到、在外面松了键）还在：按着键是按不下去的，键早在页面看不到的地方松开了，那一次到此为止、什么都不改
+      else if (drag?.started && drag.out?.spent) finish(false);
       if (e.button !== 0 || e.pointerType === 'touch') return;
       const target = e.target as Element;
       if (target.closest('input, .row-rename') || target.closest('button:not(.sec-toggle, .row-icon)')) return;
@@ -888,6 +1085,14 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
           sx: e.clientX, sy: e.clientY, lastX: e.clientX, lastY: e.clientY, started: false, target: null };
         return;
       }
+      // 「全部文件」里侧栏不列的文件、文件夹（data-scope="entry"）：只在桌面版拖（窗口里没有落点，只能拖出窗口，./dragOut.ts）；网页版和原来一样拖不动
+      if (row?.dataset.scope === 'entry') {
+        const folder = row.dataset.folder;
+        if (!folder || !row.dataset.path || row.classList.contains('renaming') || !dragOutShell()) return;
+        drag = { id: row.dataset.id ?? row.dataset.path, kind: 'entry', entry: { id: folder, path: row.dataset.path }, srcRow: row,
+          sx: e.clientX, sy: e.clientY, lastX: e.clientX, lastY: e.clientY, started: false, target: null };
+        return;
+      }
       const head = row ? null : target.closest<HTMLElement>('.sec-head[data-column]');
       if (head) {
         const section = head.closest<HTMLElement>('.section')!;
@@ -899,20 +1104,55 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       drag = { id: row.dataset.id, kind: 'fav', srcRow: row, sx: e.clientX, sy: e.clientY, lastX: e.clientX, lastY: e.clientY, started: false, target: null };
     };
     const onMove = (e: PointerEvent) => {
-      if (!drag) return;
-      drag.lastX = e.clientX; drag.lastY = e.clientY;
-      if (!drag.started) {
-        if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+      const d = drag;
+      if (!d) return;
+      const handed = d.out?.handed;
+      if (handed && !handed.fallback) {
+        // 交给系统以后：系统真接上了，页面就收不到指针移动。0.3 秒以内到的可能是路上的旧事件；之后不按键的：拖动已经结束（macOS 不说）；
+        // 按着键的：系统的拖动没接上，当没交出去，接着在窗口里拖（后备；认回来的文件照样认，晚到了也不会多出副本）
+        if (performance.now() - handed.since < LATE_MOVES) return;
+        if (!(e.buttons & 1)) {
+          // macOS：系统的拖动确实结束了；Windows：外壳还没回答（或刚回答）时页面的 drop 可能还在路上，拖动结束，认回来的文件的监听留到外壳回答以后 2 秒
+          if (handed.answer?.started) endHeld(d, handed);
+          else { d.out!.spent = true; finish(false); }
+          return;
+        }
+        handed.fallback = true;
+        d.out!.spent = true;
+        if (d.ghost) d.ghost.hidden = false;
+      }
+      // 交过一次的拖动又收到不按键的移动：键是在页面看不到的地方松开的（后备以后系统的拖动才接上，在外面松了手：外壳的 ended 只说拖动结束了）。
+      // 到此为止、什么都不改；不然影子跟着没按键的指针走，之后随手一点就当松开，插进页面块或移走文件（2026-12-21 评审）
+      if (d.started && d.out?.spent && !(e.buttons & 1)) { finish(false); return; }
+      d.lastX = e.clientX; d.lastY = e.clientY;
+      d.buttons = e.buttons;
+      if (!d.started) {
+        if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
         start();
       }
+      // 出了窗口：落点收起，交给系统或者影子淡着；回来了照常
+      if (outsideWindow(e.clientX, e.clientY)) { leaveWindow(d); return; }
+      if (d.leaving) { d.leaving = false; d.ghost?.removeAttribute('data-leaving'); }
       // 在报告区的落点上时影子挪到指针右下方，不盖住指针下的插入线；回到侧栏，照按下时抓着它的那一点跟着走
       const into = overMain(e.clientX, e.clientY);
-      const [dx, dy] = into ? [-GHOST_BESIDE, -GHOST_BESIDE] : [drag.offX!, drag.offY!];
-      drag.ghost!.style.transform = `translate(${e.clientX - dx}px, ${e.clientY - dy}px)`;
+      const [dx, dy] = into ? [-GHOST_BESIDE, -GHOST_BESIDE] : [d.offX!, d.offY!];
+      d.ghost!.style.transform = `translate(${e.clientX - dx}px, ${e.clientY - dy}px)`;
       if (!into) computeDrop(e.clientX, e.clientY);
     };
-    const onUp = () => { if (drag) finish(true); };
-    const onCancel = () => { if (drag) finish(false); };
+    const onUp = (e: PointerEvent) => {
+      const d = drag;
+      if (!d) return;
+      // 交给系统以后的松开不算（Windows 上系统拖动开始时页面可能收到）：结束看外壳的回答、下一次不按键的移动
+      if (d.out?.handed && !d.out.handed.fallback) { d.out.handed.up = true; return; }
+      // 在窗口外松开（没交出去）：什么都不改
+      if (d.started && (d.leaving || outsideWindow(e.clientX, e.clientY))) { finish(false); letGoOutside(d); return; }
+      finish(true);
+    };
+    const onCancel = () => {
+      const d = drag;
+      if (!d || (d.out?.handed && !d.out.handed.fallback)) return;
+      finish(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && drag?.started) { e.preventDefault(); e.stopImmediatePropagation(); finish(false); }
     };
@@ -934,6 +1174,7 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
     window.addEventListener('click', onClickCapture, true);
     window.addEventListener('dblclick', onClickCapture, true);
     return () => {
+      drag?.out?.handed?.stopOwn();
       scroller.removeEventListener('pointerdown', onDown);
       scroller.removeEventListener('dragstart', onDragStart);
       window.removeEventListener('pointermove', onMove);

@@ -9,9 +9,11 @@ import path from "node:path";
 //   kept      documents/<file id>/...   what cannot be made again: the reader's overrides, history, the review's
 //                                       baselines, notes, receipts, the open pages' snapshots, gallery qa's baselines,
 //                                       what an edit rewrote of an Agent's natural HTML, the notes a write dropped, a
-//                                       Markdown file's shadow block ids, a data file's columns (table.json)
+//                                       Markdown file's shadow block ids, a data file's columns (table.json), the Agent
+//                                       session its notes are sent to and those deliveries (agent.json, 0.5.2)
 //   cache     cache/...                 what is worked out again from the files: the folders' tree index, the search
-//                                       index, what a lazy look at an .html said its format is. 清除缓存 removes it all
+//                                       index, what a lazy look at an .html said its format is, the backlinks' index
+//                                       (0.5.2 双链: which document links to which). 清除缓存 removes it all
 //
 // The interface (1b):
 //   for(fileId)        -> DocumentState: each kind's absolute path (below), nothing made on disk until written
@@ -39,6 +41,7 @@ export const STATE_KINDS = Object.freeze({
   rewrites: Object.freeze({ path: "rewrites", kept: true, what: "what an edit wrote of an Agent's natural HTML as the kit's" }),
   ids: Object.freeze({ path: "ids", kept: true, what: "a Markdown file's shadow block ids by version" }),
   table: Object.freeze({ path: "table.json", kept: true, what: "a CSV's or a JSONL's columns as Gallery reads them: kinds, options, widths, the table's settings (never the file)" }),
+  agent: Object.freeze({ path: "agent.json", kept: true, what: "发送给 Agent: the session the document is bound to and the last deliveries of its notes, where each stands (src/server/agents/store.mjs)" }),
 });
 
 /**
@@ -50,7 +53,7 @@ export const STATE_KINDS = Object.freeze({
 export const ORIGIN_FILE = "origin.json";
 
 /** The caches under cache/, each a folder that may be removed whole. */
-export const CACHE_NAMES = Object.freeze(["tree", "search", "formats"]);
+export const CACHE_NAMES = Object.freeze(["tree", "search", "formats", "links"]);
 
 /** @typedef {{ [kind in keyof typeof STATE_KINDS]: string }} DocumentState */
 

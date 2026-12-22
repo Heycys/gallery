@@ -153,7 +153,7 @@ async function freePort() {
 let serverPort = null;
 // The command as a user runs it; the default workspace is the test's (gallery page and gallery block work in it).
 const gallery = async (args, env = {}) => {
-  const given = { ...process.env, GALLERY_WORKSPACE: workspace, GALLERY_ASSETS_DIR: workspace, GALLERY_DEFAULT_WORKSPACE: documents, GALLERY_DATA_DIR: data, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...(serverPort ? { GALLERY_PORT: String(serverPort) } : {}), ...env };
+  const given = { ...process.env, GALLERY_WORKSPACE: workspace, GALLERY_ASSETS_DIR: workspace, GALLERY_DEFAULT_WORKSPACE: documents, GALLERY_DATA_DIR: data, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...(serverPort ? { GALLERY_PORT: String(serverPort) } : {}), ...env };
   delete given.GALLERY_WORKSPACE; // not read: no workspace
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], {

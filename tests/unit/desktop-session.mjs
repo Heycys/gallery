@@ -274,4 +274,59 @@ assert.equal(session.placeOf(null), null);
   assert.deepEqual(session.windowsHolding(kept.windows(), file("c")), [8], "a window closed by itself holds nothing");
 }
 
+// ---------- the small window (0.5.2, windows.cjs): kept in memory with its kind, never written; the last main window kept for it ----------
+{
+  const where = path.join(temporary, "kinds", "session.json");
+  const kept = session.createSession({ file: where, delay: 5 });
+  kept.put(1, { tabs: { v: 1, active: 0, tabs: [doc("a"), doc("b")] }, hash: `#~${folder}/a` });
+  kept.put(2, { tabs: { v: 1, active: 1, tabs: [doc("c"), doc("d")] }, hash: `#~${folder}/d`, kind: "mini" });
+  kept.put(2, { place: { bounds: { x: 5, y: 5, width: 880, height: 760 } } });
+  assert.deepEqual(kept.windows().map(([id, entry]) => [id, entry.kind]), [[1, "main"], [2, "mini"]], "each with its kind, a kind kept as other things change");
+  assert.deepEqual(session.windowsHolding(kept.windows(), file("c")), [2], "a file the small window holds is found there");
+  assert.equal(kept.flush(), true);
+  const written = JSON.parse(fs.readFileSync(where, "utf8"));
+  assert.equal(written.v, 1, "still v1: an older app reads it");
+  assert.equal(written.windows.length, 1, "the small window is not written");
+  assert.deepEqual(Object.keys(written.windows[0]).sort(), ["hash", "place", "tabs"], "a window as v1 has it, no kind");
+  assert.deepEqual(session.createSession({ file: where }).read().map((each) => each.tabs.tabs.length), [2], "read again: the main window alone");
+  // A small window that changes writes nothing; dropping it, nothing either
+  const before = fs.statSync(where).mtimeMs;
+  fs.utimesSync(where, new Date(0), new Date(0));
+  kept.put(2, { tabs: { v: 1, active: 0, tabs: [doc("c")] } });
+  kept.drop(2);
+  assert.equal(kept.flush(), true);
+  assert.equal(fs.statSync(where).mtimeMs, 0, `nothing written for the small window (${before})`);
+  // A window that was put as a main one and is then said to be small: out of the file
+  kept.put(3, { hash: "#@home" });
+  kept.flush();
+  assert.equal(JSON.parse(fs.readFileSync(where, "utf8")).windows.length, 2);
+  kept.put(3, { kind: "mini" });
+  kept.flush();
+  assert.equal(JSON.parse(fs.readFileSync(where, "utf8")).windows.length, 1, "said to be small: not written");
+
+  // forgetOnClose: a small window always; a main one only while another main window stays open and the app is not quitting
+  assert.equal(session.forgetOnClose("mini", { quitting: false, mainsLeft: 0 }), true, "a small window closed: forgotten");
+  assert.equal(session.forgetOnClose("mini", { quitting: true, mainsLeft: 3 }), true, "…as the app quits too (it is never written)");
+  assert.equal(session.forgetOnClose("main", { quitting: false, mainsLeft: 1 }), true, "a main window closed beside another: forgotten, as before");
+  assert.equal(session.forgetOnClose("main", { quitting: false, mainsLeft: 0 }), false, "the last main window, only small windows (or none) left: kept");
+  assert.equal(session.forgetOnClose("main", { quitting: true, mainsLeft: 2 }), false, "a quit keeps every main window");
+  assert.equal(session.forgetOnClose(undefined, {}), false, "no kind: a main one, the last");
+
+  // closedMains: the main windows kept that are not open (those to open again: the back arrow, the Dock, a second start)
+  const all = [[1, { kind: "main" }], [2, { kind: "mini" }], [3, { kind: "main" }], [4, {}]];
+  assert.deepEqual(session.closedMains(all, new Set([3])).map(([id]) => id), [1, 4], "closed main windows, a small one never, in the session's order");
+  assert.deepEqual(session.closedMains(all, new Set([1, 2, 3, 4])), [], "all open: none");
+  assert.deepEqual(session.closedMains(null, new Set()), []);
+
+  // The way it goes: a main window and the small one; the main one closed (only the small one left): kept; the small one closed: forgotten
+  const life = session.createSession({ file: path.join(temporary, "life", "session.json"), delay: 5 });
+  life.put(10, { tabs: { v: 1, active: 0, tabs: [doc("a"), doc("b")] }, kind: "main" });
+  life.put(11, { tabs: { v: 1, active: 0, tabs: [doc("c")] }, kind: "mini" });
+  if (session.forgetOnClose("main", { mainsLeft: 0 })) life.drop(10);
+  if (session.forgetOnClose("mini", { mainsLeft: 0 })) life.drop(11);
+  life.flush();
+  const back = session.createSession({ file: path.join(temporary, "life", "session.json") }).read();
+  assert.deepEqual(back.map((each) => each.tabs.tabs.map((tab) => tab.slug)), [[doc("a").slug, doc("b").slug]], "the next start brings the main window back with its tabs, not the small one");
+}
+
 console.log("desktop-session: ok");

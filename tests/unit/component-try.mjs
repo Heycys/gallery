@@ -85,7 +85,7 @@ const workspace = path.join(root, "workspace");
 process.env.GALLERY_ASSETS_DIR = workspace;
 const docsFolder = path.join(root, "docs"); // the one folder the documents are in
 const [low, high] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4200, 4260]).slice(1).map(Number);
-const env = { GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" };
+const env = { GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" };
 const childEnv = () => {
   const all = { ...process.env, GALLERY_DEFAULT_WORKSPACE: path.join(root, "home"), ...env };
   delete all.GALLERY_WORKSPACE; // retired: read no more

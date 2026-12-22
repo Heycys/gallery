@@ -16,11 +16,13 @@ export const MENU_FILES = [
   "src/workbench/app/features/sidebar/openMenus.ts",
   "src/workbench/app/features/sidebar/newMenu.tsx",
   "src/workbench/app/features/sidebar/blankMenu.tsx",
+  "src/workbench/app/features/sidebar/SidebarLoose.tsx",
   "src/workbench/app/features/sidebar/FolderForm.tsx",
   "src/workbench/app/features/topbar/Topbar.tsx",
   "src/workbench/app/features/topbar/pathEntries.ts",
   "src/workbench/app/features/topbar/sideFaces.ts",
   "src/workbench/app/features/topbar/LookMenu.tsx",
+  "src/workbench/app/features/topbar/JsonLevels.tsx",
   "src/workbench/app/features/annotate/AnnotateButton.tsx",
   "src/workbench/app/features/present/Presentation.tsx",
   "src/workbench/app/features/preferences/WritingPreferences.tsx",
@@ -107,8 +109,8 @@ export const UI_COMMANDS = [
   { labels: ["开机自启动"], command: "startup", holds: ["enable", "disable"] },
   { labels: ["安装 Skill"], command: "skill", holds: ["--agent claude|codex", "--dir <path>"] },
   { labels: ["检查更新"], command: "update", holds: ["gallery update", "--check"] },
-  // 默认打开方式…（文件关联计划 FA5，只在桌面版的窗口里）：只读的说明加直达系统设置的按钮；默认程序是用户在系统设置里自己选的，Gallery 不改。
-  { labels: ["默认打开方式…"], none: "桌面版自己的事：卡片说 Gallery 有没有登记在系统「打开方式」的候选里，按钮打开系统的默认应用设置，由用户自己选默认程序（Gallery 从不改）；Agent 要打开文件用 gallery open <文件>，和默认程序无关" },
+  // 设置 › 文件关联（文件关联计划 FA5、0.5.2 的 4.2，只在桌面版的窗口里）：只读的表（每种格式现在的默认应用、Gallery 能不能打开）、改法的说明、重新检测和直达系统设置的按钮；默认程序是用户在系统里自己选的，Gallery 不改。
+  { labels: ["文件关联"], none: "桌面版自己的事：页面列出每种格式现在用哪个应用打开、Gallery 有没有登记在系统「打开方式」的候选里，说明在系统里怎么改，按钮打开系统的默认应用设置，由用户自己选默认程序（Gallery 从不改）；Agent 要打开文件用 gallery open <文件>，和默认程序无关" },
   { labels: ["显示编辑框", "减少通知", "显示变更", "界面语言", "浅色", "深色"], none: LOCAL },
   { labels: ["自定义页", "扩展"], none: GROUP },
   { labels: ["外观", "常规", "阅读与预览", "编辑与变更", "关于 Gallery"], none: VIEW },
@@ -135,6 +137,10 @@ export const UI_COMMANDS = [
   { labels: ["复制给 Agent 的话"], none: HANDOVER },
   { labels: ["文件夹设置…"], none: "本地文件夹的设置是用户的选择（附件位置、排除、远程图片、允许联网），存在 Gallery 的数据目录里，用户在卡片里改" },
   { labels: ["全部折叠", "全部展开"], none: VIEW },
+  // JSON 树的「展开层级 ›」（JsonLevels.tsx，0.5.2）：展开到第几层、全部展开或折叠、应用到全部，本机的阅读状态，不写 JSON 文件
+  { labels: ["展开层级"], none: "只是 JSON 的树在界面上展开到第几层，记在 Gallery 的数据文件夹里，不改文件：Agent 直接读文件" },
+  // 侧栏「临时文件」（0.5.2，SidebarLoose.tsx 标题的右键、blankMenu.tsx；docs/folders.md "Files opened by themselves"）：用户打开过哪些单独的文件，列几个、显示不显示
+  { labels: ["隐藏临时文件", "显示临时文件", "设置上限数量"], none: "侧栏「临时文件」列几个、显示不显示，是用户的界面选择：不改文件，也不忘掉批注和历史；Agent 用文件路径" },
   // 新建合集（侧栏空白处的右键，blankMenu.tsx；合集区自己的菜单不在这张表里）：合集是用户在侧栏里自己的组织，只放引用，不改文件
   { labels: ["新建合集"], none: "合集是用户在侧栏里给文档的分组，只放引用、不动文件；Agent 用文件夹和文件路径" },
   { labels: ["显示全部文件"], none: "侧栏这一栏列文档还是列全部文件，浏览器本地的偏好：Agent 直接列目录、读文件" },

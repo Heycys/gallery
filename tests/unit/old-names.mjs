@@ -243,7 +243,7 @@ const exampleFiles = async (folder) => {
     const checks = Object.fromEntries(["new.html", "old.html"].map((name) => {
       const done = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "check", path.join(scratch, name), "--no-look"], {
         encoding: "utf8", cwd: scratch,
-        env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
+        env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
       });
       const said = (done.stdout + done.stderr).split(path.join(scratch, name)).join("<file>").split(name).join("<file>");
       return [name, { status: done.status, said }];
@@ -274,7 +274,7 @@ const exampleFiles = async (folder) => {
     const out = path.join(scratch, "out");
     const exported = spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "export", file, "--out", out], {
       encoding: "utf8", cwd: scratch,
-      env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
+      env: { ...process.env, GALLERY_DATA_DIR: path.join(scratch, "data"), GALLERY_DEFAULT_WORKSPACE: path.join(scratch, "home"), GALLERY_ASSETS_DIR: path.join(scratch, "assets-home"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" },
     });
     assert.equal(exported.status, 0, exported.stdout + exported.stderr);
     assert.equal(await fsp.readFile(file, "utf8"), old, "handed: the export wrote nothing of its file (2a)");

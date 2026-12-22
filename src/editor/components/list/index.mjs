@@ -189,6 +189,9 @@ export default {
       name: t("列表"), match: [{ rank: 150, tag: ["ul", "ol"] }],
       attributes: { [START]: validStart, [CONTINUE]: (value) => value === "" },
       toggles: [TODO], // 符号列表 and 待办事项 turn into each other by a class
+      // No color of its own: its block menu's 颜色 › is its items' (each item given the pick; one an item holds is
+      // colored with it, as its words and its background reach it), as 转换为 turns it item by item.
+      looksHeld: true,
       emptyIsNothing: true,
       canHaveChildren: true, // a block right after it goes under its last item (page.mjs keys.around)
       clipboard: { of: (unit) => CLIPBOARDS[listType(unit)] },

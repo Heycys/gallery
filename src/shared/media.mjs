@@ -1,4 +1,4 @@
-import { workspaceAddress } from "./workspace-address.mjs";
+import { pictureAddress, workspaceAddress } from "./workspace-address.mjs";
 // The media of a report, one place for what every system asks about it: the files its media
 // blocks, its page icon and any other reference of its markup keep in the report's folder
 // (assets/<file>), where the preview serves them, and what the editor may upload. Shared by the
@@ -150,9 +150,11 @@ export const mediaPath = (route, slug, value) => (assetFile(value)
  * The address a local folder's Markdown page shows a picture at (its runtime's picture route, src/server/folder-runtime.mjs
  * pictureOf, which resolves `src` as the file writes it through the ResourceResolver): document `docId`'s picture
  * written `src` (`wiki`: an embed of Obsidian's, looked for as Obsidian does). Made here for the server's view
- * (server/folder-view.mjs) and the editor's page (editor/page/folder-pictures.mjs) alike.
+ * (server/folder-view.mjs) and the editor's page (editor/page/folder-pictures.mjs) alike; the kit, whose files name no address of
+ * the server's, makes it of the route its page names (workspace-address.mjs PICTURES_GLOBAL, pictureAddress).
  */
-export const folderPictureUrl = (docId, src, wiki = false) => `/__gallery/folder/file/${docId}?src=${encodeURIComponent(src)}${wiki ? "&wiki=1" : ""}`;
+export const FOLDER_FILE_ROUTE = "/__gallery/folder/file/";
+export const folderPictureUrl = (docId, src, wiki = false) => pictureAddress(FOLDER_FILE_ROUTE, docId, src, wiki);
 
 /** `url` (a media address, mediaUrl's) naming the file by `stamp` (?v=<stamp>, or &v= after a query's src). */
 export const withStamp = (url, stamp) => `${url}${url.includes("?") ? "&" : "?"}v=${stamp}`;

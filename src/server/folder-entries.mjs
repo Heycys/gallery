@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { SKIPPED, VERSION_STORES, skippedName } from "./folder-scan.mjs";
+import { SKIPPED, VERSION_STORES, entryKind, readDirents, skippedName } from "./folder-scan.mjs";
 import { reachedPlainly } from "./document-writes.mjs";
 import { answerPreviewFile } from "./file-preview.mjs";
 import { formatOf, looksLike, officeOf, previewLimit, previewOf, typeOf } from "../shared/format-rows.mjs";
@@ -31,6 +31,15 @@ export const READ_MOST = 50000;
 export const MOST_VIEWED = 2000;
 /** The levels below a name the watcher leaves out watched by themselves at most (Linux's per-folder watching). */
 export const MOST_OWN = 64;
+/** The names of the levels listed kept for quick open at most (2.1: `seen` below), the oldest levels' let go first. */
+export const MOST_SEEN = 200_000;
+/**
+ * The names of a level read at most for its pages (0.5.2, ④ of the file tree's plan: GET folder/level?view=all, ./folder-level-pages.mjs):
+ * every row of a level that wide, sorted once and handed out a page at a time; past it, said cut (`more`) as listEntries says it.
+ */
+export const LEVEL_READ_MOST = 200000;
+/** The levels whose version is kept at most (`stamp`; past it every version starts again from one count, so that none comes twice). */
+const MOST_STAMPED = 4096;
 
 const collator = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
 const HAN = /^\p{Script=Han}/u;
@@ -53,6 +62,19 @@ export const dimOf = (relative) => {
 export const goodLevel = (dir) => dir === "" || (typeof dir === "string" && !dir.startsWith("/") && !dir.includes("\\") && dir.split("/").every((part) => part && part !== "." && part !== ".."));
 
 /**
+ * The names of one folder of the disk (`target`, absolute), as 「全部文件」 and the walk of quick open's names (./folder-names.mjs) both
+ * read a level (2.1 of the 0.5.2 file tree: one way of reading a level, one way of calling what is there): { entries: [{ name, kind }],
+ * more } (`kind` folder-scan.mjs entryKind's: "symlink", "directory", "other"; `more`: the folder held more than `readMost` names, those
+ * read kept). Read a batch at a time (fs.opendir), the server's turn given between two batches; the system's error thrown as it is
+ * (ENOENT, ENOTDIR, EACCES, EPERM, EBUSY…). Nothing of a file read, no link followed.
+ */
+export async function readLevelNames(target, { readMost = READ_MOST } = {}) {
+  // ③: the one reader of a folder's names (folder-scan.mjs readDirents: its handle, LEVEL_YIELD names at a time, the server's turn given between them).
+  const read = await readDirents(target, { most: readMost });
+  return { entries: read.map((entry) => ({ name: entry.name, kind: entryKind(entry) })), more: Boolean(read.more) };
+}
+
+/**
  * The level `dir` (posix, of `root`; "" the root) as listed: { ok: true, dir, dim, folders: [{ name, path, dim?, link? }], files:
  * [{ name, path, link? }], cut } (cut: how many names past MOST_ENTRIES, or past what was read, 0 for none), or { ok: false, status,
  * reason } (400 "dir": no level's path; 404 "dir": none there, no folder, or reached through a link: a junction to elsewhere lists
@@ -67,19 +89,18 @@ export async function listEntries(root, dir, { most = MOST_ENTRIES, readMost = R
   const dim = dimOf(dir);
   const folders = [];
   const files = [];
-  let read = 0;
   let more = false;
   try {
-    // Its iterator closes the handle when the loop ends or breaks.
-    for await (const entry of await fsp.opendir(target, { bufferSize: 256 })) {
-      if (read >= readMost) { more = true; break; }
-      read += 1;
-      const at = dir ? `${dir}/${entry.name}` : entry.name;
-      if (entry.isSymbolicLink()) files.push({ name: entry.name, path: at, link: true });
-      else if (entry.isDirectory()) {
-        const own = dim ?? dimName(entry.name);
-        folders.push({ name: entry.name, path: at, ...(own ? { dim: own } : {}) });
-      } else files.push({ name: entry.name, path: at });
+    const read = await readLevelNames(target, { readMost });
+    more = read.more;
+    for (const { name, kind } of read.entries) {
+      const at = dir ? `${dir}/${name}` : name;
+      // What each entry is called is folder-scan.mjs entryKind's, which the scan counts the names the column does not list by (其他文件).
+      if (kind === "symlink") files.push({ name, path: at, link: true });
+      else if (kind === "directory") {
+        const own = dim ?? dimName(name);
+        folders.push({ name, path: at, ...(own ? { dim: own } : {}) });
+      } else files.push({ name, path: at });
     }
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return { ok: false, status: 404, reason: "dir" };
@@ -98,16 +119,51 @@ export async function listEntries(root, dir, { most = MOST_ENTRIES, readMost = R
 /**
  * A folder's 「全部文件」 levels: list(dir) as listEntries (a level not dim remembered as listed), and the levels listed that changed
  * told once quiet (`tell(dirs)`, a level's path each, "" the root; every one listed when a news names none).
- * `own`: a level listed below a name the watcher leaves out watched by itself (Linux's way); `quiet`: how long news is gathered (ms).
- * Returns { list, heard(relatives), passed(relative), close(), viewed (the levels remembered), ownWatches (how many) }.
+ * `own`: a level listed below a name the watcher leaves out watched by itself (Linux's way); `quiet`: how long news is gathered (ms);
+ * `most`, `readMost`: listEntries' (the tests' smaller ones).
+ * 2.1 of the 0.5.2 file tree (docs/folders.md "Quick open"): the files of each level remembered as listed are kept (`seen`: the rows the
+ * reader was shown, no link, nothing of a dim level; a level's pages, `whole`, as any listing), so that quick open finds by its name a
+ * file 全部文件 showed, wherever the walk of the folder's names did not reach (a .gitignore'd folder, one past its limit). A level let go
+ * (the oldest past `mostViewed`, one that no longer lists), or told changed (its next listing brings its files again), lets its files go;
+ * past `mostSeen` names in all, the oldest levels' are let go. Seeing a level never makes the walk read more of the folder (01 §2 of the
+ * plan: a level looked at widens no search).
+ * Returns { list, whole(dir), stamp(dir), touch(dir), heard(relatives), passed(relative), close(), viewed (the levels remembered), ownWatches
+ * (how many), seen (level -> [{ path, name }], read only), seenVersion (counts each change of seen) }. `whole(dir)` (0.5.2, the level's
+ * pages: ./folder-level-pages.mjs) is list's of the whole level, every name up to `wholeMost` (LEVEL_READ_MOST), remembered as list's;
+ * `stamp(dir)` a version of that level as its news has it (another once the watcher tells of a name in it or of it, `touch(dir)` for one
+ * read again by force: a dim level's, which nothing watches).
  */
-export function createFolderEntries({ root, tell = () => {}, own = false, quiet = 120, platform = () => process.platform, mostViewed = MOST_VIEWED, mostOwn = MOST_OWN } = {}) {
+export function createFolderEntries({ root, tell = () => {}, own = false, quiet = 120, platform = () => process.platform, mostViewed = MOST_VIEWED, mostOwn = MOST_OWN, most = MOST_ENTRIES, readMost = READ_MOST, wholeMost = LEVEL_READ_MOST, mostSeen = MOST_SEEN } = {}) {
   const viewed = new Map(); // level -> true, the oldest first
   const watches = new Map(); // level -> fs.FSWatcher (own)
+  const seen = new Map(); // level -> its files as listed ([{ path, name }]), the oldest first
+  let seenNames = 0;
+  let seenVersion = 0;
+  const unsee = (dir) => {
+    const files = seen.get(dir);
+    if (!files) return;
+    seen.delete(dir);
+    seenNames -= files.length;
+    seenVersion += 1;
+  };
+  const see = (dir, files) => {
+    unsee(dir);
+    const kept = files.filter((file) => !file.link).map((file) => ({ path: file.path, name: file.name }));
+    seen.set(dir, kept);
+    seenNames += kept.length;
+    seenVersion += 1;
+    while (seenNames > mostSeen && seen.size > 1) unsee(seen.keys().next().value);
+  };
   let pending = new Set();
   let all = false;
   let timer = null;
   let closed = false;
+  // The versions of the levels asked for one (stamp): level -> the count of news when it last changed; `floor` for one not asked since
+  // they were all let go (news of anything, too many kept). Counted whatever is listed (a level's pages ask, the workbench may list none).
+  let tick = 0;
+  let floor = 0;
+  const stamps = new Map();
+  const bump = (dir) => { if (stamps.has(dir)) stamps.set(dir, ++tick); };
 
   const flush = () => {
     timer = null;
@@ -120,12 +176,19 @@ export function createFolderEntries({ root, tell = () => {}, own = false, quiet 
   const soon = () => { timer ??= setTimeout(flush, quiet); timer.unref?.(); };
   // A path's news: its level (where it is), and itself where it is a level listed (a folder gone, renamed: its own level 404s).
   const note = (relative) => {
-    if (closed || !viewed.size) return;
-    if (relative === null) { all = true; soon(); return; }
+    if (closed) return;
+    if (relative === null) { stamps.clear(); floor = ++tick; } else { bump(parentOf(relative)); bump(relative); }
+    if (!viewed.size) return;
+    if (relative === null) {
+      all = true;
+      for (const dir of [...seen.keys()]) unsee(dir);
+      soon();
+      return;
+    }
     const parent = parentOf(relative);
     let hit = false;
-    if (viewed.has(parent)) { pending.add(parent); hit = true; }
-    if (viewed.has(relative)) { pending.add(relative); hit = true; }
+    if (viewed.has(parent)) { pending.add(parent); unsee(parent); hit = true; }
+    if (viewed.has(relative)) { pending.add(relative); unsee(relative); hit = true; }
     if (hit) soon();
   };
   const below = (dir) => dir.split("/").some(skippedName);
@@ -148,6 +211,7 @@ export function createFolderEntries({ root, tell = () => {}, own = false, quiet 
     while (viewed.size > mostViewed) {
       const oldest = viewed.keys().next().value;
       viewed.delete(oldest);
+      unsee(oldest);
       watches.get(oldest)?.close();
       watches.delete(oldest);
     }
@@ -156,10 +220,30 @@ export function createFolderEntries({ root, tell = () => {}, own = false, quiet 
 
   return {
     async list(dir, options = {}) {
-      const read = await listEntries(root, dir, { platform: platform(), ...options });
-      if (read.ok && !read.dim && !closed) remember(dir);
-      if (!read.ok && viewed.has(dir)) { viewed.delete(dir); watches.get(dir)?.close(); watches.delete(dir); }
+      const read = await listEntries(root, dir, { platform: platform(), most, readMost, ...options });
+      if (read.ok && !read.dim && !closed) {
+        remember(dir);
+        see(dir, read.files);
+      }
+      if (!read.ok && viewed.has(dir)) { viewed.delete(dir); unsee(dir); watches.get(dir)?.close(); watches.delete(dir); }
       return read;
+    },
+    /** Level `dir` whole (0.5.2): list's with every name read, `wholeMost` at most (past it `more`), no row left out. */
+    whole(dir) {
+      return this.list(dir, { most: Infinity, readMost: wholeMost });
+    },
+    /** Level `dir`'s version as its news has it (a number). */
+    stamp(dir) {
+      if (!stamps.has(dir)) {
+        if (stamps.size >= MOST_STAMPED) { stamps.clear(); floor = ++tick; }
+        stamps.set(dir, floor);
+      }
+      return stamps.get(dir);
+    },
+    /** Level `dir` changed for sure (a dim one read again by force): another version. */
+    touch(dir) {
+      this.stamp(dir);
+      stamps.set(dir, ++tick);
     },
     /** News of these paths (relative, posix; null: of any): a settled batch of the watcher's (./folder-runtime.mjs settle). */
     heard(relatives) { for (const relative of relatives) note(relative); },
@@ -171,9 +255,14 @@ export function createFolderEntries({ root, tell = () => {}, own = false, quiet 
       for (const watcher of watches.values()) watcher.close();
       watches.clear();
       viewed.clear();
+      seen.clear();
+      seenNames = 0;
+      seenVersion += 1;
     },
     get viewed() { return [...viewed.keys()]; },
     get ownWatches() { return watches.size; },
+    get seen() { return seen; },
+    get seenVersion() { return seenVersion; },
   };
 }
 

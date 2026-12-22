@@ -318,7 +318,7 @@ async function startServer(tree, root) {
   const dirs = Object.fromEntries(["data", "home", "assets", "trash", "tmp"].map((name) => [name, path.join(root, name)]));
   for (const dir of Object.values(dirs)) await fs.mkdir(dir, { recursive: true });
   const port = await freePort();
-  const env = { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash, GALLERY_NO_BROWSER: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
+  const env = { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
   delete env.GALLERY_NO_PACKS; // Gallery's block packs in the (temporary) assets folder: custom blocks draw
   const child = spawn(process.execPath, [path.join(tree, "src", "server", "start.mjs"), "--port", String(port), "--worker"], { cwd: dirs.tmp, env, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];

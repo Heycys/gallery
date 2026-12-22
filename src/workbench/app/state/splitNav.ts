@@ -153,8 +153,8 @@ export function setRatio(ratio: number, width = Number.NaN) {
   });
 }
 
-/** 那一栏显示着的页面，读者在哪里（和 ReportView 离开一页时读的一样：编辑页的 viewNow，别的按窗口顶上的元素）；读不到时 null */
-function viewIn(pane: PaneId): unknown {
+/** 那一栏显示着的页面，读者在哪里（和 ReportView 离开一页时读的一样：编辑页的 viewNow，别的按窗口顶上的元素）；读不到时 null。移到另一个窗口时也读它（state/windowHandoff.ts） */
+export function viewIn(pane: PaneId): unknown {
   try {
     const win = paneFrame(pane)?.contentWindow as (Window & { __galleryViewNow?: () => unknown }) | null | undefined;
     if (!win || win.document.URL === 'about:blank') return null;

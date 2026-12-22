@@ -511,8 +511,9 @@ export function tableData(element, serializeInner) {
 
 const PICTURE_FILE = /^assets\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 // A picture's file by the document's rule (shared/document-refs.mjs, 2a): the old layout's a flat name of assets/ (its type not asked,
-// as before), a folder's a picture's path from the document (../figures/x.png).
-const pictureRef = (file) => (refs().name === "assets" ? PICTURE_FILE.test(file) : refs().file(file, "picture"));
+// as before), a folder's a picture's path from the document (../figures/x.png), a Markdown document's any picture its .md names by
+// a path from its folder (MARKDOWN_REFS' cellPicture: 052-md-table-cells).
+const pictureRef = (file) => (refs().cellPicture ? refs().cellPicture(file) : refs().name === "assets" ? PICTURE_FILE.test(file) : refs().file(file, "picture"));
 const PICTURE_WIDTH = /^[1-9]\d{0,3}$/;
 const isPicture = (node) => node?.nodeType === 1 && node.localName === "img";
 

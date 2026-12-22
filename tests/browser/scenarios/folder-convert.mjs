@@ -243,7 +243,7 @@ export async function folderConvertLossy(t, { openHome, waitFor, workbenchPost }
     const dialog = await ask();
     t.check(dialog?.title === "转换为 Markdown 会丢掉一些内容", "a question first", JSON.stringify(dialog));
     t.check(dialog?.message === "「周报.html」转换以后，下面这些不会照原样保留。原文件会移到系统回收站。", "what it says", JSON.stringify(dialog));
-    t.check(JSON.stringify(dialog?.items) === JSON.stringify(["提示块 1 个（写成 [!NOTE]）", "换行 1 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）"]), "what goes, listed", JSON.stringify(dialog?.items));
+    t.check(JSON.stringify(dialog?.items) === JSON.stringify(["换行 1 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）"]), "what goes, listed (a 提示块 none since 0.5.2: written [!callout])", JSON.stringify(dialog?.items));
     t.check(JSON.stringify(dialog?.buttons) === JSON.stringify([{ text: "转换", primary: true, danger: false }]), "转换 alone uses the primary style without danger styling", JSON.stringify(dialog?.buttons));
     const primary = await t.page.evaluate(() => { const button = document.querySelector(".dialog .dialog-btn.primary"); const style = button && getComputedStyle(button); return style ? { border: style.borderTopWidth, background: style.backgroundColor } : null; });
     t.check(primary?.border === "0px" && primary.background !== "rgba(0, 0, 0, 0)", "its primary button a light fill, no border", JSON.stringify(primary));
@@ -371,7 +371,7 @@ export async function folderConvertMarkdownView(t, { openHome, waitFor, workbenc
     t.check(head.includes('<script type="application/yaml" data-gallery-properties>\ntitle: GitHub 风格的综合示例\n状态: 进行中\n"带 引号的键": 值\ntags: [gallery, markdown]\n# 一行注释\n'), "the front matter in the head, as written", head);
     t.check(html.includes('<h1 class="doc-title" data-md-title="front-matter">GitHub 风格的综合示例</h1>'), "its title the front matter's, marked so");
     t.check((html.match(/<div class="doc-md-footnote" data-md-footnote="/g) ?? []).length === 3 && /<section class="doc-md-footnotes">[\s\S]*<\/section>\s*<\/main>/.test(html), "its three footnotes in the area at the end");
-    t.check(["note", "tip", "important", "warning", "caution"].every((type) => html.includes(`<blockquote data-md-alert="${type}">`)), "the five alerts");
+    t.check(["note", "tip", "important", "warning", "caution"].every((type) => html.includes(`<div class="doc-callout" data-callout="${type}">`)), "the five alerts: 提示块 of their types (0.5.2)");
     t.check((html.match(/<li data-md-task=""/g) ?? []).length === 3 && html.includes("<li>普通一项</li>"), "tasks amid a plain item");
     t.check(html.includes('class="doc-align-center">b</td>') && html.includes("<h5>第五级标题</h5>") && html.includes("😄"), "alignment, h5, emoji");
     t.check(JSON.stringify(liveIn(html)) === "[]", "nothing of its HTML alive", JSON.stringify(liveIn(html)));

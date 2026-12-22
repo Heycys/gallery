@@ -1,0 +1,48 @@
+/* 设置 › 文件关联（FileAssoc.tsx；docs/workbench.md「Install Skill and Check for updates」）：设置页里的一页，和回收区、写作偏好一样的
+   扁平样子：一段灰字说明，一张没有竖线的表（行之间一条细线），格式一列带侧栏的文件图标，扩展名等宽小一号；按钮不带边框，
+   「重新检测」平时没有底，「打开系统的默认应用设置」淡蓝底；下面「改用 Gallery 打开」两段步骤 */
+.assoc-page { display: flex; flex-direction: column; min-width: 0; }
+.assoc-page:focus-visible { outline: none; }
+.assoc-intro { color: var(--settings-muted); font-size: 13px; line-height: 1.65; text-wrap: pretty; }
+.assoc-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.assoc-failed .assoc-recheck { margin-left: -8px; }
+.assoc-page > .assoc-intro + .setting-group { margin-top: 12px; }
+.assoc-warn { margin: 0 0 6px; color: var(--warnTex); font-size: 13px; line-height: 1.6; }
+
+.assoc-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; line-height: 20px; }
+.assoc-table th { padding: 0 10px 6px 0; text-align: start; font-weight: 400; font-size: 12px; color: var(--settings-muted); }
+.assoc-table th:first-child { width: 48%; }
+.assoc-table th:last-child { width: 92px; padding-right: 0; }
+.assoc-table td { padding: 8px 10px 8px 0; vertical-align: top; border-top: 1px solid var(--settings-line); }
+.assoc-table td:last-child { padding-right: 0; }
+.assoc-format { display: flex; gap: 9px; min-width: 0; }
+.assoc-format > .ic > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; stroke-width: 1.5; color: var(--icoSec); }
+.assoc-format > span { display: flex; flex-direction: column; min-width: 0; }
+.assoc-type { overflow-wrap: anywhere; }
+.assoc-exts, .assoc-ext { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--settings-muted); white-space: pre-wrap; }
+.assoc-scope { font-size: 12px; line-height: 18px; color: var(--settings-muted); }
+.assoc-app { overflow-wrap: anywhere; }
+.assoc-app-line { display: flex; gap: 8px; align-items: baseline; }
+.assoc-app-line .assoc-ext { flex: none; min-width: 72px; }
+.assoc-name.is-gallery { font-weight: 500; }
+.assoc-none { color: var(--settings-muted); }
+.assoc-gallery { color: var(--settings-muted); white-space: nowrap; }
+.assoc-gallery[data-gallery="default"] { color: var(--texPri); }
+.assoc-gallery > span { display: inline-flex; align-items: center; gap: 4px; }
+.assoc-gallery .ic > svg { flex: none; width: 14px; height: 14px; stroke-width: 2; color: var(--gre-tx); }
+
+/* 当前文件（macOS）：表上面一行，前面是那份文件的图标 */
+.assoc-file { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 18px; font-size: 13px; line-height: 1.6; color: var(--texPri); }
+.assoc-file > .ic > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; stroke-width: 1.5; color: var(--icoSec); }
+
+.assoc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.assoc-actions .assoc-recheck { margin-left: -8px; color: var(--settings-muted); }
+.assoc-actions .assoc-recheck:enabled:is(:hover, :focus-visible) { color: var(--texPri); }
+.assoc-actions .assoc-defaults { height: 30px; padding: 0 12px; font-size: 13px; }
+
+.assoc-steps { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; row-gap: 8px; font-size: 13px; line-height: 1.65; }
+.assoc-steps dt { color: var(--texPri); font-weight: 500; }
+.assoc-steps dd { margin: 0; color: var(--settings-muted); text-wrap: pretty; }
+
+/* 「从资源管理器打开的文件」（FileAssoc.tsx OpenedFiles）的两项比别的下拉选择长：菜单按字定宽（menu-select 定死的 180 放开，最宽照 .menu 的 320） */
+.menu.menu-select.opened-files-menu { width: max-content; }

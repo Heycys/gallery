@@ -5,7 +5,10 @@ tests/fixtures/markdown/cr-only.md -text
 tests/fixtures/markdown/mixed-eol.md -text
 tests/fixtures/markdown/trailing-spaces.md -text
 tests/fixtures/gallery-html/crlf-natural.html -text
+# npm's Windows shim as npm writes it (CRLF): src/server/agents/programs.mjs reads it so
+tests/fixtures/agents/npm-shim.cmd -text
 *.gz binary
+*.zip binary
 tests/fixtures/formats/samples/** -text
 # The media corpus pinned byte for byte (pictures, PDFs, sounds; a hand-written PDF's cross-reference table counts its bytes)
 tests/fixtures/media/** -text

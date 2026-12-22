@@ -165,7 +165,7 @@ async function startServer() {
   const port = await freePort();
   const env = {
     ...process.env, TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash,
-    GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", NODE_DISABLE_COMPILE_CACHE: "1", GALLERY_VITE_CACHE_DIR: dirs.cache,
+    GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", NODE_DISABLE_COMPILE_CACHE: "1", GALLERY_VITE_CACHE_DIR: dirs.cache,
   };
   const child = spawn(process.execPath, ["--max-old-space-size=2048", path.join(projectRoot, "node_modules", "vite", "bin", "vite.js"), "--config", viteConfigFile, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd: projectRoot, env, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];

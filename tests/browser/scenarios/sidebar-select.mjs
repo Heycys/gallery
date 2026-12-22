@@ -13,7 +13,9 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // never join it, nor one inside a chosen folder; the keys: Shift+↓ enters and chooses as it goes, ↑ ↓ move, Space turns, Delete and
 // Backspace on a chosen row alone reach trashPicked (never on a row not chosen, nor in the search box), Ctrl+A every row shown, Esc the
 // search before the choice; 全部文件 clears it, there .git counted as one that cannot be moved or deleted; another column's choice clears
-// this one's; a row of 收藏 is not chosen; 完成 leaves.
+// this one's; a row of 收藏 is not chosen; 完成 leaves. All along, the column's row model (state/treeModel.ts, src/shared/tree-rows.mjs: what
+// choosing, the keys, dragging and finding a row read instead of the page) lists the rows that can be chosen in the page's order: at rest,
+// two levels open, folded again, in 全部文件 and with .git open there.
 // GALLERY_TEST_SHOTS=<folder>: pictures of the sidebar (light and dark): at rest, one, several with a folder's rows going with it, a range
 // across folders, the keys' focus, 全部文件 with .git.
 
@@ -81,7 +83,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
     const node = document.querySelector(selector);
     if (!node) return null;
     const box = node.querySelector(".row-check");
-    return { picked: node.classList.contains("picked"), covered: node.classList.contains("covered"), pickable: node.classList.contains("pickable"), group: node.getAttribute("role"), name: node.getAttribute("aria-label"), state: node.getAttribute("aria-description"), open: node.getAttribute("aria-expanded"), selected: node.classList.contains("selected"), checkbox: box ? box.getAttribute("aria-checked") : null, fill: getComputedStyle(node).backgroundColor, pick: node.dataset.pick ?? null };
+    return { picked: node.classList.contains("picked"), covered: node.classList.contains("covered"), pickable: node.classList.contains("pickable"), group: node.getAttribute("role"), level: node.getAttribute("aria-level"), tree: node.closest('[role="tree"]')?.getAttribute("aria-label") ?? null, name: node.getAttribute("aria-label"), state: node.getAttribute("aria-description"), open: node.getAttribute("aria-expanded"), selected: node.classList.contains("selected"), checkbox: box ? box.getAttribute("aria-checked") : null, fill: getComputedStyle(node).backgroundColor, pick: node.dataset.pick ?? null };
   }, row(relative));
   const tabsNow = () => t.page.evaluate(async () => (await import("/src/workbench/app/state/tabs.ts")).tabsStore.get().tabs.length);
   const away = async () => { await t.page.mouse.move(900, 700); await t.sleep(150); };
@@ -108,6 +110,17 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   const choose = (label) => t.page.evaluate((label) => [...[...document.querySelectorAll(".menu")].at(-1).querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === label)?.click(), label);
   const keysAt = (relatives) => t.page.evaluate((selectors) => selectors.map((selector) => document.querySelector(selector)?.dataset.pick ?? null), relatives.map(row));
   const count = async () => (await selection()).keys.length;
+  // The row model's rows that can be chosen, top to bottom, against the page's .row[data-pick] (the plan's risk: an order of its own would
+  // take the wrong rows into a Shift+click's range and so to the bin). React draws a change a moment after the stores: waited for.
+  const sameOrder = async (what) => {
+    const read = () => t.page.evaluate(async (id, section) => ({
+      model: [...(await import("/src/workbench/app/state/treeModel.ts")).columnModel(id).picks()],
+      page: [...document.querySelectorAll(`${section} .row[data-pick]`)].map((node) => node.dataset.pick),
+    }), folder.id, section);
+    await waitFor(t, async () => { const both = await read(); return JSON.stringify(both.model) === JSON.stringify(both.page); }, 3000);
+    const both = await read();
+    t.check(both.page.length > 0 && JSON.stringify(both.model) === JSON.stringify(both.page), `the row model's order is the page's: ${what}`, JSON.stringify(both));
+  };
   const blue = "rgba(35, 131, 226, 0.14)";
   // Half the blue (color-mix: the browser says it as color(srgb …) or rgba(…)): its alpha .07.
   const paler = (fill) => /(^|[^\d])0\.07/.test(fill) && !fill.includes("33, 27, 23");
@@ -116,6 +129,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   const keyed = await keysAt(["drafts", "plan.md", "todo.md"]);
   t.check(keyed[0] === "dir:drafts" && /^doc:./.test(keyed[1]) && /^doc:./.test(keyed[2]), "every row keyed: a folder by its path, a document by its file id", JSON.stringify(keyed));
   t.check(!(await has(".sb-picks")) && !(await has(`${section} .row.pickable`)) && (await has(`${row("plan.md")} button.row-icon`)), "at rest: no bar, no row in the choice, the icon the button it was");
+  await sameOrder("at rest");
   await chevron("drafts");
   await away();
   await shot(t, "0-rest");
@@ -132,9 +146,9 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   // (The pointer is on the row, its menu just closed: the fill waits for the browser to see the pointer there again.)
   await waitFor(t, async () => (await look("plan.md"))?.fill === blue, 2000);
   let shown = await look("plan.md");
-  t.check(shown.picked && shown.group === "group" && shown.name === "plan.md" && shown.state?.startsWith("已选择") && shown.checkbox === "true" && shown.fill === blue, "the row chosen: pale blue, its icon a checked box", JSON.stringify(shown));
+  t.check(shown.picked && shown.group === "treeitem" && shown.level === "1" && shown.tree && shown.name === "plan.md" && shown.state?.startsWith("已选择") && shown.checkbox === "true" && shown.fill === blue, "the row chosen: pale blue, its icon a checked box", JSON.stringify(shown));
   shown = await look("todo.md");
-  t.check(shown.pickable && !shown.picked && shown.group === "group" && shown.name === "todo.md" && shown.state?.startsWith("未选择") && shown.checkbox === "false", "a row not chosen: its box not checked", JSON.stringify(shown));
+  t.check(shown.pickable && !shown.picked && shown.group === "treeitem" && shown.level === "1" && shown.name === "todo.md" && shown.state?.startsWith("未选择") && shown.checkbox === "false", "a row not chosen: its box not checked", JSON.stringify(shown));
   t.check((await bar())?.count === "已选 1 项", "the bar: 已选 1 项", JSON.stringify(await bar()));
   await t.page.mouse.move(...Object.values(await pointAt(row("todo.md"))));
   await t.sleep(200);
@@ -185,6 +199,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   // Shift+click at rest: from the row open in this column to it, a range across folders, then Ctrl+click one more deeper in.
   await chevron("drafts/sub");
   await t.page.waitForSelector(row("drafts/sub/c.md"), { timeout: 8000 }); // (its level read as it opens)
+  await sameOrder("two levels open");
   await press("drafts/a.md");
   t.check(await waitFor(t, async () => (await look("drafts/a.md")).selected, 8000), "a click at rest opens it");
   await press("plan.md", { key: "Shift" });
@@ -238,6 +253,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   const focused = () => t.page.evaluate(() => document.activeElement?.dataset?.path ?? null);
   const order = await t.page.evaluate((section) => [...document.querySelectorAll(`${section} .row[data-pick]`)].map((node) => node.dataset.path), section);
   t.check(JSON.stringify(order) === JSON.stringify(["drafts", "new.md", "plan.md"]), "the rows shown", JSON.stringify(order));
+  await sameOrder("folded again");
   await t.page.focus(row("new.md"));
   await t.page.keyboard.down("Shift");
   await t.page.keyboard.press("ArrowDown");
@@ -282,6 +298,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   t.check(await waitFor(t, async () => !(await selection()).mode && !(await has(".sb-picks")), 3000), "全部文件: the choice cleared");
   t.check(await waitFor(t, () => has(`${section} .row.entry-dir[data-path=".git"]`), 8000), "全部文件: .git's row");
   t.check((await keysAt(["pic.png"]))[0] === "file:pic.png", "a file of no row of 文档 keyed by its path");
+  await sameOrder("全部文件");
   await t.page.focus(row("pic.png"));
   await t.page.keyboard.down("Control");
   await t.page.keyboard.press("a");
@@ -292,6 +309,10 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   t.check(panel?.note === "其中 1 项不能移动或删除" && panel.sub.includes(".git（版本库）"), "the bar: one cannot be moved or deleted, its tip says which and why", JSON.stringify(panel));
   await away();
   await shot(t, "5-all-files");
+  await chevron(".git");
+  t.check(await waitFor(t, () => has(row(".git/config")), 8000), "全部文件: .git opened, its config's row");
+  await sameOrder("全部文件, .git open");
+  await chevron(".git");
   await t.page.evaluate(async (id) => (await import("/src/workbench/app/state/tree.ts")).setAllFiles(id, false), folder.id);
   await t.page.waitForSelector(row("plan.md"), { timeout: 8000 });
 

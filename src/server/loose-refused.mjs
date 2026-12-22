@@ -4,8 +4,8 @@ import { PURPOSE, resolveResource } from "../core/resources.mjs";
 // What a file opened by itself asked of its folder and was refused (FA4 of the file associations; docs/folders.md "Files opened
 // by themselves"): its runtime (folder-runtime.mjs `looseOne`) serves the file and the assets/ beside it alone, so a page of it
 // that names a picture, a sheet or a page beside it (./pic.png, images/a.png, style.css: what an Agent's Markdown in Downloads
-// does) gets a 404. Each such refusal is noted here as it is asked, so that the workbench can say so on a line over the page
-// (its facts' `looseBlocked`, LooseNote.tsx) with 添加所在的文件夹 beside it.
+// does) gets a 404. Each such refusal is noted here as it is asked, so that the workbench can say so (its facts' `looseBlocked`,
+// DocNotice.tsx: once at the bottom and at the foot of the top bar's ···) with 添加所在的文件夹.
 //
 // Only what was asked and refused: nothing is read for it (no stat of the file beside, no look at the folder: the fence says
 // nothing else of it is looked at), and only what adding the folder would show (a path in its folder, not the file itself, not

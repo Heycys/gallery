@@ -2,7 +2,7 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { captureLayout, mergeWithPrevious, newHost, prepareBlock, splitBlock } from "../../src/editor/page/core.mjs";
-import { convertBlock } from "../../src/editor/page/convert.mjs";
+import { convertBlock, convertContainer } from "../../src/editor/page/convert.mjs";
 import { retypeQuote } from "../../src/editor/components/quote/page.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
 import { commitEdits, hashOf, instrument, shownSource } from "../../src/editor/source.mjs";
@@ -146,7 +146,7 @@ const paragraph = (s, words) => {
 {
   const QUOTE = "> words\n>\n> - one\n> - two\n>\n> ```js\n> code\n> ```\n>\n> ## Head\n>\n> > inner\n\nafter\n";
   const shown = checked(QUOTE);
-  assert.match(mainOf(shown.text), /^<blockquote data-block-id="[a-z0-9]{8}">\n<p [^>]*>words<\/p>\n<ul [^>]*>[\s\S]*<div class="doc-code"[\s\S]*<h2 [^>]*>Head<\/h2>\n<blockquote [^>]*>\n<p [^>]*>inner<\/p>\n<\/blockquote>\n<\/blockquote>/, "a quote holds its list, code, heading and quote as blocks");
+  assert.match(mainOf(shown.text), /^<blockquote data-block-id="[a-z0-9]{8}">\n<p [^>]*>words<\/p>\n<ul [^>]*>[\s\S]*<div class="doc-code doc-code--notitle"[\s\S]*<h2 [^>]*>Head<\/h2>\n<blockquote [^>]*>\n<p [^>]*>inner<\/p>\n<\/blockquote>\n<\/blockquote>/, "a quote holds its list, code, heading and quote as blocks");
   assert.equal(shown.stats.raw.blockquote, undefined, "no read-only block");
   change(QUOTE, (s) => { s.host("two").textContent = "two and more"; }, QUOTE.replace("> - two", "> - two and more"), "an item in a quote: its words");
   change(QUOTE, (s) => { s.host("code").textContent = "code\nmore"; }, QUOTE.replace("> code\n", "> code\n> more\n"), "code in a quote: a new line under the quote's mark");
@@ -162,30 +162,66 @@ const paragraph = (s, words) => {
   change(">tight\n>\n>- a\n", (s) => { s.host("a").textContent = "ab"; }, ">tight\n>\n>- ab\n", "a quote's mark as written: >");
 }
 
-// ---------- GitHub's alerts ----------
+// ---------- GitHub's alerts and `[!callout]`: Gallery's callout (0.5.2's notes 6.2) ----------
 {
   const ALERTS = "> [!NOTE]\n> Useful information.\n> More.\n\n> [!tip]\n>\n> - a\n> - b\n\n> [!WARNING] words\n> after\n\n> [!CAUTION]\n\n- x\n  > [!NOTE]\n  > nested\n";
   const shown = checked(ALERTS);
   const main = mainOf(shown.text);
-  assert.match(main, /<blockquote data-md-alert="note" [^>]*>\n<p [^>]*>Useful information\. More\.<\/p>\n<\/blockquote>/, "an alert: its type marked, its first line not shown");
-  assert.match(main, /<blockquote data-md-alert="tip" [^>]*>\n<ul /, "a small-letter alert, a list in it");
+  assert.match(main, /<div class="doc-callout" data-callout="note" [^>]*>\n<p [^>]*>Useful information\. More\.<\/p>\n<\/div>/, "an alert: the callout of its type, its first line not shown");
+  assert.match(main, /<div class="doc-callout" data-callout="tip" [^>]*>\n<ul /, "a small-letter alert, a list in it");
   assert.match(main, /<blockquote data-block-id="[^"]+">\n<p [^>]*>\[!WARNING\] words after<\/p>/, "words after the mark: a plain quote (as github.com reads it)");
-  assert.match(main, /<blockquote data-block-id="[^"]+">\n<p [^>]*>\[!CAUTION\]<\/p>/, "nothing after it: a plain quote");
+  assert.match(main, /<div class="doc-callout" data-callout="caution" data-block-id="[^"]+">\n<\/div>/, "nothing after it: an empty callout of its type (one emptied on the page reads back so; github.com shows a quote of its words)");
   assert.match(main, /<li [^>]*>x<blockquote data-block-id/, "in a list: a plain quote");
+  const typed = (s, type) => s.document.querySelector(`main .doc-callout[data-callout="${type}"]`);
   change(ALERTS, (s) => { s.host("Useful").innerHTML = "Very useful information. More."; }, ALERTS.replace("> Useful information.\n> More.", "> Very useful information.\n> More."), "an alert's words: its first line kept");
-  change(ALERTS, (s) => s.document.querySelector('[data-md-alert="note"]').setAttribute("data-md-alert", "warning"), ALERTS.replace("[!NOTE]\n> Useful", "[!WARNING]\n> Useful"), "its type: the word alone, in capitals as written");
-  change(ALERTS, (s) => s.document.querySelector('[data-md-alert="tip"]').setAttribute("data-md-alert", "important"), ALERTS.replace("[!tip]", "[!important]"), "in small letters as written");
+  change(ALERTS, (s) => typed(s, "note").setAttribute("data-callout", "warning"), ALERTS.replace("[!NOTE]\n> Useful", "[!WARNING]\n> Useful"), "its type: the word alone, in capitals as written");
+  change(ALERTS, (s) => typed(s, "tip").setAttribute("data-callout", "important"), ALERTS.replace("[!tip]", "[!important]"), "in small letters as written");
+  change(ALERTS, (s) => typed(s, "note").removeAttribute("data-callout"), ALERTS.replace("[!NOTE]\n> Useful", "[!callout]\n> Useful"), "无类型: [!callout], Gallery's word in small letters");
   change(ALERTS, (s) => s.unit("Useful").before(paragraph(s, "First")), ALERTS.replace("> [!NOTE]\n", "> [!NOTE]\n> First\n>\n"), "a paragraph put first: right under its mark");
   change(ALERTS, (s) => { s.unit("Useful").after(paragraph(s, "Other")); removeUnit(s.unit("Useful")); }, ALERTS.replace("> Useful information.\n> More.", "> Other"), "its paragraph gone, another made");
   change(ALERTS, (s) => split(s, "Useful", 7), ALERTS.replace("> Useful information.\n> More.", "> Useful\n>\n> information.\n> More."), "split in an alert");
-  change(ALERTS, (s) => { const unit = s.unit("Useful"); s.unit("a").closest("ul").before(unit); }, "> [!tip]\n>\n> Useful information.\n> More.\n>\n> - a\n> - b\n\n> [!WARNING] words\n> after\n\n> [!CAUTION]\n\n- x\n  > [!NOTE]\n  > nested\n", "moved out of one alert into another (the first, left with none, goes with it, as an emptied quote does)");
-  // A new alert (the "/" menu's 提示块 on a GitHub page): its mark, its words under it.
-  change("para\n", (s) => {
+  change(ALERTS, (s) => { const unit = s.unit("Useful"); s.unit("a").closest("ul").before(unit); }, "> [!NOTE]\n\n> [!tip]\n>\n> Useful information.\n> More.\n>\n> - a\n> - b\n\n> [!WARNING] words\n> after\n\n> [!CAUTION]\n\n- x\n  > [!NOTE]\n  > nested\n", "moved out of one callout into another: the first, left with none, its line alone (a callout holds one: the page keeps it, its empty paragraph waiting)");
+  // A new one (the "/" menu's 提示块 on a page of no vault): of no type `[!callout]`; given a type, GitHub's.
+  const made = (type) => (s) => {
     const empty = paragraph(s, "");
     s.unit("para").after(empty);
-    convertBlock(empty, "githubAlert", { fresh: true });
-    s.document.querySelector("[data-md-alert] p").textContent = "new note";
-  }, "para\n\n> [!NOTE]\n> new note\n", "a new alert");
+    convertBlock(empty, "callout", { fresh: true });
+    const made = [...s.document.querySelectorAll("main .doc-callout")].at(-1);
+    if (type) made.setAttribute("data-callout", type);
+    made.querySelector("p").textContent = "new note";
+  };
+  change("para\n", made(null), "para\n\n> [!callout]\n> new note\n", "a new callout: of no type");
+  change("para\n", made("note"), "para\n\n> [!NOTE]\n> new note\n", "a new one given a type: GitHub's, in capitals");
+  change("> [!tip]\n> a\n\npara\n", made("warning"), "> [!tip]\n> a\n\npara\n\n> [!warning]\n> new note\n", "the word as the document writes its alerts (small letters)");
+}
+
+// ---------- `[!callout]`: Gallery's callout of no type, at any depth (0.5.2) ----------
+{
+  const PLAIN = "> [!callout]\n> 无类型\n\n> [!CALLOUT]\n> 大写\n\n> [!callout] 一行写完\n> 续行\n\n> [!callout]\n\n- x\n\n  > [!callout]\n  > 列表里\n\n> 外层\n>\n> > [!callout]\n> > 引用里\n\n> [!callout]x\n\n> [!callout|red]\n> 不是\n\n> [!callout]-\n> 不是\n";
+  const shown = checked(PLAIN);
+  const main = mainOf(shown.text);
+  assert.match(main, /^<div class="doc-callout" data-block-id="[^"]+">\n<p [^>]*>无类型<\/p>\n<\/div>/, "the callout of no type");
+  assert.match(main, /<div class="doc-callout" data-block-id="[^"]+">\n<p [^>]*>大写<\/p>/, "any letters");
+  assert.match(main, /<div class="doc-callout" data-block-id="[^"]+">\n<p [^>]*>一行写完 续行<\/p>/, "words after the mark: its first paragraph, from there");
+  assert.match(main, /<div class="doc-callout" data-block-id="[^"]+">\n<\/div>/, "an empty one: a callout still");
+  assert.match(main, /<li [^>]*>x<div class="doc-callout" [^>]*>\n<p [^>]*>列表里<\/p>/, "in a list");
+  assert.match(main, /<blockquote [^>]*>\n<p [^>]*>外层<\/p>\n<div class="doc-callout" [^>]*>\n<p [^>]*>引用里<\/p>/, "in a quote");
+  const plainQuotes = [...new JSDOM(shown.text).window.document.querySelectorAll("main > blockquote")].map((node) => node.textContent.trim());
+  for (const words of ["[!callout]x", "[!callout|red] 不是", "[!callout]- 不是"]) assert.ok(plainQuotes.includes(words), `${words}: a plain quote (${plainQuotes})`);
+  assert.equal((main.match(/class="doc-callout"/g) ?? []).length, 6, "six callouts, the last three plain quotes");
+  const callouts = (s) => [...s.document.querySelectorAll("main .doc-callout")];
+  change(PLAIN, (s) => { s.host("无类型").textContent = "改过"; }, PLAIN.replace("> 无类型", "> 改过"), "its words");
+  change(PLAIN, (s) => callouts(s)[0].setAttribute("data-callout", "warning"), PLAIN.replace("> [!callout]\n> 无类型", "> [!WARNING]\n> 无类型"), "given a type: GitHub's word, in capitals (the file writes no alert)");
+  change(PLAIN, (s) => callouts(s)[1].setAttribute("data-callout", "tip"), PLAIN.replace("[!CALLOUT]", "[!TIP]"), "the word as the document writes its alerts");
+  change(PLAIN, (s) => callouts(s)[2].setAttribute("data-callout", "note"), PLAIN.replace("> [!callout] 一行写完", "> [!NOTE]\n> 一行写完"), "words on its line given a type: on a line of their own (GitHub reads an alert's line alone)");
+  change(PLAIN, (s) => { s.host("一行写完").textContent = "一行改过 续行"; }, PLAIN.replace("一行写完\n> 续行", "一行改过\n> 续行"), "the words on its line");
+  change(PLAIN, (s) => callouts(s)[2].before(paragraph(s, "前面")), PLAIN.replace("> 大写\n\n", "> 大写\n\n前面\n\n"), "a block before it");
+  change(PLAIN, (s) => callouts(s)[3].append(paragraph(s, "有了")), PLAIN.replace("> [!callout]\n\n- x", "> [!callout]\n> 有了\n\n- x"), "an empty one given a block: under its mark");
+  change(PLAIN, (s) => { s.host("列表里").textContent = "列表里改过"; }, PLAIN.replace("  > 列表里", "  > 列表里改过"), "in a list");
+  change(PLAIN, (s) => removeUnit(callouts(s)[0]), PLAIN.replace("> [!callout]\n> 无类型\n\n", ""), "deleted: its lines");
+  // A plain quote's words that would read as one: escaped (verify).
+  change("> 引用\n", (s) => { s.host("引用").textContent = "[!callout] 引用"; }, "> \\[!callout\\] 引用\n", "a plain quote's words `[!callout]`: escaped, never a callout");
+  change("> 引用\n", (s) => { s.host("引用").textContent = "[!callout]"; }, "> \\[!callout\\]\n", "alone too");
 }
 
 // ---------- Obsidian's callouts ----------
@@ -276,9 +312,9 @@ const paragraph = (s, words) => {
   assert.equal(DOC('> [!note|"onclick="y] title\n').querySelector("main > blockquote[data-md-callout]").getAttribute("data-md-meta"), '"onclick="y', "its metadata as written");
   // Outside a vault (GitHub's reading, a folder that is none): every one of them as before ob-callout, byte for byte.
   const SAMPLE = "> [!NOTE]\n> GitHub.\n\n> [!tip]Title\n\n> [! bad] x\n\n> [!note|wide]\n> b\n\n> [!My Type]\n> b\n\n> [!note] T\n> ---\n\n> [!note] T\n> ===\n";
-  assert.equal(mainOf(checked(SAMPLE).text), `<blockquote data-md-alert="note" data-block-id="hqcmvcle">
+  assert.equal(mainOf(checked(SAMPLE).text), `<div class="doc-callout" data-callout="note" data-block-id="hqcmvcle">
 <p data-block-id="h37krx2w">GitHub.</p>
-</blockquote>
+</div>
 <blockquote data-block-id="ewj7i6f2">
 <p data-block-id="ladihqix">[!tip]Title</p>
 </blockquote>
@@ -296,7 +332,7 @@ const paragraph = (s, words) => {
 </blockquote>
 <blockquote data-block-id="b42lgvv1">
 <h1 data-block-id="wemupnpi">[!note] T</h1>
-</blockquote>`, "outside a vault: the view unchanged");
+</blockquote>`, "outside a vault: the view unchanged (GitHub's alert the callout of its type since 0.5.2)");
 
   // Written back: the type's word alone (the spaces around it, the metadata, the fold sign and the case as written).
   const box = (s) => s.document.querySelector("main blockquote[data-md-callout]");
@@ -364,17 +400,22 @@ const paragraph = (s, words) => {
   assert.deepEqual(head("> [![x] y\n> b\n"), ["quote", "[![x] yb"], "a [ in the brackets: a plain quote");
 }
 
-// ---------- the block menu's 类型: a quote given a type, its type taken away (md-page-top, 2026-12-13) ----------
-// The quote made again as the other kind holding the very blocks it held (quote/page.mjs retypeQuote); written as its
-// `[!type]` line put in or taken out, every other line byte for byte as it was (put.mjs rewraps), however the quote is
-// written; where that cannot be (a quote opening on an item's marker line), written anew as a moved block is.
+// ---------- a quote turned into a callout and back (转换为; in a vault a quote and Obsidian's callout, md-page-top) ----------
+// The quote made again as the other kind holding the very blocks it held (convert.mjs; in a vault quote/page.mjs retypeQuote,
+// what the grid of 转换为 does between them); written as its `[!type]` line put in or taken out, every other line byte for byte
+// as it was (put.mjs rewraps), however the quote is written; where that cannot be (a quote opening on an item's marker line),
+// written anew as a moved block is. A quote has no type of its own since 0.5.2 (its block menu no 类型).
 {
   const QUOTE = "Before.\n\n> 这是一个普通的引用块。\n> 第二行。\n>\n> - a\n\nAfter.\n";
   const quoteOf = (s) => s.document.querySelector("main blockquote");
-  // GitHub (a folder that is no vault): GitHub's five, on a quote at the top level.
-  let s = change(QUOTE, (s) => retypeQuote(quoteOf(s), { alert: "note" }), QUOTE.replace("> 这是", "> [!NOTE]\n> 这是"), "a quote given a type: its [!TYPE] line alone");
-  change(s.md, (s) => retypeQuote(quoteOf(s), {}), QUOTE, "无类型: the line taken out, the quote as it was");
-  change("> [!tip]\n> a\n\n> b\n", (s) => retypeQuote(s.document.querySelectorAll("main blockquote")[1], { alert: "warning" }), "> [!tip]\n> a\n\n> [!warning]\nb\n".replace("[!warning]\nb", "[!warning]\n> b"), "the word as the document writes its alerts (small letters)");
+  const calloutOf = (s) => s.document.querySelector("main .doc-callout");
+  // A page of no vault: Gallery's callout (`[!callout]`), and a highlight block.
+  let s = change(QUOTE, (s) => convertContainer(quoteOf(s), "callout"), QUOTE.replace("> 这是", "> [!callout]\n> 这是"), "a quote turned into a callout: its [!callout] line alone");
+  change(s.md, (s) => convertContainer(calloutOf(s), "quote"), QUOTE, "and back: the line taken out, the quote as it was");
+  change("> [!WARNING]\n> 小心。\n", (s) => convertContainer(calloutOf(s), "quote"), "> 小心。\n", "one of a type turned into a quote: its line taken out");
+  change("> [!callout] 一行写完\n> 续\n", (s) => convertContainer(calloutOf(s), "quote"), "> 一行写完\n> 续\n", "words on its line: the mark taken off them");
+  change("> [!callout]\n> a\n", (s) => convertContainer(calloutOf(s), "highlight"), "> [!highlight] 💡\n> a\n", "a callout turned into a highlight block: its mark written again");
+  change("> [!highlight] 💡 一行\n> a\n", (s) => convertContainer(s.document.querySelector("main .doc-panel"), "callout"), "> [!callout] 一行\n> a\n", "a highlight block into a callout, the words on its line kept");
   // In a vault: Obsidian's callouts, at any depth.
   s = change(QUOTE, (s) => retypeQuote(quoteOf(s), { callout: "tip" }), QUOTE.replace("> 这是", "> [!tip]\n> 这是"), "a quote made a callout: its [!type] line alone", OBSIDIAN);
   assert.ok(s.document.querySelector('main blockquote[data-md-callout="tip"]'), "the page's callout");
@@ -445,26 +486,30 @@ const paragraph = (s, words) => {
 {
   const github = profileOf("markdown");
   const vault = profileOf("markdown", { obsidian: true });
-  assert.ok(offersBlock(github, "githubAlert") && !offersBlock(github, "obsidianCallout"), "a GitHub page: GitHub's alert");
-  assert.ok(offersBlock(vault, "obsidianCallout") && !offersBlock(vault, "githubAlert"), "a vault's page: Obsidian's callout");
-  assert.ok(!offersBlock(null, "githubAlert") && !offersBlock(null, "obsidianCallout") && offersBlock(null, "callout"), "a Gallery document: neither");
+  assert.ok(offersBlock(github, "callout") && !offersBlock(github, "obsidianCallout") && !offersBlock(github, "githubAlert"), "a page of no vault: Gallery's callout (0.5.2)");
+  assert.ok(offersBlock(vault, "obsidianCallout") && !offersBlock(vault, "callout"), "a vault's page: Obsidian's callout");
+  assert.ok(!offersBlock(null, "obsidianCallout") && offersBlock(null, "callout"), "a Gallery document: its callout");
   const callout = { type: "callout", blocks: [{ type: "paragraph", html: "a" }, { type: "bullets", blocks: [{ type: "item", html: "b", lists: [] }] }] };
-  assert.deepEqual(degradeBlocks([callout], github).blocks, [{ type: "quote", alert: "note", blocks: callout.blocks }], "Gallery's callout pasted on a GitHub page: an alert of what it held");
-  assert.deepEqual(degradeBlocks([callout], vault).blocks, [{ type: "obsidianCallout", callout: "note", html: "", blocks: callout.blocks }], "in a vault: a callout");
+  assert.deepEqual(degradeBlocks([callout], github).blocks, [callout], "Gallery's callout pasted on a page of no vault: itself");
+  assert.deepEqual(degradeBlocks([{ ...callout, alert: "warning" }], github).blocks, [{ ...callout, alert: "warning" }], "of a type: its type kept");
+  assert.deepEqual(degradeBlocks([callout], vault).blocks, [{ type: "obsidianCallout", callout: "callout", html: "", blocks: callout.blocks }], "in a vault: Obsidian's callout of type callout (one of no type)");
+  assert.deepEqual(degradeBlocks([{ ...callout, alert: "warning" }], vault).blocks, [{ type: "obsidianCallout", callout: "warning", html: "", blocks: callout.blocks }], "of a type: Obsidian's of the same name");
+  assert.deepEqual(degradeBlocks([{ type: "obsidianCallout", callout: "callout", html: "", blocks: callout.blocks }], github).blocks, [callout], "and back: Obsidian's of type callout a callout of no type");
+  assert.deepEqual(degradeBlocks([{ type: "quote", alert: "tip", blocks: callout.blocks }], github).blocks, [{ type: "callout", alert: "tip", blocks: callout.blocks }], "a quote of GitHub's type (a page of before 0.5.2's): the callout of it");
   const quote = { type: "quote", blocks: callout.blocks };
   assert.deepEqual(degradeBlocks([quote], github).blocks, [quote], "a quote keeps its list");
   const folded = { type: "obsidianCallout", callout: "faq", html: "Q", blocks: [{ type: "paragraph", html: "A" }] };
-  assert.deepEqual(degradeBlocks([folded], github).blocks, [{ type: "quote", alert: "important", blocks: [{ type: "paragraph", html: "<strong>Q</strong>" }, { type: "paragraph", html: "A" }] }], "a vault's callout on a GitHub page: the nearest alert, its title bold first");
-  // On a Gallery document (no profile) a Markdown page's alert and callout come in as they are: quotes of their types, no
-  // longer Gallery's callout (md-quote-types, 2026-12-14; the page's paste degrades nothing there).
-  const alerted = { type: "quote", alert: "tip", blocks: [{ type: "paragraph", html: "a" }] };
+  assert.deepEqual(degradeBlocks([folded], github).blocks, [{ type: "callout", alert: "important", blocks: [{ type: "paragraph", html: "<strong>Q</strong>" }, { type: "paragraph", html: "A" }] }], "a vault's callout on a page of no vault: the callout of the nearest type, its title bold first");
+  // On a Gallery document (no profile) a Markdown page's callout and a vault's come in as they are (the page's paste degrades
+  // nothing there): the callout of its type, Obsidian's a quote of its type.
+  const alerted = { type: "callout", alert: "tip", blocks: [{ type: "paragraph", html: "a" }] };
   assert.deepEqual(degradeBlocks([alerted, folded], null).blocks, [alerted, folded], "pasted on a Gallery document: each as it is, its type with it");
 }
 
-// ---------- a Gallery document's quotes given a type (md-quote-types, 2026-12-14) ----------
-// The block menu's 类型 on a Gallery document (components/quote/page.mjs: GitHub's five, or in a vault Obsidian's
-// thirteen): the same retype and look() as a Markdown page's, written by the commit into the Gallery file (quote/file.mjs,
-// its callout too) as the marks the kit draws, kept when the file is read again.
+// ---------- a Gallery document's callouts given a type (0.5.2), and Obsidian's (md-quote-types, 2026-12-14) ----------
+// The block menu's 类型 on a Gallery document: a callout's GitHub's five (components/callout/page.mjs: look(), its data-callout,
+// callout/file.mjs), an Obsidian callout's Obsidian's thirteen (components/quote/page.mjs); written by the commit into the
+// Gallery file as the marks the kit draws, kept when the file is read again.
 {
   const gallery = (body) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="gallery:format" content="1"><title>文档</title></head><body>
@@ -499,27 +544,33 @@ ${body}</main>
     return state;
   };
   const quotes = (text) => [...new JSDOM(text).window.document.querySelectorAll("main blockquote")].map((node) => [node.localName, node.getAttribute("data-md-alert") ?? node.getAttribute("data-md-callout") ?? "", node.textContent.replace(/\s+/g, "")]);
-  // GitHub's: a quote given Warning, its blocks with it; another type its attribute alone; 无类型 a plain quote again.
-  let s = open(SOURCE);
-  retypeQuote(s.document.querySelector("main > blockquote"), { alert: "warning" });
+  const callouts = (text) => [...new JSDOM(text).window.document.querySelectorAll("main .doc-callout")].map((node) => [node.getAttribute("data-callout") ?? "", node.textContent.replace(/\s+/g, "")]);
+  // GitHub's (a callout's): a callout given Warning, its blocks with it; another type its attribute alone; 无类型 Gallery's fill again.
+  const CALLOUT_SOURCE = gallery(`  <p>前面一段。</p>
+  <div class="doc-callout doc-highlight-green"><p>一个提示块。</p><ul><li>一项</li></ul></div>
+  <section class="doc-section"><h2>一节</h2><div class="doc-callout"><p>分区里的提示块。</p></div></section>
+  <p>后面一段。</p>
+`);
+  let s = open(CALLOUT_SOURCE);
+  s.document.querySelector("main > .doc-callout").setAttribute("data-callout", "warning");
   let text = s.commit();
-  assert.match(text, /<blockquote data-md-alert="warning"[^>]*>\s*<p[^>]*>一个普通的引用块。<\/p>\s*<ul[^>]*><li[^>]*>一项<\/li><\/ul>\s*<\/blockquote>/, "Warning: a quote marked so, its paragraph and list in it");
-  assert.deepEqual(quotes(text)[0], ["blockquote", "warning", "一个普通的引用块。一项"], "read again: the alert");
-  assert.equal(instrument(text).html.includes('data-md-alert="warning"'), true, "the page made of the file has it");
+  assert.match(text, /<div class="doc-callout doc-highlight-green"[^>]* data-callout="warning"[^>]*>\s*<p[^>]*>一个提示块。<\/p>\s*<ul[^>]*><li[^>]*>一项<\/li><\/ul>\s*<\/div>/, "Warning: the callout marked so, its color kept (no fill while it has a type), its paragraph and list in it");
+  assert.deepEqual(callouts(text)[0], ["warning", "一个提示块。一项"], "read again: of that type");
+  assert.equal(instrument(text).html.includes('data-callout="warning"'), true, "the page made of the file has it");
   s = open(text);
-  s.document.querySelector("main > blockquote").setAttribute("data-md-alert", "tip");
+  s.document.querySelector("main > .doc-callout").setAttribute("data-callout", "tip");
   text = s.commit();
-  assert.deepEqual(quotes(text)[0], ["blockquote", "tip", "一个普通的引用块。一项"], "another type: its attribute (look())");
+  assert.deepEqual(callouts(text)[0], ["tip", "一个提示块。一项"], "another type: its attribute (look())");
   s = open(text);
-  retypeQuote(s.document.querySelector("main > blockquote"), {});
+  s.document.querySelector("main > .doc-callout").removeAttribute("data-callout");
   text = s.commit();
-  assert.deepEqual(quotes(text)[0], ["blockquote", "", "一个普通的引用块。一项"], "无类型: a plain quote of the same blocks");
-  assert.ok(!text.includes("data-md-alert"), "no mark left");
-  // In a section: GitHub reads it (the menu offers it there), the commit writes it as anywhere.
-  s = open(SOURCE);
-  retypeQuote(s.document.querySelector("main section blockquote"), { alert: "note" });
+  assert.deepEqual(callouts(text)[0], ["", "一个提示块。一项"], "无类型: the same callout, its blocks");
+  assert.ok(!text.includes("data-callout") && text.includes('class="doc-callout doc-highlight-green"'), "no mark left, its color its fill again");
+  // In a section: the menu offers it there, the commit writes it as anywhere.
+  s = open(CALLOUT_SOURCE);
+  s.document.querySelector("main section .doc-callout").setAttribute("data-callout", "note");
   text = s.commit();
-  assert.deepEqual(quotes(text)[1], ["blockquote", "note", "分区里的引用。"], "a quote in a section given a type");
+  assert.deepEqual(callouts(text)[1], ["note", "分区里的提示块。"], "a callout in a section given a type");
   // Obsidian's (a vault's Gallery document): a quote marked with its type, its title row first, its blocks after it; its
   // type another; 无类型 the quote again.
   s = open(SOURCE);
@@ -536,9 +587,9 @@ ${body}</main>
   retypeQuote(s.document.querySelector("main blockquote[data-md-callout]"), {});
   text = s.commit();
   assert.deepEqual(quotes(text)[0], ["blockquote", "", "一个普通的引用块。一项"], "无类型: a quote again");
-  // gallery read: a quote's row says its type as Markdown writes it, a callout's its type, fold sign and title; --format json
-  // their data.
-  const read = gallery(`  <blockquote data-md-alert="warning"><p>小心。</p></blockquote>
+  // gallery read: a callout's row says its type as Markdown writes it, an Obsidian callout's (提示块) its type, fold sign and
+  // title; --format json their data.
+  const read = gallery(`  <div class="doc-callout" data-callout="warning"><p>小心。</p></div>
   <blockquote data-md-callout="tip" data-md-fold="-" data-md-folded><div class="doc-md-callout-title"><span class="doc-md-callout-label">一个<strong>标题</strong></span></div><p>藏着的话。</p></blockquote>
   <blockquote data-md-callout="note"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Note"></span></div><p>说明。</p></blockquote>
   <blockquote><p>普通的引用。</p></blockquote>
@@ -546,11 +597,11 @@ ${body}</main>
   const opened = await openForReading(read);
   const model = nodesOf(opened);
   const rows = fullRows(model.roots, viewOf(opened, model)).map((row) => row.text.trim());
-  for (const row of ["── 引用块 [!WARNING]", "> 小心。", "── 引用块 [!tip]- 一个**标题**", "> 藏着的话。", "── 引用块 [!note]", "> 说明。", "── 引用块"]) assert.ok(rows.some((each) => each.endsWith(row)), `gallery read: ${row}\n${rows.join("\n")}`);
-  assert.ok(!rows.some((each) => each.includes("data-md-alert") || each.includes("data-md-callout") || each.includes("折叠列表") || each.includes("不是块的内容")), `no attribute said twice, no 折叠列表, a callout's title row no piece of its own\n${rows.join("\n")}`);
-  const nodes = allOf(model.roots).filter((node) => node.kind === "quote" || node.kind === "details");
+  for (const row of ["提示块 [!WARNING]", "小心。", "── 提示块 [!tip]- 一个**标题**", "> 藏着的话。", "── 提示块 [!note]", "> 说明。", "── 引用块"]) assert.ok(rows.some((each) => each.endsWith(row)), `gallery read: ${row}\n${rows.join("\n")}`);
+  assert.ok(!rows.some((each) => each.includes("data-callout") || each.includes("data-md-callout") || each.includes("折叠列表") || each.includes("不是块的内容")), `no attribute said twice, no 折叠列表, a callout's title row no piece of its own\n${rows.join("\n")}`);
+  const nodes = allOf(model.roots).filter((node) => node.kind === "quote" || node.kind === "details" || node.kind === "callout");
   assert.deepEqual(nodes.map((node) => VIEWS[node.kind].data?.(node, viewOf(opened, model)) ?? null), [
-    { alert: "warning" },
+    { type: "warning" },
     { title: "一个标题", callout: "tip", fold: "-" },
     { title: "", callout: "note" },
     null,
@@ -659,7 +710,7 @@ ${body}</main>
   const opened = await openForReading(OLD);
   const model = nodesOf(opened);
   const rows = fullRows(model.roots, viewOf(opened, model)).map((row) => row.text.trim());
-  for (const row of ["── 引用块 [!note]", "── 引用块 [!question]- 折起来的问题", "── 引用块 [!warning|wide]+ 展开着的**警告**", "── 引用块 [!info] 只有标题", "┌─ 折叠列表：真的折叠列表"]) assert.ok(rows.some((each) => each.endsWith(row)), `gallery read: ${row}\n${rows.join("\n")}`);
+  for (const row of ["── 提示块 [!note]", "── 提示块 [!question]- 折起来的问题", "── 提示块 [!warning|wide]+ 展开着的**警告**", "── 提示块 [!info] 只有标题", "┌─ 折叠列表：真的折叠列表"]) assert.ok(rows.some((each) => each.endsWith(row)), `gallery read: ${row}\n${rows.join("\n")}`);
   assert.equal(rows.filter((each) => each.includes("折叠列表")).length, 1, `one 折叠列表 alone\n${rows.join("\n")}`);
   assert.ok(!rows.some((each) => each.includes("不是块的内容") || each.includes("doc-md-callout-title")), `a callout's title row no piece of its own\n${rows.join("\n")}`);
   opened.close();

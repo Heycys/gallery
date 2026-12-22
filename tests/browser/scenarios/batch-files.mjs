@@ -18,8 +18,10 @@ import { askedOf, doc, openToSide, opened, origin, paneFrame, pressAtEnd, shots 
 // batchLooseFiles: in 全部文件 a file no document is: 移动到… (other columns grey: 没登记的文件只能在同一栏里移动) and 移到回收站 with no question, each
 // with 撤销; every row chosen with .git among them: the confirm card says .git cannot be deleted; with no system bin (GALLERY_SYSTEM_TRASH=off)
 // two asked once 放进 Gallery 回收区, then in Gallery's own trash.
-// batchAcross: two documents moved into another folder's column by 移动到… (其他文件夹): the links that will break asked (仍然移动), the files
-// there, the open one's tab following it, the toast saying a move to another folder cannot be undone.
+// batchAcross: two documents moved into another folder's column by 移动到… (其他文件夹): asked about the one other document that links to them the way a move inside one
+// folder asks (有 1 篇文档引用了它们，要一并更新链接吗？ 只移动文件 / 一并更新, 0.5.2), 只移动文件: the files there, that document left as it was, the open one's tab following it,
+// the toast saying a move to another folder cannot be undone. acrossBatchUpdate (0.5.2): the same with 一并更新: that document's link to one of them a relative path across the
+// folders, the link between the two of them (moved together) as it was, the toast saying how to change it back.
 // batchMoveSplit (batch-docs, V17 of the plan): the same batches with the split view's two panes (docs/workbench.md "Moving several", "With the
 // split view"; the window of split-view-nav.mjs): 甲 in the left pane and 乙 in the right one, both among the batch, words just typed in each, the
 // batch moved into another folder's column by 移动到…: both pages asked to leave, the words in the files where they are now, no file left behind,
@@ -461,10 +463,12 @@ export async function batchAcross(t, { openHome, waitFor, workbenchPost }) {
   await t.page.evaluate((id) => document.querySelector(`.move-picker .menu-item[data-column="${id}"][data-kind="column"]`).click(), to.id);
   t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "the links that will break asked");
   const asked = await h.dialogNow();
-  t.check(asked?.title === "移到「去处」以后，有 1 处链接会断开" && JSON.stringify(asked.buttons) === JSON.stringify(["取消", "仍然移动"]), "移到「去处」以后，有 1 处链接会断开: 取消, 仍然移动", JSON.stringify(asked));
+  t.check(asked?.title === "有 1 篇文档引用了它们，要一并更新链接吗？" && JSON.stringify(asked.buttons) === JSON.stringify(["只移动文件", "一并更新"]), "有 1 篇文档引用了它们，要一并更新链接吗？: 只移动文件, 一并更新", JSON.stringify(asked));
+  t.check(asked?.message?.startsWith("other.md\n例如 other.md 里的 周报/w48.md 会改成 ") && asked.message.endsWith("/去处/w48.md"), "other.md named, one example of what is written", JSON.stringify(asked?.message));
   await shot(t, "13-across-ask", { whole: true });
-  await h.answer("仍然移动");
+  await h.answer("只移动文件");
   t.check(await waitFor(t, async () => (await exists(path.join(to.root, "w48.md"))) && (await exists(path.join(to.root, "plan.md"))), 10000), "both in the other folder");
+  t.check((await fs.readFile(path.join(from.root, "other.md"), "utf8")) === "# 其他\n\n看 [W48](周报/w48.md)。\n" && (await fs.readFile(path.join(to.root, "w48.md"), "utf8")) === "# W48\n\n见 [计划](plan.md)。\n", "只移动文件: the document that links to them left as it was; the link between the two moved together still right");
   t.check(!(await exists(path.join(from.root, "周报", "w48.md"))), "none left where they were");
   t.check(await waitFor(t, async () => (await h.toastNow())?.text === "已把 2 项移至 去处/", 5000), "the toast", JSON.stringify(await h.toastNow()));
   t.check(((await h.toastNow())?.detail ?? "").includes("移到另一个文件夹的不能撤销") && !(await h.toastNow())?.button, "it says a move across cannot be undone, no 撤销", JSON.stringify(await h.toastNow()));
@@ -475,6 +479,44 @@ export async function batchAcross(t, { openHome, waitFor, workbenchPost }) {
 // How many times the pages of document `id` were asked to leave, the pages gone too (paneFrame's counters).
 const asksOf = (t, id) => t.page.evaluate((id) => window.__asks?.[id] ?? 0, id);
 const said = (value) => JSON.stringify(value);
+
+// 一并更新 through 移动到… (the plan 2026-12-21 cross-folder move, 0.5.2): the same two documents, the one document linking to them written as a relative path across the folders.
+export async function acrossBatchUpdate(t, { openHome, waitFor, workbenchPost }) {
+  const from = await makeFolder(t, { openHome, workbenchPost }, "出发", {
+    "周报/w48.md": "# W48\n\n见 [计划](plan.md)。\n",
+    "周报/plan.md": "# 计划\n",
+    "other.md": "# 其他\n\n看 [W48](周报/w48.md)，也看 [计划](周报/plan.md)。\n",
+  });
+  const to = await makeFolder(t, { openHome, workbenchPost }, "到达", { "已有.md": "# 已有\n" });
+  await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }]);
+  await openHome(t);
+  const h = helpers(t, { waitFor });
+  const { row } = h;
+  await t.page.waitForSelector(row(from, "周报"), { timeout: 25000 });
+  await t.page.waitForSelector(row(to, "已有.md"), { timeout: 25000 });
+  await h.click(row(from, "周报"));
+  await t.page.waitForSelector(row(from, "周报/w48.md"), { timeout: 8000 });
+  await h.pick(from, ["周报/w48.md", "周报/plan.md"]);
+  await h.menuOf(row(from, "周报/w48.md"));
+  await h.choose("移动到…");
+  t.check(await waitFor(t, async () => (await h.pickerRows()).some((each) => each.column === to.id), 5000), "the card: the other folder under 其他文件夹");
+  await t.page.evaluate((id) => document.querySelector(`.move-picker .menu-item[data-column="${id}"][data-kind="column"]`).click(), to.id);
+  t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "asked about the document that links to them");
+  const asked = await h.dialogNow();
+  t.check(asked?.title === "有 1 篇文档引用了它们，要一并更新链接吗？" && JSON.stringify(asked.buttons) === JSON.stringify(["只移动文件", "一并更新"]), "有 1 篇文档引用了它们，要一并更新链接吗？: 只移动文件, 一并更新 (1 篇: other.md counted once for its two links)", JSON.stringify(asked));
+  await shot(t, "13b-across-update-ask", { whole: true });
+  await h.answer("一并更新");
+  t.check(await waitFor(t, async () => (await exists(path.join(to.root, "w48.md"))) && (await exists(path.join(to.root, "plan.md"))), 10000), "both in the other folder");
+  const up = (target) => path.relative(from.root, path.join(to.root, target)).split(path.sep).join("/");
+  const other = `# 其他\n\n看 [W48](${up("w48.md")})，也看 [计划](${up("plan.md")})。\n`;
+  let text = null;
+  await waitFor(t, async () => (text = await fs.readFile(path.join(from.root, "other.md"), "utf8")) === other, 10000);
+  t.check(text === other, "一并更新: other.md's two links written as relative paths across the folders", text);
+  t.check((await fs.readFile(path.join(to.root, "w48.md"), "utf8")) === "# W48\n\n见 [计划](plan.md)。\n", "the link between the two moved together as it was");
+  t.check(await waitFor(t, async () => (await h.toastNow())?.text === "已把 2 项移至 到达/", 8000), "the toast", JSON.stringify(await h.toastNow()));
+  t.check(((await h.toastNow())?.detail ?? "").endsWith("移到另一个文件夹的不能撤销：要改回来，把它拖回原处，再选「一并更新」") && !(await h.toastNow())?.button, "it says how to change it back, no 撤销", JSON.stringify(await h.toastNow()));
+  await shot(t, "14b-across-update");
+}
 
 export async function batchMoveSplit(t, { openHome, waitFor, workbenchPost }) {
   const there = { root: path.join(t.root, "分屏去处"), id: null, state: null };

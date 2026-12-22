@@ -343,6 +343,22 @@ export { formatOfFile };
  * folder") and `base` is the folder its links are read from. A plain text file's path (.txt, .log, .json, .yaml, .yml) is found
  * as any other file's (MF-16a for read, check and history; MF-16c for every command: namesFile).
  */
+/**
+ * A file opened by itself as its address names it (`address`: folderAddress's): its own project id and its file id again, the
+ * second alone or with what may follow a document's name (a block, a view), ~fp-<file id>/<the same file id>. { file } (its
+ * absolute path) where the loose shard has its record, not in the trash and its file there; { refused } where its record says
+ * it is gone; null where the address is not one (two ids that differ, a link: a folder's address).
+ */
+async function looseAddressed(address) {
+  const fileId = bareFolderId(address.id);
+  if (/^([a-z2-7]{26})(?:[/?].*)?$/s.exec(address.rest)?.[1] !== fileId) return null;
+  const record = sharedFileRegistry().get(fileId);
+  if (!record || record.folderId !== null) return null;
+  if (record.trashed || record.state !== "present") return { refused: `单独打开的文件 ${address.id} 已经不在了（移到了回收站，或者文件被删除、移走了）。` };
+  if (!(await fs.stat(record.relativePath).then((stat) => stat.isFile(), () => false))) return { refused: `没有这个文件：${record.relativePath}` };
+  return { file: record.relativePath };
+}
+
 export async function fileNamed(name, { cwd = process.cwd(), loose = false, bytes = false } = {}) {
   const written = String(name ?? "").trim().replace(/^["'](.*)["']$/, "$1");
   const address = folderAddress(written);
@@ -351,7 +367,14 @@ export async function fileNamed(name, { cwd = process.cwd(), loose = false, byte
   if (!enabled && (address || isMarkdownName(written))) return { refused: `${FOLDERS_OFF}（${written}）。` };
   if (address) {
     const root = folderRoot(address.id);
-    if (!root) return { refused: `本机没有添加编号是 ${address.id} 的本地文件夹（gallery folder list 列出添加了哪些）。` };
+    if (!root) {
+      // A file opened by itself named by its address (0.5.2: ~fp-<its file id>/<its file id>, the ref an extension's resolve gives it):
+      // the file its record of the loose shard says, named by its path from here on.
+      const loose = await looseAddressed(address);
+      if (loose?.file) return fileNamed(loose.file, { cwd, loose: false, bytes });
+      if (loose?.refused) return loose;
+      return { refused: `本机没有添加编号是 ${address.id} 的本地文件夹（gallery folder list 列出添加了哪些）。` };
+    }
     if (rootReplaced(folderEntry(address.id))) return { refused: REPLACED_SAID(root) };
     let docs = await knownDocs(address.id);
     const linksOf = () => new Map([...docs.keys()].map((docId) => [docId, pageLink({ slug: docId })]));
@@ -524,7 +547,7 @@ export const passedSaid = (why) => ({
 
 /** The line that says where a document is: its local folder, or none (a .md Gallery does not show). */
 export function folderLine(doc) {
-  if (doc.scope === "loose") return `不在已添加的本地文件夹里：Gallery 单独打开了这一个文件（侧栏的「单独打开的文件」；要整个文件夹：gallery folder add ${path.dirname(doc.file)}）。`;
+  if (doc.scope === "loose") return `不在已添加的本地文件夹里：Gallery 单独打开了这一个文件（侧栏的「临时文件」；要整个文件夹：gallery folder add ${path.dirname(doc.file)}）。`;
   if (!doc.root) return "不在已添加的本地文件夹里：Gallery 里看不到它（gallery folder add <文件夹> 添加，用户要时才添加）。";
   return `本地文件夹：${doc.root}（${doc.id}）${doc.passed ? `；侧栏不列出这篇：${passedSaid(doc.passed)}` : ""}`;
 }

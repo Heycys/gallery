@@ -77,7 +77,8 @@ export default {
           const href = link?.getAttribute("href");
           if (!href) return null;
           const name = link.getAttribute("download") || plain(link.querySelector(".doc-file-name")) || href.split("/").pop();
-          return { label: name, src: href, name, file: true, caption: writtenCaption(unit) };
+          // (`card`: what 转换为 › Markdown writes of it as a Markdown page's, own/writers.mjs cardLines: 052-md-links.)
+          return { label: name, src: href, name, file: true, caption: writtenCaption(unit), card: { note: "file", words: name, caption: writtenCaption(unit) } };
         },
         // None for one whose link is to no file of the folder (an Agent's of a web address): its data would
         // say an empty file block (as an image's: image/index.mjs).

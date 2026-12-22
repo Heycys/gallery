@@ -15,6 +15,7 @@
 const FAMILIES = {
   json: 'json', javascript: 'script', typescript: 'script', jsx: 'markup', tsx: 'markup', css: 'css',
   html: 'html', python: 'python', yaml: 'yaml', sql: 'sql', bash: 'bash', markdown: 'markdown',
+  gallery: 'html', 'gallery-card': 'markup', // a visual block's code is HTML; a ChatGPT card kept as it came reads as JSX
 };
 
 /** Whether the structure of code in this language (its id, src/shared/code-languages.mjs) folds. */

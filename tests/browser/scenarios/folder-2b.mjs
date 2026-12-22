@@ -17,7 +17,7 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //   only its content.
 // folderGalleryHtmlMore: a folder's Gallery document's 更多 (复制页面内容, 历史版本, 导出, 字体与布局; no 隔离预览, 在外部编辑器中打开 or 整理格式,
 //   which 0.5.0 took out); 导出 of offline HTML and PDF through the folder's transfer route, nothing written.
-// folderLooseFile: gallery new and gallery open of an .html in no added folder: opened by itself (单独打开的文件), its page
+// folderLooseFile: gallery new and gallery open of an .html in no added folder: opened by itself (the sidebar's 临时文件), its page
 //   editable, its references beyond its assets/ refused; its folder added: the same file id, in that folder's column.
 // GALLERY_2B_SHOTS=<folder> takes the pictures of the change.
 
@@ -367,8 +367,9 @@ export async function folderLooseFile(t, context) {
   const opened = t.gallery("open", file, "--no-browser");
   t.check(opened.includes(`#~${id}/`), "gallery open: the same", opened);
   await context.openHome(t);
-  await t.page.waitForSelector(`.section[data-section="loose-files"] .row.folder-doc`, { timeout: 10000 });
-  t.check(await t.page.evaluate(() => document.querySelector('.section[data-section="loose-files"] .sec-label')?.textContent === "单独打开的文件"), "the sidebar's 单独打开的文件");
+  await t.page.evaluate(async () => (await import("/src/workbench/app/state/tree.ts")).openSection("temp-files")); // 临时文件 is folded by default (0.5.2)
+  await t.page.waitForSelector(`.section[data-section="temp-files"] .row.folder-doc`, { timeout: 10000 });
+  t.check(await t.page.evaluate(() => document.querySelector('.section[data-section="temp-files"] .sec-label')?.textContent === "临时文件"), "the sidebar's 临时文件");
   t.check(!(await t.page.evaluate((root) => [...document.querySelectorAll(".row.folder-doc")].some((node) => node.dataset.path === "other.md"), place)), "nothing else of its folder listed");
   await shot(t, "loose-sidebar-light");
   const fileId = id.slice(3);
@@ -384,15 +385,15 @@ export async function folderLooseFile(t, context) {
   // Asked from here, not the page (a refusal is a 404, which the page would count as an error of its own).
   const link = await (await fetch(`${new URL(t.home()).origin}/~${id}/__gallery/folder/resolve?from=${fileId}&href=${encodeURIComponent("./other.md")}`)).json();
   t.check(link.reason === "loose", "a link to another file of its folder: refused, its folder to add first", JSON.stringify(link));
-  // Its folder added: the same file id, in that folder's column; 单独打开的文件 gone.
+  // Its folder added: the same file id, in that folder's column; 临时文件 gone.
   await context.openHome(t);
   const folder = { root: place, id: null };
   t.check((await addByCommand(t, context.workbenchPost, folder)).status === 200, "its folder added");
   const there = (await tree(t, folder.id)).documents.find((each) => each.path === "散落.html");
   t.check(there?.id === fileId, "one file, one id: its record taken along", JSON.stringify(await tree(t, folder.id)));
   await context.openHome(t);
-  await waitFor(t, () => t.page.evaluate(() => !document.querySelector('.section[data-section="loose-files"]')), 10000);
-  t.check(await t.page.evaluate(() => !document.querySelector('.section[data-section="loose-files"]')), "单独打开的文件 gone");
+  await waitFor(t, () => t.page.evaluate(() => !document.querySelector('.section[data-section="temp-files"]')), 10000);
+  t.check(await t.page.evaluate(() => !document.querySelector('.section[data-section="temp-files"]')), "临时文件 gone");
 }
 
 // folderGalleryHtmlLinks (2b, item 3): a folder's Gallery document's relative links to other documents of the folder (a Markdown

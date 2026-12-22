@@ -1,7 +1,8 @@
 import { colorLook } from "../../components/colors.mjs";
-import { COLORS_BY, COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, PICTURED, boxRole, takesBelow } from "../../components/registry.mjs";
+import { COLORS_BY, COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, LOOKS_HELD, boxRole, pictured, takesBelow, uncolored } from "../../components/registry.mjs";
 import { COUNTS, columnsIcon } from "../../components/columns/index.mjs";
 import { LINK_ICON } from "../../components/icons.mjs";
+import { heldIn } from "../core.mjs";
 import { extentOf } from "../geometry.mjs";
 import { outerOf } from "../block-info.mjs";
 import { ICONS } from "../menu.mjs";
@@ -12,6 +13,7 @@ import { MENU_COLUMNS, MENU_WIDTH, typeGrid } from "../type-grid.mjs";
 import { rememberType, typeItems } from "../slash-menu/index.mjs";
 import { COLOR_ICON, COLOR_WIDTH, colorItems } from "./colors.mjs";
 import { alignRows } from "../align.mjs";
+import { rememberPanel } from "../new-blocks.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // The block menu (docs/editor.md, "Deleting blocks" and "New blocks and conversions"; the card is
@@ -24,8 +26,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 // on a block in one, components/section/page.mjs; then 分两栏, 分三栏, 分四栏, the block in the first column and empty ones beside it;
 // in a column, 在右侧新增一栏; components/columns/page.mjs; last, 选中外层, the block around
 // it), 复制块链接 (one block only, its address named by the click and not by the menu's
-// opening), 下载为图片 for a figure and a whole block (registry.mjs PICTURED: a PNG of it as the page shows
-// it, ../block-picture.mjs), deleting it (disabled, with the reason, when something refers to it), right below which
+// opening), 下载为图片 for a figure, a whole block and a code block that draws its HTML (registry.mjs pictured: a PNG
+// of it as the page shows it, ../block-picture.mjs), deleting it (disabled, with the reason, when something refers to it), right below which
 // 选中外层 stands for a block with no such submenu. For several selected blocks, this one among
 // them, what they can do together: below their number the types they can all be turned into, in the
 // same grid (only when every one of them can be turned, their
@@ -35,7 +37,8 @@ import { t } from "../../../shared/i18n/index.mjs";
 // takes a color (a paragraph, a heading: components/colors.mjs) has "颜色 ›" right below its types,
 // (colors.mjs); so do several selected ones that all take one. A paragraph and a heading
 // have "对齐与缩进 ›" right above it (align.mjs), several selected that all take one too; a table has 对齐 › there, and
-// its 宽表格 right above that (its page module's `menuLead`). It keeps clear of the block, or stands right of a section's bar.
+// its 宽表格 right above that (its page module's `menuLead`). A block whose looks are those of the blocks it holds
+// (`looksHeld`: a whole list, a flowchart, a quote) counts as those blocks for both rows (lookedOn), alone or among others. It keeps clear of the block, or stands right of a section's bar.
 // A component whose block has a menu of its own gives it (`menu`): a Sheet tab's is the tab's
 // menu, below the tab (components/sheets/page.mjs): 重命名, 编辑图标 and 删除. A block that turns into
 // nothing has its name at the head (`nameOf`), with its mark where its component has one (`iconOf`:
@@ -76,16 +79,31 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
   // "颜色 ›" for blocks that all take a color: the families they all take (a text block's text and
   // background, a highlight block's or a code block's background: registry.mjs COLOR_FAMILIES), one
   // undo step for them all; a family's color they all show with none of it (a callout's blue:
-  // COLOR_DEFAULTS) stands for none. A page of no colors (its profile) has none, but those a block takes by a feature its
+  // COLOR_DEFAULTS) stands for none. A page of no block colors (its profile: `blockColor`) has none, but those a block takes by a feature its
   // profile has (`colorsBy`: a highlight block's background on a Markdown page of no vault, `[!highlight|yellow]`, md-highlight).
-  const familiesOf = (target) => (allows("color") ? COLOR_FAMILIES[kindOf(target)] ?? [] : Object.entries(COLORS_BY[kindOf(target)] ?? {}).find(([feature]) => allows(feature))?.[1] ?? []);
-  const colorable = (target) => familiesOf(target).length > 0;
+  // A block that takes none as it is now (`uncolored`: a callout of a type, its type's color) has none. A background picked for a
+  // highlight block made on this page that has had no words yet is the next new one's (0.5.2's notes 6.3: ../new-blocks.mjs).
+  const familiesOf = (target) => (uncolored(kindOf(target), target) ? [] : allows("blockColor") ? COLOR_FAMILIES[kindOf(target)] ?? [] : Object.entries(COLORS_BY[kindOf(target)] ?? {}).find(([feature]) => allows(feature))?.[1] ?? []);
   const defaultOf = (target, family) => COLOR_DEFAULTS[kindOf(target)]?.[family] ?? null;
+  // The blocks 颜色 › and 对齐与缩进 › give their pick to for `units`: each, or, for one whose looks are those of the
+  // blocks it holds (registry.mjs `looksHeld`), those, as 转换为 counts them (convert.mjs groupTargets): a whole list's
+  // items (one an item holds colored with it), a flowchart's nodes, a quote's paragraphs and a list's items in it; on a
+  // page of block colors alone (its profile's `blockColor`: a Gallery document's), a Markdown page's menus staying as
+  // they are. The rows show when all of those take them, and a pick is one undo step that selects `units` again.
+  const lookedOn = (units) => (allows("blockColor") ? units.flatMap((unit) => (LOOKS_HELD.has(kindOf(unit)) ? lookedOn(heldIn(unit)) : [unit])) : units);
+  const lookRows = (units) => {
+    const targets = lookedOn(units);
+    return [...alignRows(targets, { kindOf, look, select: units }), ...colorRow(targets)];
+  };
   const colorRow = (units) => {
     const families = units.length > 0 ? familiesOf(units[0]).filter((family) => units.every((unit) => familiesOf(unit).includes(family))) : [];
     const defaults = Object.fromEntries(families.map((family) => [family, defaultOf(units[0], family)]).filter(([family, color]) => color && units.every((unit) => defaultOf(unit, family) === color)));
     return families.length > 0
-      ? [{ label: t("颜色"), icon: COLOR_ICON, width: COLOR_WIDTH, submenu: () => colorItems(units, (targets, color) => look(targets, colorLook(color)), () => menu.close(), { families, defaults }) }]
+      ? [{ label: t("颜色"), icon: COLOR_ICON, width: COLOR_WIDTH, submenu: () => colorItems(units, (targets, color) => {
+        const changed = look(targets, colorLook(color));
+        if (color.kind === "background") for (const target of targets) rememberPanel(target, { color: color.color });
+        return changed;
+      }, () => menu.close(), { families, defaults }) }]
       : [];
   };
 
@@ -157,7 +175,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
         }, { columns: COLUMNS });
         items.push({ node: grid, cells: [...grid.querySelectorAll(".ge-type")], columns: COLUMNS }, { separator: true });
       }
-      const colors = [...alignRows(group, { kindOf, look }), ...colorRow(group)];
+      const colors = lookRows(group);
       items.push(...colors, ...(colors.length > 0 ? [{ separator: true }] : []));
       // Blocks next to each other in the page or a Sheet panel become a section; a selection with gaps does not.
       // A folded heading among them goes in with what it hides (fold/).
@@ -184,8 +202,8 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
     // component's row heading these (its page module's `menuLead`: a table's 宽表格), right above 对齐.
     const icon = rowBeside(target);
     const lead = pageOfUnit(target)?.menuLead?.(target) ?? [];
-    const aligned = alignRows([target], { kindOf, look });
-    if (lead.length > 0 || aligned.length > 0 || colorable(target) || icon) items.push(...lead, ...aligned, ...(colorable(target) ? colorRow([target]) : []), ...(icon ? [icon] : []), { separator: true });
+    const looks = lookRows([target]);
+    if (lead.length > 0 || looks.length > 0 || icon) items.push(...lead, ...looks, ...(icon ? [icon] : []), { separator: true });
     // A component's own rows (an image's: components/image/page.mjs; a table's, with its size's
     // 铺满正文宽度…; a card's, a code block's, a Sheet area's), one group, from its page module.
     const own = pageOfUnit(target)?.menuItems?.(target) ?? [];
@@ -223,7 +241,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
     // For other programs, with its formats and pictures (飞书, 微信, Word, a mail): what 复制为富文本 makes of it (a folded heading with what it hides).
     if (rich) items.push({ label: t("复制为富文本"), icon: ICONS.copy, run: () => rich(takenWith([target])) });
     // What takes the block out of the page, beside its address: its picture, for a figure and a whole block.
-    if (picture && PICTURED.has(kindOf(target))) items.push({ label: t("下载为图片"), icon: ICONS.download, run: () => picture(target, info) });
+    if (picture && pictured(kindOf(target), target)) items.push({ label: t("下载为图片"), icon: ICONS.download, run: () => picture(target, info) });
     const reason = keepText(target);
     items.push({ label: t("删除"), icon: ICONS.trash, hint: "Del", danger: true, disabled: Boolean(reason), note: reason ?? undefined, run: () => remove(target) });
     if (!grouped) items.push(...outer);

@@ -53,7 +53,7 @@ const documentHtml = (slug, title, body) => `<!doctype html>
       const { stdout, stderr } = await run(process.execPath, [bin, ...args], {
         cwd: folder,
         timeout: 120000,
-        env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: path.join(root, "files-home"), GALLERY_DATA_DIR: filesData, GALLERY_ASSETS_DIR: filesAssets, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...env },
+        env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: path.join(root, "files-home"), GALLERY_DATA_DIR: filesData, GALLERY_ASSETS_DIR: filesAssets, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...env },
       });
       return { code: 0, stdout, stderr };
     } catch (error) {

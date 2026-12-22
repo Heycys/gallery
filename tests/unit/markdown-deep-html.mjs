@@ -208,7 +208,7 @@ function studio(md) {
   try {
     const file = path.join(dir, "deep.md");
     fs.writeFileSync(file, MD);
-    const run = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { encoding: "utf8", env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_LANGUAGE: "zh" }, timeout: 60000 });
+    const run = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { encoding: "utf8", env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_LANGUAGE: "zh" }, timeout: 60000 });
     const read = run("read", file, "--format", "markdown");
     assert.equal(read.status, 0, read.stderr);
     assert.ok(read.stdout.includes(DEEP), "gallery read --format markdown: the block as the file has it");

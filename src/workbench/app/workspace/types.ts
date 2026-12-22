@@ -25,10 +25,10 @@ export interface Report {
   format?: string;
   /** 超过 2 MB 的 Gallery 文档：只读打开（顶栏的「只读」） */
   large?: boolean;
-  /** 侧栏不列它（A3：按路径打开的、隐藏的格式新建的）：原因和决定它的那一段路径，页面上面一行说（features/report/UnlistedNote.tsx） */
+  /** 侧栏不列它（A3：按路径打开的、隐藏的格式新建的）：原因和决定它的那一段路径，底部说一次、顶栏「···」底部查得到（features/report/DocNotice.tsx） */
   unlisted?: string;
   unlistedAt?: string;
-  /** 单独打开的文件（2b）的页面要过它旁边的文件、被挡住了（FA4，服务器的 loose-refused.mjs）：页面上面一行说，旁边「添加所在的文件夹」（features/report/LooseNote.tsx） */
+  /** 单独打开的文件（2b）的页面要过它旁边的文件、被挡住了（FA4，服务器的 loose-refused.mjs）：底部说一次、顶栏「···」底部查得到，带「添加所在的文件夹」（features/report/DocNotice.tsx） */
   looseBlocked?: boolean;
 }
 
@@ -57,23 +57,46 @@ export interface UnifiedFacts { internal: boolean; default: { root: string; id: 
  * 一个文件夹的 icon 是它在 Gallery 数据目录 meta.json 的 dirs 里的图标（表情、图标页签的图标；按它的相对路径记，用户 2026-12-06），没设就没有
  */
 /**
- * count：里面（各层）有几篇侧栏列出的文档（assets/ 里的不算），收着时显示在行的右边。paired：这个文件夹是旁边同名页面的子页面文件夹
- * （方案.md 和 方案/，docs/folders.md「Subpages」，shared/subpages.mjs），服务器照旧把它留在这一层里
+ * paired：这个文件夹是旁边同名页面的子页面文件夹（方案.md 和 方案/，docs/folders.md「Subpages」，shared/subpages.mjs），服务器照旧把它留在
+ * 这一层里；count 只有它带：里面（各层）有几篇侧栏列出的文档（assets/ 里的不算），空的那一页没有展开箭头。别的文件夹没有 count（0.5.2 起
+ * 收着时右边不再写数字，用户 2026-12-21）。partial：它下面有没读到的文件夹（①，docs/folders.md「What a read did not reach」）。
+ * unknown：还没读到的文件夹（③，docs/folders.md「Scanning」）：上一层读到了它的名字，它自己还没读（排着、在读，或读失败了），
+ * 可以展开（服务器先读它这一层），不能拖、不能在里面新建
  */
-export interface FolderEntryDir { name: string; path: string; icon?: string; count?: number; paired?: boolean }
+export interface FolderEntryDir { name: string; path: string; icon?: string; count?: number; paired?: boolean; partial?: boolean; unknown?: boolean }
 /** 本地文件夹里的一篇文档：icon 是它在 Gallery 数据目录 meta.json 里的图标（表情、图标页签的图标，或文件夹状态目录里的图 assets/icon-…），没设就没有 */
 /** large：超过 2 MB 的 Gallery 文档（只读打开，顶栏有「只读」，和旧版文档一样） */
 /**
  * 文件夹里的一篇文档（folder/tree 的一层、folder/doc、folder/locate、folder/new 答的）。unlisted：侧栏不列它的原因（A3，按路径打开的、
- * 文件夹设置不显示的格式：服务器的 folder-runtime.mjs unlistedOf，"vcs" "dot" "dependency" "gitignore" "exclude" "file" "open" "unknown" "hidden"），
+ * 文件夹设置不显示的格式、收起来的迁移留下的旧资料：服务器的 folder-runtime.mjs unlistedOf，"vcs" "dot" "dependency" "gitignore" "exclude" "file" "open" "unknown" "hidden" "leftover"），
  * unlistedAt：决定它的那一段路径（.claude、node_modules、logs……）。kids：这一页旁边有同名的子页面文件夹（folder/tree 的一层才有）：dir 是那个
  * 文件夹的路径，count 是它那一行的 count（0：空的，或 Gallery 建的还没放东西的）；folders：count 是 0 时，它里面侧栏列出的文件夹有几个（在这一页下面
- * 新建的文件夹，S3：有就照样有展开箭头）
+ * 新建的文件夹，S3：有就照样有展开箭头）；partial：那个文件夹下面有没读到的（①），count 只是读到的
  */
-export interface FolderEntryDoc { id: string; name: string; path: string; format: string; icon?: string; large?: boolean; unlisted?: string; unlistedAt?: string; looseBlocked?: boolean; kids?: { dir: string; count: number; folders?: number } }
+export interface FolderEntryDoc { id: string; name: string; path: string; format: string; icon?: string; large?: boolean; unlisted?: string; unlistedAt?: string; looseBlocked?: boolean; kids?: { dir: string; count: number; folders?: number; partial?: boolean } }
+/** 没读到一个文件夹的原因（①，src/server/folder-scan.mjs gaps）：budget 文件夹太多、到了上限，denied 没有权限，offline 根不在，changed 读的时候没了，io 别的读错，cancelled 停了 */
+export type FolderGapReason = 'budget' | 'denied' | 'offline' | 'changed' | 'io' | 'cancelled';
+/**
+ * 一层（和它下面）读到了多少（①，folder/tree 的 coverage，src/server/folder-scan.mjs coverageOf）：running 第一遍还在读，complete 都读到了，
+ * partial 有没读到的文件夹：count 几个，reasons 每种原因几个，gaps 最浅的前 20 个（路径和原因）；cut 其中有因为文件夹太多没读的。
+ * ③（docs/folders.md「Scanning」）：direct 是这一层自己：pending 还没读到（排着或在读，答的是登记表里有的），failed 读失败了（reason 说为什么）；
+ * 读到了就没有这一项。unresolved：第一遍还在读时，这一层下面还有几个文件夹没读到
+ */
+export interface FolderCoverage { state: 'running' | 'complete' | 'partial' | 'unknown'; cut?: boolean; count?: number; reasons?: Partial<Record<FolderGapReason, number>>; gaps?: { path: string; reason: FolderGapReason }[]; direct?: 'pending' | 'failed'; reason?: FolderGapReason; unresolved?: number }
 /** pending：文件夹第一遍还没读完（C1，docs/folders.md「Scanning」），这一层是登记表里已经有的，还有文件待发现；读完后服务器说 folder <id>，再读一遍 */
 /** subpages：false 是这个文件夹的设置关了「同名文件夹作为子页面」（页面那一行没有 ＋、不能拖进中间，docs/folders.md「Subpages」） */
-export interface FolderLevel { folders: FolderEntryDir[]; documents: FolderEntryDoc[]; pending?: boolean; subpages?: false }
+/** coverage：这一层和它下面读到了多少（①；旧的服务器不给） */
+/**
+ * extras：只有第一层（根）给（0.5.2，排查记录 1.3，docs/folders.md「Other files」）：全部文件能不能额外列出「文档」不列的东西，yes 有，no 没有（而且每个文件夹都读到了），
+ * unknown 还不知道（第一遍还在读，或有没读到的文件夹，又还没找到）；栏底的「其他文件」在 yes 和 unknown 时出现
+ */
+export type FolderExtras = 'yes' | 'no' | 'unknown';
+/**
+ * 分页读的一层（0.5.2 文件树 ⑤，GET folder/level，src/shared/tree-rows.mjs mergeLevelPage）：version 是这一层的版本，total 一共几行，rows 按位置放读到的行
+ * （没读到的位置是空的），loaded 读到了几行，seq 定下这个版本的那次请求的号。一次答全的（不超过 300 行）没有它，和原来一样
+ */
+export interface LevelPages { version: string; total: number; rows: ({ kind: 'dir' | 'doc' | 'file'; item: unknown } | undefined)[]; loaded: number; seq: number }
+export interface FolderLevel { folders: FolderEntryDir[]; documents: FolderEntryDoc[]; files?: { name: string; path: string; link?: boolean; format?: string }[]; pending?: boolean; subpages?: false; coverage?: FolderCoverage; extras?: FolderExtras; pages?: LevelPages }
 
 /**
  * 扩展提供的栏里的一个条目（扩展的 sidebar.json，shared/extension-sidebar.mjs）：id 在扩展自己的文件里不重复；有 url 的点开在右边显示，

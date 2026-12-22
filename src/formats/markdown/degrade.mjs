@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
-import { parse } from "parse5";
+import { parse, parseFragment } from "parse5";
 import { documentOfScan, scan } from "../../editor/source/blocks.mjs";
 import { degradeBlocks, degradeInline } from "../../shared/degrade.mjs";
 import { hasFeature, profileOf } from "../../shared/profiles.mjs";
-import { PICTURE_RATIO, shareOfWidth, writtenShare } from "../../shared/markdown-picture.mjs";
+import { PICTURE_RATIO, shareOfWidth, validCrop, writtenShare } from "../../shared/markdown-picture.mjs";
 import { escapeAttribute, escapeText } from "../../shared/escape.mjs";
 import { tableLooks } from "./table-looks.mjs";
 import { CALLOUT, CALLOUT_FOLD, CALLOUT_FOLDED, CALLOUT_HEAD, CALLOUT_LABEL, CALLOUT_META, HIGHLIGHT_COLORS, calloutName } from "../../shared/components/markdown.mjs";
+import { CALLOUT_KIND, isCalloutKind } from "../../shared/components/callout.mjs";
 import { iconValueOf, oneEmoji } from "../../shared/emoji/icon-value.mjs";
+import { cardKind, cardMarkup, cardRead } from "./cards.mjs";
 
 // A table's looks (table-looks.mjs), worked out once for a frame: whether it is written again whole and what the note keeps.
 const TABLE_LOOKS = new WeakMap();
@@ -23,14 +25,24 @@ const looksOf = (node) => {
 // anyway: a to-do list turned another kind keeps its items' ticks on the page (the page's own rule, kept so that it
 // can be turned back), and a page of another version.
 //
-//   - a unit Markdown writes otherwise: its markup read as the clipboard's described blocks (`describe`: a callout, a
+//   - a unit Markdown writes otherwise: its markup read as the clipboard's described blocks (`describe`: a callout in a
+//     vault, a quote marked with GitHub's type (a page of before 0.5.2's: the callout of that type), a
 //     highlight block that is none a page of no vault writes as it is (`panelKept`), a section, a row of columns, a disclosure, small text, a
-//     code block with a title, an image with a caption, a side, a width or a crop, a table with merged cells, a header
+//     code block of no title element, an image with a caption, a side, a width or a crop, a table with merged cells, a header
 //     column, widths, its header row off, a cell's own look, list or picture), degraded, and written again as the view
 //     writes those blocks (`write`), each id carried over where the degrading kept it, a new one where it made a block;
+//   - an image's caption and crop (052-md-image) are a Markdown page's: its caption plain words (a figure's `<figcaption>`:
+//     pictures.mjs), but an embed of Obsidian's, which has no words for one (its caption a paragraph after it, as the
+//     profile of no caption makes one); its crop the note's (table-looks.mjs: `images`);
+//   - a disclosure (0.5.2's notes 6.5) is a Markdown page's (`<details><summary>`…: wraps.mjs): its title plain words, its color
+//     taken off;
 //   - a unit whose class or attribute Markdown has not: those taken off its start tag (a color, an alignment, an
-//     indent; an item's tick in a list that is no to-do list; a code block's folds, wrap, first line's number and height);
-//   - a text block's words: degradeInline (an underline, a color, a superscript, a page block…).
+//     indent; an item's tick in a list that is no to-do list; a code block's folds, first line's number and height (its
+//     title row hidden and its scrolled lines stay: showtitle=false, wrap=false);
+//     a callout's color, and its type where GitHub reads none: anywhere but at the top level, `> [!callout]` there);
+//   - a file, a bookmark, an embed (052-md-links): what its link holds alone (cards.mjs cardRead, cardMarkup), its caption a
+//     paragraph after it;
+//   - a text block's words: degradeInline (an underline, a color, a superscript; a page block its address and words alone…).
 // A unit it cannot read (a flowchart, a Sheet area, a card) is left as it is: put refuses it ("unsupported").
 
 // The profile of a Markdown page, of an Obsidian vault's or any other folder's (its callouts: src/shared/profiles.mjs).
@@ -59,9 +71,10 @@ const embedImage = (node) => attr(find(node, (child) => child.tagName === "img")
 
 /**
  * The engine's result `text` degraded to what a Markdown page has (`obsidian`: an Obsidian vault's): { text, changed,
- * tables, pictures } (`tables`: each table's looks beyond GFM in the page's order, table-looks.mjs tableLooks, null for none: what
- * the writer keeps in the file's note; `pictures`: each picture block of an embed of Obsidian's in the page's order, { src (as
- * written), side ("left", "right", null centred) }, its side the note's too: S8).
+ * tables, pictures, images } (`tables`: each table's looks beyond GFM in the page's order, table-looks.mjs tableLooks, null for
+ * none: what the writer keeps in the file's note; `pictures`: each picture block of an embed of Obsidian's in the page's order,
+ * { src (as written), side ("left", "right", null centred) }, its side the note's too: S8; `images`: each picture block in the
+ * page's order, { src, original, crop } for a cropped one, null for any other: its crop the note's, 052-md-image).
  * `before`: the view it was made of, whose blocks' formats a file writes as HTML stay where the block had them (a
  * superscript, a subscript; an underline of the view's look and a yellow highlight wherever they are: stage P2e).
  */
@@ -70,15 +83,38 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
   const scanned = scan(text);
   const document = documentOfScan(scanned) ?? parse(text, { sourceCodeLocationInfo: true });
   const main = find(document, (node) => node.tagName === "main");
-  if (!main) return { text, changed: false, tables: null, pictures: null };
+  if (!main) return { text, changed: false, tables: null, pictures: null, images: null };
   const taken = new Set([...text.matchAll(/data-block-id="([^"]*)"/g)].map((found) => found[1]));
   const edits = [];
   const replaced = [];
   const tables = [];
   const pictures = [];
-  // (The tables a unit written again whole holds: none of their looks beyond GFM.)
-  const countTables = (value) => (Array.isArray(value) ? value.reduce((sum, each) => sum + countTables(each), 0)
-    : value && typeof value === "object" ? (value.type === "table" ? 1 : 0) + Object.values(value).reduce((sum, each) => sum + countTables(each), 0) : 0);
+  const images = [];
+  // (The tables a unit written again whole holds: their looks as written there, the merged cells and the header row the
+  // profile keeps of them, none of the others: shared/degrade.mjs.)
+  const writtenTables = (html) => {
+    const found = [];
+    const walk = (node) => {
+      for (const child of elementsOf(node)) {
+        if (child.tagName === "div" && classesOf(child).includes("doc-table-wrap")) found.push(tableLooks(child).looks);
+        else walk(child);
+      }
+    };
+    walk(parseFragment(html));
+    return found;
+  };
+  // (The picture blocks such a unit holds: each one of the page's, none cropped there, shared/degrade.mjs's image of no crop.)
+  const writtenImages = (html) => {
+    let found = 0;
+    const walk = (node) => {
+      for (const child of elementsOf(node)) {
+        if (child.tagName === "figure" && classesOf(child).includes("doc-image")) found++;
+        else walk(child);
+      }
+    };
+    walk(parseFragment(html));
+    return Array(found).fill(null);
+  };
   const visit = (node, list) => {
     for (const child of elementsOf(node)) {
       if (!isUnit(child)) {
@@ -91,11 +127,33 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
           const degraded = degradeBlocks(blocks, PROFILE);
           const fresh = freshIds(attr(child, "data-block-id"), taken);
           const loc = child.sourceCodeLocation;
-          edits.push({ start: loc.startOffset, end: loc.endOffset, text: degraded.blocks.map((block) => write(block, fresh)).join("") });
+          // (A callout of a type keeps it at the top level alone: GitHub's.)
+          const html = degraded.blocks.map((block) => write(block, fresh, null, node === main)).join("");
+          edits.push({ start: loc.startOffset, end: loc.endOffset, text: html });
           replaced.push([loc.startOffset, loc.endOffset]);
-          for (let count = countTables(degraded.blocks); count > 0; count--) tables.push(null);
+          tables.push(...writtenTables(html));
+          images.push(...writtenImages(html));
           continue;
         }
+      }
+      // A file, a bookmark, an embed (052-md-links, cards.mjs): as the view writes one of what its link holds (cardParts none: a
+      // file's size, a bookmark's icon and cover; an embed's sizes, the profile's none), its id kept, its caption's words a paragraph
+      // after it (its own empty). One the card cannot hold (left empty, an address its link may not name) is left as it is: put
+      // refuses it.
+      if (cardKind(child)) {
+        const card = cardRead(child);
+        if (card) {
+          const loc = child.sourceCodeLocation;
+          const id = attr(child, "data-block-id");
+          const words = card.caption ? inner(text, card.caption) : "";
+          const told = words && textOf(card.caption).trim() ? degradeInline(words, PROFILE, { fileFormats: { underline: true, mark: true } }) : "";
+          const html = cardMarkup(card, ` data-block-id="${escapeAttribute(id)}"`) + (told ? `<p data-block-id="${freshIds(id, taken)()}">${told}</p>` : "");
+          if (html !== text.slice(loc.startOffset, loc.endOffset)) {
+            edits.push({ start: loc.startOffset, end: loc.endOffset, text: html });
+            replaced.push([loc.startOffset, loc.endOffset]);
+          }
+        }
+        continue;
       }
       if (child.tagName === "div" && classesOf(child).includes("doc-table-wrap")) tables.push(looksOf(child).looks);
       // (An embed in a unit written again whole is written as Markdown's picture, no embed: none of the note's.)
@@ -103,7 +161,18 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
         const img = find(child, (each) => each.tagName === "img");
         const sides = PROFILE && hasFeature(PROFILE, "imageAlign") ? classesOf(child).filter((name) => SIDES.includes(name)) : [];
         pictures.push({ src: attr(img, "data-ge-src") ?? attr(img, "src") ?? "", side: sides.length === 1 ? sides[0].replace("doc-image--", "") : null });
+        // An embed's caption (Obsidian's has no words for one): a paragraph of its words after it, its own empty.
+        const caption = elementsOf(child).find((each) => each.tagName === "figcaption");
+        const at = caption?.sourceCodeLocation;
+        if (at?.startTag && at.endTag && at.endTag.startOffset > at.startTag.endOffset) {
+          const words = text.slice(at.startTag.endOffset, at.endTag.startOffset);
+          const html = degradeInline(words, PROFILE, { fileFormats: { underline: true, mark: true } });
+          edits.push({ start: at.startTag.endOffset, end: at.endTag.startOffset, text: "" });
+          replaced.push([at.startTag.endOffset, at.endTag.startOffset]);
+          if (textOf(caption).trim()) edits.push({ start: child.sourceCodeLocation.endOffset, end: child.sourceCodeLocation.endOffset, text: `<p data-block-id="${freshIds(attr(child, "data-block-id"), taken)()}">${html}</p>` });
+        }
       }
+      if (child.tagName === "figure" && classesOf(child).includes("doc-image")) images.push(cropOf(child));
       const tag = startTag(text, child, list, PROFILE, obsidian);
       if (tag !== null) edits.push({ start: child.sourceCodeLocation.startTag.startOffset, end: child.sourceCodeLocation.startTag.endOffset, text: tag });
       visit(child, child.tagName === "ul" || child.tagName === "ol" ? listKind(child) : list);
@@ -117,14 +186,34 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
     if (block.kind === "code" || block.kind === "tex" || within(block.innerStart)) continue;
     const inner = text.slice(block.innerStart, block.innerEnd);
     const unit = block.unit === null ? "title" : scanned.units[block.unit]?.blockId;
-    const degraded = degradeInline(inner, PROFILE, { fileFormats: { underline: true, mark: true, script: scripted.has(unit) } });
+    // (A picture's caption: plain words, on one line, a figure's <figcaption> holding nothing else: pictures.mjs. A disclosure's
+    // title too: its <summary>'s, wraps.mjs.)
+    const degraded = block.kind === "mediaCaption" || block.kind === "label" ? plainCaption(inner) : degradeInline(inner, PROFILE, { fileFormats: { underline: true, mark: true, script: scripted.has(unit) } });
     if (degraded !== inner) edits.push({ start: block.innerStart, end: block.innerEnd, text: degraded });
   }
-  if (edits.length === 0) return { text, changed: false, tables, pictures };
-  edits.sort((a, b) => b.start - a.start);
+  if (edits.length === 0) return { text, changed: false, tables, pictures, images };
+  edits.sort((a, b) => b.start - a.start || b.end - a.end);
   let out = text;
   for (const edit of edits) out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
-  return { text: out, changed: out !== text, tables, pictures };
+  return { text: out, changed: out !== text, tables, pictures, images };
+}
+
+// A picture block's crop as the note keeps it (table-looks.mjs: its address as written, the picture it was cropped from and the
+// box kept), or null for one of none (or of one the page never writes: degrade's describe takes that off).
+function cropOf(figure) {
+  const img = find(figure, (child) => child.tagName === "img");
+  const original = img ? attr(img, "data-original") : undefined;
+  const crop = img ? attr(img, "data-crop") : undefined;
+  return original && original.trim() && validCrop(crop) ? { src: attr(img, "data-ge-src") ?? attr(img, "src") ?? "", original, crop } : null;
+}
+
+// A caption's words (its inner HTML) as plain words: a line break a space, every tag's words alone (a mark, a link, a formula's
+// source), escaped as the view writes them; one of white space alone none.
+function plainCaption(inner) {
+  if (!/[<&\r\n\t]/.test(inner)) return inner;
+  const words = (node) => (node.nodeName === "#text" ? node.value : node.tagName === "br" ? " " : (node.childNodes ?? []).map(words).join(""));
+  const plain = words(parseFragment(inner)).replace(/[\r\n\t]+/g, " ");
+  return plain.trim() ? escapeText(plain) : "";
 }
 
 // The units of a view whose text blocks hold a superscript or a subscript (the file's <sup>, <sub>), by id.
@@ -163,15 +252,23 @@ function rewritten(node, list, { text = "", obsidian = false } = {}) {
   const classes = classesOf(node);
   if (tag === "div" && classes.includes("doc-panel") && panelKept(text, node, obsidian)) return false;
   if (tag === "section") return !classes.includes("doc-md-footnotes"); // the footnotes' area is the view's own (render.mjs)
-  if (tag === "details") return true;
+  // A disclosure (0.5.2's notes 6.5) is a page's as it is (`<details><summary>`…: wraps.mjs), its color taken off (startTag) and its
+  // title made plain words (below); one in the shell of an Obsidian callout of before 2026-12-17 is the callout it is.
+  if (tag === "details") return attr(node, CALLOUT) !== undefined;
   if (tag === "p") return classes.includes("doc-note");
-  if (tag === "blockquote") return false; // a quote holds any block (stage P2e)
+  // A quote holds any block (stage P2e); one marked with GitHub's type (a page of before 0.5.2's) is the callout of that type.
+  if (tag === "blockquote") return attr(node, "data-md-alert") !== undefined;
+  // A callout (0.5.2) is a page of no vault's as it is (its color and a type GitHub reads none of taken off: startTag); in a
+  // vault Obsidian's callout of its type's name.
+  if (tag === "div" && classes.includes("doc-callout") && !obsidian) return false;
   if (tag === "div" && classes.some((name) => SET_APART.has(name) || name === "doc-columns" || name === "doc-column")) return true;
-  if (tag === "div" && classes.includes("doc-code")) return elementsOf(node).some((child) => classesOf(child).includes("doc-code-title")); // the view's has none (render.mjs)
+  // A code block of no title element (the view's has one, empty where its fence has no title: render.mjs) written again with one.
+  if (tag === "div" && classes.includes("doc-code")) return !elementsOf(node).some((child) => classesOf(child).includes("doc-code-title"));
+  // An image's caption and crop are a Markdown page's (052-md-image: the figure's, the note's); a crop the page never writes is
+  // taken off (describe carries none).
   if (tag === "figure" && classes.includes("doc-image")) {
-    const caption = elementsOf(node).find((child) => child.tagName === "figcaption");
     const img = find(node, (child) => child.tagName === "img");
-    return (caption && textOf(caption).trim() !== "") || Boolean(img && (attr(img, "data-original") !== undefined || attr(img, "data-crop") !== undefined));
+    return Boolean(img && (attr(img, "data-original") !== undefined || attr(img, "data-crop") !== undefined) && !cropOf(node));
   }
   if (tag === "div" && classes.includes("doc-table-wrap")) return !looksOf(node).ok; // its looks beyond GFM the note's (table-looks.mjs)
   void list;
@@ -195,6 +292,17 @@ const iconOfNode = (text, node) => {
   return loc ? iconValueOf(text.slice(loc.startOffset, loc.endOffset)) : null;
 };
 
+// A paragraph's and a heading's alignment and indent, the classes a Markdown page writes (052-md-align: a run of them wrapped in
+// `<div align>`, wraps.mjs; left none, an indent of 1 to 8 levels).
+const TEXT_LOOKS = /^doc-align-(center|right)$|^doc-indent-[1-8]$/;
+// Whether a block takes them in the file: a paragraph or a heading of a box, never a footnote's first block (its first line the
+// label's, `[^1]: …`, no `<div>` before it).
+const aligned = (node) => {
+  if (node.tagName !== "p" && !/^h[1-6]$/.test(node.tagName)) return false;
+  const parent = node.parentNode;
+  return !(parent?.tagName === "div" && classesOf(parent).includes("doc-md-footnote") && elementsOf(parent)[0] === node);
+};
+
 // A unit's start tag with what Markdown has not taken off it, or null when it keeps all of it. An image keeps its side
 // and its width where the profile has them (md-blocks, 2026-12-13: written as HTML, blocks.mjs), its width as the file
 // can hold it (shared/markdown-picture.mjs writtenShare: the share of the pixels it is written as), and the shape a height
@@ -206,9 +314,18 @@ function startTag(text, node, list, profile, obsidian = false) {
   let attrs = node.attrs ?? [];
   let kept = classes;
   let restyled = false;
-  if (tag === "p" || /^h[1-6]$/.test(tag) || tag === "li" || tag === "ul" || tag === "ol" || tag === "blockquote") kept = classes.filter((name) => !LOOKS.test(name));
+  if (tag === "p" || /^h[1-6]$/.test(tag) || tag === "li" || tag === "ul" || tag === "ol" || tag === "blockquote") kept = classes.filter((name) => !LOOKS.test(name) || (aligned(node) && TEXT_LOOKS.test(name) && hasFeature(profile, name.startsWith("doc-indent-") ? "indent" : "align")));
+  // A callout: no color (`[!callout]` has none), its type (GitHub's) at the top level alone, of no list item, quote or footnote.
+  if (tag === "div" && classes.includes("doc-callout")) {
+    kept = ["doc-callout"];
+    const type = attr(node, CALLOUT_KIND);
+    if (type !== undefined && (!isCalloutKind(type) || node.parentNode?.tagName !== "main")) attrs = attrs.filter((entry) => entry.name !== CALLOUT_KIND);
+  }
+  // A disclosure: no color (`<details>` has none).
+  if (tag === "details") kept = classes.filter((name) => name === "doc-details");
+  // A code block keeps its title row hidden and its author's scrolled lines (showtitle=false, wrap=false: src/shared/code-fence.mjs).
   if (tag === "div" && classes.includes("doc-code")) {
-    kept = classes.filter((name) => !INK.test(name) && name !== "doc-code--folded" && name !== "doc-code--nowrap");
+    kept = classes.filter((name) => !INK.test(name) && name !== "doc-code--folded");
     attrs = attrs.filter((entry) => !["data-folded-lines", "data-line-start", "style"].includes(entry.name));
   }
   if (tag === "figure" && classes.includes("doc-image")) {
@@ -290,7 +407,7 @@ function describeOne(text, node, list) {
   }
   if (tag === "blockquote") return held(text, node, { type: "quote", ...ids(node), ...(attr(node, "data-md-alert") ? { alert: attr(node, "data-md-alert") } : {}) });
   const apart = tag === "div" ? classes.find((name) => SET_APART.has(name)) : null;
-  if (apart) return held(text, node, { type: SET_APART.get(apart), ...own });
+  if (apart) return held(text, node, { type: SET_APART.get(apart), ...own, ...(apart === "doc-callout" && isCalloutKind(attr(node, CALLOUT_KIND)) ? { alert: attr(node, CALLOUT_KIND) } : {}) });
   if (tag === "div" && classes.includes("doc-icon")) return { type: "icon", ...ids(node), icon: iconOfNode(text, node) ?? "" }; // a highlight block's icon (kept where it is an emoji)
   if (tag === "section") return held(text, node, { type: "section", ...ids(node) });
   if (tag === "div" && classes.includes("doc-column")) return held(text, node, { type: "column", ...ids(node) });
@@ -311,13 +428,14 @@ function describeOne(text, node, list) {
       const fold = attr(node, CALLOUT_FOLD);
       return blocks ? { type: "obsidianCallout", ...ids(node), html: label ? inner(text, label) : "", callout, ...(meta !== undefined ? { meta } : {}), ...(fold === "-" || fold === "+" ? { fold } : {}), blocks } : null;
     }
-    return blocks ? { type: "details", ...ids(node), html: label ? inner(text, label) : "", blocks } : null;
+    return blocks ? { type: "details", ...ids(node), html: label ? inner(text, label) : "", ...(attr(node, "open") !== undefined ? { open: true } : {}), blocks } : null;
   }
   if (tag === "div" && classes.includes("doc-code")) {
     const code = find(node, (child) => child.tagName === "code") ?? find(node, (child) => child.tagName === "pre");
     const title = elementsOf(node).find((child) => classesOf(child).includes("doc-code-title"));
     const language = attr(node, "data-language");
-    return { type: "code", ...ids(node), text: code ? textOf(code).replace(/\n$/, "") : "", ...(language ? { language } : {}), ...(title && textOf(title).trim() ? { title: textOf(title).trim() } : {}) };
+    return { type: "code", ...ids(node), text: code ? textOf(code).replace(/\n$/, "") : "", ...(language ? { language } : {}), ...(title && textOf(title).trim() ? { title: textOf(title).trim() } : {}),
+      ...(!title || classes.includes("doc-code--notitle") ? { showTitle: false } : {}), ...(classes.includes("doc-code--nowrap") ? { wrap: false } : {}) };
   }
   if (tag === "div" && classes.includes("doc-math-block")) {
     const tex = textOf(node).trim();
@@ -399,8 +517,8 @@ function freshIds(seed, taken) {
   };
 }
 
-// A described block (Markdown's: what degradeBlocks gives) as the view's HTML.
-function write(block, fresh, list = null) {
+// A described block (Markdown's: what degradeBlocks gives) as the view's HTML (`top`: in main, not in a box or an item).
+function write(block, fresh, list = null, top = false) {
   const id = ` data-block-id="${block.id ?? fresh()}"`;
   const color = block.color ? ` class="${escapeAttribute(block.color)}"` : "";
   switch (block.type) {
@@ -416,6 +534,8 @@ function write(block, fresh, list = null) {
     }
     case "item": return `<li${block.task || list === "todo" ? ` ${TASK}` : ""}${id}${block.checked && (list === "todo" || block.task) ? " data-checked" : ""}>${block.html ?? ""}${(block.lists ?? []).map((each) => write(each, fresh)).join("")}</li>`;
     case "quote": return `<blockquote${block.alert ? ` data-md-alert="${escapeAttribute(block.alert)}"` : ""}${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</blockquote>`;
+    // A callout (0.5.2), as the view writes one (render.mjs): div.doc-callout, its type (GitHub's) at the top level alone, no color.
+    case "callout": return `<div class="doc-callout"${top && isCalloutKind(block.alert) ? ` ${CALLOUT_KIND}="${block.alert}"` : ""}${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</div>`;
     // A highlight block (md-highlight), as the view writes one (render.mjs): div.doc-panel, its background, its emoji first.
     case "highlight": return `<div class="${escapeAttribute(["doc-panel", ...(block.color ? [block.color] : [])].join(" "))}"${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</div>`;
     case "icon": return oneEmoji(block.icon) ? `<div class="doc-icon"${id}>${escapeText(block.icon)}</div>` : "";
@@ -427,19 +547,33 @@ function write(block, fresh, list = null) {
       const named = calloutName(block.callout);
       return `<blockquote ${CALLOUT}="${escapeAttribute(block.callout)}"${meta}${fold}${id}><div class="${CALLOUT_HEAD}"><span class="${CALLOUT_LABEL}" data-md-default="${escapeAttribute(named)}">${block.html ?? ""}</span></div>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</blockquote>`;
     }
-    case "code": return `<div class="doc-code"${block.language ? ` data-language="${escapeAttribute(block.language)}"` : ""}${id}><pre><code>${escapeText(block.text ?? "")}</code></pre></div>`;
+    // As the view writes one (render.mjs): its title always there (empty for none), its row hidden where it is (doc-code--notitle).
+    case "code": return `<div class="doc-code${block.showTitle === false ? " doc-code--notitle" : ""}${block.wrap === false ? " doc-code--nowrap" : ""}"${block.language ? ` data-language="${escapeAttribute(block.language)}"` : ""}${id}><div class="doc-code-title">${escapeText(block.title ?? "")}</div><pre><code>${escapeText(block.text ?? "")}</code></pre></div>`;
+    // A disclosure (0.5.2), as the view writes one (render.mjs): its title plain words (degradeBlocks made them so), open where
+    // the description says so (its file's), no color.
+    case "details": return `<details class="doc-details"${block.open === true ? " open" : ""}${id}><summary><span class="doc-details-summary-label">${block.html ?? ""}</span></summary><div class="doc-details-content">${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}${block.blocks?.length ? "\n" : ""}</div></details>`;
     case "math": return `<div class="doc-math-block"${id}>\\[${escapeText(block.tex ?? "").replaceAll("\\]", "\\&#93;")}\\]</div>`;
     case "divider": return `<hr${id}>`;
     case "image": {
       const sides = (block.classes ?? []).filter((name) => SIDES.includes(name));
       const written = block.span === undefined ? null : writtenShare(block.span);
-      return `<figure class="${["doc-image", ...sides].join(" ")}"${written === null ? "" : ` style="--doc-span: ${written}"`}${id}><img src="${escapeAttribute(block.src ?? "")}" alt="${escapeAttribute(block.alt ?? "")}"><figcaption></figcaption></figure>`;
+      // (Its caption the figure's, plain words: 052-md-image.)
+      return `<figure class="${["doc-image", ...sides].join(" ")}"${written === null ? "" : ` style="--doc-span: ${written}"`}${id}><img src="${escapeAttribute(block.src ?? "")}" alt="${escapeAttribute(block.alt ?? "")}"><figcaption>${plainCaption(block.caption ?? "")}</figcaption></figure>`;
     }
     case "table": {
-      const cell = (tag, html, look) => `<${tag}${look ? ` class="${escapeAttribute(look)}"` : ""}>${html}</${tag}>`;
-      const [head = [], ...body] = block.rows ?? [];
+      // Its merged cells (`spans`, kept where the profile has tableMerge) and its header row (none where `header` is not
+      // set: the profile's tableHeaderRow), as the view writes them (table-looks.mjs tableLayout).
+      const spans = (r, index) => {
+        const [down, across] = block.spans?.[r]?.[index] ?? [1, 1];
+        return `${across > 1 ? ` colspan="${across}"` : ""}${down > 1 ? ` rowspan="${down}"` : ""}`;
+      };
+      const cell = (tag, html, look, r, index) => `<${tag}${look ? ` class="${escapeAttribute(look)}"` : ""}${spans(r, index)}>${html}</${tag}>`;
+      const rows = block.rows ?? [];
       const looks = block.looks ?? [];
-      return `<div class="doc-table-wrap"${id}><table class="doc-table"><thead><tr>${head.map((html, column) => cell("th", html, looks[0]?.[column])).join("")}</tr></thead><tbody>${body.map((row, r) => `<tr>${row.map((html, column) => cell("td", html, looks[r + 1]?.[column])).join("")}</tr>`).join("")}</tbody></table></div>`;
+      const header = block.header === true;
+      const row = (cells, r) => `<tr>${cells.map((html, index) => cell(header && r === 0 ? "th" : "td", html, looks[r]?.[index], r, index)).join("")}</tr>`;
+      const body = (header ? rows.slice(1) : rows).map((cells, index) => row(cells, index + (header ? 1 : 0))).join("");
+      return `<div class="doc-table-wrap"${id}><table class="doc-table">${header ? `<thead>${row(rows[0] ?? [], 0)}</thead>` : ""}<tbody>${body}</tbody></table></div>`;
     }
     default: return "";
   }

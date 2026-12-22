@@ -4,6 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { installerName } from "../../../src/cli/updates.mjs";
+import { addByCommand } from "./folder-sidebar.mjs";
 
 // 设置 › 安装 Skill… and 检查更新… (the desktop plan's 1.3, 1.4, D4; docs/workbench.md "Install Skill and Check for updates").
 // No test asks npm or GitHub: a server of the scenario's own (`feed`, GALLERY_UPDATE_FEED) stands in for npm's registry and
@@ -12,13 +13,11 @@ import { installerName } from "../../../src/cli/updates.mjs";
 // skillInstallCard checks the localized message, the command from /__gallery/about and the copied text.
 // It also checks the copy confirmation, Escape and the inline update results in About.
 // Save light and dark pictures with GALLERY_D4_SHOTS=<folder>.
-// fileAssocCard: 设置 › 默认打开方式… (FA5 of the file-association plan; docs/workbench.md "Install Skill and Check for updates"): a
-//   browser has no such row; a desktop window (a page window.galleryDesktop whose fileTypes and openDefaultApps are
-//   desktop/main/assoc.cjs's createAssoc itself, run here against a reg.exe and a settings shell of the scenario's own, never the
-//   system's: nothing real is read or opened) has it last in 设置, and its card says each case: Windows registered (the formats, the
-//   pale-blue button that hands the system's default-apps page of Gallery's to the shell, and nothing else is asked of the registry
-//   but the one query), not registered (no button), the registry not readable (the button anyway), macOS installed (Finder's
-//   steps, no button), macOS from source, another system. Light and dark pictures with GALLERY_ASSOC_SHOTS=<folder>.
+// fileAssociations: 设置 › 文件关联 (0.5.2's 4.2; docs/workbench.md "Install Skill and Check for updates"): a browser has no such
+//   section; a desktop window (a page window.galleryDesktop whose fileTypes and openDefaultApps are desktop/main/assoc.cjs's createAssoc
+//   itself, run against a reg.exe, a Windows PowerShell and an osascript of the scenario's own, never the system's) has it after 常规:
+//   each format's default app and Gallery's state on Windows and macOS, the 4.2 examples one by one (below), not registered, the
+//   registry or the default apps unreadable, macOS from source, another system. Light and dark pictures with GALLERY_ASSOC_SHOTS=<folder>.
 // updateCheck: each case of the plan's 1.4 table: a checkout (开发版本…), npm (newer: the command in a copy box, the dot on 设置
 //   and 有新版本 in its menu; latest; offline, 重试), npx, the desktop app's server in a browser (newer with this platform's
 //   installer: 下载 opens it, 查看更新说明; no installer: 查看发布页; GitHub refusing: 403; offline), and a desktop window (a
@@ -83,9 +82,6 @@ async function choose(t, label) {
     const check = '[data-setting="updates"] .setting-action';
     await t.page.waitForSelector(check, { visible: true, timeout: 5000 });
     await t.page.click(check);
-  } else if (label === "默认打开方式…") {
-    await openSettingsSection(t, "general");
-    await t.page.click('[data-setting="association"] button');
   } else throw new Error("Unknown setting: " + label);
 }
 
@@ -234,61 +230,194 @@ export async function skillInstallCard(t) {
   }
 }
 
-/** The card now, as cardNow gives it, and the two grey lines of formats. */
-const assocNow = async (t) => {
-  const card = await cardNow(t);
-  if (!card) return null;
-  return { ...card, ...(await t.page.evaluate(() => ({ names: document.querySelector(".about-card .about-detail:not(.about-exts)")?.textContent ?? "", exts: document.querySelector(".about-card .about-exts")?.textContent ?? "" }))) };
-};
+/** The 文件关联 page now: its state, its words, each row of the table, the current file's line, its buttons; null when it is not shown. */
+const assocNow = (t) => t.page.evaluate(() => {
+  const root = document.querySelector('.settings-page [data-setting="association"]');
+  if (!root) return null;
+  const buttons = [...root.querySelectorAll("button")];
+  return {
+    state: root.dataset.state,
+    busy: root.getAttribute("aria-busy") === "true",
+    intro: [...root.querySelectorAll(".assoc-intro")].map((node) => node.textContent).join(" "),
+    warn: [...root.querySelectorAll(".assoc-warn")].map((node) => node.textContent).join(" "),
+    rows: [...root.querySelectorAll(".assoc-table tbody tr")].map((row) => ({
+      exts: row.dataset.exts,
+      name: row.querySelector(".assoc-type")?.textContent ?? "",
+      shown: row.querySelector(".assoc-exts")?.textContent ?? "",
+      scope: row.querySelector(".assoc-scope")?.textContent ?? "",
+      app: row.querySelector(".assoc-app")?.textContent ?? "",
+      lines: [...row.querySelectorAll(".assoc-app-line")].map((line) => line.textContent),
+      gallery: row.querySelector(".assoc-gallery")?.dataset.gallery ?? "",
+      galleryText: row.querySelector(".assoc-gallery")?.textContent ?? "",
+    })),
+    file: root.querySelector(".assoc-file") ? { own: root.querySelector(".assoc-file").dataset.own, text: root.querySelector(".assoc-file").textContent } : null,
+    steps: [...root.querySelectorAll(".assoc-steps dt")].map((node) => node.textContent),
+    stepsText: root.querySelector(".assoc-steps")?.textContent ?? "",
+    buttons: buttons.map((button) => button.textContent.trim()),
+    primary: buttons.filter((button) => button.classList.contains("primary")).map((button) => button.textContent.trim()),
+    flat: buttons.every((button) => {
+      const style = getComputedStyle(button);
+      return parseFloat(style.borderTopWidth) === 0 && !/inset/.test(style.boxShadow);
+    }),
+    selects: root.querySelectorAll("select").length,
+  };
+});
+const rowOf = (page, exts) => page?.rows.find((row) => row.exts === exts) ?? null;
 
 async function shootAssoc(t, name) {
   if (!ASSOC_SHOTS) return;
   await fs.mkdir(ASSOC_SHOTS, { recursive: true });
+  await t.page.evaluate(() => { for (let node = document.querySelector('[data-setting="association"]'); node; node = node.parentElement) node.scrollTop = 0; });
   await t.sleep(250);
   const clip = await t.page.evaluate(() => {
-    const target = document.querySelector(".about-card") ?? document.querySelector(".settings-shell");
-    const r = target.getBoundingClientRect();
-    const x = Math.max(0, r.left - 40), y = Math.max(0, r.top - 40);
-    return { x, y, width: Math.min(innerWidth - x, r.width + 80), height: Math.min(innerHeight - y, r.height + 80) };
+    const r = document.querySelector(".settings-shell").getBoundingClientRect();
+    const x = Math.max(0, r.left - 24), y = Math.max(0, r.top - 24);
+    return { x, y, width: Math.min(innerWidth - x, r.width + 48), height: Math.min(innerHeight - y, r.height + 48) };
   });
   await t.page.screenshot({ path: path.join(ASSOC_SHOTS, `${name}.png`), clip, captureBeyondViewport: false });
 }
 
-export async function fileAssocCard(t) {
+/**
+ * A system of the scenario's own, for desktop/main/assoc.cjs's createAssoc: the programs it runs (reg.exe, Windows PowerShell, osascript)
+ * answered from `system` as the real ones would answer, each call kept in `calls`. Nothing of this computer is read or opened.
+ */
+function systemStandIn() {
+  const app = (name, extra = {}) => ({ name, ...extra });
+  const gallery = { name: "Gallery", id: "com.heycys.gallery", path: "/Applications/Gallery.app" };
+  const system = {
+    platform: "win32", packaged: true, reg: "registered", query: "ok",
+    // Windows: what AssocQueryString answers for each extension (none: no default app), and whether Gallery's identifier is offered.
+    win: {
+      ".md": { name: "记事本", id: "AppXkv2jqn1pq8ajm0p5dhgqde7aafykkrrn", exe: "C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe" },
+      ".html": { name: "Microsoft Edge", id: "MSEdgeHTM", exe: "C:\\Edge\\msedge.exe" },
+      ".htm": { name: "Microsoft Edge", id: "MSEdgeHTM", exe: "C:\\Edge\\msedge.exe" },
+      ".csv": { name: "Excel", id: "Excel.CSV", exe: "C:\\Office\\EXCEL.EXE" },
+      ".tsv": { name: "Gallery", id: "HeycysGallery.tsv", exe: "D:\\Program Files\\Gallery\\Gallery.exe" },
+      ".jsonl": { name: "Gallery", id: "HeycysGallery.jsonl", exe: "D:\\Program Files\\Gallery\\Gallery.exe" },
+      ".ndjson": { name: "Gallery", id: "HeycysGallery.ndjson", exe: "D:\\Program Files\\Gallery\\Gallery.exe" },
+      ".txt": { name: "记事本", id: "AppX4ztfk9wxr86nxmzzq47px0nh0e58b8fw", exe: "C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe" },
+      ".log": { name: "记事本", id: "AppX4ztfk9wxr86nxmzzq47px0nh0e58b8fw", exe: "C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe" },
+      ".json": { name: "Cursor", id: "Cursor.json", exe: "D:\\Program Files\\cursor\\Cursor.exe" },
+    },
+    // macOS: the type each extension is filed under, each type's default app, a file's own choice (by its name).
+    mac: {
+      types: {
+        ".md": "net.daringfireball.markdown", ".markdown": "net.daringfireball.markdown", ".html": "public.html", ".htm": "public.html",
+        ".csv": "public.comma-separated-values-text", ".tsv": "public.tab-separated-values-text", ".jsonl": "dyn.ah62d4rv4ge81e5pe",
+        ".ndjson": "dyn.ah62d4rv4ge81e3dtqz0hk", ".txt": "public.plain-text", ".log": "com.apple.log", ".json": "public.json",
+        ".yaml": "public.yaml", ".yml": "public.yaml",
+      },
+      defaults: {
+        "net.daringfireball.markdown": app("Zed", { id: "dev.zed.Zed", path: "/Applications/Zed.app" }),
+        "public.html": app("Google Chrome", { id: "com.google.Chrome", path: "/Applications/Google Chrome.app" }),
+        "public.comma-separated-values-text": app("Microsoft Excel", { id: "com.microsoft.Excel", path: "/Applications/Microsoft Excel.app" }),
+        "public.tab-separated-values-text": gallery, "dyn.ah62d4rv4ge81e5pe": gallery, "dyn.ah62d4rv4ge81e3dtqz0hk": gallery, "public.yaml": gallery,
+        "public.plain-text": app("文本编辑", { id: "com.apple.TextEdit", path: "/System/Applications/TextEdit.app" }),
+        "com.apple.log": app("控制台", { id: "com.apple.Console", path: "/System/Applications/Utilities/Console.app" }),
+        "public.json": app("Zed", { id: "dev.zed.Zed", path: "/Applications/Zed.app" }),
+      },
+      files: {},
+      gallery,
+    },
+  };
+  const calls = { reg: [], powershell: [], osascript: [] };
+  const windowsAnswer = (asked) => JSON.stringify(asked.exts.map((ext) => ({ ext, name: system.win[ext]?.name ?? "", id: system.win[ext]?.id ?? "", exe: system.win[ext]?.exe ?? "", offered: true })));
+  const macAnswer = (asked) => {
+    const exts = asked.exts.map((ext) => {
+      const type = system.mac.types[ext];
+      return { ext, type, app: system.mac.defaults[type] ?? null, offered: true };
+    });
+    let file = null;
+    if (asked.file) {
+      const name = asked.file.split(/[\\/]/).pop();
+      const ext = `.${name.split(".").pop().toLowerCase()}`;
+      file = { app: system.mac.files[name] ?? system.mac.defaults[system.mac.types[ext]] ?? null };
+    }
+    return JSON.stringify({ exts, file });
+  };
+  const execFile = (file, args, options, done) => {
+    const name = file.split(/[\\/]/).pop().toLowerCase();
+    if (name === "reg.exe") {
+      calls.reg.push([file, args]);
+      if (system.reg === "registered") return done(null, `\r\nHKEY_CURRENT_USER\\Software\\RegisteredApplications\r\n    HeycysGallery    REG_SZ    Software\\HeycysGallery\\Capabilities\r\n\r\n`);
+      if (system.reg === "missing") return done(Object.assign(new Error("not found"), { code: 1 }), "");
+      return done(Object.assign(new Error("no reg.exe"), { code: "ENOENT" }), "");
+    }
+    if (name === "powershell.exe") {
+      const asked = JSON.parse(options.env.GALLERY_ASSOC_QUERY);
+      calls.powershell.push({ file, args, asked, script: Buffer.from(args[args.indexOf("-EncodedCommand") + 1] ?? "", "base64").toString("utf16le") });
+      if (system.query !== "ok") return done(Object.assign(new Error("no powershell"), { code: "ENOENT" }), "");
+      return setTimeout(() => done(null, windowsAnswer(asked)), 120);
+    }
+    if (name === "osascript") {
+      const asked = JSON.parse(args.at(-1));
+      calls.osascript.push({ file, args, asked });
+      if (system.query !== "ok") return done(Object.assign(new Error("no osascript"), { code: "ENOENT" }), "");
+      return setTimeout(() => done(null, macAnswer(asked)), 120);
+    }
+    return done(Object.assign(new Error(`not a program of the scenario's: ${file}`), { code: "ENOENT" }), "");
+  };
+  return { system, calls, execFile };
+}
+
+// 设置 › 文件关联 (0.5.2's 4.2; docs/workbench.md "Install Skill and Check for updates", **文件关联**): a browser has no such section; a
+// desktop window (a page window.galleryDesktop whose fileTypes and openDefaultApps are desktop/main/assoc.cjs's createAssoc itself, run
+// against programs of the scenario's own, systemStandIn: nothing of this computer is read or opened) has it after 常规, and the page
+// says each case. The 4.2 examples, one by one: two Markdown files Zed opens, one of them given Gallery alone (the page still says
+// Zed for Markdown, and explains that file's own choice), then 全部更改 (Gallery after the check, a new Markdown file Gallery's too,
+// JSON and CSV as they were); Windows, Gallery made the default for .json and given back (Markdown untouched).
+export async function fileAssociations(t, { openHome, waitFor, workbenchPost }) {
   const { page } = t;
-  // A browser: no function, so no row: 设置 ends as it did.
+  // A browser: no function, so no section: 设置 is as it was.
   await openWorkbench(t);
   await openSettingsSection(t, "general");
-  t.check(!await page.$('[data-setting="association"]') && !!await page.$('[data-setting="startup"]'), "browser: no default file association control in the system section");
-  await shootAssoc(t, "settings-menu-browser-light");
+  t.check(!await page.$('[data-settings-tab="association"]') && !await page.$('[data-setting="association"]'), "browser: no 文件关联 section, nothing of it in 常规");
   await page.keyboard.press("Escape");
 
-  // A desktop window: createAssoc is the shell's own code, the registry and the settings shell are the scenario's.
-  const typesFile = path.join(path.dirname(require.resolve("../../../desktop/main/assoc.cjs")), "file-types.json");
-  const registry = []; // each reg.exe call as it was made: [file, args]
+  // A folder with the files of the examples.
+  const folder = { root: path.join(t.root, "文件关联"), id: null };
+  await fs.mkdir(folder.root, { recursive: true });
+  for (const [name, text] of [["a.md", "# A\n\n第一份。\n"], ["b.md", "# B\n\n第二份。\n"], ["data.json", "{\"a\": 1}\n"], ["table.csv", "名称,数量\n甲,1\n"]]) await fs.writeFile(path.join(folder.root, name), text);
+
+  const { system, calls, execFile } = systemStandIn();
   const settings = []; // each address the shell was given
-  const facts = { platform: "win32", packaged: true, reg: "registered" };
-  const execFile = (file, args, options, done) => {
-    registry.push([file, args]);
-    if (facts.reg === "registered") return done(null, `\r\nHKEY_CURRENT_USER\\Software\\RegisteredApplications\r\n    HeycysGallery    REG_SZ    Software\\HeycysGallery\\Capabilities\r\n\r\n`);
-    if (facts.reg === "missing") return done(Object.assign(new Error("not found"), { code: 1 }), "");
-    return done(Object.assign(new Error("no reg.exe"), { code: "ENOENT" }), "");
-  };
-  const assoc = () => desktopAssoc.createAssoc({ platform: facts.platform, packaged: facts.packaged, typesFile, execFile, shell: { openExternal: async (uri) => { settings.push(uri); } }, log: () => {} });
+  const typesFile = path.join(path.dirname(require.resolve("../../../desktop/main/assoc.cjs")), "file-types.json");
+  const assoc = () => desktopAssoc.createAssoc({ platform: system.platform, packaged: system.packaged, typesFile, execFile, exe: "D:\\Program Files\\Gallery\\Gallery.exe", bundlePath: "/Applications/Gallery.app", shell: { openExternal: async (uri) => { settings.push(uri); } }, log: () => {} });
   const asked = [];
-  await page.exposeFunction("__assocTypes", (language) => { asked.push(language); return assoc().fileTypes(language); });
+  await page.exposeFunction("__assocTypes", (language, file) => { asked.push({ language, file }); return assoc().fileTypes(language, file); });
   await page.exposeFunction("__assocSettings", () => assoc().openDefaultApps());
   await page.evaluateOnNewDocument(() => {
-    window.galleryDesktop = { apiVersion: 1, version: "0.0.1", platform: "win32", arch: "x64", fileTypes: (language) => window.__assocTypes(language), openDefaultApps: () => window.__assocSettings() };
+    window.galleryDesktop = { apiVersion: 1, version: "0.0.1", platform: "win32", arch: "x64", fileTypes: (language, file) => window.__assocTypes(language, file), openDefaultApps: () => window.__assocSettings() };
   });
-  await openWorkbench(t);
-  await openSettingsSection(t, "general");
-  t.check(await page.$eval('[data-setting="association"]', el => el.textContent.includes("默认打开方式") && !!el.closest('.setting-group').querySelector('[data-setting="startup"]')), "desktop: file associations next to startup");
-  await shootAssoc(t, "settings-menu-desktop-light");
-  await page.keyboard.press("Escape");
+  await openHome(t);
+  const added = await addByCommand(t, workbenchPost, folder);
+  t.check(added.status === 200, "the folder of the examples registered", JSON.stringify(added).slice(0, 200));
+  await openHome(t);
+  const row = (name) => `.section[data-folder="${folder.id}"] .row.folder-doc[data-path="${name}"]`;
+  t.check(await waitFor(t, async () => Boolean(await page.$(row("a.md"))), 10000), "its files listed");
+  const show = async (name) => {
+    await page.evaluate(() => document.querySelector('.settings-page .settings-close')?.click());
+    await page.waitForSelector(".settings-shell", { hidden: true, timeout: 5000 }).catch(() => {});
+    await page.evaluate((selector) => document.querySelector(selector).click(), row(name));
+    t.check(await waitFor(t, () => page.evaluate((selector) => document.querySelector(selector)?.getAttribute("aria-current") === "page", row(name)), 10000), `${name} open in the active tab`);
+    await t.sleep(300);
+  };
   const open = async (state) => {
-    await choose(t, "默认打开方式…");
-    await waitUntil(t, async () => (await cardNow(t))?.state === state, 8000);
+    await openSettingsSection(t, "association");
+    t.check(await waitFor(t, async () => { const now = await assocNow(t); return now?.state === state && !now.busy; }, 10000), `the page reads as ${state}`, JSON.stringify(await assocNow(t))?.slice(0, 300));
+    return assocNow(t);
+  };
+  const recheck = async () => {
+    const before = calls.powershell.length + calls.osascript.length;
+    await page.click('[data-setting="association"] .assoc-recheck');
+    await waitFor(t, async () => calls.powershell.length + calls.osascript.length > before && !(await assocNow(t))?.busy, 8000);
+    return assocNow(t);
+  };
+  const returned = async () => {
+    const before = calls.powershell.length + calls.osascript.length;
+    await t.sleep(1600); // two reads on returning are at least a second and a half apart
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(t, async () => calls.powershell.length + calls.osascript.length > before && !(await assocNow(t))?.busy, 8000);
     return assocNow(t);
   };
   const flatShot = async (name) => {
@@ -298,51 +427,106 @@ export async function fileAssocCard(t) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
   };
 
-  // Windows, registered by the installer: the formats, the button; the person makes the default in the system's own page.
-  let card = await open("registered");
-  t.check(card.card === "assoc" && card.text.startsWith("Gallery 已经出现在系统「打开方式」的候选里，没有改动这些文件现在的默认程序。") && card.text.includes("想双击就用 Gallery 打开，在系统设置里把 Gallery 设为这些文件的默认应用。"), "Windows, registered: Gallery is among the candidates, no default changed, and where to make it one", JSON.stringify(card));
-  t.check(card.names === "Markdown 文档、HTML 文档、CSV 表格、TSV 表格、JSON Lines 数据、文本文档、日志文件、JSON 文件、YAML 文件" && card.exts === ".md  .markdown  .html  .htm  .csv  .tsv  .jsonl  .ndjson  .txt  .log  .json  .yaml  .yml", "the formats the list holds, each type once by name and the thirteen extensions", JSON.stringify({ names: card.names, exts: card.exts }));
-  t.check(JSON.stringify(card.buttons) === JSON.stringify(["打开系统的默认应用设置"]) && JSON.stringify(card.primary) === JSON.stringify(["打开系统的默认应用设置"]) && card.flat && card.inView && !card.inline, "one pale-blue flat button, 打开系统的默认应用设置, the card in view (a card of its own over 设置 › 通用, FileAssoc.tsx)", JSON.stringify(card));
-  t.check(asked.at(-1) === "zh" && registry.length >= 1 && registry.every(([file, args]) => /[\\/]System32[\\/]reg\.exe$/i.test(file) && JSON.stringify(args) === JSON.stringify(["query", "HKCU\\Software\\RegisteredApplications", "/v", "HeycysGallery"])), "the card asks the page's language and the registry one thing only: reg.exe query RegisteredApplications /v HeycysGallery (nothing is written)", JSON.stringify({ asked, registry }));
-  await flatShot("assoc-windows-registered");
-  await page.evaluate(() => document.querySelector(".about-defaults").click());
-  t.check(await waitUntil(t, async () => settings.length === 1, 3000) && settings[0] === desktopAssoc.SETTINGS_URI && settings[0] === "ms-settings:defaultapps?registeredAppUser=HeycysGallery", "the button gives the system's default-apps page of Gallery's to the shell, and nothing else", JSON.stringify(settings));
-  t.check((await cardNow(t))?.state === "registered", "the card stays", JSON.stringify(await cardNow(t)));
-  await closeCard(t);
+  // ---- Windows, installed and registered ----
+  await show("a.md");
+  await openSettingsSection(t, "general");
+  const rail = await page.evaluate(() => [...document.querySelectorAll("[data-settings-tab]")].map((tab) => tab.dataset.settingsTab));
+  t.check(rail.indexOf("association") === rail.indexOf("general") + 1, "desktop: 文件关联 right after 常规 in the rail", JSON.stringify(rail));
+  t.check(!await page.$('.settings-page [data-setting="association"]') && !!await page.$('.settings-page [data-setting="startup"]'), "and no longer a row of 常规");
+  let now = await open("registered");
+  t.check(now.intro.startsWith("双击文件时用哪个应用打开，由系统按文件类型决定。") && now.intro.includes("从不自己改默认应用"), "Windows, registered: what decides, and that Gallery changes no default", now.intro);
+  t.check(JSON.stringify(now.rows.map((one) => one.exts)) === JSON.stringify([".md .markdown", ".html .htm", ".csv", ".tsv", ".jsonl .ndjson", ".txt", ".log", ".json", ".yaml .yml"]), "one row a format, the extensions of one name together, in the list's order", JSON.stringify(now.rows.map((one) => one.exts)));
+  let md = rowOf(now, ".md .markdown");
+  t.check(md.name === "Markdown 文档" && md.scope === "每个扩展名分别设置" && JSON.stringify(md.lines) === JSON.stringify([".md记事本", ".markdown没有默认应用"]) && md.gallery === "offered" && md.galleryText === "可以打开", "Markdown: Windows keeps .md and .markdown apart, each its own default app (Notepad; none), Gallery available", JSON.stringify(md));
+  t.check(rowOf(now, ".html .htm").app === "Microsoft Edge" && rowOf(now, ".html .htm").scope === "每个扩展名分别设置" && rowOf(now, ".csv").app === "Excel" && rowOf(now, ".csv").scope === "" && rowOf(now, ".json").app === "Cursor", "one app for both extensions written once; a single extension has no scope line", JSON.stringify(now.rows.slice(1, 3)));
+  t.check(rowOf(now, ".jsonl .ndjson").app === "Gallery" && rowOf(now, ".jsonl .ndjson").gallery === "default" && rowOf(now, ".jsonl .ndjson").galleryText === "已是默认", "JSON Lines: Gallery is the default (its identifier)", JSON.stringify(rowOf(now, ".jsonl .ndjson")));
+  t.check(rowOf(now, ".yaml .yml").app === "没有默认应用", "YAML: no default app", JSON.stringify(rowOf(now, ".yaml .yml")));
+  t.check(now.file === null && asked.at(-1).language === "zh" && /[\\/]文件关联[\\/]a\.md$/.test(asked.at(-1).file ?? ""), "the page asks with its language and the active file's whole path; Windows keeps no choice for one file, so no current-file line", JSON.stringify({ file: now.file, asked: asked.at(-1) }));
+  t.check(JSON.stringify(now.steps) === JSON.stringify(["仅这一次", "所有同类文件"]) && now.stepsText.includes("Windows 按扩展名记默认应用，不能只给一份文件指定") && now.stepsText.includes("「始终」"), "the two ways, as Windows has them: just once, or Always", now.stepsText);
+  t.check(JSON.stringify(now.buttons) === JSON.stringify(["重新检测", "打开系统的默认应用设置"]) && JSON.stringify(now.primary) === JSON.stringify(["打开系统的默认应用设置"]) && now.flat && now.selects === 0, "重新检测 and the pale-blue settings button, flat, no native select", JSON.stringify(now));
+  const ps = calls.powershell.at(-1);
+  t.check(/[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/i.test(ps.file) && ps.args.includes("-NonInteractive") && ps.script === desktopAssoc.WINDOWS_QUERY && JSON.stringify(ps.asked.exts) === JSON.stringify([".md", ".markdown", ".html", ".htm", ".csv", ".tsv", ".jsonl", ".ndjson", ".txt", ".log", ".json", ".yaml", ".yml"]) && ps.asked.root === "Software", "Windows is asked by its own PowerShell, the constant script, the thirteen extensions", JSON.stringify({ file: ps.file, asked: ps.asked }));
+  t.check(calls.reg.every(([file, args]) => /[\\/]System32[\\/]reg\.exe$/i.test(file) && args[0] === "query") && calls.osascript.length === 0, "the registry only ever queried; osascript never run on Windows");
+  await flatShot("assoc-windows");
+  await page.click('[data-setting="association"] .assoc-defaults');
+  t.check(await waitUntil(t, async () => settings.length === 1, 3000) && settings[0] === "ms-settings:defaultapps?registeredAppUser=HeycysGallery", "the button gives the system's default-apps page of Gallery's to the shell", JSON.stringify(settings));
 
-  // Windows, not registered (run from source, or the install skipped it): said, no button.
-  facts.reg = "missing";
-  card = await open("unregistered");
-  t.check(card.text === "这一份 Gallery 没有登记到系统的「打开方式」里（从源码运行，或者安装时跳过了）。重新安装就会登记。" && card.buttons.length === 0 && card.names === "", "Windows, not registered: said so and to install again, no button, no list", JSON.stringify(card));
-  await flatShot("assoc-windows-unregistered");
-  await closeCard(t);
-  facts.packaged = false;
-  facts.reg = "registered";
-  card = await open("unregistered");
-  t.check(card.buttons.length === 0, "an app run from source is not registered, whatever an install elsewhere says (no button)", JSON.stringify(card));
-  await closeCard(t);
-  facts.packaged = true;
+  // 4.2's Windows example: JSON made Gallery's in the system's settings, then given back to another program; Markdown stays as it was.
+  system.win[".json"] = { name: "Gallery", id: "HeycysGallery.json", exe: "D:\\Program Files\\Gallery\\Gallery.exe" };
+  system.win[".md"] = { name: "Gallery", id: "HeycysGallery.md", exe: "D:\\Program Files\\Gallery\\Gallery.exe" };
+  now = await returned();
+  t.check(rowOf(now, ".json").app === "Gallery" && rowOf(now, ".json").gallery === "default" && JSON.stringify(rowOf(now, ".md .markdown").lines) === JSON.stringify([".mdGallery", ".markdown没有默认应用"]), "back from the system's settings, read again by itself: .json and .md now Gallery's", JSON.stringify(now.rows));
+  system.win[".json"] = { name: "Cursor", id: "Cursor.json", exe: "D:\\Program Files\\cursor\\Cursor.exe" };
+  now = await recheck();
+  t.check(rowOf(now, ".json").app === "Cursor" && rowOf(now, ".json").gallery === "offered" && JSON.stringify(rowOf(now, ".md .markdown").lines) === JSON.stringify([".mdGallery", ".markdown没有默认应用"]) && rowOf(now, ".csv").app === "Excel", "重新检测 after JSON was given back: JSON Cursor again, Markdown still Gallery, CSV unchanged", JSON.stringify(now.rows));
+  // A path the page cannot fake: the main process takes the file only on macOS (Windows keeps choices by extension).
+  t.check(calls.powershell.every((one) => !("file" in one.asked)), "Windows is never told the file");
 
-  // Windows, the registry not readable: said, the button all the same.
-  facts.reg = "unreadable";
-  card = await open("unknown");
-  t.check(card.text.startsWith("没能读到 Gallery 有没有出现在系统「打开方式」的候选里。") && JSON.stringify(card.buttons) === JSON.stringify(["打开系统的默认应用设置"]), "Windows, the registry not readable: said, and the button is still there", JSON.stringify(card));
-  await closeCard(t);
+  // Not registered (run from source, or the install skipped it): the table still says the defaults; Gallery 未登记; no steps, no button.
+  system.reg = "missing";
+  await page.evaluate(() => document.querySelector('.settings-page .settings-close')?.click());
+  now = await open("unregistered");
+  t.check(now.intro.startsWith("这一份 Gallery 没有登记到系统的「打开方式」里") && now.rows.length === 9 && now.rows.every((one) => one.gallery === "absent" || one.gallery === "default") && rowOf(now, ".csv").galleryText === "未登记" && now.steps.length === 0 && !now.primary.length, "Windows, not registered: said, the defaults listed, Gallery 未登记, no steps and no settings button", JSON.stringify(now).slice(0, 400));
+  // The registry unreadable: unknown, the button all the same.
+  system.reg = "unreadable";
+  now = await recheck();
+  t.check(now.state === "unknown" && now.intro.startsWith("没能读到 Gallery 有没有出现在系统「打开方式」的候选里。") && JSON.stringify(now.primary) === JSON.stringify(["打开系统的默认应用设置"]), "the registry unreadable: unknown, the button still there", JSON.stringify(now).slice(0, 300));
+  // The default apps cannot be asked: said, each app 读不到.
+  system.reg = "registered";
+  system.query = "broken";
+  now = await recheck();
+  t.check(now.warn === "没能读到系统现在的默认应用。" && now.rows.every((one) => one.app === "读不到"), "the default apps not readable: said, each 读不到", JSON.stringify(now).slice(0, 300));
+  system.query = "ok";
 
-  // macOS, installed: Finder's steps, no button. Run from source, and another system.
-  facts.platform = "darwin";
-  card = await open("mac");
-  t.check(card.text.includes("Gallery 已经出现在系统「打开方式」的候选里") && card.text.includes("在访达里选中一个这种文件 › 显示简介 › 打开方式 选 Gallery › 全部更改…") && card.buttons.length === 0 && card.names.startsWith("Markdown 文档"), "macOS, installed: the same first sentence and the formats, then Finder's steps, no button", JSON.stringify(card));
-  await flatShot("assoc-mac");
-  await closeCard(t);
-  facts.packaged = false;
-  card = await open("macSource");
-  t.check(card.text === "这一份 Gallery 是从源码运行的，没有登记到系统的「打开方式」里。装上桌面版的安装包就会登记。" && card.buttons.length === 0, "macOS, from source: said, no button", JSON.stringify(card));
-  await closeCard(t);
-  facts.platform = "linux";
-  card = await open("other");
-  t.check(card.text === "这个系统上，Gallery 还没有登记到「打开方式」里。" && card.buttons.length === 0, "another system: said, no button", JSON.stringify(card));
-  await closeCard(t);
+  // ---- macOS, installed: the 4.2 example ----
+  system.platform = "darwin";
+  now = await recheck();
+  md = rowOf(now, ".md .markdown");
+  t.check(now.state === "mac" && md.app === "Zed" && md.scope === "系统视为同一类型，一起设置" && md.gallery === "offered", "macOS: Markdown's default is Zed, .md and .markdown one type, set together", JSON.stringify(md));
+  t.check(rowOf(now, ".jsonl .ndjson").scope === "系统分开记，要分别设置", "two types to the system: set each", JSON.stringify(rowOf(now, ".jsonl .ndjson")));
+  t.check(now.file?.own === "false" && now.file.text === "当前文件「a.md」用 Zed 打开，和Markdown 文档的默认应用一样。", "the current file opens with Zed, like the type", JSON.stringify(now.file));
+  const mac = calls.osascript.at(-1);
+  t.check(mac.file === "/usr/bin/osascript" && JSON.stringify(mac.args.slice(0, 3)) === JSON.stringify(["-l", "JavaScript", "-e"]) && mac.args[3] === desktopAssoc.MAC_QUERY && /[\\/]a\.md$/.test(mac.asked.file) && mac.asked.bundlePath === "/Applications/Gallery.app", "macOS is asked by osascript, the constant script, with the file", JSON.stringify(mac.asked));
+  t.check(JSON.stringify(now.steps) === JSON.stringify(["仅这个文件", "所有同类文件"]) && now.stepsText.includes("按 ⌘I 打开「显示简介」") && now.stepsText.includes("「全部更改…」") && !now.primary.length, "Finder's steps for one file and for all, no settings button", now.stepsText);
+  // Only a.md given Gallery (显示简介 › 打开方式, without 全部更改).
+  system.mac.files["a.md"] = system.mac.gallery;
+  now = await returned();
+  md = rowOf(now, ".md .markdown");
+  t.check(md.app === "Zed" && now.file?.own === "true" && now.file.text === "当前文件「a.md」单独指定了用 Gallery 打开；Markdown 文档的默认应用仍是 Zed。", "one file given Gallery: Markdown's default is still Zed, and the page says that file has its own choice", JSON.stringify({ md, file: now.file }));
+  await flatShot("assoc-mac-own-file");
+  await show("b.md");
+  now = await open("mac");
+  t.check(rowOf(now, ".md .markdown").app === "Zed" && now.file?.own === "false" && now.file.text.includes("「b.md」用 Zed 打开"), "the other Markdown file still opens with Zed", JSON.stringify(now.file));
+  const before = Object.fromEntries(now.rows.map((one) => [one.exts, one.app]));
+  // 全部更改…: the type's default is Gallery.
+  system.mac.defaults["net.daringfireball.markdown"] = system.mac.gallery;
+  now = await returned();
+  md = rowOf(now, ".md .markdown");
+  t.check(md.app === "Gallery" && md.gallery === "default" && md.galleryText === "已是默认" && now.file?.text.includes("「b.md」用 Gallery 打开"), "after 全部更改, read again: Markdown's default is Gallery, b.md opens with it", JSON.stringify({ md, file: now.file }));
+  t.check(now.rows.filter((one) => one.exts !== ".md .markdown").every((one) => one.app === before[one.exts]) && rowOf(now, ".json").app === "Zed" && rowOf(now, ".csv").app === "Microsoft Excel", "JSON, CSV and every other type as they were", JSON.stringify(now.rows));
+  await fs.writeFile(path.join(folder.root, "c.md"), "# C\n\n新建的一份。\n");
+  await page.evaluate(() => document.querySelector('.settings-page .settings-close')?.click());
+  t.check(await waitFor(t, async () => Boolean(await page.$(row("c.md"))), 15000), "a new Markdown file listed");
+  await show("c.md");
+  now = await open("mac");
+  t.check(now.file?.own === "false" && now.file.text === "当前文件「c.md」用 Gallery 打开，和Markdown 文档的默认应用一样。", "a new Markdown file opens with Gallery too", JSON.stringify(now.file));
+  await flatShot("assoc-mac-all");
+
+  // macOS from source, another system.
+  system.packaged = false;
+  now = await recheck();
+  t.check(now.state === "macSource" && now.intro.startsWith("这一份 Gallery 是从源码运行的") && now.steps.length === 0, "macOS from source: said, no steps", JSON.stringify(now).slice(0, 200));
+  system.platform = "linux";
+  now = await recheck();
+  t.check(now.state === "other" && now.intro === "这个系统上，Gallery 还没有登记到「打开方式」里。" && now.rows.length === 0 && JSON.stringify(now.buttons) === "[]", "another system: one sentence", JSON.stringify(now));
+
+  // Found by its old name in 搜索设置.
+  await page.evaluate(() => document.querySelector('.settings-page .settings-close')?.click());
+  await openSettingsSection(t, "general");
+  await page.type(".settings-search input", "默认打开方式");
+  t.check(await waitFor(t, () => page.evaluate(() => [...document.querySelectorAll(".settings-hits [role=option]")].some((hit) => hit.textContent.includes("默认打开方式"))), 3000), "搜索设置 finds it by 默认打开方式");
+  await page.keyboard.press("Enter");
+  t.check(await waitFor(t, async () => (await assocNow(t)) !== null, 5000), "…and Enter opens 文件关联");
   t.check(settings.length === 1, "the shell was given the settings page once in all (the one click)", JSON.stringify(settings));
 }
 

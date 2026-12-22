@@ -11,6 +11,7 @@ import { guardDrops } from '../../shared/drop-guard.mjs';
 import { guardNavigation } from '../../shared/link-guard.mjs';
 import { startDesktopFrame } from './desktopFrame';
 import { startTabSession } from './state/tabSession';
+import { sweepHandoffs, takeHandoff } from './state/windowHandoff';
 
 document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
 
@@ -19,6 +20,11 @@ startDesktopFrame();
 
 // 上次的标签恢复（重新载入：桌面版、浏览器版都是；重启：桌面版），标签变了就留下，桌面版外壳从系统打开的文件开成标签（state/tabSession.ts）
 startTabSession();
+
+// 另一个窗口把一个标签移过来（地址带 ?handoff=，state/windowHandoff.ts）：接下读者的位置、去掉地址上的参数，打开以后告诉那个窗口接管了没有；
+// 顺手清掉过期的交接记录
+takeHandoff(location.search, location.hash);
+sweepHandoffs();
 
 // 这个标签页打开着什么，报给本机的服务（gallery status）
 startPresence();

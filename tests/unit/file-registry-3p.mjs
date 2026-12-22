@@ -4,9 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { PerformanceObserver, performance } from "node:perf_hooks";
 import { CROSS_RECENT, matchFiles } from "../../src/core/documents/registry.mjs";
 import { ORIGIN_FILE } from "../../src/core/documents/state.mjs";
-import { newFolderId } from "../../src/core/ids.mjs";
+import { newFileId, newFolderId } from "../../src/core/ids.mjs";
 import { createDocumentStates } from "../../src/server/document-states.mjs";
 import { MISSING_KEPT, contentEvidence, createFileRegistry, evidenceAt } from "../../src/server/file-registry.mjs";
 import { fileReferences, moveReferences, referencesTo } from "../../src/server/file-references.mjs";
@@ -294,6 +295,158 @@ try {
     assert.equal(await there.recover(other, { root: t.roots[t.A] }), 0, "done again: nothing (its record is there)");
     await there.close();
     assert.equal(ORIGIN_FILE, "origin.json");
+  }
+
+  // ---------- origin.json over 160,000 records: documents/ read once, the loop never one long block (052-ft5-origins) ----------
+  // A folder's first read: syncOrigins looks at every record once. It reads documents/ once (keptIds) and asks has() with what it
+  // read, so a record with no folder there is passed without a look at the disk, and it lets the event loop turn every 2,000
+  // records: its longest synchronous stretch is a few ms, not the 3.3 s of 160,000 existsSync in a row (052-ft5-report). Those
+  // with something kept still have their origin.json written; one of no history (none, an empty folder, origin.json alone) not.
+  {
+    const COUNT = 160_000;
+    const data = path.join(temporary, "origins-160k", "data");
+    const root = path.join(temporary, "origins-160k", "root");
+    await fs.mkdir(root, { recursive: true });
+    const folder = newFolderId();
+    const ids = Array.from({ length: COUNT }, () => newFileId());
+    let next = 0;
+    const real = createDocumentStates({ data });
+    const kept = [ids[0], ids[COUNT >> 1], ids[COUNT - 1]];
+    for (const id of kept) await write(path.join(real.folder(id), "history", "20261221T000000000Z-cccccccccccccccc.html"), "v");
+    const originAlone = ids[1];
+    const stale = `${JSON.stringify({ version: 1, folderId: folder, relativePath: "elsewhere.md", nativeId: null, root, at: "2026-12-01T00:00:00.000Z" }, null, 1)}\n`;
+    await write(path.join(real.folder(originAlone), ORIGIN_FILE), stale);
+    const empty = ids[2];
+    await fs.mkdir(real.folder(empty), { recursive: true });
+    // The pass watched from its first step (keptIds, or has where there is none) to its last has(): a ticker of setImmediate
+    // (one turn of the loop each) gives each stretch between two turns; the stretch the pass is in when it ends counts. A
+    // collection of V8's inside a stretch (a scavenge of the young records' strings: 17 to 27 ms, measured) is the heap's, not the
+    // loop's: the limit is held to each stretch less the collections in it, the whole one said beside.
+    const collections = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) collections.push([entry.startTime, entry.duration]);
+    });
+    observer.observe({ entryTypes: ["gc"] });
+    const stretches = [];
+    let calls = 0;
+    let withSet = 0;
+    let longest = 0;
+    let last = 0;
+    let ticking = false;
+    let started = 0;
+    let ended = 0;
+    const writes = [];
+    let finish;
+    const done = new Promise((resolve) => (finish = resolve));
+    const tick = () => {
+      const at = performance.now();
+      longest = Math.max(longest, at - last);
+      if (at - last > 1) stretches.push([last, at]);
+      last = at;
+      if (ticking) setImmediate(tick);
+    };
+    const start = () => {
+      if (started) return;
+      started = last = performance.now();
+      ticking = true;
+      setImmediate(tick);
+    };
+    const states = Object.freeze({
+      ...real,
+      keptIds: async () => {
+        start();
+        return real.keptIds();
+      },
+      has: (fileId, among) => {
+        start();
+        if (among instanceof Set) withSet++;
+        const answer = real.has(fileId, among);
+        if (++calls === COUNT) {
+          ended = performance.now();
+          longest = Math.max(longest, ended - last);
+          stretches.push([last, ended]);
+          ticking = false;
+          finish();
+        }
+        return answer;
+      },
+      origin: (...args) => {
+        const written = real.origin(...args);
+        writes.push(written);
+        return written;
+      },
+    });
+    const reg = createFileRegistry({ data, rootOf: (id) => (id === folder ? root : null), states, logger: quiet, newId: () => ids[next++] ?? newFileId() });
+    const present = new Map(Array.from({ length: COUNT }, (_, at) => [`b${Math.floor(at / 10_000)}/d${Math.floor(at / 100) % 100}/n${at}.md`, "markdown"]));
+    await reg.reconcile(folder, present, { full: true, statOf: async () => ({ size: 10, mtimeMs: 5, ino: null, dev: "1" }) });
+    assert.equal(next, COUNT, "every record made of the ids given");
+    await done;
+    await Promise.all(writes);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the observer's last entries
+    observer.disconnect();
+    const own = Math.max(...stretches.map(([from, to]) => to - from - collections.filter(([at, ms]) => at >= from && at + ms <= to + 1).reduce((sum, [, ms]) => sum + ms, 0)));
+    assert.ok(own <= 50, `syncOrigins over ${COUNT} records: its longest synchronous stretch ${own.toFixed(1)} ms (at most 50; ${longest.toFixed(1)} ms with V8's collections)`);
+    assert.equal(withSet, COUNT, "every record asked with the ids documents/ held (no existsSync for those not there)");
+    for (const id of kept) {
+      const origin = await real.originOf(id);
+      assert.deepEqual([origin?.folderId, origin?.relativePath, origin?.root], [folder, reg.get(id).relativePath, root], "origin.json written where something is kept");
+    }
+    assert.equal(await fs.readFile(path.join(real.folder(originAlone), ORIGIN_FILE), "utf8"), stale, "a folder of origin.json alone: nothing kept, not written again");
+    assert.deepEqual(await fs.readdir(real.folder(empty)), [], "an empty folder: nothing kept, no origin.json made");
+    assert.equal(await real.originOf(ids[3]), null, "no folder: none made");
+    assert.equal((await fs.readdir(path.join(data, "documents"))).length, 5, "documents/ holds the five folders it held, no other");
+    console.log(`file-registry-3p: syncOrigins over ${COUNT} records, ${(ended - started).toFixed(0)} ms, longest stretch ${own.toFixed(1)} ms (${longest.toFixed(1)} ms with V8's collections)`);
+    await reg.close();
+    await fs.rm(path.join(temporary, "origins-160k"), { recursive: true, force: true });
+  }
+
+  // No documents/ yet: the same empty snapshot as an empty directory. Other failures still check each record on disk.
+  {
+    const lone = createDocumentStates({ data: path.join(temporary, "origins-none", "data") });
+    assert.equal(await lone.keptIds(), null, "a missing data folder cannot confirm that there is no history");
+    await fs.mkdir(lone.data, { recursive: true });
+    const first = await lone.keptIds();
+    assert.deepEqual(first, new Set(), "a fresh data folder skips per-record disk checks even before the first history");
+    const later = newFileId();
+    await write(path.join(lone.folder(later), "history", "x.html"), "v");
+    assert.equal(lone.has(later, first), false, "the snapshot stays empty for the first pass");
+    assert.equal(lone.has(later, await lone.keptIds()), true, "the next pass sees history made since that snapshot");
+    await write(path.join(temporary, "origins-file", "data", "documents"), "not a folder");
+    assert.equal(await createDocumentStates({ data: path.join(temporary, "origins-file", "data") }).keptIds(), null, "documents/ a file: null");
+    const some = createDocumentStates({ data: path.join(temporary, "origins-some", "data") });
+    const [withHistory, alone] = [newFileId(), newFileId()];
+    await write(path.join(some.folder(withHistory), "history", "x.html"), "v");
+    await write(path.join(some.folder(alone), ORIGIN_FILE), "{}");
+    const read = await some.keptIds();
+    assert.deepEqual([...read].sort(), [withHistory, alone].sort(), "the folders under documents/, by name");
+    assert.equal(some.has(withHistory, read), true, "among them, something kept: kept");
+    assert.equal(some.has(alone, read), false, "among them, origin.json alone: nothing kept (looked at as before)");
+    assert.equal(some.has(withHistory, new Set()), false, "not among them: nothing kept, the disk not looked at");
+    assert.equal(some.has(withHistory), true, "asked alone: the disk as before");
+    for (const [name, failing] of [["null", async () => null], ["throws", () => { throw new Error("EACCES"); }]]) {
+      const t = await pair(`origins-fallback-${name}`);
+      let asked = 0;
+      let withSet = 0;
+      const states = Object.freeze({ ...t.states, keptIds: failing, has: (fileId, among) => { asked++; if (among) withSet++; return t.states.has(fileId, among); } });
+      const reg = createFileRegistry({ data: t.data, rootOf: (id) => t.roots[id] ?? null, states, logger: quiet });
+      await write(t.at(t.A, "kept.md"), long("# kept"));
+      await write(t.at(t.A, "bare.md"), long("# bare"));
+      const list = new Map([["kept.md", "markdown"], ["bare.md", "markdown"]]);
+      const sync = () => reg.reconcile(t.A, list, { full: true, statOf: (relative) => evidenceAt(t.at(t.A, relative)) });
+      await sync();
+      const keptId = reg.at(t.A, "kept.md").fileId;
+      await write(path.join(t.states.folder(keptId), "history", "20261221T000000000Z-cccccccccccccccc.html"), "v");
+      await fs.rename(t.at(t.A, "kept.md"), t.at(t.A, "moved.md"));
+      list.delete("kept.md");
+      list.set("moved.md", "markdown");
+      await sync();
+      const until = Date.now() + 3000;
+      while ((await t.states.originOf(keptId))?.relativePath !== "moved.md" && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal((await t.states.originOf(keptId))?.relativePath, "moved.md", `documents/ not read (keptIds ${name}): its origin.json written all the same`);
+      assert.equal(await t.states.originOf(reg.at(t.A, "bare.md").fileId), null, "and none for one of no history");
+      assert.ok(asked >= 3 && withSet === 0, `each record asked of the disk (${asked} asked, ${withSet} with a set)`);
+      await reg.close();
+    }
   }
   console.log("file-registry-3p ok");
 } finally {

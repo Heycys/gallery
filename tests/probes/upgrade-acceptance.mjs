@@ -64,7 +64,7 @@ const places = {
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: places.data, GALLERY_ASSETS_DIR: places.assets, GALLERY_DEFAULT_WORKSPACE: places.home, GALLERY_SYSTEM_TRASH: places.trash,
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_LANGUAGE: "zh", GALLERY_NO_UPDATE_CHECK: "1",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_LANGUAGE: "zh", GALLERY_NO_UPDATE_CHECK: "1",
   GALLERY_NO_WELCOME: "1", // no welcome tour over the migration card it clicks (src/shared/welcome.mjs)
   GALLERY_VITE_CACHE_DIR: path.join(base, "vite-cache"), // not node_modules/.vite, which 8080's Vite uses
 };

@@ -289,6 +289,12 @@ async function sweepOnce(key, sweep) {
   await sweep();
 }
 const sweepTmp = (tmp) => sweepOnce(`tmp ${path.resolve(tmp)}`, () => sweepTemp(tmp));
+/**
+ * Whether `name` (a file's name, no folder) is the temp file of one of Gallery's own writes beside the file it replaces
+ * (`.<name>.<pid>.<time>.<hex>.tmp`, tempFor: a dot name the scan and the watcher pass over): no file of the folder's that anyone
+ * made, and no sign that 全部文件 lists more than the column (1.3 of the 0.5.2 file tree).
+ */
+export const isWriteTemp = (name) => /^\..+\.\d+\.\d+\.[0-9a-f]{6}\.tmp$/.test(name);
 async function tempFor(absolute, tmp, platform = process.platform) {
   const name = `${process.pid}.${Date.now()}.${randomBytes(3).toString("hex")}.tmp`;
   await sweepOnce(`beside ${absolute}`, () => sweepBeside(absolute));

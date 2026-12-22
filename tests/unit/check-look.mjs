@@ -113,7 +113,7 @@ let looked = "the text-only checks and a browser that does not start";
   const gallery = async (args, { env = {}, cwd = folder } = {}) => {
     const all = {
       ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(root, "home"), GALLERY_ASSETS_DIR: path.join(root, "assets"), GALLERY_SYSTEM_TRASH: path.join(root, "trash"),
-      GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...env,
+      GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", ...env,
     };
     delete all.GALLERY_WORKSPACE;
     try {

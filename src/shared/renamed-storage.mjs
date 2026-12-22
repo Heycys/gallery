@@ -69,6 +69,8 @@ export const NEW_KEYS = {
   webWidths: "gallery:web-widths", // editor/page/web-page.mjs (MF-4): the width each plain page of a folder is previewed at, by its file id, { <file id>: "desktop" | "tablet" | "phone" } (a page at the window's width has none), the 200 last kept
   pdfPlaces: "gallery:pdf-places", // workbench/app/features/preview/pdf-place.ts (the media plan's P5b): where each PDF was read, by its folder id and path (a file looked at by itself: its grant id), { <key>: { page, at, scale, panel } }, the 200 last kept
   tabs: "gallery-workbench:tabs", // sessionStorage, workbench/app/state/tabSession.ts (TB8, the desktop app): the window's tabs ({ v, active, tabs }: state/tabs.ts serialize), for the page loaded again (Ctrl+R, F5) to open the same tabs (one window's, while it is open)
+  handoff: "gallery-workbench:handoff:", // a prefix, the id after it: workbench/app/state/windowHandoff.ts (0.5.2), a tab moved to another window ({ v, id, at, hash, target, title, view, version }), read and removed by the window it is moved to, gone after 60 s
+  agentTexts: "gallery:agent-texts", // sessionStorage, workbench/app/features/annotate/deliveries.ts (0.5.2): the last 10 notes sent to an Agent, [delivery id, text], so a failed one can be sent again (one tab's)
 };
 /** IndexedDB, new and old names (the workbench's chosen export folder: workspace/exportFolder.ts). */
 export const DATABASES = { workbench: "gallery-workbench" };

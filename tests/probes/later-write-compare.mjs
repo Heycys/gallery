@@ -100,7 +100,7 @@ async function startServer(build, root) {
   const dirs = Object.fromEntries(["data", "home", "assets", "trash", "tmp"].map((name) => [name, path.join(root, name)]));
   for (const dir of Object.values(dirs)) await fs.mkdir(dir, { recursive: true });
   const port = await freePort();
-  const env = { ...process.env, TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash, GALLERY_NO_BROWSER: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_NO_PACKS: "1" };
+  const env = { ...process.env, TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_NO_PACKS: "1" };
   const child = spawn(process.execPath, ["--max-old-space-size=2048", path.join(build, "dist", "server.mjs"), "--port", String(port)], { cwd: dirs.tmp, env, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];
   child.stdout.on("data", (chunk) => output.push(String(chunk)));

@@ -12,13 +12,14 @@ import { offers } from "../profile.mjs";
 // type (its `markdown`, tried in rules.mjs) at a block's start converts it at once, what was typed
 // being removed in the same undo step; "**text**" or "`text`" closed at the caret becomes bold or code through
 // marks.mjs formatRange, and what is typed next goes after the new element. A "/" typed into an
-// empty block opens the "/" menu (slash-menu/), and an "@" the "@" menu (at-menu/), each of which then
+// empty block opens the "/" menu (slash-menu/), and an "@" or a second bracket of "[[" (【【 and ［［ too:
+// at-menu/wiki.mjs openerOf, which reads `before` and `data`) the "@" menu (at-menu/), each of which then
 // follows what is typed. Each opens on what was typed (`data`, the input's or a composition's end) and on
-// nothing else: a "/", "、" or "@" the caret merely comes to stand after (a deletion, a cut, an undo, a
-// paste, the arrow keys, a click: no `data`) opens none.
+// nothing else: a "/", "、", "@" or "[[" the caret merely comes to stand after (a deletion, a cut, an undo,
+// a paste, the arrow keys, a click: no `data`) opens none.
 
 /**
- * slash: the "/" menu (slash-menu/); at: the "@" menu (at-menu/). convert(host, type, typed): turn a text block into another
+ * slash: the "/" menu (slash-menu/); at: the "@" and "[[" menu (at-menu/). convert(host, type, typed): turn a text block into another
  * type as one undo step, `typed` (a range of what was typed) taken away first (editor.mjs
  * convertHost; a fourth argument, what else that step does to the converted block). recordStep(host,
  * before): a change of a block's text as its own undo step (history.mjs).

@@ -21,6 +21,12 @@ process.env.NODE_DISABLE_COMPILE_CACHE ||= "1";
 // Nor installs Gallery's own block packs (src/shared/block-packs.mjs installOfficialPacks): the tests of
 // the packs ask for them (tests/unit/block-packs.mjs).
 process.env.GALLERY_NO_PACKS ||= "1";
+// No program of the system is started: no browser, and no file manager or external editor for a 在文件夹中显示 or 在外部编辑器中打开
+// a test asks of a server (src/workbench/reveal.mjs: GALLERY_NO_BROWSER alone no longer holds those back). The tests of what would
+// start say their own env (tests/unit/reveal.mjs, external-editor.mjs).
+process.env.GALLERY_NO_SYSTEM_OPEN ||= "1";
+// 发送给 Agent's tools are the fake one alone (src/server/agents/providers.mjs): no test reaches the user's own Codex or Claude Code.
+process.env.GALLERY_AGENTS ||= "fake";
 // The data folder (src/shared/gallery-paths.mjs dataDirectory: the registries of folders and files, what Gallery keeps of each
 // document, the server's announcement), which every command and server writes, is a folder of the tests' in the system's
 // temporary folder: one for each test file run (its children inherit it), taken away when it ends, so that one test file's

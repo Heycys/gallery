@@ -15,7 +15,7 @@ import { holdPeek } from '../../state/sidebar';
 import { workspaceStore } from '../../workspace/store';
 import { ExtensionSettings, extensionHint } from '../extensions/ExtensionSettings';
 import { ComponentSettings } from './ComponentSettings';
-import { hasFileAssoc } from './FileAssoc';
+import { FileAssocSettings, hasFileAssoc, hasOpenedFiles, openedFilesLabel } from './FileAssoc';
 import { Agent, Appearance, Editing, Files, General, Reading, Skill, About, themes, densities, useSettingHints } from './SettingsPages';
 import { hasUpdate, updateStore } from './update-check';
 import './settings.css';
@@ -33,8 +33,13 @@ const sections: Section[] = [
   { id: 'general', icon: 'sliders', name: t('常规'), fields: [
     ['language', t('界面语言')], ['quietNotices', t('减少通知')], ['startup', t('开机自启动')], ['shortcut-settings', t('常用快捷键')],
     ['shortcut-search', t('搜索文档')], ['shortcut-sidebar', t('切换侧边栏')],
-    ...(hasFileAssoc() ? [['association', t('默认打开方式…')] as [string, string]] : []),
   ] },
+  // 文件关联（桌面版的窗口里才有，FileAssoc.tsx）：每种格式现在的默认应用、Gallery 能不能打开、怎么改；最上面一行是系统交来的文件开在哪
+  // （「从资源管理器打开的文件」，0.5.2，外壳有 openedFiles 时）
+  ...(hasFileAssoc() || hasOpenedFiles() ? [{ id: 'association', icon: 'link', name: t('文件关联'), fields: [
+    ...(hasOpenedFiles() ? [['openedFiles', openedFilesLabel()], ['openedFiles', t('独立小窗口')], ['openedFiles', t('小窗口')]] as Field[] : []),
+    ...(hasFileAssoc() ? [['association', t('默认应用')], ['association', t('默认打开方式')], ['association', t('打开方式')], ['association', t('重新检测')]] as Field[] : []),
+  ] } as Section] : []),
   { id: 'reading', icon: 'outline', name: t('阅读与预览'), fields: [
     ['outlineCollapsed', t('收起目录')], ['outlineWidth', t('目录宽度')], ['outlineWidth', t('文档目录')],
     ['backdrop', t('图片背景')], ...choices('backdrop', BACKDROPS),
@@ -44,7 +49,7 @@ const sections: Section[] = [
     ['showChangesRemoved', t('标出删除内容')], ['historyChanges', t('历史版本对比')],
   ] },
   { id: 'agent', icon: 'fileText', name: t('写作偏好'), fields: [['writing', t('编辑偏好')], ['writing', t('写作与 Agent')]] },
-  { id: 'components', icon: 'blocks', name: t('组件列表'), fields: [['builtin', t('内置块')], ['custom', t('自定义块')], ['import', t('导入块包')]] },
+  { id: 'components', icon: 'blocks', name: t('组件列表'), fields: [['builtin', t('内置块')], ['newBlocks', t('自动记忆新建偏好')], ['newBlocks', t('新建块的默认样式')], ['custom', t('自定义块')], ['import', t('导入块包')], ['iconTheme', t('文件图标')], ['iconTheme', t('文件图标主题')]] },
   { id: 'extensions', icon: 'puzzle', name: t('扩展列表'), fields: [['install', t('安装扩展')], ['', t('扩展设置')], ['', t('拓展列表')]] },
   { id: 'files', icon: 'trash', name: t('回收区'), fields: [['trashLimit', t('单项保留上限')], ['trash', t('恢复')], ['trash', t('移到系统回收站')], ['trash', t('清空回收区')]] },
   { id: 'skill', icon: 'ai', name: t('安装 Skill'), fields: [['skill', t('安装 Skill')], ['skill', 'Agent Skill']] },
@@ -53,7 +58,7 @@ const sections: Section[] = [
   ] },
 ];
 const pages = { appearance: Appearance, general: General, reading: Reading, editing: Editing, agent: Agent, components: ComponentSettings,
-  extensions: ExtensionSettings, files: Files, skill: Skill, about: About };
+  extensions: ExtensionSettings, files: Files, association: FileAssocSettings, skill: Skill, about: About };
 
 function matched(label: string, query: string) {
   const i = label.toLowerCase().indexOf(query);

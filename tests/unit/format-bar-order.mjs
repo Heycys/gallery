@@ -11,11 +11,12 @@ const text = (order) => `${order.bar.join()} | ${order.more.join()}`;
 
 // The defaults, as the user listed them (2026-12-16) and swapped back (2026-12-18: 链接 and 代码, 批注 and 公式 change places): a
 // Gallery document's bar brush, color, bold, underline / clear, 代码, 公式 (更多 the eighth place), its 更多 复制为富文本, 链接, 批注,
-// 删除线, 斜体, 脚注, 详情卡片; a Markdown page's brush, bold, italic, strike / clear, 代码, 公式, its 更多 链接, 批注.
+// 删除线, 斜体, 脚注, 详情卡片; a Markdown page's brush, bold, italic, strike / clear, 代码, 公式, its 更多 链接, 批注 (and since
+// 052-md-marks 文字颜色 and 下划线 last: the bar the user's as it was).
 assert.deepEqual(FROM_SELECTION.map(({ type }) => type), ["mdFootnote", "dialog"], "脚注 before 详情卡片 (their rank)");
 assert.equal(text(defaultOrder("gallery")), "brush,color,bold,underline,clear,code,formula | rich,link,annotate,strike,italic,mdFootnote,dialog");
 // (高亮 first in 更多: an Obsidian vault's page alone has it, bar.mjs `has`; the bar the user's seven.)
-assert.equal(text(defaultOrder("markdown")), "brush,bold,italic,strike,clear,code,formula | highlight,link,annotate");
+assert.equal(text(defaultOrder("markdown")), "brush,bold,italic,strike,clear,code,formula | highlight,link,annotate,color,underline");
 assert.equal(BAR_PLACES, 7, "two rows of four, 更多 the last");
 assert.equal(PREFERENCES[ORDERS.gallery.key], "", "kept as a preference, the default an empty word");
 assert.equal(PREFERENCES[ORDERS.markdown.key], "");
@@ -28,7 +29,7 @@ assert.equal(orderText("gallery", defaultOrder("gallery")), "");
 const before = { bar: ["brush", "color", "bold", "underline", "clear", "link", "annotate"], more: ["rich", "code", "formula", "strike", "italic", "mdFootnote", "dialog"] };
 assert.equal(orderText("gallery", before), "brush,color,bold,underline,clear,link,annotate|rich,code,formula,strike,italic,mdFootnote,dialog");
 assert.ok(sameOrder(parseOrder("gallery", orderText("gallery", before)), before), "a reader's order kept as he left it");
-assert.equal(text(parseOrder("markdown", "brush,bold,italic,strike,clear,link,annotate|highlight,code,formula")), "brush,bold,italic,strike,clear,link,annotate | highlight,code,formula");
+assert.equal(text(parseOrder("markdown", "brush,bold,italic,strike,clear,link,annotate|highlight,code,formula")), "brush,bold,italic,strike,clear,link,annotate | highlight,code,formula,color,underline", "a reader's order of before 052-md-marks: 文字颜色 and 下划线 at its 更多's end");
 const mine = { bar: ["bold", "brush", "color", "underline", "italic", "link", "annotate"], more: ["clear", "rich", "code", "formula", "strike", "mdFootnote", "dialog"] };
 assert.equal(orderText("gallery", mine), "bold,brush,color,underline,italic,link,annotate|clear,rich,code,formula,strike,mdFootnote,dialog");
 assert.ok(sameOrder(parseOrder("gallery", orderText("gallery", mine)), mine), "read back as kept");
@@ -37,10 +38,10 @@ assert.ok(sameOrder(parseOrder("gallery", orderText("gallery", mine)), mine), "r
 assert.equal(text(parseOrder("gallery", "bold,nope,bold,brush|code")), "bold,brush,color,underline,clear,formula | code,rich,link,annotate,strike,italic,mdFootnote,dialog");
 assert.equal(text(parseOrder("gallery", "bold,brush,italic,strike,code,formula,rich|")), "bold,brush,italic,strike,code,formula,rich | color,underline,clear,link,annotate,mdFootnote,dialog");
 for (const junk of ["", "|", "nonsense", "a,b|c", null, undefined, 12]) assert.ok(sameOrder(parseOrder("gallery", junk), defaultOrder("gallery")), `the default for ${JSON.stringify(junk)}`);
-// A Markdown page's order knows no color, underline or block of selected text.
-assert.equal(text(parseOrder("markdown", "color,bold,underline|dialog,code")), "bold,brush,italic,strike,clear,formula | code,highlight,link,annotate");
+// A Markdown page's order knows no block of selected text (its color and underline since 052-md-marks, where the reader put them).
+assert.equal(text(parseOrder("markdown", "color,bold,underline|dialog,code")), "color,bold,underline,brush,italic,strike,clear | code,formula,highlight,link,annotate");
 // More than seven on the bar: the rest first in 更多.
-assert.equal(text(parseOrder("markdown", "brush,bold,italic,strike,clear,link,annotate,code|formula")), "brush,bold,italic,strike,clear,link,annotate | code,formula,highlight");
+assert.equal(text(parseOrder("markdown", "brush,bold,italic,strike,clear,link,annotate,code|formula")), "brush,bold,italic,strike,clear,link,annotate | code,formula,highlight,color,underline");
 
 // Moves, from the 2026-12-16 default (批注 on the bar, which a page of its own has not: what follows needs it there). On the bar:
 // the others give way.
@@ -104,7 +105,7 @@ for (const id of [...shown.bar, ...shown.more]) for (const part of ["bar", "more
 }
 // None on the bar is never shown, nor read back: the first of 更多 stands there.
 assert.equal(text(shownOrder({ bar: [], more: ["code", "bold"] }, () => true)), "code | bold");
-assert.equal(text(parseOrder("markdown", "|bold,brush,italic,strike,clear,link,annotate,code,formula")), "bold | brush,italic,strike,clear,link,annotate,code,formula,highlight");
+assert.equal(text(parseOrder("markdown", "|bold,brush,italic,strike,clear,link,annotate,code,formula")), "bold | brush,italic,strike,clear,link,annotate,code,formula,highlight,color,underline");
 // The bar's rows by its buttons: one of four (更多 its last) for three or fewer, two from four.
 assert.deepEqual([1, 2, 3, 4, 5, 7].map(barRows), [1, 1, 1, 2, 2, 2]);
 

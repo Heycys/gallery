@@ -1,6 +1,7 @@
 import { fileLanguage } from "../shared/file-language.mjs";
 import { inLanguage, t } from "../shared/i18n/index.mjs";
 import { MD_NOTES_WORDS } from "../shared/md-notes.mjs";
+import { noteJson } from "../shared/note-json.mjs";
 import { statusOf } from "../shared/note-status.mjs";
 import { WEB_ELEMENT_KINDS, WEB_ELEMENT_KINDS_EN, webPathWords } from "../shared/web-notes.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
@@ -380,7 +381,7 @@ async function list(slug, json, all = false) {
   if (answer.kind === "web") {
     const shown = shownOf(answer.items, all);
     // An element's or an area's (W5): what it is (its kind, tag, selector), the path it was at on the page, an area's place in it.
-    const notes = shown.items.map((item) => ({ id: item.id, text: item.text, quote: item.quote, prefix: item.prefix, suffix: item.suffix, ...(item.target ? { target: item.target, element: item.element, path: item.path ?? null, ...(item.area ? { area: item.area } : {}), ...(item.scripted ? { scripted: item.scripted } : {}), ...(item.readdressed ? { readdressed: true } : {}) } : {}), line: item.line, column: item.column, offset: item.offset, source: item.state, version: item.version, status: statusOf(item), ...(item.again ? { again: item.again } : {}), ...(item.reviewAt ? { reviewAt: item.reviewAt } : {}), ...(item.resolvedAt ? { resolvedAt: item.resolvedAt } : {}), created: item.created, updated: item.updated }));
+    const notes = shown.items.map((item) => noteJson("web", item));
     if (json) return void console.log(JSON.stringify({ document: slug, kind: "web", title: answer.title, file: fileDoc?.file ?? answer.path, notes, ...(shown.hidden?.resolved ? { hidden: shown.hidden } : {}), ...(answer.others ? { galleryNotes: answer.others } : {}) }, null, 2));
     for (const line of webNoteLines(slug, { title: answer.title, ...shown })) console.log(line);
     // A Gallery document's notes kept in its state while the file reads as a plain page (its <head> lost gallery:format): said.
@@ -394,7 +395,7 @@ async function list(slug, json, all = false) {
     if (json) {
       const read = answer.why ? null : await (await import("./markdown-docs.mjs")).readMarkdown(fileDoc.file).catch(() => null);
       const { versionOfRead } = await import("./locate.mjs");
-      const notes = shown.items.map((item) => ({ id: item.id, text: item.text, quote: item.quote, whole: item.whole, where: item.where, place: item.state ?? "found", ...(item.state === "ambiguous" ? { count: item.count } : {}), ...(typeof item.status === "string" ? { status: statusOf(item), ...(item.again ? { again: item.again } : {}), ...(item.reviewAt ? { reviewAt: item.reviewAt } : {}), ...(item.resolvedAt ? { resolvedAt: item.resolvedAt } : {}) } : { done: item.done === true }), lines: item.lines ?? null, stale: item.stale === true, created: item.created, updated: item.updated }));
+      const notes = shown.items.map((item) => noteJson("markdown", item));
       return void console.log(JSON.stringify({ document: slug, kind: "markdown", title: answer.title, file: fileDoc?.file ?? answer.path, version: versionOfRead(read), ...(answer.why ? { why: answer.why } : {}), ...(answer.unchecked ? { unchecked: answer.unchecked } : {}), notes, ...(shown.hidden?.resolved ? { hidden: shown.hidden } : {}) }, null, 2));
     }
     for (const line of markdownNoteLines(slug, { title: answer.title, ...shown, ...(answer.why ? { why: answer.why } : {}), ...(answer.unchecked ? { unchecked: answer.unchecked } : {}) })) console.log(line);
@@ -402,11 +403,9 @@ async function list(slug, json, all = false) {
   }
   const shown = shownOf(answer.items, all);
   // `place`: "found", or "lost" (its words gone) or "ambiguous" (in `count` places alike), kept all the same (W7); `status` where it
-  // stands in being acted on (W7 as a plain page's W6; `done` only from a server of before, whose notes keep none).
-  const standing = (item) => (typeof item.status === "string"
-    ? { status: statusOf(item), ...(item.again ? { again: item.again } : {}), ...(item.reviewAt ? { reviewAt: item.reviewAt } : {}), ...(item.resolvedAt ? { resolvedAt: item.resolvedAt } : {}) }
-    : { done: item.done === true });
-  const notes = shown.items.map((item) => ({ id: item.id, text: item.text, quote: item.quote, blocks: item.blocks, whole: item.whole, where: item.where, place: item.state ?? "found", ...(item.state === "ambiguous" ? { count: item.count } : {}), ...standing(item), created: item.created, updated: item.updated }));
+  // stands in being acted on (W7 as a plain page's W6; `done` only from a server of before, whose notes keep none): shared/note-json.mjs,
+  // what an extension's GET /__gallery/documents/notes answers too.
+  const notes = shown.items.map((item) => noteJson("gallery-html", item));
   // A file's "file" is the file itself (5a-C2: the folder runtime's answer names the edit service's place of it in the data folder).
   if (json) return void console.log(JSON.stringify({ document: slug, title: answer.title, file: fileDoc?.file ?? answer.path, notes, ...(shown.hidden?.resolved ? { hidden: shown.hidden } : {}) }, null, 2));
   for (const line of noteLines(slug, { title: answer.title, ...shown })) console.log(line);

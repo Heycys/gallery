@@ -1,55 +1,56 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 
-// The sidebar's 单独打开的文件 folded (src/workbench/app/features/sidebar/looseFold.ts, docs/workbench.md "The sidebar"; the rows themselves
-// are SidebarLoose.tsx, the scenario `looseFold` drives them in the browser): the order (what is there first, what is not at the end, each
-// in its own order) and what is shown folded (the first LOOSE_SHOWN and the one being looked at, how many are behind the 另外 N 个 row).
+// The sidebar's 临时文件 (src/workbench/app/features/sidebar/looseFold.ts, docs/workbench.md "The sidebar"; the rows themselves are
+// SidebarLoose.tsx, the scenario `tempFiles` drives them in the browser). Until 0.5.2 this section was 单独打开的文件: every file opened
+// by itself stayed, the ones there first by name, those gone last, more than ten folded behind 另外 N 个. The user's notes of 2026-12-20
+// (排查记录 3.2: three copies of Flow removed were still three rows side by side, which of them was gone not to be seen; 3.3 and 03 §1:
+// make it a list of the files last opened) made it the server's list of recent files (src/shared/recent-files.mjs, at most its limit),
+// so this holds the new rules: the order is the list's (the newest first; a file the list does not name not drawn, a key the rows do not
+// have skipped, rows of one name each their own); the ones whose files are gone are not among the others but behind one row
+// (N 个找不到的文件), drawn after a click (and 收起), the one being looked at drawn all the same. The limits are recent-files.mjs's
+// (tests/unit/recent-files.mjs holds them equal).
 
-const { LOOSE_SHOWN, foldLoose, orderLoose } = await import("../../src/workbench/app/features/sidebar/looseFold.ts");
+const { TEMP_DEFAULT, TEMP_LIMITS, foldLoose, orderLoose } = await import("../../src/workbench/app/features/sidebar/looseFold.ts");
 
-const row = (n, there = true) => ({ slug: `~r${n}/f${n}`, there, n });
-const rows = (count) => Array.from({ length: count }, (_, index) => row(index + 1));
+const row = (n, there = true, name = `f${n}`) => ({ key: `fp-${String(n).padStart(26, "a")}`, slug: `~r${n}/${name}`, there, n });
+const keys = (...ns) => ns.map((n) => `fp-${String(n).padStart(26, "a")}`);
 const ns = (list) => list.map((item) => item.n);
 
-assert.equal(LOOSE_SHOWN, 10, "ten rows folded (the plan: more than 10 shows 10 and 另外 N 个)");
+assert.equal(TEMP_DEFAULT, 10, "ten by default (排查记录 3.3)");
+assert.ok(TEMP_LIMITS.includes(5) && TEMP_LIMITS.includes(10), "设置上限数量 offers five and ten (the acceptance's)");
 
-// ---------- the order ----------
-assert.deepEqual(ns(orderLoose([row(1), row(2, false), row(3), row(4, false), row(5)])), [1, 3, 5, 2, 4], "the ones not there last, each side in its own order");
-assert.deepEqual(ns(orderLoose([row(1, false), row(2, false)])), [1, 2], "all gone: as they were");
-assert.deepEqual(ns(orderLoose([])), [], "none");
-const given = [row(2), row(1, false)];
-orderLoose(given);
-assert.deepEqual(ns(given), [2, 1], "the list given is not changed");
+// ---------- the order: the list's ----------
+const items = [row(1), row(2), row(3), row(4)];
+assert.deepEqual(ns(orderLoose(items, keys(3, 1, 4, 2))), [3, 1, 4, 2], "the list's order (the newest first), not the rows'");
+assert.deepEqual(ns(orderLoose(items, keys(4, 2))), [4, 2], "a row the list does not name (past its limit, an Agent's) not drawn");
+assert.deepEqual(ns(orderLoose(items, keys(9, 2, 8))), [2], "a key no row has (not read yet) skipped");
+assert.deepEqual(ns(orderLoose(items, [])), [], "an empty list: none");
+assert.deepEqual(ns(orderLoose([], keys(1, 2))), [], "no rows: none");
+orderLoose(items, keys(4, 3, 2, 1));
+assert.deepEqual(ns(items), [1, 2, 3, 4], "the rows given are not changed");
+// 排查记录 3.2: three copies of one name are three files, three ids: never one row.
+const flows = [row(1, false, "Flow.html"), row(2, false, "Flow.html"), row(3, false, "Flow.html")];
+assert.equal(orderLoose(flows, keys(1, 2, 3)).length, 3, "three rows of one name: three rows");
 
-// ---------- folded or not ----------
-for (const count of [0, 1, 9, 10]) {
-  const folded = foldLoose(rows(count), null, false);
-  assert.deepEqual(ns(folded.rows), ns(rows(count)), `${count} rows: all shown`);
-  assert.equal(folded.hidden, 0, `${count} rows: nothing behind a row`);
-}
-const twelve = foldLoose(rows(12), null, false);
-assert.deepEqual(ns(twelve.rows), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "12 rows: the first 10");
-assert.equal(twelve.hidden, 2, "…and 2 behind 另外 2 个");
-assert.deepEqual(ns(foldLoose(rows(12), null, true).rows), ns(rows(12)), "opened: all 12");
-assert.equal(foldLoose(rows(12), null, true).hidden, 0, "opened: no row behind");
-assert.equal(foldLoose(rows(11), null, false).hidden, 1, "11 rows: 10 and 另外 1 个");
-
-// The one being looked at stays in sight, after the first ten, in its own order.
-const looked = foldLoose(rows(12), "~r12/f12", false);
-assert.deepEqual(ns(looked.rows), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], "the 12th being looked at: shown folded as well");
-assert.equal(looked.hidden, 1, "…and one behind the row");
-assert.deepEqual(ns(foldLoose(rows(12), "~r5/f5", false).rows), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "one of the first ten being looked at: nothing more");
-assert.equal(foldLoose(rows(11), "~r11/f11", false).hidden, 0, "11 rows, the 11th being looked at: all shown, no 另外 0 个 row");
-assert.deepEqual(ns(foldLoose(rows(12), "~nothing/here", false).rows), ns(rows(12)).slice(0, 10), "a key that is no row's: as with none");
-assert.deepEqual(ns(foldLoose(rows(30), "~r30/f30", false).rows), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 30]);
-assert.equal(foldLoose(rows(30), "~r30/f30", false).hidden, 19);
-
-// What is not there is last, so folded it is what goes behind the row (the one being looked at excepted).
-const mixed = orderLoose([...rows(8), row(9, false), row(10), row(11), row(12, false)]);
-assert.deepEqual(ns(mixed), [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 9, 12]);
-assert.deepEqual(ns(foldLoose(mixed, null, false).rows), [1, 2, 3, 4, 5, 6, 7, 8, 10, 11], "two missing, the rest folded: the ones there first");
-assert.deepEqual(ns(foldLoose(mixed, "~r12/f12", false).rows), [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12], "…a missing one being looked at shown");
-const custom = foldLoose(rows(5), null, false, 3);
-assert.deepEqual([ns(custom.rows), custom.hidden], [[1, 2, 3], 2], "another limit");
+// ---------- what is drawn: the ones there; the ones gone behind a row ----------
+const all = (rows) => rows.every((each) => each.there);
+let folded = foldLoose(orderLoose(items, keys(1, 2, 3, 4)), null, false);
+assert.deepEqual([ns(folded.rows), folded.hidden, folded.missing], [[1, 2, 3, 4], 0, 0], "all there: all drawn, no row behind");
+assert.ok(all(folded.rows));
+const mixed = orderLoose([row(1), row(2, false), row(3), row(4, false), row(5)], keys(5, 4, 3, 2, 1));
+folded = foldLoose(mixed, null, false);
+assert.deepEqual([ns(folded.rows), folded.hidden, folded.missing], [[5, 3, 1], 2, 2], "two gone: the three there in the list's order, two behind 2 个找不到的文件");
+const opened = foldLoose(mixed, null, true);
+assert.deepEqual([ns(opened.rows), opened.hidden, opened.missing], [[5, 3, 1, 4, 2], 0, 2], "opened: the gone ones after the others, in the list's order; 收起 at the end");
+// The one being looked at, gone: drawn folded as well, after the ones there; the row behind says one fewer.
+const looked = foldLoose(mixed, "~r2/f2", false);
+assert.deepEqual([ns(looked.rows), looked.hidden, looked.missing], [[5, 3, 1, 2], 1, 2], "the one gone being looked at: drawn, 1 个找不到的文件 behind");
+const lookedThere = foldLoose(mixed, "~r3/f3", false);
+assert.deepEqual([ns(lookedThere.rows), lookedThere.hidden], [[5, 3, 1], 2], "one there being looked at: nothing more");
+assert.deepEqual(ns(foldLoose(mixed, "~nothing/here", false).rows), [5, 3, 1], "a key that is no row's: as with none");
+const allGone = foldLoose(orderLoose(flows, keys(3, 2, 1)), null, false);
+assert.deepEqual([allGone.rows.length, allGone.hidden], [0, 3], "the three Flow copies gone: no row among the others, 3 个找不到的文件");
+assert.deepEqual(ns(foldLoose(orderLoose(flows, keys(3, 2, 1)), null, true).rows), [3, 2, 1], "…opened: the three, each its own row");
 
 console.log("loose-fold: all passed");

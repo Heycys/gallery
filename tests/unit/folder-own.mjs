@@ -229,7 +229,49 @@ try {
   assert.match(iconPicture.body.path, /^assets\/icon-[0-9a-f]{12}\.png$/);
   assert.ok(await fs.stat(path.join(state, iconPicture.body.path)), "an icon's picture in Gallery's data folder");
   assert.equal((await post("/__gallery/workspace/icon", { slug: a, icon: iconPicture.body.path })).status, 200, "and the icon it is");
-  assert.equal((await post("/__gallery/edit/upload", { slug: a, kind: "file", name: "a.pdf", data })).status, 415, "no file of another kind");
+  // A file block's file and an embed's (052-md-links: [报告.pdf](assets/…)<!-- gallery:file -->): beside the .md as a picture
+  // is, named by its bytes, answered with the name it came with and its size; an embed's an HTML or PDF file alone.
+  const pdf = Buffer.from("%PDF-1.4 a file");
+  const file = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "file", name: "报告 1.pdf", data: pdf.toString("base64") });
+  assert.equal(file.status, 200, JSON.stringify(file.body));
+  assert.match(file.body.path, /^assets\/file-[0-9a-f]{12}\.pdf$/);
+  assert.deepEqual([file.body.name, file.body.size, file.body.wiki], ["报告 1.pdf", pdf.length, undefined], "its name and size, never an embed of Obsidian's");
+  assert.deepEqual(await fs.readFile(path.join(root, "sub", file.body.path)), pdf, "written beside the .md");
+  const framed = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "embed", name: "图表.html", data: Buffer.from("<p>x</p>").toString("base64") });
+  assert.match(framed.body.path ?? "", /^assets\/embed-[0-9a-f]{12}\.html$/, JSON.stringify(framed.body));
+  const notFramed = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "embed", name: "a.txt", data: Buffer.from("text").toString("base64") });
+  assert.deepEqual([notFramed.status, notFramed.body.reason], [422, "type"], "an embed of no HTML or PDF file: refused");
+  const fakePdf = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "embed", name: "a.pdf", data: Buffer.from("<script>").toString("base64") });
+  assert.deepEqual([fakePdf.status, fakePdf.body.reason], [422, "type"], "a .pdf whose bytes are no PDF's: refused");
+  // Its page: the file block's link and the embed's frame served by the media routes (the file handed out for saving, the HTML
+  // under the embed's sandbox), as a Gallery document's are; the file's words keep what it writes.
+  {
+    const b = idOf("sub/b.md");
+    const before = await fs.readFile(path.join(root, "sub", "b.md"), "utf8");
+    await write(path.join(root, "sub", ".env"), "KEY=1\n");
+    await write(path.join(root, "sub", "b.md"), `${before.trimEnd()}\n\n[报告 1.pdf](${file.body.path})<!-- gallery:file -->\n\n[图表](${framed.body.path})<!-- gallery:embed -->\n\n[密](.env)<!-- gallery:file -->\n`);
+    const shown = await page(b);
+    const fileHref = /<a class="doc-file-link" href="([^"]+)"[^>]*data-ge-href="([^"]+)"/.exec(shown);
+    assert.ok(fileHref, shown.slice(shown.indexOf("doc-file"), shown.indexOf("doc-file") + 300));
+    assert.equal(fileHref[2], file.body.path, "the file's own reference kept beside it");
+    assert.match(fileHref[1], new RegExp(`^(?:/~[^/]+)?/__gallery/edit/file/${b}/`), "served by the file route");
+    const frameTag = /<iframe[^>]*class="doc-embed-frame"[^>]*>/.exec(shown)?.[0] ?? "";
+    const frame = [frameTag, / src="([^"]+)"/.exec(frameTag)?.[1]];
+    assert.ok(frame[1] && frameTag.includes(`data-ge-src="${framed.body.path}"`), frameTag);
+    assert.match(frame[1], new RegExp(`^(?:/~[^/]+)?/__gallery/edit/embed/${b}/`), "the embed's HTML served by the embed route");
+    assert.deepEqual([...frameTag.matchAll(/ sandbox="([^"]*)"/g)].map((match) => match[1]), ["allow-scripts allow-popups allow-forms allow-modals", "allow-scripts allow-popups allow-forms allow-modals"], "under a local HTML file's sandbox (the view's, and the page's guard of frames the same)");
+    const servedFile = await fetch(`${origin}${fileHref[1].replaceAll("&amp;", "&").replace(/^\/~[^/]+/, "")}`);
+    assert.deepEqual([servedFile.status, servedFile.headers.get("content-disposition")], [200, "attachment"], "handed out for saving");
+    assert.deepEqual(Buffer.from(await servedFile.arrayBuffer()), pdf);
+    const servedFrame = await fetch(`${origin}${frame[1].replaceAll("&amp;", "&").replace(/^\/~[^/]+/, "")}`);
+    assert.equal(servedFrame.status, 200);
+    assert.match(servedFrame.headers.get("content-security-policy") ?? "", /^sandbox /, "the embed route's sandbox");
+    assert.equal((shown.match(/class="doc-file"/g) ?? []).length, 1, "a secret's link no file block (a link and its note, as written)");
+    assert.equal((await fetch(`${origin}/__gallery/edit/file/${b}?src=..%2Fa.md`)).status, 200, "another file of the folder its link names: served for saving, as a Gallery document's");
+    assert.equal((await fetch(`${origin}/__gallery/edit/file/${b}?src=.env`)).status, 404, "a secret never");
+    await write(path.join(root, "sub", "b.md"), before);
+    await fs.rm(path.join(root, "sub", ".env"));
+  }
   assert.equal((await post("/__gallery/edit/upload", { slug: a, kind: "image", name: "a.txt", data: Buffer.from("text").toString("base64") })).status, 422, "no picture: refused");
 
   // An Obsidian vault at the root: its attachments folder and its links.
@@ -239,6 +281,9 @@ try {
   assert.ok(await fs.stat(path.join(root, "attachments", path.basename(image.body.path))), "in the vault's attachments folder");
   await write(path.join(root, ".obsidian", "app.json"), JSON.stringify({ attachmentFolderPath: "attachments", useMarkdownLinks: true, newLinkFormat: "absolute" }));
   assert.equal((await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "image", data })).body.path, `attachments/${path.basename(image.body.path)}`, "absolute: from the vault's root");
+  const vaultFile = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "file", name: "报告 1.pdf", data: pdf.toString("base64") });
+  assert.equal(vaultFile.body.path, `../attachments/${path.basename(file.body.path)}`, "a file block's: a path from the .md always (a Markdown link's, as GitHub reads it)");
+  assert.ok(await fs.stat(path.join(root, "attachments", path.basename(file.body.path))), "in the vault's attachments folder");
   // An attachments folder that is a junction out of the folder (1d's security review): no picture written there.
   const away = path.join(temporary, "away");
   await fs.mkdir(away, { recursive: true });
@@ -246,6 +291,8 @@ try {
   await fs.symlink(away, path.join(root, "linked"), "junction");
   const out = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "image", data: Buffer.concat([PNG, Buffer.from([0])]).toString("base64") });
   assert.deepEqual([out.status, out.body.reason], [409, "outside"], `refused: ${JSON.stringify(out.body)}`);
+  const outFile = await post("/__gallery/edit/upload", { slug: idOf("sub/b.md"), kind: "file", name: "x.pdf", data: pdf.toString("base64") });
+  assert.deepEqual([outFile.status, outFile.body.reason], [409, "outside"], `a file block's too: ${JSON.stringify(outFile.body)}`);
   assert.deepEqual(await fs.readdir(away), [], "nothing written outside the folder");
 
   // K2 (the Obsidian alignment, 2026-12-16): a folder of a vault added alone, two folders below it. A picture pasted goes

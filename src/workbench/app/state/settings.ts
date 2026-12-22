@@ -1,6 +1,6 @@
 import { createStore } from '../lib/store';
 
-export type SettingsSection = 'appearance' | 'general' | 'reading' | 'editing' | 'agent' | 'components' | 'extensions' | 'files' | 'skill' | 'about';
+export type SettingsSection = 'appearance' | 'general' | 'reading' | 'editing' | 'agent' | 'components' | 'extensions' | 'files' | 'association' | 'skill' | 'about';
 
 // A route inside the dialog, never part of a document's navigation history.
 export const settingsSection = createStore<SettingsSection | null>(null);

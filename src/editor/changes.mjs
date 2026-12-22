@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
 import { slugPattern } from "../shared/places.mjs";
+import { withRefs } from "../shared/document-refs.mjs";
 import { diffRows, hashOf, isNewDocument, scanScope, withScans } from "./source.mjs";
 
 // The Agent's changes under review, on the server (docs/editor.md "Agent's changes"): for each
@@ -56,7 +57,7 @@ const NO_ROWS = { counts: { added: 0, changed: 0, removed: 0 }, added: [], chang
  * on the page, front: what of its front matter the property table marks, { before, counts }, or null }), isNew(text) (an empty file: a new document's), lines(base, now) (the file's lines compared), files? (the names its texts
  * are kept under: Gallery HTML's seen.html, base.html, its file's own text since 2a; else Markdown's seen.md, base.md) }.
  */
-export function createChanges({ stateDirectory = null, directoryOf = null, shown, bornOf, isPage = () => false, log = null, now = Date.now, valid = (slug) => slugPattern.test(slug), source = null }) {
+export function createChanges({ stateDirectory = null, directoryOf = null, shown, bornOf, isPage = () => false, log = null, now = Date.now, valid = (slug) => slugPattern.test(slug), source = null, testsOf = () => null }) {
   const FILES = source ? source.files ?? SOURCE_FILES : HTML_FILES;
   const memory = new Map(); // slug -> { state, seen, base, ids? }, without a state directory
   // A document's folder of it: `directoryOf(slug)` (where its state store says: a local folder's file's, documents/<file id>/changes),
@@ -74,10 +75,13 @@ export function createChanges({ stateDirectory = null, directoryOf = null, shown
   // withScans): `scope`, a request's (scanScope's: the commit's, whose base, result and file written the job reads again), else
   // the job's own. The rows of a view of megabytes and its rematch's facts each scan it (diffRows twice, beyond's hidden
   // changes twice more), the same few texts some ten times a job before (md-agent-save, 2026-12-12). What it holds is let go
-  // with the scope: the job's end, or the request's.
-  const stepIn = (scope) => {
+  // with the scope: the job's end, or the request's. Of a document whose tests of its references are its text's alone (`testsOf`,
+  // the service's: a Markdown file's, shared/document-refs.mjs MARKDOWN_REFS), each step under them, as its commits are: what it
+  // scans is what they take (052-md-table-cells: a picture in a cell is a cell's words by them alone).
+  const stepIn = (scope, slug) => {
     const held = scope instanceof Map ? scope : scanScope();
-    const step = (run) => withScans(run, held);
+    const tests = testsOf(slug);
+    const step = tests ? (run) => withScans(() => withRefs(tests, run), held) : (run) => withScans(run, held);
     step.scope = held;
     return step;
   };
@@ -163,7 +167,7 @@ export function createChanges({ stateDirectory = null, directoryOf = null, shown
   // only of a file no take saw before, and gone with the first other text seen (seenOnly keeps no `starter`).
   async function lookNow(slug, text, { starter = false, scope = null } = {}) {
     if (typeof text !== "string" || !valid(slug) || isPage(slug)) return false;
-    const step = stepIn(scope);
+    const step = stepIn(scope, slug);
     const hash = hashOf(text);
     const state = await current(slug);
     if (!state) {
@@ -208,7 +212,7 @@ export function createChanges({ stateDirectory = null, directoryOf = null, shown
   // What the service wrote itself: `replay(base)` the baseline with the same edit applied to it.
   async function wroteNow(slug, text, replay, { scope = null, after = null } = {}) {
     if (!valid(slug) || isPage(slug)) return false;
-    const step = stepIn(scope);
+    const step = stepIn(scope, slug);
     await after?.catch(() => {}); // a commit's answer sent first (wrote's `after`)
     const state = await current(slug);
     const hash = hashOf(text);
@@ -265,7 +269,7 @@ export function createChanges({ stateDirectory = null, directoryOf = null, shown
   // came in, its `since`), whose deletion the read says apart (diffRows `marked`: the answer's `mine`, and each group's), only
   // of that review.
   async function readNow(slug, text, mine = null, { scope = null } = {}) {
-    const step = stepIn(scope);
+    const step = stepIn(scope, slug);
     await lookNow(slug, text, { scope: step.scope });
     const next = step(() => shown(text, slug));
     const version = hashOf(next);

@@ -1,7 +1,8 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CALLOUT_LOOKS } from "../../src/shared/markdown-looks.mjs";
+import { ALERT_LOOKS, CALLOUT_LOOKS } from "../../src/shared/markdown-looks.mjs";
+import { CALLOUT_KINDS } from "../../src/shared/components/callout.mjs";
 import { CALLOUT_TYPE, calloutName } from "../../src/shared/components/markdown.mjs";
 
 // Obsidian's callouts are drawn twice over: the kit's styles/markdown.css draws the blocks (each type's color and its
@@ -62,5 +63,32 @@ assert.deepEqual(elements(CALLOUT_LOOKS.find(([type]) => type === "example")[3])
 // The default title (Obsidian 1.14.4) and the type's form.
 assert.deepEqual(["note", "bad-type-two", "note-x", "bad_type", "faq", "summary", "my-type", ""].map(calloutName), ["Note", "Bad type two", "Note x", "Bad_type", "Faq", "Summary", "My type", ""]);
 assert.ok(CALLOUT_TYPE.test("") && CALLOUT_TYPE.test("my-type") && !CALLOUT_TYPE.test("note|wide") && !CALLOUT_TYPE.test("a b") && !CALLOUT_TYPE.test('a"b'), "a type: no `|`, no space, no quote; the empty one too");
+
+// GitHub's alerts (0.5.2's notes 6.2): the editor's callout of a type (`.doc-callout[data-callout]`) shares every rule the old
+// `blockquote[data-md-alert]` has, the base, its title row (::before), its icon (::after) and each type's colors, icon and name,
+// GitHub's five of ALERT_LOOKS, the types the callout takes (CALLOUT_KINDS); callout.css takes its fill off. The base rules
+// match those five values alone (`TYPED`): a callout of another value (an Agent's `info`, `WARNING`) is one of none to the
+// editor and the export (calloutKindOf), and is drawn so, its fill, no line of an undefined color, no empty title row.
+assert.deepEqual(ALERT_LOOKS.map(([type]) => type), CALLOUT_KINDS, "the menu's five, the callout's types");
+const TYPED = `.doc-callout:is(${CALLOUT_KINDS.map((type) => `[data-callout="${type}"]`).join(", ")})`;
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+for (const pseudo of ["", "::before", "::after"]) {
+  assert.match(css, new RegExp(`^blockquote\\[data-md-alert\\]${pseudo}, ${literal(TYPED)}${pseudo} \\{`, "m"), `the base rule${pseudo} shared, the five alone`);
+}
+assert.doesNotMatch(css, /\.doc-callout\[data-callout\]\s*[{,:]/, "no rule for any value of data-callout");
+const alertIcon = (declarations) => {
+  const found = /--doc-md-alert-icon:\s*url\("data:image\/svg\+xml,([^"]*)"\)/.exec(declarations);
+  return found ? decodeURIComponent(found[1]).match(/ d='([^']*)'/)?.[1] ?? null : null;
+};
+for (const [type, name, [light], path] of ALERT_LOOKS) {
+  const rule = new RegExp(`^blockquote\\[data-md-alert="${type}"\\], \\.doc-callout\\[data-callout="${type}"\\] \\{([^}]*)\\}`, "m").exec(css);
+  assert.ok(rule, `${type}: one rule for the old quote and the callout`);
+  assert.ok(rule[1].includes(`light-dark(${light},`), `${type}: its color (${light})`);
+  assert.equal(alertIcon(rule[1]), path, `${type}: its Octicon`);
+  assert.match(css, new RegExp(`^blockquote\\[data-md-alert="${type}"\\]::before, \\.doc-callout\\[data-callout="${type}"\\]::before \\{ content: "${name}"; \\}`, "m"), `${type}: its name, ${name}`);
+}
+const calloutCss = readFileSync(new URL("../../src/render/kit/styles/callout.css", import.meta.url), "utf8");
+assert.match(calloutCss, new RegExp(`^${literal(TYPED)} \\{[^}]*background:\\s*none`, "m"), "a callout of a type: no fill (callout.css), the five alone");
+assert.doesNotMatch(calloutCss, /\.doc-callout\[data-callout\]\s*[{,:]/, "no fill taken off another value's");
 
 console.log("callout-looks: ok");

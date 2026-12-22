@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { studioEnv } from "../harness.mjs";
 import { asideStudio } from "./fresh-start.mjs";
+import { moreState, toastGone, toastsSeen, watchToasts } from "./doc-notices.mjs";
 import { planMigration } from "../../../src/migrations/plan.mjs";
 import { claimRun, migrationsFolder, writeMigration } from "../../../src/migrations/store.mjs";
 import { addFolder } from "../../../src/shared/folders.mjs";
@@ -125,7 +126,7 @@ function galleryLater(t, env, args, timeout) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [BIN, ...args], {
       cwd: path.dirname(path.dirname(path.dirname(BIN))),
-      env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1", ...studioEnv(t.root), ...env },
+      env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1", ...studioEnv(t.root), ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -492,8 +493,9 @@ export async function migrationCardStart(t, { waitFor }) {
     // The old address after: the same page (the reader's bookmark of before).
     const after = await oldAnswer(origin, page);
     t.check(saysOld(after), "after, the old address: the page that says so", JSON.stringify(after));
-    // The sidebar after: the folder's column, no collection; the document opened from its row, editable, whole.
-    t.check(await waitFor(t, async () => (await labelsOf(t)).includes("季度") && (await t.page.evaluate(() => !document.querySelector(".mig-note") && !document.querySelector('.row[data-kind="coll"]'))), 10000), "its column, no collection, the small card gone", JSON.stringify(await labelsOf(t)));
+    // The sidebar after: the folder's column, no collection; the document opened from its row, editable, whole. (The small card of
+    // the old workspace gone: `[data-root]`; the column's own card of what the migration left, report/notes.txt, is migrationLeftovers'.)
+    t.check(await waitFor(t, async () => (await labelsOf(t)).includes("季度") && (await t.page.evaluate(() => !document.querySelector(".mig-note[data-root]") && !document.querySelector('.row[data-kind="coll"]'))), 10000), "its column, no collection, the small card gone", JSON.stringify(await labelsOf(t)));
     t.check(await waitFor(t, () => t.page.evaluate(() => { const row = [...document.querySelectorAll(".row.folder-doc")].find((each) => each.dataset.path === "季度经营报告.html"); row?.click(); return Boolean(row); }), 10000), "its row in its column");
     const opened = await docFrame(t, waitFor, "/~fp-", "季度经营报告");
     t.check(Boolean(opened), "the new file opens from it");
@@ -714,6 +716,112 @@ export async function migrationCardFolder(t, { waitFor }) {
     t.check(quiet.summary === "没有要留意的" && !quiet.sentence.includes("没带过来") && !quiet.backup.includes("只在备份里"), "迁移报告: 没有要留意的, nothing to install, nothing only in the backup", JSON.stringify(quiet));
     await t.page.mouse.move(4, 896);
     await shot(t, "done-default-light");
+  } finally {
+    await end();
+    await fs.rm(zone, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// migrationLeftovers (0.5.2, docs/folders.md "What the migration left"): 我的文档 an old workspace whose exports/, tools/ and a
+// document's materials/ stayed beside the documents (排查记录 3.1), migrated with 开始迁移. Its column (文档) then a card at its top,
+// once: 迁移留下的旧资料 · 6 个文件 naming where; 收起来 takes those rows away (the documents and the user's README stay), the toast's
+// 撤销 brings them and the card back; folded again, a file new to exports/ is listed all the same (exports/ again, holding it
+// alone); a folded file opened by its address: its page, why the column leaves it out said once at the bottom and kept at the foot
+// of the top bar's ··· beside 文件夹设置… (docs/workbench.md "A document's notices");
+// the folder settings' switch 收起迁移留下的旧资料 on, turned off: the rows back, no card again (said once).
+export async function migrationLeftovers(t, { waitFor, sideColumnMenu }) {
+  const zone = path.join(t.root, "zone-leftovers");
+  const mine = path.join(zone, "我的文档");
+  await writeOldWorkspace(mine);
+  const put = async (relative, text) => {
+    const file = path.join(mine, ...relative.split("/"));
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text);
+  };
+  await put("exports/季度经营报告.html", "<!doctype html><title>导出</title><p>旧导出</p>\n");
+  await put("exports/周会纪要.md", "# 周会纪要（导出）\n\n旧的导出件。\n");
+  await put("tools/readme.md", "# 工具\n");
+  await put("tools/config.json", "{}\n");
+  await put("weekly/materials/source.json", "[1, 2]\n");
+  await put("README.md", "# 我自己的说明\n");
+  // No folder registered (the studio's own put aside): 我的文档 the default folder, an old workspace, at its first start.
+  const end = await startUnified(t, mine, { fresh: true });
+  try {
+    await openUnified(t);
+    const MINE = ".section.mig-mine .mig-note.mine";
+    t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), MINE), 10000), "我的文档 an old workspace: the small card");
+    await t.page.click(`${MINE} .mig-start`);
+    t.check(await waitFor(t, async () => (await cardOf(t))?.status === "done", 60000), "开始迁移: done", JSON.stringify(await cardOf(t)));
+    await t.page.keyboard.press("Escape");
+    // ---------- the column's card, once ----------
+    const NOTE = ".mig-note.leftovers-note";
+    t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), NOTE), 20000), "the column's card: what the migration left");
+    const folder = await t.page.evaluate((selector) => document.querySelector(selector)?.dataset.folder ?? null, NOTE);
+    const COLUMN = `.section[data-folder="${folder}"]`;
+    const said = await t.page.evaluate((selector) => ({ text: document.querySelector(selector)?.textContent ?? "", first: document.querySelector(selector)?.parentElement?.firstElementChild === document.querySelector(selector), fold: document.querySelector(`${selector} .leftovers-fold`)?.textContent, keep: document.querySelector(`${selector} .leftovers-keep`)?.textContent }), NOTE);
+    t.check(said.text.includes("迁移留下的旧资料 · 6 个文件") && said.text.includes("exports/") && said.text.includes("tools/") && said.fold === "收起来" && said.keep === "不用", "迁移留下的旧资料 · 6 个文件, where, 收起来 and 不用", JSON.stringify(said));
+    t.check(await t.page.evaluate(({ column, note }) => Boolean(document.querySelector(`${column} ${note}`)), { column: COLUMN, note: NOTE }), "in 我的文档's column, at its top", JSON.stringify(said));
+    const rows = () => t.page.evaluate((column) => [...document.querySelectorAll(`${column} .row[data-path]`)].map((row) => row.dataset.path), COLUMN);
+    const LEFT = ["exports", "tools", "report", "weekly"];
+    const FORMAL = ["季度经营报告.html", "周会纪要.html", "README.md"];
+    t.check(await waitFor(t, async () => { const now = await rows(); return [...LEFT, ...FORMAL].every((each) => now.includes(each)); }, 10000), "before: the old folders among the documents", JSON.stringify(await rows()));
+    await shot(t, "leftovers-card-light");
+    // ---------- 收起来, then 撤销 ----------
+    await t.page.click(`${NOTE} .leftovers-fold`);
+    const toastSays = () => t.page.evaluate(() => document.querySelector(".toast.show")?.textContent ?? "");
+    t.check(await waitFor(t, async () => (await toastSays()).includes("已收起 6 个迁移留下的文件"), 8000), "已收起 6 个迁移留下的文件, with 撤销", await toastSays());
+    t.check(await waitFor(t, async () => { const now = await rows(); return LEFT.every((each) => !now.includes(each)) && FORMAL.every((each) => now.includes(each)); }, 10000), "收起来: the old folders gone, the documents and the README there", JSON.stringify(await rows()));
+    t.check(await t.page.evaluate((selector) => !document.querySelector(selector), NOTE), "the card gone");
+    await shot(t, "leftovers-folded-light");
+    await t.page.evaluate(() => [...document.querySelectorAll(".toast.show button")].find((button) => button.textContent === "撤销")?.click());
+    t.check(await waitFor(t, async () => { const now = await rows(); return LEFT.every((each) => now.includes(each)); }, 10000), "撤销: listed again", JSON.stringify(await rows()));
+    t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), NOTE), 10000), "and the card offered again");
+    // ---------- folded again: a file new to exports/ listed all the same ----------
+    await t.page.click(`${NOTE} .leftovers-fold`);
+    t.check(await waitFor(t, async () => !(await rows()).includes("exports"), 10000), "folded again");
+    await put("exports/新导出.md", "# 迁移以后才有的导出\n");
+    t.check(await waitFor(t, async () => (await rows()).includes("exports"), 15000), "a file new to exports/: exports/ listed again", JSON.stringify(await rows()));
+    await t.page.click(`${COLUMN} .row.folder-dir[data-path="exports"]`);
+    t.check(await waitFor(t, async () => (await rows()).includes("exports/新导出.md"), 8000), "holding the new file", JSON.stringify(await rows()));
+    t.check(!(await rows()).some((each) => each === "exports/周会纪要.md" || each === "exports/季度经营报告.html"), "and not the old ones", JSON.stringify(await rows()));
+    // ---------- a folded file opened by its address: its page, the line saying why ----------
+    const located = await t.page.evaluate(async ({ folder }) => {
+      const { token } = await (await fetch("/__gallery/workspace/info")).json();
+      const response = await fetch(`/~${folder}/__gallery/folder/locate`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gallery-Token": token }, body: JSON.stringify({ path: "exports/周会纪要.md" }) });
+      return { status: response.status, body: await response.json() };
+    }, { folder });
+    t.check(located.status === 200 && located.body.doc?.unlisted === "leftover", "exports/周会纪要.md: its record kept, unlisted leftover", JSON.stringify(located));
+    const hiddenId = located.body.doc?.id;
+    await toastGone(t, waitFor);
+    await watchToasts(t);
+    await t.page.evaluate(({ folder, id }) => { location.hash = `#~${folder}/${id}`; }, { folder, id: hiddenId });
+    let page = null;
+    await waitFor(t, async () => {
+      for (const frame of t.page.frames()) {
+        if (frame.isDetached() || !frame.url().includes(`/generated/${hiddenId}.html`)) continue;
+        if (await frame.evaluate(() => document.body?.textContent?.includes("旧的导出件") ?? false).catch(() => false)) page = frame;
+      }
+      return Boolean(page);
+    }, 20000);
+    t.check(Boolean(page), "its page opens, its words there");
+    const WHY = "这是迁移时留在原处的旧资料，已经收起来了，侧栏不列它。";
+    t.check(await waitFor(t, async () => (await toastsSeen(t)).some((one) => one.text === WHY), 8000), "said once at the bottom: left by the migration, folded away", JSON.stringify(await toastsSeen(t)));
+    const more = await moreState(t);
+    t.check(Boolean(more?.state?.includes(WHY)) && more.items.some((item) => item.label === "文件夹设置…"), "kept at the foot of the top bar's ···, 文件夹设置… there", JSON.stringify(more));
+    await shot(t, "leftovers-opened-light");
+    // ---------- the folder settings' switch: on; off lists them again, no card ----------
+    await sideColumnMenu(t, await t.page.evaluate((column) => document.querySelector(`${column} > .sec-head`)?.dataset.column, COLUMN), "文件夹设置…");
+    const SWITCH = '.folder-settings .comp-opt[data-key="leftovers"]';
+    await t.page.waitForSelector(SWITCH, { timeout: 8000 });
+    const look = await t.page.evaluate((selector) => { const node = document.querySelector(selector); return { on: node.getAttribute("aria-checked"), name: node.textContent, tip: node.dataset.tip ?? "" }; }, SWITCH);
+    t.check(look.on === "true" && look.name.includes("收起迁移留下的旧资料") && look.tip.includes("链接和历史照常"), "收起迁移留下的旧资料: on, its tip", JSON.stringify(look));
+    await shot(t, "leftovers-settings-light");
+    await t.page.click(SWITCH);
+    t.check(await waitFor(t, async () => { const now = await rows(); return ["tools", "report", "weekly"].every((each) => now.includes(each)); }, 10000), "off: listed again", JSON.stringify(await rows()));
+    await t.press("Escape");
+    await t.sleep(600);
+    t.check(await t.page.evaluate((selector) => !document.querySelector(selector), NOTE), "no card again: said once");
+    t.check(t.takeErrors().length === 0, "no page error");
   } finally {
     await end();
     await fs.rm(zone, { recursive: true, force: true, maxRetries: 5 });

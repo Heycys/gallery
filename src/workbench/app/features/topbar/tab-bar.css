@@ -46,7 +46,7 @@ body:not(.dragging) .doc-tab:not(.editing):active { background: var(--fillStrong
 .doc-tab .pg-icon { width: 18px; height: 18px; color: var(--icoSec); }
 .doc-tab.active .pg-icon { color: var(--icoPri); }
 .doc-tab .pg-icon svg { width: 16px; height: 16px; }
-.doc-tab .pg-icon .page-icon, .doc-tab .pg-icon .glyph-icon { width: 16px; height: 16px; }
+.doc-tab .pg-icon .page-icon, .doc-tab .pg-icon .glyph-icon, .doc-tab .pg-icon .theme-icon { width: 16px; height: 16px; }
 /* 找不到的（还没读到、不在了：TB7 的标签留着它）：图标淡下去，名字灰着（和收藏里缺失的那一行一样） */
 .doc-tab.missing .pg-icon, .doc-tab-missing { opacity: var(--off, .45); }
 .doc-tab.missing .doc-tab-name, .doc-tab.missing .doc-tab-ext { color: var(--texTer); }
@@ -76,6 +76,8 @@ body:not(.dragging) .doc-tab:not(.editing):active { background: var(--fillStrong
    拿起的那个越过两头的 6px 和它的影子都看得见（滚动位置本来就是 0，什么也不挪）；放不下、横着滚时照旧裁（两头是自动滚的地方） */
 .doc-tab[data-lifted] { z-index: 1; background: var(--popBac); color: var(--texPri); box-shadow: 0 0 0 1px var(--borPriTra), 0 2px 6px rgba(15, 15, 15, .14); }
 .tb-tabs:not(.over) > .doc-tabs[data-moving] { overflow: visible; }
+/* 拖着出了窗口（lib/rowDrag.ts [data-leaving]，松开就移到新窗口：TabBar.tsx）：回到自己的位置，淡下去，和正在关、正在移的一样淡；不另加底色和影子 */
+.doc-tab[data-leaving] { opacity: var(--off, .45); }
 /* 自定义页的标题就地改名时（··· › 重命名）：活动的那个标签放宽，改名框占名字的位置 */
 .doc-tab.editing { min-width: 160px; }
 /* 改名框和名字（.doc-tab-name）同一个 20px 的行框：在 28px 高的标签里居中都落在整像素上。原来是侧栏的 21px（sidebar.css .row-rename），

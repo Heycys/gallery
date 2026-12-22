@@ -7,7 +7,7 @@ import { Icon, PageIcon } from '../../components/Icon';
 import { closePopover } from '../../components/Popover';
 import type { IconName } from '../../components/icons';
 import { toast } from '../../components/Toast';
-import { editToken } from '../../workspace/api';
+import { editToken, notRevealed } from '../../workspace/api';
 import { deleteExtension } from '../../workspace/commands';
 import { workspaceStore } from '../../workspace/store';
 import { setExpanded } from '../../state/sidebar';
@@ -25,7 +25,7 @@ async function post(path: string, body: object) {
 async function reveal(kind: 'extension' | 'sidebar' | 'extension-log' | 'extension-agent', id: string) {
   try {
     const result = await post('/__gallery/reveal', { kind, id });
-    if (!result.opened) toast(result.why || t('无法打开文件夹'), { tone: 'error' });
+    if (!result.opened) toast(notRevealed(result), { tone: 'error' });
   } catch (error) { toast(t((error as Error).message), { tone: 'error' }); }
 }
 function ExtIcon({ item }: { item?: ExtensionCapability }) {

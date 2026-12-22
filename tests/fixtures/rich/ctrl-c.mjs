@@ -3,7 +3,9 @@
 // ctrl-c.json, which was written from the code before the rich copy came: copying for other programs as rich text is a way
 // of its own, and Ctrl+C's text/html and text/plain stay byte for byte what they were (but for an Obsidian callout's html: a quote
 // of its type since ob-callout-shell, 2026-12-17, its title a line in bold first in it, no longer a <details open>; and the
-// Markdown of a highlight block, a summary and a callout since md-highlight, 2026-12-17: `> [!highlight] 💡`, `> [!NOTE]`, no <aside>).
+// Markdown of a highlight block, a summary and a callout since md-highlight, 2026-12-17: `> [!highlight] 💡`, `> [!NOTE]`, no <aside>;
+// and a callout of no type's since 0.5.2's notes 6.2: `> [!callout]`, `> [!NOTE]` one of that type's; and a code block's
+// title in its fence's info string since 6.4: ```python title="demo.py").
 //   whole   every block of the page the worker can describe, copied together (a code block by a stand-in of its page
 //           object; those it cannot describe, a block holding no text block of the editor's, are named in `skipped`)
 //   made    descriptions written by hand, a block of every kind the copy writes otherwise

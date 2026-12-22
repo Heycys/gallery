@@ -9,6 +9,7 @@ import { ICON, iconElement, iconKind, iconValueOf } from "./index.mjs";
 import { isStep } from "../flowchart/index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { allows } from "../../page/profile.mjs";
+import { rememberPanel } from "../../page/new-blocks.mjs";
 
 // Icons on the page (index.mjs): the page's, and a highlight block's. The page's:
 //   - with the pointer in the header and no icon, 添加图标 shows above the title, left-aligned with
@@ -208,10 +209,15 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
   }
 
   // What the picker gives, as a page's icon: a custom emoji copied into the report's folder first;
-  // an image anywhere else (a link the server could not download) is none.
+  // an image anywhere else (a link the server could not download) is none. A highlight block's, made on this page and with no
+  // words yet, is the next new one's (0.5.2's notes 6.3: page/new-blocks.mjs rememberPanel; none too, a picture never).
   async function pick(value, holder) {
     const what = isPanel(holder) ? t("图标") : t("页面图标");
-    if (value === null) return setIcon(null, t("已移除{0}", what), holder);
+    const kept = (done) => {
+      if (done) rememberPanel(holder, { icon: value });
+      return done;
+    };
+    if (value === null) return kept(await setIcon(null, t("已移除{0}", what), holder));
     const custom = /^notion:\/\/custom_emoji\/[^/]+\/([^/]+)$/.exec(value)?.[1];
     if (custom) {
       try {
@@ -221,7 +227,7 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
       }
     }
     if (!iconKind(value)) return say(t("这张图片没能存进文档"));
-    return setIcon(value, t("已更换{0}", what), holder);
+    return kept(await setIcon(value, t("已更换{0}", what), holder));
   }
 
   // ---------- 添加图标 ----------

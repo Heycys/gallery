@@ -399,8 +399,8 @@ try {
       assert.equal((await readMigrationStatus(ctx.data, plan.id)), "planned", "the card ran nothing");
       // The done card's 显示 beside its backup: { reveal: id } shows the backup its own state file names (never a path the page
       // sends), only a done migration's whose backup is there; the token and the origin asked as every POST's.
-      const browserBefore = process.env.GALLERY_NO_BROWSER;
-      process.env.GALLERY_NO_BROWSER = "1"; // reveal.mjs opens no file manager here
+      const browserBefore = process.env.GALLERY_NO_SYSTEM_OPEN;
+      process.env.GALLERY_NO_SYSTEM_OPEN = "1"; // reveal.mjs opens no file manager here
       try {
         assert.equal((await post({ reveal: plan.id })).status, 404, "a plan's: no backup to show");
         assert.equal((await post({ reveal: "../../outside" })).status, 404, "no migration's id");
@@ -416,8 +416,8 @@ try {
         assert.equal((await post({ reveal: plan.id })).status, 404, "a backup cleared: nothing to show");
         assert.deepEqual(JSON.parse(await fs.readFile(path.join(migrationsFolder(ctx.data), CARD_FILE), "utf8")).later.roots, [ws], "the card's own file untouched");
       } finally {
-        if (browserBefore === undefined) delete process.env.GALLERY_NO_BROWSER;
-        else process.env.GALLERY_NO_BROWSER = browserBefore;
+        if (browserBefore === undefined) delete process.env.GALLERY_NO_SYSTEM_OPEN;
+        else process.env.GALLERY_NO_SYSTEM_OPEN = browserBefore;
       }
     } finally {
       stream?.destroy();

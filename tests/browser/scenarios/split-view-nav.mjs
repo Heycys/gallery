@@ -4,18 +4,17 @@
 // onPrepareClose, a confirmClose, a saveTabs and a takeTabs the scenario drives; a folder of Markdown documents; the moves called through
 // the workbench's own module (no entry to them yet, those are SV5's). Each page counts the prepare-close it is asked (a page asked
 // has been left), the window too (a page gone cannot say).
-// - splitOpenSide: 乙 to the right of 甲: two pages, 乙 the focus, 甲's page never asked to leave, each pane its own plain top bar (one
-//   tab each: the user's 2026-12-18 item 88); while split, a third document opened to
+// - splitOpenSide: 乙 to the right of 甲: two pages, 乙 the focus, 甲's page never asked to leave, each pane its own top bar, a strip of its one
+//   tab with its × (0.5.2; the user's 2026-12-18 item 88 had them plain); while split, a third document opened to
 //   the side goes into the pane without the focus (its page left once), a document already shown in the other pane only moves the focus.
-// - splitFocusNoLeave: words typed in each pane by turns (a press in the page, 聚焦右侧: each pane's one tab has no strip since item 88):
+// - splitFocusNoLeave: words typed in each pane by turns (a press in the page, 聚焦右侧: each pane's one tab has a strip of its own since 0.5.2):
 //   no page loaded again, none asked to leave, both files written, no step of history; the keyboard goes with the focus (typed after
 //   it: into the other's page at its caret); folded (one strip of every tab again), the click on the hidden pane's tab shows it.
 // - splitSwapNoReload: the sides swapped: b on the left, the ratio 1 − r, no page loaded again, none asked.
 // - splitCloseSide: the side with the focus closed with words just typed: asked once, its words in its file, its tab still in the strip,
 //   what is open the other document (no home page opened), the keyboard in its page; the split undone (unsplit) the same way; Ctrl/⌘+W
 //   (the app's close-tab) while split: the focus pane's tab closed, one pane.
-// - splitCloseOtherTab: the tab in the other pane closed (its one tab: no × on its plain bar since item 88, closeTab as a folded strip's
-//   × does), its save on its way: waited for, then closed; its words kept nowhere: asked
+// - splitCloseOtherTab: the tab in the other pane closed (its one tab, a strip with its × since 0.5.2: closeTab as that × does), its save on its way: waited for, then closed; its words kept nowhere: asked
 //   (lost), 取消 keeps the tab, the split and the words; 仍然关闭 closes it, one pane.
 // - splitWindowClose: the window closing (onPrepareClose): both pages asked, the worse answer; 取消 (the window kept): both panes' words
 //   still there, saved after.
@@ -105,9 +104,13 @@ export const state = (t) => t.page.evaluate(async () => {
     focus: split.focus, other: split.other ? { pane: split.other.pane, slug: split.other.target.slug } : null, left: split.left, ratio: split.ratio, folded: split.folded,
     current: navStore.get().current?.slug ?? null, active: tabs.tabs.find((tab) => tab.id === tabs.active)?.target.slug ?? null, tabs: tabs.tabs.map((tab) => tab.target.slug),
     session: sessionStore.get().slug, drawn: [...document.querySelectorAll(".topbar .doc-tab")].filter((node) => node.getClientRects().length > 0).map((node) => node.dataset.key), hash: decodeURIComponent(location.hash),
-    // Each pane's top bar shown (the user's 2026-12-18 item 88): its pane, its tabs, plain (its crumbs: one tab in that pane) or not
+    // Each pane's top bar shown (the user's 2026-12-18 item 88): its pane, its tabs, plain (its crumbs: a pane of a split is never plain since 0.5.2,
+    // only a window of one pane with one tab is) or not, and whether the active tab's × is there to press (visible, with room)
     bars: [...document.querySelectorAll(".report-pane > header.topbar")].filter((node) => node.getClientRects().length > 0)
-      .map((node) => ({ pane: node.closest(".report-pane").dataset.pane, tabs: [...node.querySelectorAll(".doc-tab")].map((tab) => tab.dataset.key), plain: !node.classList.contains("tb-tabbed") })),
+      .map((node) => ({
+        pane: node.closest(".report-pane").dataset.pane, tabs: [...node.querySelectorAll(".doc-tab")].map((tab) => tab.dataset.key), plain: !node.classList.contains("tb-tabbed"),
+        close: [...node.querySelectorAll(".doc-tab.active .doc-tab-close")].some((button) => button.getClientRects().length > 0 && getComputedStyle(button).visibility === "visible"),
+      })),
   };
 });
 export const panes = (t) => t.page.evaluate(() => [...document.querySelectorAll(".report-panes > .report-pane")].map((node) => {
@@ -276,8 +279,8 @@ export async function splitOpenSide(t, helpers) {
   let now = await state(t);
   t.check((await t.page.$$(".report-panes iframe.report-frame:not([data-pending])")).length === 2, "two pages shown");
   t.check(now.focus === "b" && now.current === f.entries["乙.md"] && now.active === now.current && now.session === now.current && now.other?.slug === f.entries["甲.md"], "乙 the focus pane, what is open; 甲 in the other", say(now));
-  // Each pane its own top bar, one tab each: both bars plain, no strip (the user's 2026-12-18 item 88).
-  t.check(now.drawn.length === 0 && now.bars.length === 2 && now.bars.every((bar) => bar.plain), "two bars, each plain with its one tab", say(now.bars));
+  // Each pane its own top bar, one tab each: both bars a strip of that one tab, with its × (0.5.2; item 88 of 2026-12-18 had them plain).
+  t.check(now.drawn.length === 2 && now.bars.length === 2 && now.bars.every((bar) => !bar.plain && bar.tabs.length === 1 && bar.close), "two bars, each a strip of its one tab with its ×", say(now.bars));
   t.check((await askedOf(f.a)) === 0 && (await origin(f.a)) === originA, "甲's page never asked to leave, nor loaded again", say(await askedOf(f.a)));
   await shots(t, "split-opened-beside");
 
@@ -318,8 +321,7 @@ export async function splitFocusNoLeave(t, helpers) {
   await typed("b", "乙的第一段", "二");
   await typed("a", "甲的第一段", "三");
   t.check(await waitFor(t, async () => (await f.read("甲.md")).includes("甲的第一段。一三") && (await f.read("乙.md")).includes("乙的第一段。二"), 2500), "each pane's words in its own file within 2 s", say([await f.read("甲.md"), await f.read("乙.md")]));
-  // The focus moved to the other pane by the workbench (as 聚焦右侧, Ctrl+2: each pane's one tab has no strip to click since the user's
-  // 2026-12-18 item 88): the focus there, the same.
+  // The focus moved to the other pane by the workbench (as 聚焦右侧, Ctrl+2: each pane's one tab has a strip of its own since 0.5.2): the focus there, the same.
   t.check(await t.page.evaluate(async () => (await import("/src/workbench/app/state/splitNav.ts")).focusSide("right")), "聚焦右侧");
   t.check(await waitFor(t, async () => (await state(t)).focus === "b", 3000), "the focus on b", say(await state(t)));
   const now = await state(t);
@@ -408,8 +410,8 @@ export async function splitCloseSide(t, helpers) {
   t.check(!(await t.page.evaluate(() => window.__splitTest.listening("close-tab"))), "one tab, one pane: Ctrl/⌘+W the window's again");
 }
 
-// The tab of `slug` closed by the workbench (navigation.ts closeTab, not waited for): the other pane's one tab has no × of its own since
-// each pane has its own top bar (the user's 2026-12-18 item 88), its bar plain; a folded strip's × and Ctrl+W in that pane close it the same way.
+// The tab of `slug` closed by the workbench (navigation.ts closeTab, not waited for): the other pane's one tab has its × (0.5.2: a strip in
+// each pane's top bar, the user's 2026-12-18 item 88 had a plain bar there); the × and Ctrl+W in that pane close it the same way.
 const closeTabOf = (t, slug) => t.page.evaluate(async (slug) => {
   const { tabsStore } = await import("/src/workbench/app/state/tabs.ts");
   const id = tabsStore.get().tabs.find((tab) => tab.target.slug === slug)?.id;
@@ -467,6 +469,126 @@ export async function splitCloseOtherTab(t, helpers) {
   t.check(await closeTabOf(t, f.entries["乙.md"]), "closed again");
   t.check(await waitFor(t, async () => { const s = await state(t); return !s.other && s.tabs.length === 1; }, 8000), "仍然关闭: closed, one pane", say(await state(t)));
   t.check((await state(t)).current === f.entries["甲.md"], "甲 what is open");
+}
+
+// The × of the tab shown in pane `pane` (a real press on it, in that pane's own top bar). false when there is no × to press there.
+export async function pressClose(t, pane) {
+  const at = await t.page.evaluate((pane) => {
+    const button = document.querySelector(`.report-pane[data-pane="${pane}"] > header.topbar .doc-tab.active .doc-tab-close`);
+    const box = button?.getBoundingClientRect();
+    return box?.width && getComputedStyle(button).visibility === "visible" ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null;
+  }, pane);
+  if (!at) return false;
+  await t.page.mouse.move(at.x, at.y);
+  await t.sleep(80);
+  await t.page.mouse.click(at.x, at.y);
+  return true;
+}
+// The page of pane `pane` scrolled to `y`; where it is then.
+const scrolledTo = (t, pane, y) => t.page.evaluate((pane, y) => {
+  const view = document.querySelector(`.report-view[data-pane="${pane}"] > iframe.report-frame:not([data-pending])`).contentWindow;
+  view.scrollTo(0, y);
+  return Math.round(view.scrollY);
+}, pane, y);
+// The words of a paragraph of the page of pane `pane` that is wholly in view (without their full stop).
+const inView = (t, pane) => t.page.evaluate((pane) => {
+  const frame = document.querySelector(`.report-view[data-pane="${pane}"] > iframe.report-frame:not([data-pending])`);
+  const node = [...frame.contentDocument.querySelectorAll("main p")].find((each) => { const box = each.getBoundingClientRect(); return box.top > 120 && box.bottom < frame.contentWindow.innerHeight - 60; });
+  return node ? node.textContent.replace(/。$/, "") : null;
+}, pane);
+// Scrolled to `y` and a real press at the end of a paragraph in view, then `typed` typed there; the words pressed on and where the page is scrolled.
+async function typedInView(t, pane, y, typed) {
+  const place = await scrolledTo(t, pane, y);
+  const words = await inView(t, pane);
+  const pressed = words ? await pressAtEnd(t, pane, words) : false;
+  if (pressed) await t.page.keyboard.type(typed);
+  return { pressed, words, place: await scrollOf(t, pane), moved: place };
+}
+const scrollOf = (t, pane) => t.page.evaluate((pane) => Math.round(document.querySelector(`.report-view[data-pane="${pane}"] > iframe.report-frame:not([data-pending])`).contentWindow.scrollY), pane);
+
+// splitCloseLast (排查记录 5.3, 0.5.2: 分屏时每侧只剩一个标签也保留关闭按钮; docs/workbench.md "Split view, the top bars"): the four rows of
+// the table the report gives, each pressed as a person does (the × on the tab in that pane's own top bar): 甲 left and 乙 right, the × of 乙
+// closes it and the split ends, 甲 alone; again, the × of 甲, 乙 alone; 甲 left and 乙, 丙 right, 丙 closed (the split stays, 乙's × still there),
+// then 乙 (the split ends); 甲, 乙 left and 丙 right, 丙 closed: 甲, 乙 in their order and the one that was shown still shown, one strip across the window.
+// What stays is the same page (not loaded again, never asked to leave), where it was scrolled, with the words just typed in it; the tab closed
+// is gone from the strip.
+export async function splitCloseLast(t, helpers) {
+  const { waitFor } = helpers;
+  const filler = (who) => Array.from({ length: 24 }, (_, i) => `${who}的第 ${i + 1} 段。`);
+  const f = await opened(t, helpers, "close-last", Object.fromEntries(["甲", "乙", "丙", "丁"].map((who) => [`${who}.md`, doc(who, ...filler(who))])));
+  if (!f) return;
+  const [甲, 乙, 丙, 丁] = ["甲.md", "乙.md", "丙.md", "丁.md"].map((name) => f.entries[name]);
+  const openNew = (slug) => t.page.evaluate(async (slug) => (await import("/src/workbench/app/state/navigation.ts")).openReport(slug, { intent: "new" }), slug);
+  // The slot on the left and on the right (the sides change as the splits come and go).
+  const slots = async () => { const { left } = await state(t); return { left, right: left === "a" ? "b" : "a" }; };
+  const bar = (now, pane) => now.bars.find((each) => each.pane === pane);
+
+  // ---------- row 1: 甲 left, 乙 right; the × of 乙 ----------
+  t.check(await openToSide(t, 乙), "乙 to the right of 甲");
+  const right = await paneFrame(t, waitFor, "b", f.ids["乙.md"]);
+  if (!right) return void t.check(false, "乙 shown in b");
+  let now = await state(t);
+  t.check(now.other?.slug === 甲 && now.bars.length === 2 && now.bars.every((each) => !each.plain && each.tabs.length === 1 && each.close), "side by side: each pane's strip has its one tab with its ×", say(now));
+  await shots(t, "split-close-last");
+  const typedA = await typedInView(t, "a", 400, "关乙前的字");
+  t.check(typedA.pressed && typedA.moved > 0, "a press in a paragraph of 甲's page, scrolled down, words typed", say(typedA));
+  const placeA = typedA.place;
+  const originA = await origin(f.a);
+  t.check(await pressClose(t, "b"), "the × of 乙 pressed");
+  t.check(await waitFor(t, async () => { const s = await state(t); return !s.other && say(s.tabs) === say([甲]); }, 8000), "乙 closed and the split ended: 甲 alone", say(await state(t)));
+  now = await state(t);
+  t.check(now.current === 甲 && now.focus === "a" && (await panes(t)).length === 1 && now.drawn.length === 0, "甲 fills the area, the single page's bar", say(now));
+  t.check((await origin(f.a)) === originA && (await askedOf(f.a)) === 0 && (await scrollOf(t, "a")) === placeA, "甲's page the same one, not asked to leave, still where it was scrolled", say({ placeA, now: await scrollOf(t, "a") }));
+  t.check(await waitFor(t, async () => (await f.read("甲.md")).includes(`${typedA.words}。关乙前的字`), 4000), "the words typed in it are in its file", await f.read("甲.md"));
+
+  // ---------- row 2: 甲 left, 乙 right; the × of 甲 ----------
+  t.check(await openToSide(t, 乙), "乙 to the right of 甲 again");
+  const again = await paneFrame(t, waitFor, "b", f.ids["乙.md"]);
+  if (!again) return void t.check(false, "乙 shown in b again");
+  const typedB = await typedInView(t, "b", 300, "关甲前的字");
+  t.check(typedB.pressed && typedB.moved > 0, "a press in a paragraph of 乙's page, scrolled down, words typed", say(typedB));
+  const placeB = typedB.place;
+  const originB = await origin(again);
+  t.check(await pressClose(t, "a"), "the × of 甲 pressed (the pane without the focus)");
+  t.check(await waitFor(t, async () => { const s = await state(t); return !s.other && say(s.tabs) === say([乙]); }, 8000), "甲 closed and the split ended: 乙 alone", say(await state(t)));
+  now = await state(t);
+  t.check(now.current === 乙 && now.drawn.length === 0 && (await panes(t)).length === 1, "乙 fills the area", say(now));
+  t.check((await origin(again)) === originB && (await askedOf(again)) === 0 && (await scrollOf(t, "b")) === placeB, "乙's page the same one, not asked, still where it was scrolled", say({ placeB, now: await scrollOf(t, "b") }));
+  t.check(await waitFor(t, async () => (await f.read("乙.md")).includes(`${typedB.words}。关甲前的字`), 4000), "its words in its file", await f.read("乙.md"));
+
+  // ---------- row 3: 乙 left, 丙 and 丁 right; 丁 closed, then 丙 ----------
+  t.check(await openToSide(t, 丙), "丙 to the side of 乙");
+  t.check(await openNew(丁) && Boolean(await waitFor(t, async () => (await state(t)).current === 丁, 8000)), "丁 in a new tab of the pane it is in");
+  now = await state(t);
+  let { left: leftSlot, right: rightSlot } = await slots();
+  t.check(now.other?.slug === 乙 && bar(now, leftSlot)?.tabs.length === 1 && bar(now, rightSlot)?.tabs.length === 2 && now.bars.every((each) => each.close), "乙's strip alone, 丙 and 丁 in the right strip", say(now));
+  t.check(await pressClose(t, rightSlot), "the × of 丁 pressed");
+  t.check(await waitFor(t, async () => { const s = await state(t); return s.tabs.length === 2 && s.other !== null && s.current === 丙; }, 8000), "丁 closed: 丙 shown, the split stays", say(await state(t)));
+  now = await state(t);
+  ({ left: leftSlot, right: rightSlot } = await slots());
+  t.check(now.bars.length === 2 && now.bars.every((each) => !each.plain && each.tabs.length === 1 && each.close) && !now.tabs.includes(丁), "each pane's strip keeps its one tab and its ×; 丁 not among the tabs", say(now));
+  t.check(await pressClose(t, rightSlot), "the × of 丙 pressed");
+  t.check(await waitFor(t, async () => { const s = await state(t); return !s.other && say(s.tabs) === say([乙]); }, 8000), "丙 closed: the split ended, 乙 alone", say(await state(t)));
+  now = await state(t);
+  t.check(now.current === 乙 && (await panes(t)).length === 1, "乙 fills the area", say(now));
+
+  // ---------- row 4: 乙, 甲 left, 丙 right; 丙 closed ----------
+  t.check(await openNew(甲) && Boolean(await waitFor(t, async () => (await state(t)).current === 甲, 8000)), "甲 in a second tab");
+  t.check(await openToSide(t, 丙), "丙 to the right");
+  t.check(Boolean(await waitFor(t, async () => (await state(t)).other?.slug === 甲, 8000)), "甲 shown on the left, 丙 on the right", say(await state(t)));
+  ({ left: leftSlot, right: rightSlot } = await slots());
+  now = await state(t);
+  t.check(say(bar(now, leftSlot)?.tabs) === say([乙, 甲]) && say(bar(now, rightSlot)?.tabs) === say([丙]), "the left strip 乙, 甲 (in the order they were opened) and 丙 alone on the right", say(now));
+  // 乙 shown on the left (its tab is the selected one when 丙 goes)
+  t.check(await clickTab(t, 乙), "乙's tab pressed");
+  t.check(await waitFor(t, async () => { const s = await state(t); return s.current === 乙 && s.other?.slug === 丙; }, 8000), "乙 shown on the left, 丙 still on the right", say(await state(t)));
+  const shownLeft = await paneFrame(t, waitFor, (await slots()).left, f.ids["乙.md"]);
+  const originLeft = shownLeft ? await origin(shownLeft) : null;
+  t.check(await pressClose(t, (await slots()).right), "the × of 丙 pressed");
+  t.check(await waitFor(t, async () => { const s = await state(t); return !s.other && s.tabs.length === 2; }, 8000), "丙 closed: the split ended, two tabs left", say(await state(t)));
+  now = await state(t);
+  t.check(say(now.tabs) === say([乙, 甲]) && now.current === 乙 && now.active === 乙 && now.bars.length === 1 && !now.bars[0].plain && say(now.bars[0].tabs) === say([乙, 甲]), "乙, 甲 in their order, 乙 still the selected one, one full-width strip", say(now));
+  t.check((await panes(t)).length === 1 && shownLeft !== null && (await origin(shownLeft)) === originLeft && (await askedOf(shownLeft)) === 0, "乙's page the same one, not asked to leave", say(await panes(t)));
 }
 
 export async function splitWindowClose(t, helpers) {

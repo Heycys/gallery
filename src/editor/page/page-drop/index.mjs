@@ -27,11 +27,12 @@ import { allows } from "../profile.mjs";
 // dropped and shows no line once that list is read; this page itself is, as "@" lists it. A local folder's
 // Gallery document (5a-N) takes what its "@" lists, every registered folder's documents by their file ids
 // (links/pages.mjs readFolderPages: a document of another folder too, none in an assets/ folder), the block
-// written as "@" writes it (its path from this document, its Native ID); a page that puts no page block (a
-// Markdown document's: its profile allows no "mentions", as its "@" opens nowhere) takes none, saying
-// `unavailable`. Where nothing takes a paragraph (over a Sheet's tab row) there is no line and the reply's
-// `takes` says so: the workbench makes that point one of its split halves (docs/workbench.md "Dragging a
-// page into the document").
+// written as "@" writes it (its path from this document, its Native ID); a page whose profile allows no
+// "mentions" takes none, saying `unavailable` (none since 052-md-links: a Markdown document's page takes one
+// as its "@" puts it, [标题](地址)<!-- gallery:mention -->, a vault's too; the workbench asks it as it asks a Gallery
+// document since 0.5.2: useTreeDnd.ts takesPages). Where nothing takes a paragraph (over a Sheet's tab row) there is no
+// line and the reply's `takes` says so: the workbench makes that point one of its split halves
+// (docs/workbench.md "Dragging a page into the document").
 
 /**
  * editing(): whether the page edits; active(): whether the block tools may act (editor.mjs `active`);

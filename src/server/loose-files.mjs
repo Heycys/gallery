@@ -37,6 +37,8 @@ export function looseRegistry(files, fileId) {
     get: (id) => (id === fileId ? shown(record()) : files.get(id)),
     at: (folderId, relative) => (folderId === fileId && mine(relative) && record()?.state === "present" ? shown(record()) : null),
     records: (folderId) => (folderId === fileId && record() ? [shown(record())] : []),
+    // No count of its structure: what reads it reads its one record each time (folder-store.mjs structure(), ② of the file tree).
+    structure: () => null,
     register: async ({ relativePath, evidence = null, format = null, placeholder = false }) => {
       if (!mine(relativePath)) return refuse(relativePath);
       return shown(await files.update(fileId, { state: "present", ...(evidence ? { evidence } : {}), ...(format ? { format } : {}), ...(placeholder ? { placeholder: absolute(relativePath) } : {}) }));
@@ -80,6 +82,9 @@ export function looseRegistry(files, fileId) {
     candidates: (id) => files.candidates(id),
     pending: () => files.pending(),
     recover: (folderId, options) => files.recover(folderId, options),
+    // The eight-character page addresses (unique on the computer, so the registry's own over every shard asked for): what the
+    // runtime's own library reads through this view when no server's library is given (folder-runtime.mjs libraryOf).
+    pageAddresses: (projects) => files.pageAddresses?.(projects),
   });
 }
 

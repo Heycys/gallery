@@ -8,7 +8,10 @@ import path from "node:path";
 // Linux by xdg-open when there is a display (DISPLAY or WAYLAND_DISPLAY) and xdg-open is there, WSL
 // by Windows' cmd.exe /c start (the browser is Windows'). Never waited for: the browser runs on after
 // the command; a failure is said in a line, never the command's failure. GALLERY_NO_BROWSER=1 (and
-// open's and page open's --no-browser) opens none.
+// open's and page open's --no-browser) opens none: it is about a browser opened by itself, and only
+// this file reads it (the file manager and the external editor, a reader's clicks, never do:
+// src/workbench/reveal.mjs). GALLERY_NO_SYSTEM_OPEN=1, the tests' (no program of the system started
+// at all), opens none either.
 
 const set = (value) => !["", "0", undefined].includes(value);
 const onPath = (name, env) => (env.PATH ?? "").split(path.delimiter).some((folder) => folder && existsSync(path.join(folder, name)));
@@ -28,6 +31,7 @@ const isWsl = () => {
 export function browserCommand(address, { platform = process.platform, env = process.env, wsl = isWsl() } = {}) {
   const url = encodeURI(address);
   if (set(env.GALLERY_NO_BROWSER)) return { skip: "GALLERY_NO_BROWSER is set" };
+  if (set(env.GALLERY_NO_SYSTEM_OPEN)) return { skip: "GALLERY_NO_SYSTEM_OPEN is set" };
   if (platform === "win32") return { command: path.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "rundll32.exe"), args: ["url.dll,FileProtocolHandler", url] };
   if (platform === "darwin") return { command: "open", args: [url] };
   if (wsl) return { command: "cmd.exe", args: ["/c", "start", '""', url.replace(/[&^]/g, "^$&")] };

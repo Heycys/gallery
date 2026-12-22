@@ -7,7 +7,7 @@ import { documentLink } from "../../../shared/document-link.mjs";
 import { DOCS, isTop, topOf } from "../../../shared/outline-shape.mjs";
 import { entryOfKey } from "../../../shared/extension-sidebar.mjs";
 import { inTrash, namedLinks, pageLink, pageLinks, projectLink } from "../../../shared/page-links.mjs";
-import { PAGE_ICON } from "../../components/icons.mjs";
+import { PAGE_ICON, headingIcon, svg } from "../../components/icons.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // The documents of the workspace, as a link's card, a page block's box and "@" look for them
@@ -168,6 +168,14 @@ export function findPages(pages, query) {
   return pages.map((page) => [page, rank(page.title.toLowerCase(), wanted)]).filter(([, score]) => score !== null).sort((a, b) => a[1] - b[1]).slice(0, MOST).map(([page]) => page);
 }
 
+/** The first `most` of `items` whose `textOf(item)` matches `query` as a title does (findPages's ranks), best first, each rank in the items' order; with no words, the first of them. */
+export function matching(items, query, textOf, most) {
+  const wanted = String(query ?? "").trim().toLowerCase();
+  if (!wanted) return items.slice(0, most);
+  return items.map((item, index) => [item, rank(String(textOf(item) ?? "").toLowerCase(), wanted), index]).filter(([, score]) => score !== null)
+    .sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, most).map(([item]) => item);
+}
+
 /**
  * The page of `list` (readPages) that `text` is the address of, with the block it names: a page's
  * fields and `block`, or null. On top of every form of shared/page-address.mjs, #<link or
@@ -269,8 +277,35 @@ export function folderAddress(list, href, target = null, own = shown()?.slug ?? 
   return page ? fullAddress(globalThis.location.origin, page, list.named ?? list.links) : null;
 }
 
-/** Whether `href`, a link of this local folder's document as its file writes it, leads to a document (a path from its folder to one, its block after it or not: shared/document-link.mjs), with no list to say which. */
-export const leadsToDocument = (href, own = shown()?.slug ?? null) => onFolderPage() && Boolean(documentLink(href, own)?.path);
+/**
+ * What a peek's 复制链接 copies (links/peek.mjs, 0.5.2): what the link card's copy gives for the same link (links/index.mjs
+ * copyLink). `query` the peek's question ({ href, target } | { wiki }), `from` the note an embed shows it in (null: this page),
+ * `answer` the folder's peek's (src/server/folder-peek.mjs). A link of this page's own, by the list held (folderAddress, the card's
+ * first way); else, by the answer (a page with no list: the read-only one; a link of a note an embed shows, its path that note's,
+ * which this page's list would read as one beside this page; a wikilink, no path at all): a document's address of its folder (its
+ * block, a heading's unit, after it), a file's link as written (a wikilink's: its path from its folder's root), and null for a
+ * wikilink that leads to nothing (no button: nothing to copy, as nothing to open).
+ */
+export function peekAddress(query, from, answer) {
+  const href = typeof query?.href === "string" ? query.href : null;
+  const list = heldList();
+  const own = href && !from ? folderAddress(list, href, query.target ?? null) : null;
+  if (own) return own;
+  const found = answer && typeof answer === "object" && answer.ok === true ? answer : null;
+  if (found?.kind === "doc" && typeof found.slug === "string" && found.slug) {
+    const project = typeof found.folder === "string" && found.folder ? found.folder : folderOfPage();
+    if (project) {
+      const links = new Map(list.named ?? list.links);
+      links.folderIds = list.links.folderIds;
+      links.pageConflicts = list.links.pageConflicts;
+      if (!links.has(found.slug)) links.set(found.slug, projectLink(project, { slug: found.slug, name: typeof found.name === "string" ? found.name : null }));
+      const block = typeof found.block === "string" && found.block !== "top" ? found.block : null;
+      return fullAddress(globalThis.location.origin, { slug: found.slug, block }, links);
+    }
+  }
+  if (href) return href;
+  return found && typeof found.path === "string" && found.path ? found.path : null;
+}
 
 /**
  * Whether workbench hash `hash` (no #) names a web link of the sidebar, or an entry of an extension's
@@ -290,3 +325,94 @@ export const pageIcon = ({ icon, slug }) => (icon ? `<img src="${escapeAttribute
 
 /** The pages `found`, as rows of a menu (menu.mjs): each its icon, its title and in gray the page it is under; choose(page) runs for the row chosen. */
 export const pageRows = (found, choose) => found.map((page) => ({ label: page.title, hint: page.parent, long: true, icon: pageIcon(page), run: () => choose(page) }));
+
+// ---------- the link menu's questions (0.5.2: "@" and "[[", at-menu/) ----------
+//
+// What the link menu asks of a local folder's page's folder beyond its documents (src/server/folder-link-menu.mjs, docs/folders.md
+// "Links, peeks and backlinks"): the folder's other files ("@" and "[[" list a PDF, a picture, a CSV… after the documents), a
+// target's headings ("[[x#"), and in a vault the link written for the one chosen (the vault's way: a wikilink, or a Markdown link
+// by its app.json). Each one GET of /__gallery/folder/<route>?from=<this page>&…, aborted when the menu moves on; an answer that is
+// not there (a page of no folder, the route not served, the server away) is null, and the menu goes on without it.
+
+const FILES_MOST = 4; // rows of files under the documents
+const HEADINGS_MOST = 50; // rows of headings ("[[x#")
+
+async function askFolder(route, params, signal) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== null && value !== undefined && value !== "").map(([key, value]) => [key, String(value)]));
+  try {
+    const answer = await fetch(workspaceAddress(`/__gallery/folder/${route}?${query}`), { cache: "no-store", signal });
+    const body = await answer.json().catch(() => null);
+    return answer.ok && body && typeof body === "object" && body.ok !== false ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+// A file of link-files' answer the menu can show and link to: its name, its path and the reference this page writes to it.
+const goodFile = (file) => typeof file?.name === "string" && file.name !== "" && typeof file.href === "string" && file.href !== "" && typeof file.path === "string";
+
+/**
+ * The files of this page's folder that are no document of the list (GET link-files: a PDF, a picture, a CSV…) whose names match
+ * `query`: { files: [{ name, path, dir, format, kind, slug?, href }], pending (the folder still being read), more }, at most
+ * FILES_MOST; null with no words, on a page of no folder, or with no answer. `own`: this page ({ slug }).
+ */
+export async function readFiles(own, query, { signal, limit = FILES_MOST } = {}) {
+  if (!onFolderPage() || !own?.slug || !String(query ?? "").trim()) return null;
+  const answer = await askFolder("link-files", { from: own.slug, q: query, limit }, signal);
+  const listed = Array.isArray(answer?.files) ? answer.files : Array.isArray(answer?.items) ? answer.items : null;
+  if (!listed) return null;
+  return { files: listed.filter(goodFile).slice(0, limit), pending: answer.pending === true, more: answer.more === true };
+}
+
+/**
+ * The headings of document `to` (a file id) as "[[x#" lists them (GET link-headings): [{ text, level, anchor }] of a Markdown
+ * target (`anchor` the heading's words in a vault, its GitHub slug elsewhere), [{ text, level, block }] of a Gallery document
+ * (`block` its heading's block id); null where there is no answer.
+ */
+export async function readHeadings(own, to, signal) {
+  if (!onFolderPage() || !own?.slug || !to) return null;
+  const answer = await askFolder("link-headings", { from: own.slug, to }, signal);
+  const listed = Array.isArray(answer?.headings) ? answer.headings : Array.isArray(answer?.items) ? answer.items : null;
+  if (!listed) return null;
+  return listed.filter((each) => typeof each?.text === "string" && each.text.trim() !== "" && (typeof each.anchor === "string" || typeof each.block === "string"))
+    .map((each) => ({ text: each.text, level: Number.isInteger(each.level) ? each.level : 1, ...(typeof each.anchor === "string" ? { anchor: each.anchor } : {}), ...(typeof each.block === "string" ? { block: each.block } : {}) }))
+    .slice(0, 200);
+}
+
+/**
+ * What this page writes for the one chosen (GET link-for): `want` { to (a document's file id) | path (a file's, from the folder's
+ * root) | name (a vault's note not there yet: the words typed), section (a heading's anchor, block or words), alias, embedded (an
+ * embed), inCell (the text a table's cell's) }, asked as link-for's heading, alias, embed=1 and cell=1. One of
+ * { chip: { href, target? } }, { link: { href, words } }, { mention: { href, words } }, { wiki: { inside, alias?, embed? }, atom }
+ * (links/subpage.mjs linkNode makes the node of it); null with no answer.
+ */
+export async function linkFor(own, want, signal) {
+  if (!onFolderPage() || !own?.slug) return null;
+  const { to = null, path = null, name = null, section = null, alias = null, embedded = false, inCell = false } = want ?? {};
+  if (!to && !path && !name) return null;
+  return askFolder("link-for", { from: own.slug, to, path, name, heading: section, alias, embed: embedded ? 1 : null, cell: inCell ? 1 : null }, signal);
+}
+
+// The look of a file's row, by its kind (link-files' `kind`): line drawings of the menu's weight (menu.mjs: 1.25px lines on 20px).
+const SHEET = '<path d="M5 18.33a1.67 1.67 0 0 1-1.67-1.66V3.33a1.67 1.67 0 0 1 1.67-1.66h6.67a2 2 0 0 1 1.42.58l2.99 2.99a2 2 0 0 1 .59 1.43v10a1.67 1.67 0 0 1-1.67 1.66z"/><path d="M11.67 1.67v4.16c0 .46.37.84.83.84h4.17"/>';
+export const FILE_ICONS = {
+  picture: svg('<rect x="3.25" y="4.25" width="13.5" height="11.5" rx="2"/><circle cx="7.5" cy="8.25" r="1.25"/><path d="m3.75 14.25 3.6-3.4a1 1 0 0 1 1.36 0l1.79 1.65 2.1-2.05a1 1 0 0 1 1.4 0l2.75 2.75"/>'),
+  pdf: svg(`${SHEET}<path d="M6.5 11.25h7v3.5h-7z"/>`),
+  media: svg('<rect x="3.25" y="4.25" width="13.5" height="11.5" rx="2"/><path d="M8.5 7.6v4.8l3.9-2.4z"/>'),
+  data: svg('<rect x="3" y="4" width="14" height="12" rx="2.25"/><path d="M3 8.5h14M3 12.25h14M8.25 8.5V16"/>'),
+  text: svg(`${SHEET}<path d="M6.5 10.25h7M6.5 13.25h4.5"/>`),
+  web: svg('<circle cx="10" cy="10" r="6.75"/><path d="M3.25 10h13.5M10 3.25c1.85 1.85 2.75 4.15 2.75 6.75S11.85 14.9 10 16.75C8.15 14.9 7.25 12.6 7.25 10S8.15 5.1 10 3.25z"/>'),
+  other: PAGE_ICON,
+};
+
+/** The files `found` (readFiles), as rows of a menu: each its kind's icon, its name with its extension and in gray the folder it is in; choose(file) for the row chosen. */
+export const fileRows = (found, choose) => found.map((file) => ({ label: file.name, hint: file.dir || null, long: true, icon: FILE_ICONS[file.kind] ?? FILE_ICONS.other, run: () => choose(file) }));
+
+/** The headings of `headings` (readHeadings) whose words match `query`, best first (at most HEADINGS_MOST). */
+export const findHeadings = (headings, query) => matching(headings, query, (each) => each.text, HEADINGS_MOST);
+
+/** The headings `found` as rows of a menu: each its level's "H", its words, in gray the page it is of (`of`); choose(heading) for the row chosen. */
+export const headingRows = (found, of, choose) => found.map((heading) => ({ label: heading.text, hint: of || null, long: true, icon: headingIcon(Math.min(Math.max(heading.level, 1), 6)), run: () => choose(heading) }));
+
+/** The rows that say the folder's files are still being looked through (readFiles' `pending`): grey, never chosen. */
+export const lookingRows = (pending) => (pending ? [{ label: t("还在找…"), icon: PAGE_ICON, long: true, disabled: true }] : []);

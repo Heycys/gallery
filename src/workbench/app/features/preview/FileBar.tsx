@@ -17,6 +17,7 @@ import { TabBar } from '../topbar/TabBar';
 import { moreEntries, pathEntries } from '../topbar/pathEntries';
 import { importAsDocument, openWithSystem } from './actions';
 import { previewOfName } from './kinds';
+import { BacklinksButton } from '../backlinks/BacklinksButton';
 import { clock } from './MediaView';
 
 /**
@@ -207,7 +208,8 @@ function useSqueeze(tabbed: boolean) {
     const sized = new ResizeObserver(fit);
     sized.observe(header);
     const changed = new MutationObserver(fit);
-    for (const part of header.querySelectorAll('.tb-left, .tb-file-tools')) changed.observe(part, { childList: true, subtree: true, characterData: true });
+    // 右边整块（工具槽，加上晚到的「N 个引用」）：它变宽了标签条就窄了
+    for (const part of header.querySelectorAll('.tb-left, .tb-right')) changed.observe(part, { childList: true, subtree: true, characterData: true });
     return () => {
       sized.disconnect();
       changed.disconnect();
@@ -256,6 +258,8 @@ export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place
       </div>
       <div className="tb-right">
         <span className="file-view-tools tb-file-tools" ref={SLOT_REFS[at]} />
+        {/* 「N 个引用」（0.5.2 双链，features/backlinks/）：添加的文件夹里的文件，按路径问（图片、PDF 没有记录）；单独查看的文件、单独打开的文件没有 */}
+        {folder && !ws.folders[id]?.loose && <BacklinksButton of={{ folder: id, rel }} />}
         <button
           className={cls('icon-btn', moreOpen && 'menu-open')}
           data-tip={t('更多操作')}

@@ -890,7 +890,7 @@ try {
     assert.deepEqual([made.served, made.answer.ok], [false, true], JSON.stringify(made));
     assert.equal((await askFileNotes(doc, { put: { id: "bbbb0002", text: "脚本写的也要改", anchor: { kind: "web", quote: "脚本写的字", prefix: "", suffix: "" } } })).answer.ok, true);
     const cli = path.resolve("src/cli/bin.mjs");
-    const env = { ...process.env, GALLERY_NO_BROWSER: "1" };
+    const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" };
     const plain = spawnSync(process.execPath, [cli, "notes", file], { env, encoding: "utf8", timeout: 60000 });
     assert.equal(plain.status, 0, plain.stderr);
     assert.match(plain.stdout, /有 2 条未处理的批注：/);

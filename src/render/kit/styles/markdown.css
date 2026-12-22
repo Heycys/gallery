@@ -208,7 +208,10 @@
   border-left: 3px solid light-dark(color-mix(in srgb, currentColor 40%, transparent), color-mix(in srgb, currentColor 46%, transparent));
 }
 
-/* GitHub's alert (blockquote[data-md-alert], `> [!NOTE]`), as github.com draws one (Primer's .markdown-alert): a line
+/* GitHub's alert, as github.com draws one (Primer's .markdown-alert): a callout of a type (.doc-callout[data-callout] of GitHub's five, 0.5.2:
+   a Gallery document's and a Markdown page's `> [!NOTE]` alike, its no-type fill taken off in callout.css), and a quote a
+   Gallery document marked so before 0.5.2 (blockquote[data-md-alert], which the editor reads as that callout); one rule
+   for both, their colors and icons one set of variables (tests/unit/callout-looks.mjs): a line
    .25em wide at its left in its type's color, no fill, 8px 16px inside it; its title a row of the type's Octicon (16px,
    8px before the name) and its name (Note, Tip, Important, Warning, Caution: GitHub's words, in English as there), in
    the type's color, semibold as github.com shows it, line height 1; its words the page's, not a quote's grey. The title
@@ -216,13 +219,13 @@
    stand compact, as a quote's (the user's 2026-12-06, where github.com leaves 16px under the title): the title's words as
    far from the first block's as two of its paragraphs' words are (its 16px line, the paragraph's 5px of leading above
    its words, --doc-quote-gap and 5px more), its paragraphs --doc-quote-gap apart (flow.css). */
-blockquote[data-md-alert] {
+blockquote[data-md-alert], .doc-callout:is([data-callout="note"], [data-callout="tip"], [data-callout="important"], [data-callout="warning"], [data-callout="caution"]) {
   position: relative;
   padding: 8px 16px;
   border-left: .25em solid var(--doc-md-alert-line);
   color: var(--doc-text);
 }
-blockquote[data-md-alert]::before {
+blockquote[data-md-alert]::before, .doc-callout:is([data-callout="note"], [data-callout="tip"], [data-callout="important"], [data-callout="warning"], [data-callout="caution"])::before {
   display: flex;
   align-items: center;
   margin-bottom: calc(var(--doc-quote-gap) + 5px);
@@ -231,7 +234,7 @@ blockquote[data-md-alert]::before {
   font-weight: 600; /* Primer's 500, which github.com's Segoe UI draws semibold and the page's font would draw regular */
   line-height: 1;
 }
-blockquote[data-md-alert]::after {
+blockquote[data-md-alert]::after, .doc-callout:is([data-callout="note"], [data-callout="tip"], [data-callout="important"], [data-callout="warning"], [data-callout="caution"])::after {
   content: "";
   position: absolute;
   top: 8px;
@@ -246,7 +249,8 @@ blockquote[data-md-alert]::after {
 /* Obsidian's callout (blockquote[data-md-callout], `> [!tip]- 标题`: a quote of its type, never a disclosure's shell), as
    Obsidian draws one (its app.css .callout): its type's color 10% over the page, no border, 4px round, 12px 12px 12px 24px
    inside; its title row (div.doc-md-callout-title, first in it) the type's Lucide icon (16px), 4px apart from its words
-   (weight 600, line height 1.3), in the type's color, and for one that folds (`-`, `+`) the kit's button after them
+   (the size of the words around it, Obsidian's --callout-title-size: inherit: in a footnote's definition its blocks'
+   14px, not the page's 16px, the user's 2026-12-21 "标题字体大小似乎比正文的大？应该要一样的"; weight 600, line height 1.3), in the type's color, and for one that folds (`-`, `+`) the kit's button after them
    (runtime/callout.js: a chevron, turned while folded), shown while the pointer is over the callout or the caret in it (or
    the keyboard on the button, or a screen with no pointer that hovers; the user's 2026-12-17: "只有光标在那里面了才显示"); an
    empty title its type's name (data-md-default). Folded (data-md-folded, on the page alone), its title row alone shows.
@@ -272,7 +276,7 @@ blockquote[data-md-callout] > .doc-md-callout-title {
   gap: 4px;
   margin: 0;
   color: var(--doc-md-callout);
-  font-size: var(--doc-body-font-size);
+  font-size: inherit;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -360,16 +364,16 @@ blockquote[data-md-callout] + .doc-details { margin-top: var(--doc-group-gap); }
 /* Each type: its colors and icon (GitHub: the title's and the line's, light and dark; Obsidian: its color, aliases with their type, any
    other type a note, its icon too: the first rule, before the types' own, `[!custom]` and the empty type `[! ]` as Obsidian draws them). */
 blockquote[data-md-callout] { --doc-md-callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E"); --doc-md-fold-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="note"] { --doc-md-alert: light-dark(#0969da, #4493f8); --doc-md-alert-line: light-dark(#0969da, #1f6feb); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="note"]::before { content: "Note"; }
-blockquote[data-md-alert="tip"] { --doc-md-alert: light-dark(#1a7f37, #3fb950); --doc-md-alert-line: light-dark(#1a7f37, #238636); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="tip"]::before { content: "Tip"; }
-blockquote[data-md-alert="important"] { --doc-md-alert: light-dark(#8250df, #ab7df8); --doc-md-alert-line: light-dark(#8250df, #8957e5); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="important"]::before { content: "Important"; }
-blockquote[data-md-alert="warning"] { --doc-md-alert: light-dark(#9a6700, #d29922); --doc-md-alert-line: light-dark(#9a6700, #9e6a03); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="warning"]::before { content: "Warning"; }
-blockquote[data-md-alert="caution"] { --doc-md-alert: light-dark(#d1242f, #f85149); --doc-md-alert-line: light-dark(#cf222e, #da3633); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z'/%3E%3C/svg%3E"); }
-blockquote[data-md-alert="caution"]::before { content: "Caution"; }
+blockquote[data-md-alert="note"], .doc-callout[data-callout="note"] { --doc-md-alert: light-dark(#0969da, #4493f8); --doc-md-alert-line: light-dark(#0969da, #1f6feb); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z'/%3E%3C/svg%3E"); }
+blockquote[data-md-alert="note"]::before, .doc-callout[data-callout="note"]::before { content: "Note"; }
+blockquote[data-md-alert="tip"], .doc-callout[data-callout="tip"] { --doc-md-alert: light-dark(#1a7f37, #3fb950); --doc-md-alert-line: light-dark(#1a7f37, #238636); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z'/%3E%3C/svg%3E"); }
+blockquote[data-md-alert="tip"]::before, .doc-callout[data-callout="tip"]::before { content: "Tip"; }
+blockquote[data-md-alert="important"], .doc-callout[data-callout="important"] { --doc-md-alert: light-dark(#8250df, #ab7df8); --doc-md-alert-line: light-dark(#8250df, #8957e5); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z'/%3E%3C/svg%3E"); }
+blockquote[data-md-alert="important"]::before, .doc-callout[data-callout="important"]::before { content: "Important"; }
+blockquote[data-md-alert="warning"], .doc-callout[data-callout="warning"] { --doc-md-alert: light-dark(#9a6700, #d29922); --doc-md-alert-line: light-dark(#9a6700, #9e6a03); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z'/%3E%3C/svg%3E"); }
+blockquote[data-md-alert="warning"]::before, .doc-callout[data-callout="warning"]::before { content: "Warning"; }
+blockquote[data-md-alert="caution"], .doc-callout[data-callout="caution"] { --doc-md-alert: light-dark(#d1242f, #f85149); --doc-md-alert-line: light-dark(#cf222e, #da3633); --doc-md-alert-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z'/%3E%3C/svg%3E"); }
+blockquote[data-md-alert="caution"]::before, .doc-callout[data-callout="caution"]::before { content: "Caution"; }
 
 blockquote[data-md-callout="note"] { --doc-md-callout: light-dark(#086ddd, #027aff); --doc-md-callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E"); }
 blockquote[data-md-callout="abstract"], blockquote[data-md-callout="summary"], blockquote[data-md-callout="tldr"] { --doc-md-callout: light-dark(#00bfbc, #53dfdd); --doc-md-callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1' ry='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3Cpath d='M12 11h4'/%3E%3Cpath d='M12 16h4'/%3E%3Cpath d='M8 11h.01'/%3E%3Cpath d='M8 16h.01'/%3E%3C/svg%3E"); }

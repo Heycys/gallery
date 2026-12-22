@@ -29,7 +29,7 @@ export function pickedMenu(row: HTMLElement | null): MenuEntry[] | null {
     { kind: 'sep' },
     { icon: 'fileCode', label: t('复制路径'), tip: t('每一项在电脑上的完整路径，一行一个，可以直接交给 Agent'), onSelect: () => copyPickedPaths(set) },
     { kind: 'sep' },
-    { icon: 'tTodo', label: t('全选'), tip: t('这一栏里看得见的都选上（收着的文件夹里的不算）'), onSelect: () => pickAll(row) },
+    { icon: 'tTodo', label: t('全选'), tip: t('这一栏里看得见的都选上（收着的文件夹里的不算）'), onSelect: () => pickAll(column) },
     { icon: 'close', label: t('取消选择'), kbd: 'Esc', onSelect: () => stopPicking() },
   ];
 }

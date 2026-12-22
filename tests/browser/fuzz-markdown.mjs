@@ -6,7 +6,7 @@ import { view } from "../../src/formats/markdown/index.mjs";
 
 // `npm run test:fuzz -- <seed> <count> <steps> --markdown` (stage P3a of the local folders;
 // docs/testing.md "Editing at random"): a local folder's Markdown note made at random (headings, paragraphs, lists, a
-// to-do list, a quote, a code block, a highlight block, its first words on its marker line now and then: md-highlight), its page edited at random (words typed, each the reader's own: r1x, r2x…; Enter,
+// to-do list, a quote, a code block (now and then of a title in its fence: 0.5.2), a highlight block, its first words on its marker line now and then: md-highlight), its page edited at random (words typed, each the reader's own: r1x, r2x…; Enter,
 // Backspace, the caret moved to another block, undo and redo, Ctrl+S or a pause), and between the steps writes outside
 // (as an Agent, Obsidian or git writes the whole file): a few lines given words of their own (e1y, e2y…), a block taken
 // out, two blocks swapped, the whole written again changed in one line, an old copy of the file from a few steps before
@@ -75,6 +75,13 @@ const generator = (seed) => () => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const NAME = "note.md";
+// The pictures of a note's figures (assets/p.svg, the cropped assets/c.svg): a grey box.
+const FIGURE_FILE = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160"><rect width="320" height="160" fill="#c8ccd2"/></svg>';
+// A picture beside the note (a table's cell names it: noteOf), one pixel.
+const PICTURE = "fuzz.png";
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+// A file block's file and an embed's (052-md-links: noteOf's cards).
+const CARD_FILES = { "f.pdf": "%PDF-1.4\n%%EOF\n", "e.html": "<!doctype html>\n<p>嵌入</p>\n" };
 const FILLER = ["苹果", "梨子", "葡萄", "西瓜", "香蕉", "橙子", "柠檬", "桃子"];
 
 // A word of the note's as a vault's dialect writes it now and then (--obsidian): highlighted (a colour's, a run of three), a ~ of one or two
@@ -84,10 +91,30 @@ const VAULT_WORDS = [
   (word) => `~${word}~`, (word) => `~~${word}~~`, (word) => `[[${word}]]`, (word) => `[[${word}|${word.slice(0, 1)}]]`,
 ];
 const TAG_WORDS = [...VAULT_WORDS, (word) => `#${word}`, (word) => `#${word}/子`];
+// A word of the note's underlined or colored (052-md-marks): <u>, <ins>, a text color and a background of Gallery's nine (their light
+// values: red, blue, gray), both, a yellow background <mark>.
+const MARK_WORDS = [
+  (word) => `<u>${word}</u>`, (word) => `<ins>${word}</ins>`, (word) => `<span style="color: #cf5148">${word}</span>`,
+  (word) => `<span style="background-color: #cde5fb">${word}</span>`, (word) => `<span style="color: #716e69"><span style="background-color: #fed7d1">${word}</span></span>`,
+  (word) => `<mark>${word}</mark>`,
+];
 
 // A note of six to eleven blocks, each of words of its own (段3 …), so that two of them are rarely alike. In a vault (`obsidian`) a
 // word in two of them as its dialect writes it (VAULT_WORDS), one more draw for each block's words, and a callout among the blocks.
-function noteOf(random, obsidian = false, tags = false) {
+// A table among them now and then (052-md-table-merge): a merged cell or its header row off, said in the note of the tables' looks at
+// the file's end as the page writes it (GFM's slots, the covered ones empty); half of them a list and a picture in a body cell of no
+// merge (052-md-table-cells: <ul><li>…</li></ul> and ![图](fuzz.png), the cell's words, its picture a file beside the note). A
+// picture now and then (052-md-image): HTML's figure of a caption (now and then at the right, in <div align>), or a cropped picture,
+// its line in the same note (the page's picture blocks counted), its files in assets/ (FIGURE_FILE). A file block, a bookmark or an
+// embed now and then (052-md-links: its link and <!-- gallery:file|bookmark|embed --> right after it, its files in assets/: CARD_FILES),
+// and a paragraph with a page block amid its words (<!-- gallery:mention -->). And a paragraph of an underline and colors of words
+// now and then (052-md-marks: <u>, <ins>, <span style> of the light value of one of Gallery's nine colors, <mark>; MARK_WORDS). A run
+// of aligned or indented paragraphs now and then (052-md-align: <div align="center">, a blank line, its blocks, a blank line, </div>).
+// And none, one or two 可视化块 (0.5.2, md-visual-blocks: a ```gallery fence of HTML the page draws, its code hidden, the file
+// keeping it byte for byte): a card with its <style> and a blank line in it, an SVG, or one holding a fence of its own (````gallery),
+// put among the blocks by `more`, a generator of their own, so that the note's other blocks and the session's steps are a
+// seed's as they were before them (the seeds that failed once still the same note, but for these).
+function noteOf(random, obsidian = false, tags = false, more = null) {
   const pick = (items) => items[Math.floor(random() * items.length)];
   let count = 0;
   const word = () => {
@@ -96,9 +123,25 @@ function noteOf(random, obsidian = false, tags = false) {
   };
   const words = () => (obsidian ? `段${++count} ${word()}和${word()}，还有${word()}` : `段${++count} ${pick(FILLER)}和${pick(FILLER)}，还有${pick(FILLER)}`);
   const blocks = [];
+  const tables = [];
+  const images = [];
+  let pictures = 0;
   const total = 6 + Math.floor(random() * 6);
   for (let index = 0; index < total; index++) {
-    const kind = pick(obsidian ? ["p", "p", "p", "h", "ul", "ol", "todo", "quote", "code", "highlight", "callout"] : ["p", "p", "p", "h", "ul", "ol", "todo", "quote", "code", "highlight"]);
+    const kind = pick(obsidian ? ["p", "p", "p", "h", "ul", "ol", "todo", "quote", "code", "highlight", "callout", "box", "table", "figure", "card", "mention", "fold", "marks", "align"] : ["p", "p", "p", "h", "ul", "ol", "todo", "quote", "code", "highlight", "box", "table", "figure", "card", "mention", "fold", "marks", "align"]);
+    if (kind === "marks") {
+      blocks.push(`段${++count} ${pick(MARK_WORDS)(pick(FILLER))}和${pick(MARK_WORDS)(pick(FILLER))}，还有${pick(FILLER)}。`);
+      continue;
+    }
+    if (kind === "card") {
+      const n = ++count;
+      blocks.push(pick([`[报告${n}.pdf](assets/f.pdf)<!-- gallery:file -->`, `[网站${n}](https://example.com/${n} "说明${n}")<!-- gallery:bookmark -->`, "[e.html](assets/e.html)<!-- gallery:embed -->"]));
+      continue;
+    }
+    if (kind === "mention") {
+      blocks.push(`${words()}，见[笔记${count}](${NAME})<!-- gallery:mention -->。`);
+      continue;
+    }
     if (kind === "callout") {
       blocks.push(`> [!${pick(["note", "tip", "warning"])}]${random() < 0.3 ? "-" : ""} ${pick(FILLER)}\n> ${words()}。`);
       continue;
@@ -117,24 +160,102 @@ function noteOf(random, obsidian = false, tags = false) {
       const head = random() < 0.4 ? [`${mark} ${first}`] : [mark, `> ${first}`];
       blocks.push([...head, ...(random() < 0.4 ? [">", `> ${words()}。`] : [])].join("\n"));
     }
-    else blocks.push(`\`\`\`js\nconst x${++count} = ${count};\n\`\`\``);
+    // 0.5.2: Gallery's callout, `> [!callout]` of no type (now and then its first words on that line) or GitHub's five, a
+    // paragraph or two in it (in a vault Obsidian's callouts of those types).
+    else if (kind === "box") {
+      const mark = `> [!${pick(["callout", "callout", "NOTE", "TIP", "IMPORTANT", "WARNING", "caution"])}]`;
+      const first = `${words()}。`;
+      const head = mark === "> [!callout]" && random() < 0.3 ? [`${mark} ${first}`] : [mark, `> ${first}`];
+      blocks.push([...head, ...(random() < 0.4 ? [">", `> ${words()}。`] : [])].join("\n"));
+    }
+    // 0.5.2 (notes 6.5): a disclosure, GitHub's `<details><summary>`, a blank line, its blocks (a paragraph or two, now and then a
+    // list or a titled code block), a blank line, `</details>`; now and then open, its summary on the next line, in a quote.
+    else if (kind === "fold") {
+      const n = ++count;
+      const head = `<details${random() < 0.3 ? " open" : ""}>${random() < 0.3 ? "\n" : ""}<summary>折叠${n} ${pick(FILLER)}</summary>`;
+      const inner = [`${words()}。`, ...(random() < 0.4 ? [`${words()}。`] : []), ...(random() < 0.3 ? [Array.from({ length: 2 }, () => `- ${words()}`).join("\n")] : []), ...(random() < 0.3 ? [`\`\`\`js title="f${n}.js"\nconst f${n} = ${n};\n\`\`\``] : [])];
+      const lines = [head, "", inner.join("\n\n"), "", "</details>"].join("\n");
+      blocks.push(random() < 0.2 ? lines.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n") : lines);
+    }
+    // 0.5.2 (notes 6.5, 052-md-align): a run of one look, a paragraph or two (now and then a heading first) in `<div align="center">`,
+    // `<div align="right">`, `<div style="margin-left: 2em">` or both, a blank line around its blocks; now and then in a quote.
+    else if (kind === "align") {
+      const head = pick(['<div align="center">', '<div align="right">', '<div style="margin-left: 2em">', '<div align="center" style="margin-left: 4em">']);
+      const inner = [...(random() < 0.3 ? [`## ${words()}`] : []), `${words()}。`, ...(random() < 0.5 ? [`${words()}。`] : [])];
+      const lines = [head, "", inner.join("\n\n"), "", "</div>"].join("\n");
+      blocks.push(random() < 0.2 ? lines.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n") : lines);
+    }
+    else if (kind === "table") {
+      // Three columns and three rows: its header row's cells merged, a body row's two cells merged across, or its header row off
+      // with a cell merged down two rows.
+      const n = tables.length + 1;
+      const cell = () => `格${++count}${pick(FILLER)}`;
+      const look = pick(["head", "across", "down"]);
+      const head = look === "head" ? [`表${n}甲`, "", `表${n}丙`] : [`表${n}甲`, `表${n}乙`, `表${n}丙`];
+      const rows = look === "across" ? [[cell(), "", cell()], [cell(), cell(), cell()]] : look === "down" ? [[cell(), cell(), cell()], [cell(), cell(), ""]] : [[cell(), cell(), cell()], [cell(), cell(), cell()]];
+      if (random() < 0.5) {
+        rows[1][0] = `<ul><li>${cell()}</li><li>${cell()}</li></ul>`;
+        rows[1][1] = `${cell()} ![图](${PICTURE})`;
+      }
+      blocks.push([head, ["---", "---", "---"], ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n"));
+      const merged = look === "head" ? { "0,0": [1, 2] } : look === "across" ? { "1,0": [1, 2] } : { "1,2": [2, 1] };
+      tables.push(JSON.stringify({ table: n, head, merged, ...(look === "down" ? { headerRow: false } : {}) }));
+    }
+    else if (kind === "figure") {
+      const n = ++pictures;
+      const look = pick(["caption", "caption", "right", "crop"]);
+      const caption = `段${++count} ${pick(FILLER)}的图`;
+      if (look === "caption") blocks.push(`<figure>\n  <img src="assets/p.svg" alt="图${n}">\n  <figcaption>${caption}</figcaption>\n</figure>`);
+      else if (look === "right") blocks.push(`<div align="right">\n  <figure>\n    <img src="assets/p.svg" alt="图${n}" width="240">\n    <figcaption>${caption}</figcaption>\n  </figure>\n</div>`);
+      else {
+        blocks.push(`![图${n}](assets/c.svg)`);
+        images.push(JSON.stringify({ image: n, src: "assets/c.svg", original: "assets/p.svg", crop: "10 0 80 100" }));
+      }
+    }
+    // 0.5.2 (notes 6.4): a fence now and then with Gallery's title="…" (its title row shown, its words typed into at random),
+    // title="" (shown, empty), showtitle=false (hidden), wrap=false, or another tool's word beside them (kept byte for byte).
+    else {
+      const n = ++count;
+      const info = pick(["js", "js", `js title="t${n}.js"`, 'js title=""', `js title="t${n}.js" showtitle=false`, `js {1} title="t${n}.js" wrap=false`]);
+      blocks.push(`\`\`\`${info}\nconst x${n} = ${n};\n\`\`\``);
+    }
   }
-  return `# 随机笔记\n\n${blocks.join("\n\n")}\n`;
+  for (let left = more ? Math.floor(more() * 3) : 0, n = 1; left > 0; left--, n++) {
+    const filler = FILLER[Math.floor(more() * FILLER.length)];
+    const visual = [
+      ["```gallery", `<div class="card">`, "<style>", ".card { padding: 12px 16px; border-radius: 8px; background: var(--doc-gray-bg, #f1f1ef); }", ".card b { color: var(--doc-blue, #2383e2); }", "</style>", "", `  <b>卡片${n}</b> ${filler}`, "</div>", "```"],
+      ["```gallery", '<svg viewBox="0 0 160 48" width="160" height="48">', '  <rect x="1" y="1" width="158" height="46" rx="8" fill="none" stroke="currentColor"/>', `  <text x="80" y="29" text-anchor="middle">图形${n}</text>`, "</svg>", "```"],
+      ["````gallery", "<div>", `  <p>围栏${n} ${filler}</p>`, "  <pre>```", "x = 1", "```</pre>", "</div>", "````"],
+    ][Math.floor(more() * 3)];
+    blocks.splice(Math.floor(more() * (blocks.length + 1)), 0, visual.join("\n"));
+  }
+  const noted = [...tables, ...images];
+  return `# 随机笔记\n\n${blocks.join("\n\n")}\n${noted.length ? `\n<!-- gallery\n${noted.join("\n")}\n-->\n` : ""}`;
 }
 
 // The page's text blocks, their words and nesting (an empty one left out: Markdown keeps none, and an empty paragraph
-// the page holds until it has words is none of the file's).
+// the page holds until it has words is none of the file's); a paragraph's and a heading's alignment and indent (052-md-align).
 function shape() {
   const HELD = "p, h1, h2, h3, h4, h5, h6, ul, ol, div, figure, blockquote, details, hr, table, pre";
   const walk = (node) => {
     const out = [];
     for (const child of node.children) {
-      if (child.closest("[data-doc-dev]") || child.matches("header, script, style, .doc-code-fold, .doc-code-tools, .ge-conflicts, .ge-note-layer")) continue;
+      if (child.closest("[data-doc-dev]") || child.matches("header, script, style, .doc-code-fold, .doc-code-tools, .doc-visual, .doc-visual-note, .ge-conflicts, .ge-note-layer")) continue; // (a 可视化块's picture: the kit's, none of the file's)
       const tag = child.localName;
       if (["p", "h1", "h2", "h3", "h4", "li", "pre"].includes(tag)) {
-        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && kid.matches(HELD))).map((kid) => kid.textContent).join("").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
+        // (A code block's gutter, the editor's, drawn once the block is edited: none of its words.)
+        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && (kid.matches(HELD) || kid.matches("[data-doc-dev]")))).map((kid) => kid.textContent).join("").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
         const kids = walk(child);
-        if (own || kids.length) out.push(`${tag}:${own}${kids.length ? `[${kids.join(",")}]` : ""}`);
+        const look = tag === "li" || tag === "pre" ? "" : [...child.classList].filter((name) => /^doc-(?:align-(?:center|right)|indent-[1-8])$/.test(name)).sort().join(" ");
+        if (own || kids.length) out.push(`${tag}${look ? `{${look}}` : ""}:${own}${kids.length ? `[${kids.join(",")}]` : ""}`);
+      } else if (tag === "figure" && child.matches(".doc-image")) {
+        out.push(`img${child.querySelector("img[data-crop]") ? `(${child.querySelector("img").getAttribute("data-crop")})` : ""}:${(child.querySelector("figcaption")?.textContent ?? "").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim()}`); // its crop and its caption's words (052-md-image)
+      } else if (tag === "details") {
+        // A disclosure (0.5.2's notes 6.5): its title's words and what it holds.
+        const title = (child.querySelector(":scope > summary")?.textContent ?? "").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
+        const content = child.querySelector(":scope > .doc-details-content");
+        const kids = content ? walk(content) : [];
+        out.push(`details(${title})[${kids.join(",")}]`);
       } else if (["ul", "ol", "section", "blockquote", "div"].includes(tag)) {
         const kids = walk(child);
         if (kids.length > 0) out.push(`${tag}[${kids.join(",")}]`);
@@ -162,7 +283,11 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
     await fs.mkdir(path.join(root, ".obsidian"), { recursive: true });
     await fs.writeFile(path.join(root, ".obsidian", "app.json"), "{}\n");
   }
-  await fs.writeFile(target, noteOf(random, obsidian, obsidian && tags));
+  await fs.writeFile(path.join(root, PICTURE), PIXEL);
+  await fs.writeFile(target, noteOf(random, obsidian, obsidian && tags, generator(seed * 7919 + 17))); // its 可视化块 by a generator of their own
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  for (const name of ["p.svg", "c.svg"]) await fs.writeFile(path.join(root, "assets", name), FIGURE_FILE);
+  for (const [name, text] of Object.entries(CARD_FILES)) await fs.writeFile(path.join(root, "assets", name), text);
   await page.goto(t.home(), { waitUntil: "domcontentloaded" });
   const added = await page.evaluate(async (root) => {
     const { token } = await (await fetch("/__gallery/workspace/info")).json();
@@ -396,9 +521,10 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
     const missing = [...noted.made.keys()].filter((id) => !kept.has(id));
     if (missing.length > 0) problem ??= `notes lost ${when}: ${missing.map((id) => `${id} (${JSON.stringify(noted.made.get(id))})`).join(", ")}`;
   };
-  // The note's file never holds a note's words, a block id or a comment.
+  // The note's file never holds a note's words, a block id or a comment: but Gallery's own of the note (noteOf's), a card's
+  // `<!-- gallery:file -->` (052-md-links) and the tables' looks `<!-- gallery` at the end (052-md-table-merge).
   const noteFree = (md, when) => {
-    const leaked = md.match(/n\d+n|data-block-id|<!--/g);
+    const leaked = md.match(/n\d+n|data-block-id|<!--(?!\s*gallery(?::(?:file|bookmark|embed|mention)\s*-->|\r?\n))/g);
     if (leaked) problem ??= `the .md holds ${leaked.join(" ")} ${when}`;
   };
   // Words of a text block of the page selected: from a run of 2 to 6 characters in one (`across`: on into the next block's words).
@@ -918,7 +1044,10 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
     // (Each word once, as a card first shows it: an old copy written later may put the block back.)
     const deleted = await page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((card) => card.textContent).filter((text) => /这一块已(?:在外部被|被 Agent )删除/.test(text))).catch(() => []);
     for (const text of deleted) {
-      const held = (text.match(/r\d+x/g) ?? []).filter((word) => !claimed.has(word) && claimed.add(word) && snapshots.at(-1).includes(word));
+      // (The file's blocks: not the note of its tables' and pictures' looks at its end, which names a table by its header row's
+      // words, 052-md-table-merge, and stays when a write outside deletes the table.)
+      const blocksOf = (file) => file.replace(/<!-- gallery\n[\s\S]*?\n-->\n?/g, "");
+      const held = (text.match(/r\d+x/g) ?? []).filter((word) => !claimed.has(word) && claimed.add(word) && blocksOf(snapshots.at(-1)).includes(word));
       if (held.length > 0) {
         // FUZZ_TRACE: the commits and revert checks that led to it, and the page's blocks (the 0.5.0 gate's seed 6).
         if (process.env.FUZZ_TRACE && !problem) {

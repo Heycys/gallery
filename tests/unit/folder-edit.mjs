@@ -20,6 +20,7 @@ import { SHADOW_IDS_FILE, createDocumentStates } from "../../src/server/document
 import { writeAtomic } from "../../src/shared/files.mjs";
 import { removeUnit } from "./page-harness.mjs";
 import { lastScansHeld, scan, withScans } from "../../src/editor/source/blocks.mjs";
+import { MARKDOWN_REFS, withRefs } from "../../src/shared/document-refs.mjs";
 
 // A local folder's Markdown edited through the edit service (stage P2a-1; docs/folders.md "Editing", docs/editor.md "Formats"): the page's commits (the real page, src/editor/page/commit.mjs
 // in jsdom, as tests/unit/commit.mjs does) sent to the folder's edit service (its runtime's: editor/formats.mjs
@@ -62,25 +63,29 @@ const planId = idOf("plan.md");
 const crlfId = idOf("sub/crlf.md");
 
 // A page opened on document `slug` as the edit service serves it (its text, its version kept as a commit's opening),
-// editing, with its commits; `commit()` builds one, has the service apply it, takes in the answer.
-async function opened(slug, service = edits) {
+// editing, with its commits; `commit()` builds one, has the service apply it, takes in the answer. `tests`: its page's tests of
+// its references (the edit map's `rule`, as editor.mjs setRefs; none, the old layout's), around each of its page's steps alone.
+async function opened(slug, service = edits, { tests = null } = {}) {
+  const onPage = (run) => withRefs(tests, run);
   const report = await service.read(slug);
-  const { html, map } = instrument(report.text);
+  const { html, map } = onPage(() => instrument(report.text));
   map.profile = "markdown"; // as the service's preview says of a Markdown document's page
   service.opened(report.text);
   const { document } = new JSDOM(html).window;
   const baselines = new Map();
-  for (const block of map.blocks) baselines.set(block.id, prepareBlock(document.querySelector(`[data-ge-block="${block.id}"]`), block));
+  onPage(() => {
+    for (const block of map.blocks) baselines.set(block.id, prepareBlock(document.querySelector(`[data-ge-block="${block.id}"]`), block));
+  });
   let layout = captureLayout(document, map);
   const page = { document, known: report.version };
   page.commits = createCommits({ root: document, map, baselines, units: new Map(), boxes: new Map(), getLayout: () => layout, setLayout: (next) => (layout = next) });
   page.commit = async () => {
-    const built = page.commits.build();
+    const built = onPage(() => page.commits.build());
     if (!built) return null;
     const [status, receipt] = await service.handleCommit({ slug, opening: map.version, known: page.known, ...built.request }, Date.now() + 10000);
     assert.equal(status, 200, JSON.stringify(receipt));
     page.known = receipt.version;
-    page.commits.apply(built.pending, receipt);
+    onPage(() => page.commits.apply(built.pending, receipt));
     return receipt;
   };
   page.host = (words) => [...document.querySelectorAll("[data-ge-block]")].find((node) => node.textContent.includes(words));
@@ -190,7 +195,7 @@ await runtime.close();
 // (["ids" | "file", where]), its format's put `putOf(real)` (the format's own by default); `hook(where)` awaited before each
 // of them (someone else's write landing between a commit's read of the file and its write), `after(where, done)` right after
 // each (the file in place, before the write is answered: someone else's write, a read, a failure of what follows).
-async function single(name, text, { putOf = (real) => real, settings = {}, hook = null, after = null } = {}) {
+async function single(name, text, { putOf = (real) => real, settings = {}, hook = null, after = null, tests = null } = {}) {
   const folder = path.join(temporary, name);
   await fs.mkdir(folder, { recursive: true });
   const target = path.join(folder, "a.md");
@@ -229,7 +234,7 @@ async function single(name, text, { putOf = (real) => real, settings = {}, hook 
     grant: () => folder,
   });
   const service = mount.engine({ token: TOKEN, stateDirectory: path.join(temporary, `${name}-state`), format, store, ...settings });
-  return { service, writes, target, page: await opened("doc-aaaaaaaa", service) };
+  return { service, writes, target, page: await opened("doc-aaaaaaaa", service, { tests }) };
 }
 
 // ---------- the order of the writes: the shadow ids before the file ----------
@@ -355,6 +360,56 @@ const THREE = "Alpha paragraph here, with a few words.\n\nBeta paragraph here, w
   assert.equal(revertedUnits({ current: shown, units: [entry], externalSeesIds: false })[0].seen, undefined, "not where it does not");
 }
 {
+  // A run of one alignment emptied outside (its one paragraph deleted, its two tags left), then the paragraph the reader made
+  // beside it deleted outside, the page taking neither write in (held by a card: the Markdown fuzz's seed 6 of 0.5.2,
+  // 052-md-align-loss). The tags the first left are two HTML blocks of the file's view, which the page does not show; asked
+  // with the version it last knew (`knew`: the first write's, its check's answer), they stood beside the reader's paragraph
+  // before the second write took it out: the paragraph put back, a card, not taken for one the writer replaced.
+  const ALIGNED = "# Plan\n\n## Heading\n\n<div align=\"center\">\n\nCentred paragraph here.\n\n</div>\n\nLast paragraph here.\n";
+  const { service, target, page } = await single("align-emptied", ALIGNED);
+  const made = newHost(page.document, "paragraph");
+  made.textContent = "A paragraph the reader made.";
+  page.host("Heading").after(made);
+  assert.equal((await page.commit()).wrote, true);
+  const saved = await fs.readFile(target, "utf8");
+  assert.equal(saved, ALIGNED.replace("## Heading\n\n", "## Heading\n\nA paragraph the reader made.\n\n"), "the reader's paragraph saved");
+  const madeId = page.commits.placedUnits()[0]?.id;
+  const ask = async (knew = null) => {
+    const [status, body] = await service.handleReverted({ slug: "doc-aaaaaaaa", opening: null, ...(knew ? { knew } : {}), texts: page.commits.committed(), units: page.commits.placedUnits(), pageIds: page.commits.pageIds(), taken: page.commits.takenOut() }, Date.now() + 5000);
+    assert.equal(status, 200, JSON.stringify(body));
+    return body;
+  };
+  await fs.writeFile(target, saved.replace("Centred paragraph here.\n\n", ""));
+  const first = await ask(page.known);
+  assert.deepEqual([first.units, first.replaced], [[], []], "the run emptied: nothing of the reader's taken out");
+  const tags = (await service.read("doc-aaaaaaaa")).text.match(/data-md-kind="html"/g) ?? [];
+  assert.equal(tags.length, 2, "the run's two tags read as two HTML blocks, new to the page");
+  await fs.writeFile(target, saved.replace("Centred paragraph here.\n\n", "").replace("A paragraph the reader made.\n\n", ""));
+  const second = await ask(first.version);
+  assert.deepEqual([second.units.map((entry) => [entry.gone, entry.seen]), second.replaced], [[[true, undefined]], []], "the reader's paragraph deleted, the tags beside it before: put back, a card");
+  assert.deepEqual((await ask()).replaced, [madeId], "not told the version it last knew (a page of before): taken for the writer's replacement, as before");
+  await fs.writeFile(target, saved.replace("Centred paragraph here.\n\n", "").replace("A paragraph the reader made.", "<p align=\"center\"><img src=\"shot.png\"></p>"));
+  assert.deepEqual((await ask(first.version)).replaced, [madeId], "a picture that write put in its place: the writer's replacement still");
+  // Each unit with its own version (the page's `keptWith`, autosave.mjs: the newest a check answered about that held it), as the
+  // page asks since 052-md-align-loss's review: the paragraph deleted again, then a write of nothing of the reader's after its
+  // card came. Asked with the version of that card's check (the page's `seen` then, the paragraph not in it): its place the
+  // page's, the tags taken for its replacement, the card withdrawn; asked with its own, the version that held it: a card still.
+  const own = async (version) => {
+    const [status, body] = await service.handleReverted({ slug: "doc-aaaaaaaa", opening: null, texts: page.commits.committed(), units: page.commits.placedUnits().map((entry) => ({ ...entry, knew: version })), pageIds: page.commits.pageIds(), taken: page.commits.takenOut() }, Date.now() + 5000);
+    assert.equal(status, 200, JSON.stringify(body));
+    return body;
+  };
+  const without = saved.replace("Centred paragraph here.\n\n", "").replace("A paragraph the reader made.\n\n", "");
+  await fs.writeFile(target, without);
+  const carded = await own(first.version);
+  assert.deepEqual([carded.units.map((entry) => entry.gone), carded.replaced], [[true], []], "its own version: a card");
+  await fs.writeFile(target, `${without}\nAnother paragraph at the end.\n`);
+  assert.deepEqual((await own(carded.version)).replaced, [madeId], "after the card, the version without it: taken for replaced, the card withdrawn (the branch as it came)");
+  const kept = await own(first.version);
+  assert.deepEqual([kept.units.map((entry) => entry.gone), kept.replaced], [[true], []], "after the card, its own version: the card stays");
+  await service.drain();
+}
+{
   // The reader's table cell saved, then its whole row deleted by someone else writing from a fresh read (it saw the reader's
   // words), another row's cell holding the cell's words of before: the writer's choice, nothing listed (the second review of
   // md-fuzz-10, 2026-12-17: a card 改回去了, and its 恢复我的 wrote the reader's words in that other row). A copy from before,
@@ -374,6 +429,24 @@ const THREE = "Alpha paragraph here, with a few words.\n\nBeta paragraph here, w
   assert.deepEqual((await ask()).reverted, [], "the reader's row deleted from a fresh read, 丙's cell of its words of before: nothing listed");
   await fs.writeFile(target, TABLE);
   assert.deepEqual((await ask()).reverted.map(({ theirs }) => theirs), ["待定"], "a copy from before, the row as it was: listed");
+  await service.drain();
+}
+{
+  // A cell holding a picture of a folder of its own (pics/, not assets/: a Markdown document's cell picture, 052-md-table-cells,
+  // its page told the document's tests): the reader's words in it saved, then an old copy written over them: listed, as any
+  // cell's are (the review of 052-md-table-cells: the revert check took the old layout's tests, under which that cell is no
+  // block, and listed nothing, no card, the reader's words gone).
+  const TABLE = "| 名字 | 图 |\n| --- | --- |\n| 甲 ![p](pics/p.png) | 乙 |\n";
+  const { service, target, page } = await single("cell-picture-reverted", TABLE, { tests: MARKDOWN_REFS });
+  const img = page.host("甲").querySelector("img");
+  assert.equal(img?.getAttribute("data-ge-src"), "pics/p.png", "the cell's picture on the page");
+  page.type("甲", `甲，读者的字 ${img.outerHTML}`);
+  assert.equal((await page.commit()).wrote, true);
+  assert.equal(await fs.readFile(target, "utf8"), TABLE.replace("甲 ", "甲，读者的字 "), "the reader's words saved beside the picture");
+  await fs.writeFile(target, TABLE);
+  const [status, check] = await service.handleReverted({ slug: "doc-aaaaaaaa", opening: null, texts: page.commits.committed(), units: page.commits.placedUnits(), pageIds: page.commits.pageIds(), taken: page.commits.takenOut() }, Date.now() + 5000);
+  assert.equal(status, 200, JSON.stringify(check));
+  assert.deepEqual(check.reverted.map(({ theirs }) => theirs), ['甲 <img src="pics/p.png" alt="p">'], "the old copy over the reader's words in that cell: listed");
   await service.drain();
 }
 {
@@ -828,7 +901,8 @@ for (const name of ["read-after", "read-before", "noread", "throws"]) {
   service.preview(noteId, report.text);
   assert.deepEqual(keptOf().map(({ text }) => text), [report.text], "its page made: the scan of what it sees kept");
   const first = keptOf()[0].scanned;
-  assert.equal(withScans(() => scan(report.text)), first, "which a later step takes, none made");
+  // (Under a Markdown document's tests of its references, as each step of it is: 052-md-table-cells' MARKDOWN_REFS.)
+  assert.equal(withRefs(MARKDOWN_REFS, () => withScans(() => scan(report.text))), first, "which a later step takes, none made");
   const reader = await opened(noteId, service);
   reader.type("第一段", "第一段文字，改过。");
   let answer = await reader.commit();

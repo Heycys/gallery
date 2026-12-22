@@ -1,9 +1,14 @@
 import { pushLayer } from '../lib/layers';
 import { createStore } from '../lib/store';
 import { workspaceStore } from '../workspace/store';
-import { foldersStore, warmBin } from './folders';
+import { foldersStore, levelKeys, levelSlots, trashingAt, trashingStore, warmBin } from './folders';
 import { allFilesOf, treeStore } from './tree';
-import { addKeys, coveredBy, keyKind, pickedCounts, pruneKeys, rangeKeys, toggleKey, withoutCovered } from '../../../shared/selection.mjs';
+import { addKeys, coveredBy, keyKind, pickedCounts, pruneKeys, toggleKey, withoutCovered } from '../../../shared/selection.mjs';
+import { nameOf, pickFact, type TreeRow } from '../../../shared/tree-rows.mjs';
+import { t } from '../../../shared/i18n/index.mjs';
+import { toast } from '../components/Toast';
+import { columnModel, drawnAllOf, openKey, rowElement } from './treeModel';
+import { columnWindows } from './columnWindow';
 
 /**
  * 侧栏的多选（docs/workbench.md「Choosing several」；批量文件计划 3.6，batch-select）：本地文件夹那一栏里选几行，交给批量的移动、删除（batch-ui）。
@@ -11,10 +16,11 @@ import { addKeys, coveredBy, keyKind, pickedCounts, pruneKeys, rangeKeys, toggle
  * - 一行按 key 认，不按它在哪：文档 doc:<文件 id>（外面改了名还是它），文件夹 dir:<路径>，没登记的文件 file:<路径>；
  * - 一次只在一栏里选（column）：在别的栏开始选，原来的清掉；收藏、合集、单独打开的文件的行不能选（它们的行没有 data-pick）；
  * - 进多选是明确的一步（右键「选择多个」、Shift+点击、Shift+↑↓、Ctrl/⌘+A），退出是 Esc（浮层栈里的一层）或选择条的「完成」，选择一起清掉；
- * - 范围从不自己变大：Shift 连选只收屏幕上有的行（收着的文件夹里的不算），选中的文件夹盖住它里面的（那些行画成“随它一起”，不进选择），
+ * - 范围从不自己变大：Shift 连选只收这一栏看得见的行（收着的文件夹里的不算），选中的文件夹盖住它里面的（那些行画成“随它一起”，不进选择），
  *   重新读到一层只会剪掉不在了的（剪掉了，选择条的计数闪一下）；切换「文档 / 全部文件」、这一栏被移除，都清空。
- * 每一行的事实（种类、路径、名字、灰着的原因）在选中的那一刻从它那一行读（data-pick、data-path、data-dim、data-link、data-format），
- * 侧栏的行怎么画在 features/sidebar/usePick.tsx
+ * 哪些行、什么顺序、每一行的事实（种类、路径、名字、灰着的原因、链接、格式、一页的同名文件夹）在选中的那一刻从这一栏的行模型读
+ * （state/treeModel.ts，src/shared/tree-rows.mjs：按读到的层和展开状态算的，和页面上画出来的 .row[data-pick] 同一个顺序），不读页面上的行；
+ * 这里的函数按（栏，key）认一行。侧栏的行怎么画在 features/sidebar/usePick.tsx
  */
 
 export type PickKind = 'doc' | 'dir' | 'file';
@@ -63,34 +69,19 @@ export const pickedCount = (state: SelectionState = selectionStore.get()) => sta
 /** 路径 path 的那一行随哪个选中的文件夹一起（那一栏在多选里时），没有是 null */
 export const coveredIn = (column: string, path: string, state: SelectionState = selectionStore.get()) => (pickingIn(column, state) && state.dirs.length ? coveredBy(path, state.dirs) : null);
 
-// ---- 行上读的事实 ----
+// ---- 行的事实：从这一栏的行模型读（state/treeModel.ts，文件树 ④），不读页面上的行 ----
 
-/** 一行所在的栏（文件夹 id） */
-const columnOf = (row: Element) => row.closest<HTMLElement>('.section[data-folder]')?.dataset.folder ?? null;
-/** 那一栏里屏幕上有的、能选的行，从上到下 */
-export const rowsOf = (column: string) => [...document.querySelectorAll<HTMLElement>(`.section[data-folder="${CSS.escape(column)}"] .row[data-pick]`)];
-/** 灰着的一行灰的原因：它自己（灰着的文件夹那一行的 data-dim），或者装着它的、灰着的那个文件夹的 */
-function dimOf(row: HTMLElement): string | undefined {
-  if (!row.classList.contains('entry-dim')) return undefined;
-  if (row.dataset.dim) return row.dataset.dim;
-  for (let node = row.closest('.node')?.parentElement?.closest('.node'); node; node = node.parentElement?.closest('.node')) {
-    const dim = node.querySelector<HTMLElement>(':scope > .row')?.dataset.dim;
-    if (dim) return dim;
-  }
-  return 'dim';
+/** 那一栏里看得见的、能选的行的 key，从上到下（收着的文件夹里的不在；页面上的 .row[data-pick] 是同样的顺序） */
+export const keysOf = (column: string) => columnModel(column).picks();
+/**
+ * 一行的 key 和它的事实（种类、路径、名字；灰着的原因：它自己的，或者装着它的、灰着的那个文件夹的；链接；文档的格式；一页的同名文件夹）：
+ * 那一栏的模型里没有这一行（收着、没读到、不能选）时 null
+ */
+function factOf(column: string, key: string): [string, PickFact] | null {
+  const fact = pickFact(columnModel(column).row(key));
+  return fact ? [key, fact as PickFact] : null;
 }
-/** 一行的 key 和它的事实 */
-function factOf(row: HTMLElement): [string, PickFact] | null {
-  const key = row.dataset.pick;
-  const kind = key ? keyKind(key) as PickKind | null : null;
-  const path = row.dataset.path;
-  if (!key || !kind || path === undefined) return null;
-  const dim = dimOf(row);
-  return [key, { kind, path, name: path.slice(path.lastIndexOf('/') + 1), ...(dim ? { dim } : {}), ...(row.dataset.link !== undefined ? { link: true } : {}), ...(row.dataset.format ? { format: row.dataset.format } : {}), ...(row.dataset.kids ? { kids: row.dataset.kids } : {}) }];
-}
-const factsOf = (rows: HTMLElement[]) => Object.fromEntries(rows.map(factOf).filter((each): each is [string, PickFact] => each !== null));
-/** 这一栏里打开着的那一行（Shift 连选在没有起点时从它起） */
-const openRowOf = (column: string) => rowsOf(column).find(row => row.classList.contains('selected')) ?? null;
+const factsOf = (column: string, keys: string[]) => Object.fromEntries(keys.map(key => factOf(column, key)).filter((each): each is [string, PickFact] => each !== null));
 
 // ---- 进出 ----
 
@@ -128,19 +119,17 @@ export function resumePicking(saved: SelectionState) {
   selectionStore.set(state => withKeys(state, saved.keys, saved.facts, { anchor: saved.anchor }));
 }
 
-/** 右键「选择多个」：在这一行的栏里开始选，选上这一行 */
-export function startPicking(row: HTMLElement) {
-  const column = columnOf(row);
-  if (!column) return;
+/** 右键「选择多个」：在 column 这一栏里开始选，选上 key 那一行 */
+export function startPicking(column: string, key: string) {
+  if (!factOf(column, key)) return;
   begin(column);
-  pickRow(row);
+  pickRow(column, key);
 }
 
-/** 「选择」：把这一行加进选择（不在多选里时先进去）；随选中的文件夹一起的不加 */
-export function pickRow(row: HTMLElement) {
-  const column = columnOf(row);
-  const fact = factOf(row);
-  if (!column || !fact) return;
+/** 「选择」：把 column 这一栏里 key 那一行加进选择（不在多选里时先进去）；随选中的文件夹一起的不加 */
+export function pickRow(column: string, key: string) {
+  const fact = factOf(column, key);
+  if (!fact) return;
   begin(column);
   selectionStore.set(state => {
     if (state.set.has(fact[0])) return { ...state, anchor: fact[0] };
@@ -150,10 +139,9 @@ export function pickRow(row: HTMLElement) {
 }
 
 /** 单击、Ctrl/⌘+点击、空格（在多选里）：选上或取消这一行；起点换成它 */
-export function togglePick(row: HTMLElement) {
-  const column = columnOf(row);
-  const fact = factOf(row);
-  if (!column || !fact) return;
+export function togglePick(column: string, key: string) {
+  const fact = factOf(column, key);
+  if (!fact) return;
   begin(column);
   selectionStore.set(state => {
     const facts = { ...state.facts, [fact[0]]: fact[1] };
@@ -162,56 +150,129 @@ export function togglePick(row: HTMLElement) {
 }
 
 /**
- * Shift+点击：从起点到这一行，屏幕上有的行都选上（原来选着的不动）；起点是上一次点的那一行，刚开始选时是这一栏里打开着的那一行，
- * 都没有（或它不在屏幕上了）就只这一行。之后起点换成这一行
+ * Shift+点击：从起点到这一行，这一栏看得见的行都选上（原来选着的不动；收着的文件夹里的不算，行模型里没有它们）；起点是上一次点的那一行，
+ * 刚开始选时是这一栏里打开着的那一行（treeModel.ts openKey），都没有（或它收起来了）就只这一行。之后起点换成这一行。
+ * 中间有分页的层还没读到的行（模型的 hole，0.5.2 文件树 ⑤）：按那一层读到的版本问服务器那几行的 key（addAcross），这一层这时已经变了就一行也不加，
+ * 说「列表刚刚变了，请重新选择」（计划 §5.9：不悄悄合并、不自动拆）
  */
-export function pickRange(row: HTMLElement) {
-  const column = columnOf(row);
-  const fact = factOf(row);
-  if (!column || !fact) return;
+export function pickRange(column: string, key: string) {
+  const model = columnModel(column);
+  if (!factOf(column, key)) return;
   const fresh = !pickingIn(column);
-  const open = fresh ? openRowOf(column) : null;
+  const open = fresh ? openKey(column, model) : null;
   begin(column);
-  const rows = rowsOf(column);
-  const order = rows.map(each => each.dataset.pick!);
-  const anchor = fresh ? open?.dataset.pick ?? null : selectionStore.get().anchor;
-  const range = rangeKeys(order, anchor, fact[0]);
-  const inRange = new Set(range);
-  addRange(rows.filter(each => inRange.has(each.dataset.pick!)), fact[0]);
+  const anchor = fresh ? open : selectionStore.get().anchor;
+  const holes = model.holesBetween(anchor, key);
+  if (holes.length && anchor !== null) { void addAcross(column, anchor, key, key); return; }
+  addRange(column, model.range(anchor, key), key);
 }
 
-/** Ctrl/⌘+A、「全选」：这一栏里屏幕上有的行都选上（收着的文件夹里的不算；选中的文件夹盖住的不另算） */
-export function pickAll(row: HTMLElement) {
-  const column = columnOf(row);
-  if (!column) return;
+/** Ctrl/⌘+A、「全选」：这一栏里看得见的行都选上（收着的文件夹里的不算；选中的文件夹盖住的不另算） */
+export function pickAll(column: string) {
   begin(column);
-  addRange(rowsOf(column), selectionStore.get().anchor);
+  const model = columnModel(column);
+  if (model.holes().length && model.size) { void addAcross(column, model.rowAt(0).key, model.rowAt(model.size - 1).key, selectionStore.get().anchor); return; }
+  addRange(column, keysOf(column), selectionStore.get().anchor);
 }
 
-function addRange(rows: HTMLElement[], anchor: string | null) {
-  const added = factsOf(rows);
+/** 服务器答的一行（fields=keys）的事实：和模型里那一行的一样（pickFact），灰着的原因照它自己的，没有就照它所在的 hole（灰着的层里的） */
+function factFrom(row: { key: string; kind: string; path: string; format?: unknown; kids?: unknown; dim?: unknown; link?: unknown }, hole: TreeRow): PickFact | null {
+  const kind = keyKind(row.key);
+  if (!kind) return null;
+  const dim = typeof row.dim === 'string' ? row.dim : hole.dim;
+  return {
+    kind, path: row.path, name: nameOf(row.path),
+    ...(dim ? { dim } : {}), ...(row.link ? { link: true } : {}), ...(kind === 'doc' && typeof row.format === 'string' ? { format: row.format } : {}), ...(typeof row.kids === 'string' ? { kids: row.kids } : {}),
+  };
+}
+
+/**
+ * 从 from 到 to（模型里的两行，都算）选上，中间分页的层没读到的行按那一层读到的版本问服务器（state/folders.ts levelKeys：只要 key 和选择用的几样），
+ * 读到的行照模型：都问到了才一起加进选择，顺序和侧栏从上到下一样；有一段这时已经变了（stale）、问不到：一行也不加，说「列表刚刚变了，请重新选择」。
+ * 问的时候退出了多选、换了一栏：不加
+ */
+async function addAcross(column: string, from: string, to: string, anchor: string | null) {
+  const model = columnModel(column);
+  const a = model.indexOf(from);
+  const b = model.indexOf(to);
+  if (a < 0 || b < 0) return;
+  const rows = model.rows.slice(Math.min(a, b), Math.max(a, b) + 1);
+  const view = selectionStore.get().all ? 'all' : 'documents';
+  const holes = rows.filter(row => row.kind === 'hole');
+  const asked = await Promise.all(holes.map(hole => levelKeys(view, column, hole.parent, hole.start ?? 0, hole.span ?? 0)));
+  if (!pickingIn(column)) return;
+  if (asked.some(each => each === null)) { toast(t('列表刚刚变了，请重新选择'), { tone: 'error' }); return; }
+  const keys: string[] = [];
+  const added: Record<string, PickFact> = {};
+  const trashing = trashingStore.get();
+  for (const row of rows) {
+    if (row.kind === 'hole') {
+      for (const each of asked[holes.indexOf(row)] ?? []) {
+        const fact = factFrom(each, row);
+        if (!fact || each.unknown || trashingAt(trashing, column, each.path)) continue; // 还没读到的文件夹（③，unknown）不能选
+        keys.push(each.key);
+        added[each.key] = fact;
+      }
+      continue;
+    }
+    const fact = pickFact(row);
+    if (!fact) continue;
+    keys.push(row.key);
+    added[row.key] = fact as PickFact;
+  }
+  selectionStore.set(state => {
+    if (!pickingIn(column, state)) return state;
+    const facts = { ...state.facts, ...added };
+    return withKeys(state, addKeys(state.keys, keys, (key: string) => facts[key]?.path, coverOf(facts)), facts, { anchor });
+  });
+}
+
+function addRange(column: string, keys: string[], anchor: string | null) {
+  const added = factsOf(column, keys);
   selectionStore.set(state => {
     const facts = { ...state.facts, ...added };
-    return withKeys(state, addKeys(state.keys, rows.map(each => each.dataset.pick!).filter(key => added[key]), (key: string) => facts[key]?.path, coverOf(facts)), facts, { anchor });
+    return withKeys(state, addKeys(state.keys, keys.filter(key => added[key]), (key: string) => facts[key]?.path, coverOf(facts)), facts, { anchor });
   });
 }
 
 /**
- * ↑ ↓（焦点在这一栏的一行上、在多选里）：焦点挪到上一行、下一行；extend（按着 Shift，不在多选里时先进去）：挪开的这一行和挪到的那一行都选上。
- * 答挪了没有
+ * ↑ ↓（焦点在这一栏 key 那一行上、在多选里）：焦点挪到上一行、下一行（模型里能选的下一个 key，再把焦点交给它那一行）；
+ * extend（按着 Shift，不在多选里时先进去）：挪开的这一行和挪到的那一行都选上。答挪了没有
  */
-export function moveFocus(row: HTMLElement, by: 1 | -1, extend: boolean): boolean {
-  const column = columnOf(row);
-  if (!column) return false;
-  const rows = rowsOf(column);
-  const next = rows[rows.indexOf(row) + by];
-  if (!next) return false;
-  next.focus();
-  next.scrollIntoView({ block: 'nearest' });
-  if (extend) {
-    begin(column);
-    addRange([row, next], next.dataset.pick ?? null);
+export function moveFocus(column: string, key: string, by: 1 | -1, extend: boolean): boolean {
+  const step = columnModel(column).step(key, by);
+  if (!step) return false;
+  // 下一行在分页的层里还没读到（0.5.2 文件树 ⑤）：读它那一页，读到了再挪
+  if ('hole' in step) {
+    const { hole } = step;
+    const at = by === 1 ? hole.start ?? 0 : (hole.start ?? 0) + (hole.span ?? 1) - 1;
+    const view = drawnAllOf(column) ? 'all' : 'documents';
+    void levelSlots(view, column, hole.parent, at, at + 1).then(read => {
+      const again = read ? columnModel(column).step(key, by) : null;
+      if (again && !('hole' in again)) moveFocus(column, key, by, extend);
+    });
+    return true;
   }
+  const next = step.key;
+  const row = rowElement(column, next);
+  const land = (el: HTMLElement) => {
+    el.focus();
+    el.scrollIntoView({ block: 'nearest' });
+    if (extend) {
+      begin(column);
+      addRange(column, [key, next], next);
+    }
+  };
+  if (row) { land(row); return true; }
+  // 下一行还没画出来（视口窗口外：焦点那一行滚远了还画着）：按模型里的位置滚过去，画出来了再挪
+  if (!columnWindows.get(column)?.scrollTo(next)) return false;
+  void (async () => {
+    for (let tries = 0; tries < 20; tries++) {
+      await new Promise(resolve => setTimeout(resolve, 16));
+      const el = rowElement(column, next);
+      if (el) { land(el); return; }
+    }
+  })();
   return true;
 }
 
@@ -276,7 +337,7 @@ function watch(column: string): () => void {
 
 /**
  * 那一栏读到的层里有的条目（key → 路径），和说不准的层（正在读、读不出来、没列全的：那里面的不剪）。
- * 「文档」读的是 folder/tree 的层，「全部文件」读的是 folder/entries 的层（state/folders.ts）
+ * 「文档」「全部文件」读的都是 folder/level 的层（state/folders.ts）；分页读着、还有没读到的行的层也是说不准的
  */
 function presentIn(column: string, all: boolean): { found: Map<string, string>; unsure: Set<string>; kids: Map<string, string> } {
   const found = new Map<string, string>();
@@ -286,14 +347,15 @@ function presentIn(column: string, all: boolean): { found: Map<string, string>; 
   if (all) {
     for (const [dir, level] of Object.entries(read.entries[column] ?? {})) {
       if (level === 'loading' || 'error' in level) { unsure.add(dir); continue; }
-      if (level.cut) unsure.add(dir);
+      // 没列全的层（cut），分页读着、还有没读到的行的层（0.5.2 文件树 ⑤）：那里面不在读到的里面的不剪
+      if (level.cut || (level.pages && level.pages.loaded < level.pages.total)) unsure.add(dir);
       for (const folder of level.folders) found.set(`dir:${folder.path}`, folder.path);
       for (const file of level.files) found.set(file.doc ? `doc:${file.doc.id}` : `file:${file.path}`, file.path);
     }
   } else {
     for (const [dir, level] of Object.entries(read.levels[column] ?? {})) {
       if (level === 'loading' || 'error' in level) { unsure.add(dir); continue; }
-      if (level.pending) unsure.add(dir);
+      if (level.pending || (level.pages && level.pages.loaded < level.pages.total)) unsure.add(dir);
       // 和一页配上的同名文件夹（S3）没有自己那一行、选不上：不算在（换成配着以前选上的，剪掉）；那一页记下它
       for (const folder of level.folders) if (!folder.paired) found.set(`dir:${folder.path}`, folder.path);
       for (const doc of level.documents) {

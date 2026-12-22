@@ -109,6 +109,7 @@ export default {
     flowchart: {
       name: t("步骤流程图"), match: [{ rank: 145, tag: "ol", class: FLOW }],
       attributes: { [START]: validStart, [FLOW_DIRECTION]: validDirection },
+      looksHeld: true, // no color of its own: its block menu's 颜色 › is its steps' (each given the pick)
       // gallery read (../read-rows.mjs): boxed, how many steps, each step boxed in it.
       read: { name: "步骤流程图", rows: (node, view) => boxed(node, `步骤流程图 · ${node.children.length} 步${view.tools.looks(node.el)}`, flowRows(node.children, view)) },
     },

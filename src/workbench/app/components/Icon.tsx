@@ -1,4 +1,5 @@
 import { ICONS, type IconName } from './icons';
+import { useThemedIcon } from '../state/iconTheme';
 
 /** 图标：外层 span 用 display: contents，SVG 在布局上等同于父元素的直接子元素 */
 export function Icon({ name }: { name: IconName }) {
@@ -17,4 +18,18 @@ export function PageIcon({ icon, fallback = 'page' }: { icon?: string | null; fa
   const src = `/__gallery/edit/icon?${new URLSearchParams({ value: icon })}`;
   if (icon.startsWith('/icons/')) return <span className="glyph-icon" data-icon={icon} style={{ WebkitMaskImage: `url("${src}")`, maskImage: `url("${src}")` }} />;
   return <img className="page-icon" src={src} alt="" draggable={false} />;
+}
+
+/** 路径 rel（a/b/c.md）的上一级文件夹的名字（b；在最上一层：''），主题里写成「父文件夹/名字」的键按它认 */
+export const parentName = (rel?: string | null) => (rel ?? '').split('/').slice(-2, -1)[0] ?? '';
+
+/**
+ * 文件和文件夹的图标（侧栏的行、标签页）：自己设了图标的（icon）用它；没有就用当前文件图标主题里的（设置 › 组件列表 › 文件图标，
+ * state/iconTheme.ts）；主题里也没有（或用的是 Gallery 原生）就用 Gallery 自己的 fallback。主题的图标是一张图（img），从不把 SVG 放进页面
+ */
+export function FileIcon({ icon, fallback, file }: { icon?: string | null; fallback: IconName; file: { name: string; folder?: boolean; open?: boolean; parent?: string } }) {
+  const themed = useThemedIcon(icon ? null : file);
+  if (icon) return <PageIcon icon={icon} fallback={fallback} />;
+  if (themed) return <img className="theme-icon" src={themed} alt="" draggable={false} />;
+  return <Icon name={fallback} />;
 }

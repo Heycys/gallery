@@ -5,7 +5,7 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 import { parse } from "parse5";
 import { connectPages, modalOps, pageAt, pagesAround } from "../../src/editor/page/page-objects.mjs";
-import { blankSaysOf, ownerOf, BESIDE, BLOCK_TYPES, BOXED, COLOR_FAMILIES, COMPONENT_CLASSES, ENTERS_AFTER, FRESH, HOLDERS, HOSTS, LEAVES_BY_ENTER, PLAIN_TEXT, READ_ONLY_HINTS, REMOVED_EMPTY, RESIZABLE, TEXT_BLOCKS, RESIZABLE_AT, TOGGLES, TURN_INTO, TYPE_COMPONENT, UNIT_COMPONENT, UNIT_KINDS, accepts, removedFromAnywhere, selectAllOf } from "../../src/editor/components/registry.mjs";
+import { blankSaysOf, ownerOf, BESIDE, BLOCK_TYPES, BOXED, COLOR_FAMILIES, COMPONENT_CLASSES, LOOKS_HELD, ENTERS_AFTER, FRESH, HOLDERS, HOSTS, LEAVES_BY_ENTER, PLAIN_TEXT, READ_ONLY_HINTS, REMOVED_EMPTY, RESIZABLE, TEXT_BLOCKS, RESIZABLE_AT, TOGGLES, TURN_INTO, TYPE_COMPONENT, UNIT_COMPONENT, UNIT_KINDS, accepts, removedFromAnywhere, selectAllOf } from "../../src/editor/components/registry.mjs";
 import { DIALOG } from "../../src/editor/components/kit.mjs";
 import { BLOCK_COLORS, COLOR_CLASSES, blockColorsOf, colorLook } from "../../src/editor/components/colors.mjs";
 import { componentFailures } from "../../src/render/component-checks.mjs";
@@ -370,7 +370,13 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
 // The families of colors each unit takes (COLOR_FAMILIES, from their descriptions): text blocks a
 // text color and a background (a flowchart's node too: its card's background, its words, number and
 // border; a file too: the user's of 2026-11-24), a highlight block, callout, disclosure and code block a background, every other one none; each family's nine classes in its switches (after its own), none in the others'.
+// A whole list, a flowchart and a quote take none of their own, but their block menu's 颜色 › and 对齐与缩进 › are
+// those of the blocks they hold (`looksHeld`: their items, nodes and paragraphs, as 转换为 turns them; 0.5.2, the user's).
 {
+  assert.deepEqual([...LOOKS_HELD].sort(), ["flowchart", "list", "quote"], "a whole list, a flowchart and a quote: their looks are what they hold");
+  assert.ok([...LOOKS_HELD].every((kind) => !COLOR_FAMILIES[kind]), "none of them takes a color of its own: no class on it");
+  assert.ok(["item", "step", "paragraph"].every((kind) => COLOR_FAMILIES[kind]?.includes("text")), "what they hold takes a text color and a background");
+
   const both = ["text", "background"];
   assert.deepEqual(COLOR_FAMILIES, { paragraph: both, heading: both, item: both, step: both, file: both, callout: ["background"], highlight: ["background"], details: ["background"], code: ["background"] });
   for (const [kind, families] of Object.entries(COLOR_FAMILIES)) {
@@ -559,12 +565,12 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
   const onPage = fs.readFileSync(path.join(projectRoot, "src/editor/components/pages.mjs"), "utf8");
   const made = (name) => /^export (?:function make\(|const make = )/m.test(fs.readFileSync(path.join(projectRoot, `src/editor/components/${name}/page.mjs`), "utf8"));
   const defined = Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].create);
-  assert.deepEqual(defined.sort(), ["bookmark", "divider", "embed", "file", "githubAlert", "image", "obsidianCallout"], "the types made of the DOM alone, by their definitions");
-  const needPage = ["code", "database", "math", "sheets", "table"];
-  for (const type of needPage) assert.ok(made(TYPE_COMPONENT[type]) && onPage.includes(`${type}/page.mjs`), `${type} is made by its page object`);
+  assert.deepEqual(defined.sort(), ["bookmark", "divider", "embed", "file", "image", "obsidianCallout"], "the types made of the DOM alone, by their definitions");
+  const needPage = ["code", "visual", "database", "math", "sheets", "table"]; // a 可视化块 a code block of the language gallery (code/page.mjs make)
+  for (const type of needPage) assert.ok(made(TYPE_COMPONENT[type]) && onPage.includes(`${TYPE_COMPONENT[type]}/page.mjs`), `${type} is made by its page object`);
   assert.deepEqual(FRESH.filter((type) => !BLOCK_TYPES[type].create && !needPage.includes(type)), [], "a type made as an empty block is made by a `create`");
   assert.deepEqual(TURN_INTO.filter((type) => !BLOCK_TYPES[type].create && !needPage.includes(type) && !BLOCK_TYPES[type].leaf && !BLOCK_TYPES[type].takesAsIs && BLOCK_TYPES[type].box !== "flowchart"), [], "every other type is a text block, or a block goes into it");
-  assert.deepEqual(HOLDERS, ["details", "quote", "obsidianCallout", "highlight", "callout"], "the containers that turn into one another (an Obsidian callout shown as a quote: turnsAs)");
+  assert.deepEqual(HOLDERS, ["details", "quote", "obsidianCallout", "highlight", "callout"], "the containers that turn into one another (an Obsidian callout a vault's 提示块)");
   assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].takesAsIs).sort(), ["callout", "details", "highlight", "obsidianCallout"], "a block goes into these as it is");
   assert.deepEqual(Object.keys(BLOCK_TYPES).filter((type) => BLOCK_TYPES[type].gathers).sort(), ["code", "math"], "several blocks turned into these at once are one of it, their texts its lines");
   for (const type of Object.keys(BLOCK_TYPES).filter((each) => BLOCK_TYPES[each].gathers)) assert.ok(needPage.includes(type) || BLOCK_TYPES[type].create, `${type} gathers texts into a block it makes (its create takes the text)`);

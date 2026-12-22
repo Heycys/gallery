@@ -5,6 +5,8 @@ import { guardDrops } from "../shared/drop-guard.mjs";
 import { guardTargets } from "../shared/link-guard.mjs";
 import { languageScript } from "../shared/i18n/index.mjs";
 import { QUERY_ROUTE, WORKSPACE_GLOBAL } from "../shared/workspace-query.mjs";
+import { FOLDER_FILE_ROUTE } from "../shared/media.mjs";
+import { PICTURES_GLOBAL } from "../shared/workspace-address.mjs";
 import { randomBytes } from "node:crypto";
 import { NONCE_MARK, nonceKeeper, nonced, trustView } from "./trusted-page.mjs";
 import { projectedScript } from "./project-html.mjs";
@@ -16,8 +18,8 @@ import { projectedScript } from "./project-html.mjs";
 //   edit service's text already) -> instrument (the editor put on it: none for a page that does not edit) ->
 //   renderReportHtml (the kit's tags, the look, the pictures and files of its folder) -> the server's scripts:
 //   the live script (`live`, made of the rendered page: it names the stamps of the files it shows), the UI's
-//   language, where a block's context.workspace reads the workspace (`workspace`), the guard against a file
-//   dropped where the page takes none, and what the instrument puts in the head.
+//   language, where a block's context.workspace reads the workspace (`workspace`), where a visual block's pictures
+//   are, the guard against a file dropped where the page takes none, and what the instrument puts in the head.
 // Every page it makes is the trusted page's (./trusted-page.mjs, stage 1e): Gallery's scripts carry the nonce mark (the
 // render's kit and package tags, each snippet here), the document's view is made the trusted page's (trustView: its
 // scripts marked and run nowhere, its meta refresh inert, the chart frames' config in), and the page goes out by the one
@@ -29,6 +31,11 @@ import { projectedScript } from "./project-html.mjs";
 // export or copy of the view holds it, so that the kit there says the workspace is offline, and the kit's
 // own files name no address of the server's (render/kit/runtime/workspace.js).
 export const workspaceScript = nonced(`<script data-doc-dev>document.currentScript.remove(); globalThis.${WORKSPACE_GLOBAL} = ${JSON.stringify(QUERY_ROUTE)};</script>`, 1);
+// Where a local folder's pictures of a document are (its picture route, shared/media.mjs FOLDER_FILE_ROUTE, scoped under the
+// folder's base as the page's addresses are: ./project-html.mjs), said to the kit by every page made here in a script of the
+// server's (data-doc-dev): a visual block's picture of a path is drawn through it (render/kit/visual.js), and no export or copy
+// of the view holds it, so that the kit's own files name no address of the server's and an export shows its alt.
+export const picturesScript = nonced(`<script data-doc-dev>document.currentScript.remove(); globalThis.${PICTURES_GLOBAL} = ${JSON.stringify(FOLDER_FILE_ROUTE)};</script>`, 1);
 // A file or a link dragged in and let go where the page does not take it: never opened in a tab of its own
 // (shared/drop-guard.mjs), on a document's page however it is shown (edited, presented, a version) and on a
 // custom page; the editor's own drops come first (editor/page/drop-in/).
@@ -92,6 +99,7 @@ function madePage(text, { place, places, looks, kit, view = null, instrument = n
     ...(live ? [{ where: "head-end", text: nonced(live(html), 1) }] : []),
     { where: "head-end", text: languageTag() },
     ...(workspace ? [{ where: "head-end", text: workspaceScript }] : []),
+    { where: "head-end", text: picturesScript },
     { where: "head-end", text: dropGuardScript },
     { where: "head-end", text: linkGuardScript },
     ...(head ? [{ where: "head-end", text: nonced(head, scripts.head) }] : []),

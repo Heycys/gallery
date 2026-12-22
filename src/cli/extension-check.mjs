@@ -74,7 +74,7 @@ export async function checkProgram(folder, manifest, { shot, press } = {}) {
 async function checkCopy(folder, manifest, { shot, press }) {
   const name = 'check-' + randomBytes(6).toString('hex');
   const cli = launcherFile;
-  const child = spawn(process.execPath, [cli, 'sandbox', '--name', name, '--extension', folder], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GALLERY_NO_BROWSER: '1', GALLERY_NO_AUTOSTART: '1' } });
+  const child = spawn(process.execPath, [cli, 'sandbox', '--name', name, '--extension', folder], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GALLERY_NO_BROWSER: '1', GALLERY_NO_SYSTEM_OPEN: '1', GALLERY_NO_AUTOSTART: '1' } }); // an automated check: nothing of the system opened, a button it presses 在文件夹中显示 too
   let output = '', origin, token, session;
   const exited = new Promise(resolve => child.once('exit', resolve));
   try {

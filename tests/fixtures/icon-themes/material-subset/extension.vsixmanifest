@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="material-icon-theme" Version="5.41.0" Publisher="PKief" />
+    <DisplayName>Material Icon Theme</DisplayName>
+    <Description xml:space="preserve">Material Design Icons for Visual Studio Code (a small subset, Gallery's test fixture)</Description>
+    <Categories>Themes</Categories>
+  </Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+  <Dependencies/>
+  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" /></Assets>
+</PackageManifest>

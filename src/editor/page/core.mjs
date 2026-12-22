@@ -1,6 +1,7 @@
 import { localPath } from "../../shared/workspace-address.mjs";
 import { escapeAttribute, escapeText, escapeTyped, unescapeText } from "../../shared/escape.mjs";
 import { formatRange, isInkClass, isUnderlineClass, markValue } from "./marks.mjs";
+import { FILE_UNDERLINE } from "../../shared/degrade.mjs";
 import { ZWSP, inlineItems, spaceAround } from "../../shared/inline-spacing.mjs";
 import { ATTRIBUTES, BLOCK_TYPES, HOLDS_ONE, HOSTS, HOST_NAMES, PART_SELECTOR, REMOVED_EMPTY, SIZES, TEXT_BLOCKS, TOGGLES, attributeValue, blockTypeOf, capsFor, emptyWaits, firstBlockOf, isLead, leadOf, removedFromAnywhere, sizeValue, textTypeOf, writtenEmpty } from "../components/registry.mjs";
 import { PARAGRAPH } from "../components/kit.mjs";
@@ -97,6 +98,11 @@ export function lockHost(host, reason) {
 export const shownSpaces = new WeakSet();
 
 export function prepareBlock(element, { inner, atoms, kind = "flow", caps = [] }) {
+  // A text block of plain words where the page's profile has no marks in it (its kind's `plainWithout`: a Markdown page's picture
+  // caption, 052-md-image, its figure's <figcaption>; its disclosure's title, 0.5.2's notes 6.5, its <summary>): no format bar, rich
+  // paste, link, formula or "/" menu in it (plain), as the page's big title's.
+  const plainWithout = HOSTS[kind]?.plainWithout;
+  if (plainWithout && !allows(plainWithout)) caps = [...caps.filter((cap) => cap !== "links"), ...(caps.includes("plain") ? [] : ["plain"])];
   element.setAttribute("data-ge-kind", kind);
   element.setAttribute("data-ge-caps", caps.join(" "));
   const template = element.ownerDocument.createElement("template");
@@ -854,10 +860,11 @@ const PASTE_BLOCKS = new Set([
 
 // The mark of the format bar a pasted element stands for (bold, italic, inline code, a link, the
 // kit's text color or highlight, super- and subscript), as a new element; null for any other.
-// A pasted u keeps the kit's underline color and weight.
+// A pasted u keeps the kit's underline color and weight; on a page of no underline looks (a Markdown page's: 052-md-marks) it is
+// the page's own, FILE_UNDERLINE (the text's color, thin), as its view draws a file's <u>.
 function underlineOf(doc, from) {
   const mark = doc.createElement("u");
-  const kept = [...from.classList].filter(isUnderlineClass);
+  const kept = !allows("underlineLooks") ? FILE_UNDERLINE.split(" ") : from ? [...from.classList].filter(isUnderlineClass) : [];
   if (kept.length > 0) mark.className = kept.join(" ");
   return mark;
 }
@@ -884,7 +891,7 @@ function markOf(doc, node, links) {
     return link;
   }
   if (tag !== "SPAN") return null;
-  // (A page of highlights and no colors, an Obsidian vault's Markdown: a highlight of Obsidian's colours alone, profile.mjs.)
+  // (A page of highlights and no colors: a highlight of Obsidian's colours alone, profile.mjs; no page so since 052-md-marks.)
   const ink = allows("color") ? [...node.classList].filter(isInkClass) : allows("highlight") ? [...node.classList].filter((name) => VAULT_HIGHLIGHT.test(name)).slice(0, 1) : [];
   if (ink.length > 0) {
     const span = doc.createElement("span");
@@ -894,7 +901,7 @@ function markOf(doc, node, links) {
   if (/font-weight:\s*(bold|[6-9]00)\b/i.test(style)) return doc.createElement("strong");
   if (/font-style:\s*italic/i.test(style)) return doc.createElement("em");
   if (/text-decoration[^;]*line-through/i.test(style)) return doc.createElement("s");
-  if (/text-decoration[^;]*underline/i.test(style) && allows("underline")) return doc.createElement("u");
+  if (/text-decoration[^;]*underline/i.test(style) && allows("underline")) return underlineOf(doc, null);
   return null;
 }
 
@@ -1737,6 +1744,7 @@ const switched = (element, kind) => {
 };
 
 function describeNode(element, emptied) {
+  if (emptied?.has(element)) return null; // (an empty paragraph a Markdown page holds in a container it writes: collectEdits `held`)
   if (element.hasAttribute("data-ge-unit")) return leaves(element, emptied) ? null : { unit: Number(element.getAttribute("data-ge-unit")) };
   const type = element.getAttribute("data-ge-type");
   // A copy of a card or a table (clipboard/own/): the file copies that unit, with the keys of the
@@ -2000,7 +2008,7 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
   // block of the file of a kind that waits empty (the paragraph "字" emptied by Backspace: Markdown holds no empty one).
   const drops = (element) => dropsWhenEmpty(element) || (holdEmpty && element.hasAttribute("data-ge-unit") && emptiedWaits(element));
   // (And a container made on the page that holds nothing but such empty blocks, its title, if any, empty too: a quote, a
-  // GitHub alert or an Obsidian callout the "/" menu just made, stage P2e. It waits with them.)
+  // callout (提示块, of a type or none) or an Obsidian callout the "/" menu just made, stage P2e. It waits with them.)
   // (A highlight block's icon none of what it holds: a new one, its 💡 over an empty paragraph, waits for words as an empty
   // paragraph does, md-highlight; its icon's words, an emoji as text until it is drawn, none of its words.)
   const lead = (block) => isLead(boxKind(block.parentElement) ?? BLOCK_TYPES[blockTypeOf(block.parentElement)]?.box, block.getAttribute("data-ge-unit-kind")); // the map's box, else one made here: its type's
@@ -2010,8 +2018,19 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
     return held.length > 0 && !wordsOf(node).trim() && held.every((block) => emptyWaits(block.getAttribute("data-ge-unit-kind"), block, isEmpty));
   };
   const waits = (node) => !writtenEmpty(node.getAttribute("data-ge-unit-kind")) && (emptyWaits(node.getAttribute("data-ge-unit-kind"), node, isEmpty) || ((node.hasAttribute("data-ge-box") || Boolean(node.querySelector("[data-ge-box]"))) && waitsAll(node)));
-  const quiet = holdEmpty ? [...root.querySelectorAll("[data-ge-new][data-ge-unit-kind]")].filter((node) => waits(node) && !node.parentElement?.closest("[data-ge-new]")) : [];
+  // (One of them a block of a box of a container made on the page that is written, holding words elsewhere, its title among
+  // them, waits too, left out of the container's insert (`held`, among `emptied`: nodeOf): a disclosure the "/" menu made, its
+  // title typed and its paragraph empty, is written with no blocks, the paragraph standing in it till it has words; 0.5.2's
+  // notes 6.5, an Obsidian callout's title the same. Not one of a container written at once, empty, `writtenEmpty`: a Markdown
+  // footnote made with its reference is written with its empty paragraph, as it always was.)
+  const nestedWaits = (node) => {
+    const outer = node.parentElement?.closest("[data-ge-new]");
+    if (!outer) return true;
+    return node.parentElement.hasAttribute("data-ge-box") && node.parentElement.closest("[data-ge-new]") === outer && !writtenEmpty(outer.getAttribute("data-ge-unit-kind")) && !waits(outer);
+  };
+  const quiet = holdEmpty ? [...root.querySelectorAll("[data-ge-new][data-ge-unit-kind]")].filter((node) => waits(node) && nestedWaits(node)) : [];
   const quieted = new Set(quiet);
+  const held = quiet.filter((node) => node.parentElement?.closest("[data-ge-new]"));
   // The cells of a table whose rows or columns changed go with its operation (their text in it).
   const tables = tableChanges(layout, baselines);
   const restructured = new Set(tables.map((op) => op.id));
@@ -2049,7 +2068,7 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
   }
   // Read each block once for both the emptied units and the text edits. Nothing survives this
   // collection: undo, outside changes and a last edit just before leaving all read the DOM anew.
-  const emptied = new WeakSet();
+  const emptied = new WeakSet(held);
   const changed = [];
   for (const element of root.querySelectorAll("[data-ge-block]")) {
     const id = Number(element.getAttribute("data-ge-block"));

@@ -50,7 +50,7 @@ function setting({ agents = [] } = {}) {
   if (agents.includes("claude")) fs.mkdirSync(claude);
   if (agents.includes("codex")) fs.mkdirSync(codex);
   const workspace = path.join(base, "workspace");
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_DATA_DIR: path.join(base, "data"), GALLERY_CACHE_DIR: path.join(base, "cache") };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_DATA_DIR: path.join(base, "data"), GALLERY_CACHE_DIR: path.join(base, "cache") };
   return { base, home, claude, codex, workspace, env };
 }
 const gallery = (args, { env, cwd = temp }) => {

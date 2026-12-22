@@ -7,7 +7,7 @@ import { closeMenus, topbarMore } from "./file-bar.mjs";
 // previewOpen (the media plan's P7; docs/folders.md "A file looked at by itself", docs/workbench.md "File views"), in the real browser
 // told it is the desktop app's window (its tabs shown, as scenarios/file-view.mjs does): a Markdown file's relative link to a PDF of its
 // folder opens that PDF's file view (its address #~fp-<id>?file=docs/report.pdf), never a tab of the browser's; a picture in no folder
-// added, opened by its path (POST workspace/preview-open: a grant of that one file), is listed under 单独打开的文件 (its kind's icon, its
+// added, opened by its path (POST workspace/preview-open: a grant of that one file), is listed under 临时文件 (its kind's icon, its
 // name, its extension paler, its full path in the tip), opened from its row in its file view (#~pv-<id>, its picture read through the
 // grant's own route, its tab's icon its kind's, one top bar and no row in the view, its ··· 复制路径, 在文件夹中显示, 用默认程序打开 (no
 // relative path: it is in no folder added) and its facts at the foot), opened again by its address on a reload, and 从侧边栏移除 in its
@@ -32,7 +32,7 @@ async function fakeDesktop(t) {
 
 const write = async (file, data) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, data); };
 const fixture = (relative) => fs.readFile(path.join(MEDIA_DIR, ...relative.split("/")));
-const LOOSE = '.section[data-section="loose-files"]';
+const LOOSE = '.section[data-section="temp-files"]';
 
 export async function previewOpen(t, { openHome, waitFor, workbenchPost }) {
   const shots = process.env.GALLERY_TEST_SHOTS || null;
@@ -103,9 +103,10 @@ export async function previewOpen(t, { openHome, waitFor, workbenchPost }) {
   t.check(granted.status === 200 && /^pv-[a-z2-7]{26}$/.test(granted.body?.id ?? ""), "granted", JSON.stringify(granted));
   const id = granted.body?.id;
   const grantRow = `${LOOSE} .row.preview-grant[data-id="~${id}/截图 0412.png"]`;
+  await t.page.evaluate(async () => (await import("/src/workbench/app/state/tree.ts")).openSection("temp-files")); // 临时文件 is folded by default (0.5.2)
   if (!(await waitFor(t, () => has(grantRow), 6000))) await openHome(t);
-  t.check(await waitFor(t, () => has(grantRow), 10000), "listed under 单独打开的文件");
-  t.check(await t.page.evaluate(() => document.querySelector('.section[data-section="loose-files"] .sec-label')?.textContent === "单独打开的文件"), "the section's name");
+  t.check(await waitFor(t, () => has(grantRow), 10000), "listed under 临时文件");
+  t.check(await t.page.evaluate(() => document.querySelector('.section[data-section="temp-files"] .sec-label')?.textContent === "临时文件"), "the section's name");
   t.check(await iconIs(`${grantRow} .row-icon`, "fileImage"), "its row's icon: a picture's");
   const words = await t.page.evaluate((selector) => {
     const title = document.querySelector(`${selector} .row-title`);
@@ -170,7 +171,7 @@ export async function previewOpen(t, { openHome, waitFor, workbenchPost }) {
   for (const label of ["重命名", "删除", "移动到…"]) t.check(!labels.includes(label), `its menu has no ${label}`, JSON.stringify(labels));
   await t.page.evaluate(() => [...document.querySelectorAll(".menu-item")].find((each) => each.querySelector(".mi-label")?.textContent === "从侧边栏移除")?.click());
   t.check(await waitFor(t, async () => !(await has(grantRow)), 8000), "its row gone");
-  t.check(await waitFor(t, async () => !(await has(LOOSE)), 8000), "单独打开的文件 gone (nothing else opened by itself)");
+  t.check(await waitFor(t, async () => !(await has(LOOSE)), 8000), "临时文件 gone (nothing else opened by itself)");
   const after = await t.page.evaluate(async (id) => [(await fetch(`/__gallery/preview/${id}/facts`)).status, (await fetch(`/__gallery/preview/${id}/file`)).status], id);
   t.check(after[0] === 404 && after[1] === 404, "its grant's routes: 404", JSON.stringify(after));
   t.check(await fs.stat(shot).then((stat) => stat.isFile(), () => false), "the file itself untouched");

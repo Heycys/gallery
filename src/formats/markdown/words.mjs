@@ -1,11 +1,15 @@
 import { parseFragment } from "parse5";
+import { escapeMarkup } from "../../shared/escape.mjs";
 import { codeSpan, delimiterCan, destination, escapeWords } from "./escape.mjs";
-import { linkOf, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
+import { linkOf, noItemEdges, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
 import { WORD } from "../../shared/inline-spacing.mjs";
 import { formulaSource } from "./math-text.mjs";
 import { HIGHLIGHT_EMOJI, colourAt } from "./obsidian-marks.mjs";
+import { inkTag, partInk } from "./ink.mjs";
 import { wholeTag } from "../../shared/obsidian-tags.mjs";
 import { hashText, parseTree } from "./parse.mjs";
+import { mentionTakes, noteOf } from "./cards.mjs";
+import { wikiSource } from "../../shared/wikilinks.mjs";
 
 // A text block's words written back into Markdown ("块内三层"). The
 // view's words and the engine's are read as flat runs of tokens (inline.mjs: a character with its formats, an atom, a
@@ -21,6 +25,47 @@ const SEP = String.fromCharCode(1);
 /** A line break in written words: the line ending and the prefix of the block's next line go there. */
 export const LB = String.fromCharCode(2);
 const shortHash = (text) => hashText(text).slice(0, 8);
+
+/**
+ * The sources a wikilink or an embed of the view's markup (`span`, parse5's: render.mjs `atom`) may be written from, as the view
+ * reads one (src/shared/wikilinks.mjs; 052-wiki-write): of words, `[[href]]` where they are what the view shows of its address
+ * (data-md-href) alone and `[[href|words]]` (an alias); of a picture's embed (`embed`, its <img>), `![[src]]` with its alt and its
+ * size after it or not (`|说明`, `|60`, `|60x40`, `|说明|60`); `!` before an embed. In a table's cell (`cell`) each `|` written `\|`
+ * (as the view reads one there, and hashes); elsewhere both (a cell's pasted out of it reads back the same). The writer takes the
+ * one whose hash is the atom's data-md (newAtom): what the page made, nothing else.
+ */
+function wikiSources(span, embed, cell) {
+  const value = (node, name) => node.attrs?.find((entry) => entry.name === name)?.value;
+  const textOf = (node) => (node.nodeName === "#text" ? node.value : (node.childNodes ?? []).map(textOf).join(""));
+  const kids = (span.childNodes ?? []).filter((child) => child.nodeName !== "#text" || child.value !== "");
+  const insides = [];
+  if (embed && kids.length === 1 && kids[0].tagName === "img") {
+    const picture = kids[0];
+    const [src, alt, width, height] = ["src", "alt", "width", "height"].map((name) => value(picture, name));
+    if (wikiSource({ href: src ?? "", embed: true }) === null) return [];
+    const sizes = width === undefined ? [null] : [height === undefined ? width : `${width}x${height}`];
+    for (const size of sizes) for (const words of [null, alt ?? ""]) {
+      insides.push([src, words, size].filter((part) => part !== null).join("|"));
+      if (size !== null && words !== null) insides.push([src, size, words].join("|"));
+    }
+  } else {
+    if (kids.some((child) => child.nodeName !== "#text")) return [];
+    const href = value(span, "data-md-href");
+    const words = textOf(span);
+    for (const aliased of [false, true]) {
+      const source = wikiSource({ href, words, embed, aliased });
+      if (source !== null) insides.push(source.slice(embed ? 3 : 2, -2));
+    }
+  }
+  const sources = new Set();
+  for (const inside of insides) {
+    if (/[[\]\r\n]/.test(inside)) continue;
+    const plain = `${embed ? "!" : ""}[[${inside}]]`;
+    if (!cell) sources.add(plain);
+    sources.add(plain.replaceAll("|", "\\|"));
+  }
+  return [...sources];
+}
 
 /**
  * The address words of a bare address (GFM's autolink literal) or one in <…> say, as GFM reads them written where
@@ -56,15 +101,42 @@ const angled = (url, text) => /^[a-z][a-z0-9+.-]*:/i.test(url) && url === text &
 const linkTo = (url, text, cell) => (angled(url, text) ? `<${text}>` : `[${escapeWords(text, { tier: 1, cell })}](${destination(url)})`);
 
 const noHref = (style) => style.replace(/a\[href=[^\]]*\]/g, "a");
+// A style as tokens line up by: a link's address and a color's name left out (a link whose address alone changed, words whose
+// color alone changed, 052-md-marks: ink.mjs, compare).
+const INK_PART = /(^|\/)(ink|mark)-[a-z]+(?=\/|$)/g;
+const looseStyle = (style) => {
+  const plain = style.includes("a[href=") ? noHref(style) : style;
+  return plain.includes("-") ? plain.replace(INK_PART, "$1$2") : plain;
+};
 const HTML_ONLY = new Set(["sup", "sub", "mark"]); // and an underline (u[…]): formats only HTML writes (a vault writes a highlight ==…==)
 // A highlight's style name (inline.mjs: "mark", a vault's colour's "mark-<colour>"), and its colour (yellow the plain one).
 const HIGHLIGHT = /^mark(?:-(red|orange|green|blue|purple))?$/;
 const keyOf = (token) => {
-  if (token.t === "c") return `c${token.ch}${SEP}${noHref(token.style)}`;
-  if (token.t === "a") return `a${token.html}${SEP}${noHref(token.style)}`;
-  if (token.t === "br") return `b${SEP}${noHref(token.style)}`;
+  if (token.t === "c") return `c${token.ch}${SEP}${looseStyle(token.style)}`;
+  if (token.t === "a") return `a${token.html}${SEP}${looseStyle(token.style)}`;
+  if (token.t === "br") return `b${SEP}${looseStyle(token.style)}`;
+  if (token.t === "s" || token.t === "i") return `${token.t}${token.html}${SEP}${looseStyle(token.style)}`;
   return `x${token.html}`;
 };
+// A cell's list's tag and a cell's picture (inline.mjs; render.mjs cellWords, cellPictureOf: 052-md-table-cells): items of the
+// view's own, as an atom and a line break are.
+const isItemToken = (token) => token.t === "a" || token.t === "br" || token.t === "s" || token.t === "i";
+
+/**
+ * A cell's picture the page put in (or changed: its src, alt or width), as GitHub and Obsidian both draw one in a table's cell:
+ * `![alt](src)`, one of a width `<img src alt width>` (no Markdown of a width that GitHub reads: 6.5 of the 0.5.1 notes, the
+ * plan's 2.4). Its alt's and src's `|` a cell's (escaped `\|`, `&#124;` in an attribute); in a vault an alt that would read
+ * as a size (`![200](a.png)`, `![a|200](a.png)`: shared/markdown-picture.mjs markdownAlt) the <img>'s too, and a src the
+ * Markdown destination writes in angle brackets (a space in it) too, so that the view reads back the very picture.
+ */
+export function cellPictureSource({ src, alt = "", width = null }, { obsidian = false } = {}) {
+  const sizeLike = obsidian && (alt.includes("|") || /^\s*\d+(?:\s*x\s*\d+)?\s*$/i.test(alt));
+  const markdown = width === null && !sizeLike && !/[\s<>|]/.test(src);
+  if (markdown) return `![${escapeWords(alt, { tier: 1, cell: true, obsidian })}](${destination(src)})`;
+  // (`<` and `>` as references too: the view reads an <img> of neither in its tag alone, sanitize.mjs voidTag.)
+  const value = (text) => escapeMarkup(text).replaceAll("|", "&#124;");
+  return `<img src="${value(src)}" alt="${value(alt)}"${width !== null ? ` width="${value(width)}"` : ""}>`;
+}
 const fits = (style, base) => base === "" || style === base || style.startsWith(`${base}/`);
 const isSpace = (token) => token?.t === "c" && token.ch === " ";
 
@@ -82,7 +154,7 @@ export function oldTokens(inner, mapped) {
       if (chars >= mapped.from.length) return null;
       Object.assign(token, { from: mapped.from[chars], to: mapped.to[chars], node: mapped.node[chars], within: mapped.within?.[chars] ?? -1, index: chars, last: chars });
       chars++;
-    } else if (token.t === "a" || token.t === "br") {
+    } else if (isItemToken(token)) {
       const at = mapped.atomAt?.[items++];
       if (!at) return null;
       Object.assign(token, { from: at.start, to: at.end, within: at.within, kind: at.kind, node: -1 });
@@ -128,7 +200,8 @@ export function newTokens(inner, { code = false, exact = false } = {}) {
   if (exact) return tokensOf(inner);
   const spaced = spacedTokens(tokensOf(inner));
   if (code) return spaced;
-  const tokens = spaced.map((token) => (token.t === "c" && (token.ch === "\n" || token.ch === "\r") ? { ...token, ch: " " } : token));
+  // (A cell's list's item's words as the view reads them: no space at their edges, which HTML shows none of: render.mjs cellListOut.)
+  const tokens = noItemEdges(spaced.map((token) => (token.t === "c" && (token.ch === "\n" || token.ch === "\r") ? { ...token, ch: " " } : token)));
   let start = 0;
   let end = tokens.length;
   while (start < end && isSpace(tokens[start])) start++;
@@ -181,13 +254,16 @@ function lineUp(was, now) {
 
 /**
  * Lines the view's words of a block up with the engine's: { matchOld, matchNew, hunks: [{ oa, ob, na, nb }], links:
- * [{ element, url }] (a link whose address alone changed, its words the same) }.
+ * [{ element, url }] (a link whose address alone changed, its words the same), looks: [{ element, part }] (an element of a
+ * color whose color alone changed, its words the same and nothing put in or taken out within it or at its edges: its new style
+ * part, ink.mjs; 052-md-marks, "写回只动标记") }.
  */
 export function compare(old, now) {
   const { matchOld, matchNew } = lineUp(old.tokens, now);
-  // A pair matched by its words whose styles differ in a link's address: the link's address changed when every token
-  // of it says the same new address; any other such pair is no match.
-  const links = new Map();
+  // A pair matched by its words whose styles differ in a link's address or a color's name (the parts of one depth of the
+  // same kind, keyOf): the link's address changed, or the element's color, when every token of it says the same new one; any
+  // other such pair is no match.
+  const changes = new Map(); // element -> { kind: "link" | "look", value } (value null: its tokens say two)
   const unmatch = (i) => {
     if (matchOld[i] >= 0) matchNew[matchOld[i]] = -1;
     matchOld[i] = -1;
@@ -202,31 +278,55 @@ export function compare(old, now) {
       if (was[depth] === is[depth]) continue;
       const from = linkOf(was[depth]);
       const to = linkOf(is[depth] ?? "");
+      const look = from === null && partInk(was[depth]) !== null && partInk(is[depth]) !== null;
       // The element of that depth around the token.
       let at = old.tokens[i].within;
       while (at >= 0 && styleParts(old.elements[at].style).length > depth + 1) at = old.elements[at].parent;
-      if (from === null || to === null || at < 0 || element !== null) {
+      if (((from === null || to === null) && !look) || at < 0 || element !== null) {
         element = -1;
         break;
       }
-      element = { at, url: to };
+      element = look ? { at, kind: "look", value: is[depth] } : { at, kind: "link", value: to };
     }
     if (!element || element === -1) {
       unmatch(i);
       continue;
     }
-    const seen = links.get(element.at);
-    if (seen === undefined) links.set(element.at, element.url);
-    else if (seen !== element.url) links.set(element.at, null);
+    const seen = changes.get(element.at);
+    if (seen === undefined) changes.set(element.at, { kind: element.kind, value: element.value });
+    else if (seen.kind !== element.kind || seen.value !== element.value) seen.value = null;
   }
   const changed = [];
-  for (const [at, url] of links) {
+  const looks = [];
+  const loose = (at) => {
     const [t0, t1] = old.spans[at];
-    let whole = url !== null;
-    for (let i = t0; i < t1 && whole; i++) if (matchOld[i] < 0 || linkOf(styleParts(now[matchOld[i]].style)[styleParts(old.elements[at].style).length - 1] ?? "") !== url) whole = false;
-    if (whole) changed.push({ element: at, url });
-    else for (let i = t0; i < t1; i++) if (matchOld[i] >= 0 && old.tokens[i].style !== now[matchOld[i]].style) unmatch(i);
+    for (let i = t0; i < t1; i++) if (matchOld[i] >= 0 && old.tokens[i].style !== now[matchOld[i]].style) unmatch(i);
+  };
+  for (const [at, { kind, value }] of changes) {
+    const [t0, t1] = old.spans[at];
+    const depth = styleParts(old.elements[at].style).length - 1;
+    const partOf = (i) => styleParts(now[matchOld[i]].style)[depth] ?? "";
+    let whole = value !== null;
+    for (let i = t0; i < t1 && whole; i++) if (matchOld[i] < 0 || (kind === "link" ? linkOf(partOf(i)) : partOf(i)) !== value) whole = false;
+    if (!whole) loose(at);
+    else if (kind === "link") changed.push({ element: at, url: value });
+    else looks.push({ element: at, part: value });
   }
+  let hunks = hunksOf(old, now, matchOld, matchNew);
+  // A color changed where words were also put in or taken out within its element or at its edges: the element written again.
+  const touched = looks.filter(({ element }) => {
+    const [t0, t1] = old.spans[element];
+    return hunks.some((hunk) => hunk.oa <= t1 && hunk.ob >= t0);
+  });
+  if (touched.length) {
+    for (const { element } of touched) loose(element);
+    hunks = hunksOf(old, now, matchOld, matchNew);
+  }
+  return { matchOld, matchNew, hunks, links: changed, looks: looks.filter((look) => !touched.includes(look)) };
+}
+
+/** The runs of tokens of the view's (`old`) and the engine's (`now`) that line up with none of the other's (compare's hunks). */
+export function hunksOf(old, now, matchOld, matchNew) {
   const hunks = [];
   let i = 0;
   let j = 0;
@@ -245,7 +345,7 @@ export function compare(old, now) {
     if (hunk.nb === hunk.na && old.tokens.slice(hunk.oa, hunk.ob).every((token) => token.pad)) continue;
     if (hunk.ob > hunk.oa || hunk.nb > hunk.na) hunks.push(hunk);
   }
-  return { matchOld, matchNew, hunks, links: changed };
+  return hunks;
 }
 
 /**
@@ -436,6 +536,13 @@ export function writeWords(now, region, old, compared, options) {
       if (!breaks) raw("\\");
       return lineBreak();
     }
+    // A cell's list's tag, a cell's picture (052-md-table-cells): the file's as written where it stays (its blanks beside a tag
+    // with it), else as the page writes a tag (<ul><li>…</li></ul>) and cellPictureSource a picture; in a cell alone, a tag in no
+    // format (a picture in one, `**粗![图](a.png)**`, its marks the run's as an atom's are).
+    if ((token.t === "s" || token.t === "i") && cell && (token.t === "i" || !token.style)) {
+      if (was && was.from >= 0) return raw(md.slice(was.from, was.to));
+      return raw(token.t === "s" ? token.html : cellPictureSource(token, { obsidian }));
+    }
     fail("unsupported");
   };
   const newAtom = (token) => {
@@ -447,6 +554,15 @@ export function writeWords(now, region, old, compared, options) {
       const tex = text(span).replace(/^\\\(/, "").replace(/\\\)$/, "");
       if (!tex.trim()) return fail("unsupported");
       return pieces.push({ k: "raw", s: formulaSource(tex), formula: tex });
+    }
+    // A page block the page made or changed ("@", the "/" menu's 页面, a link's 图标视图, one pasted: 052-md-links, cards.mjs): its link
+    // and `<!-- gallery:mention -->` right after it, its words its title (no icon: a Markdown file keeps none), its address one a page
+    // block of a Markdown page takes; any other refused.
+    if (span?.tagName === "a" && classes.includes("doc-link-mention")) {
+      const href = span.attrs.find((entry) => entry.name === "href")?.value;
+      const title = (span.childNodes ?? []).filter((child) => child.nodeName === "#text").map((child) => child.value).join("").replace(/\s+/g, " ").trim();
+      if (!mentionTakes(href) || !title || title.length > 300) return fail("unsupported");
+      return raw(`[${escapeWords(title, { tier: 1, obsidian, cell, before: "[", after: "]" })}](${destination(href)})${noteOf("mention")}`);
     }
     const hash = span?.attrs?.find((entry) => entry.name === "data-md")?.value;
     // A vault's #tag the file holds no more where the engine has it (one the page still shows where the file now reads the words
@@ -462,11 +578,16 @@ export function writeWords(now, region, old, compared, options) {
     // A footnote's reference the page made ("/" 脚注): [^label], its label the identifier it names.
     const label = span?.attrs?.find((entry) => entry.name === "data-md-fn")?.value;
     if (classes.includes("doc-md-atom") && span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value === "footnote" && label && !/[\s\]\\^[]/.test(label)) return raw(`[^${label}]`);
-    // A wikilink the page made ("/" 子页面 in a vault: src/server/subpage-link.mjs wikiAtom): [[inside]], its inside its data-md-href,
-    // its hash that source's (a chip of another's, or one changed, none of it). The view of what is written draws it again as this
-    // very chip, or the write is refused (verify.mjs): a dialect of no wikilinks, a "!" written right before it (an embed).
-    const inside = span?.attrs?.find((entry) => entry.name === "data-md-href")?.value;
-    if (classes.includes("doc-md-atom") && span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value === "wikilink" && inside && inside.trim() === inside && !/[#^|[\]\n\r]/.test(inside) && hash === hashText(`[[${inside}]]`).slice(0, 8)) return raw(`[[${inside}]]`);
+    // A wikilink or an embed the page made (the "@" and "[[" menu, "/" 子页面 in a vault: src/server/subpage-link.mjs wikiAtom), or
+    // one of another note's pasted: the source the view reads it from (wikiSources), the one whose hash is its data-md (a chip
+    // changed, none of them). The view of what is written draws it again as this very chip, or the write is refused (verify.mjs): a
+    // dialect of no wikilinks (a plain folder's page), a "!" written right before a wikilink (an embed), a picture's embed alone in
+    // its paragraph (a picture block).
+    const kind = span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value;
+    if (classes.includes("doc-md-atom") && (kind === "wikilink" || kind === "embed") && hash) {
+      const found = wikiSources(span, kind === "embed", cell).find((source) => shortHash(source) === hash);
+      return found ? raw(found) : fail("unsupported");
+    }
     fail("unsupported");
   };
   // The view's element the engine's tokens now[j, k) in `inner` (a style) stand for, when they keep its range.
@@ -675,8 +796,16 @@ export function writeWords(now, region, old, compared, options) {
       pieces.push({ k: "mark", type: "mark", s: "==", open: false, pair });
       return;
     }
-    // A format Markdown writes as HTML alone (the file's own: no page makes one, but a split or a join carries one into
-    // words of no element of the view's): its tags (an underline <u>, a highlight <mark>).
+    // A color of words (052-md-marks: ink.mjs), but a yellow background (<mark>, below): <span style="color: #…">, <span
+    // style="background-color: #…">, the light value of one of Gallery's nine (in a vault one of no colour of Obsidian's too).
+    const ink = part === "mark" ? null : partInk(part);
+    if (ink) {
+      raw(inkTag(ink));
+      emitRange(j, k, inner);
+      return raw("</span>");
+    }
+    // A format Markdown writes as HTML alone (the file's own, or one the page made: Ctrl+U on a Markdown page since 052-md-marks;
+    // a split or a join carries one into words of no element of the view's): its tags (an underline <u>, a highlight <mark>).
     const tags = /^u(?:\[|$)/.test(part) ? "u" : HTML_ONLY.has(part) ? part : null;
     if (tags) {
       raw(`<${tags}>`);
@@ -834,7 +963,7 @@ export function atomSources(view) {
   const found = new Map();
   for (const block of view.blocks) {
     for (const at of block.atomAt ?? []) {
-      if (at.start < 0 || at.kind === "break" || at.kind === "soft" || at.kind === "html-break" || at.kind === "math") continue;
+      if (at.start < 0 || at.kind === "break" || at.kind === "soft" || at.kind === "html-break" || at.kind === "math" || at.kind === "cell-list" || at.kind === "cell-picture") continue;
       const text = view.md.slice(at.start, at.end);
       found.set(shortHash(text), text);
     }

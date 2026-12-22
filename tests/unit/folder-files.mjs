@@ -79,6 +79,27 @@ const exists = (target) => fs.access(target).then(() => true, () => false);
     assert.equal(relink(crlf, { from: "a.md", moved: folder, dialect: wiki }).text, crlf.replaceAll("memos/assets/p.png", "笔记本/assets/p.png"), "CRLF kept");
     assert.equal(relink(md, { from: "a.md", moved: folder, dialect: {} }).text, md, "no vault: neither");
   }
+  // A note's line of a cropped picture (052-md-image): its picture's address follows the picture's change, the one it was cropped
+  // from is written for where it leads, in a vault or not; the document moved, both from where it stands now.
+  {
+    const note = '\n\n<!-- gallery\n{"table":1,"head":["H"],"wide":"on"}\n{"image":1,"src":"memos/assets/c.png","original":"memos/assets/p.png","crop":"10 0 80 100"}\n{"image":2,"src":"other.png","original":"p.png","crop":"0 0 50 50"}\n-->\n';
+    const md = `![](memos/assets/c.png)\n\n![](other.png)${note}`;
+    for (const dialect of [{}, wiki]) {
+      const out = relink(md, { from: "a.md", moved: folder, dialect });
+      assert.equal(out.text, md.replaceAll("memos/assets/", "笔记本/assets/"), "the picture and its crop's line written again together");
+      assert.deepEqual(out.changes.filter((change) => change.note).map(({ before, after, target, to }) => [before, after, target, to]), [['{"image":1,"src":"memos/assets/c.png","original":"memos/assets/p.png","crop":"10 0 80 100"}', '{"image":1,"src":"笔记本/assets/c.png","original":"笔记本/assets/p.png","crop":"10 0 80 100"}', "memos/assets/c.png", "笔记本/assets/c.png"]], "a change of its own, its picture's");
+    }
+    const crlf = md.replace(/\n/g, "\r\n");
+    assert.equal(relink(crlf, { from: "a.md", moved: folder }).text, crlf.replaceAll("memos/assets/", "笔记本/assets/"), "CRLF kept");
+    const moved = relink(md, { from: "a.md", to: "deep/a.md" });
+    assert.equal(moved.text, md.replaceAll("memos/assets/", "../memos/assets/").replace('"other.png"', '"../other.png"').replace('"p.png"', '"../p.png"').replace("![](other.png)", "![](../other.png)"), "the document moved: every address from where it stands");
+    assert.equal(relink(md, { from: "a.md", moved: () => null }).changes.length, 0, "nothing moved: nothing written");
+    // A cropped picture written as HTML (a figure of its caption, an <img> of its width): moved across columns (`html`), its
+    // line's address follows its src as written again (the review of 052-md-image: the line had kept the old one, the crop lost).
+    const figure = `<figure>\n  <img src="memos/assets/c.png">\n  <figcaption>图注</figcaption>\n</figure>\n\n<img src="other.png" width="200">${note}`;
+    const across = relink(figure, { from: "a.md", to: "deep/a.md", html: true });
+    assert.equal(across.text, figure.replaceAll("memos/assets/", "../memos/assets/").replaceAll('"other.png"', '"../other.png"').replace('"p.png"', '"../p.png"'), "the figure, the <img> and their lines together");
+  }
 
   // A document moved itself (stage P6's): its own relative links from where it stands now; a link from the root stays.
   const own = relink("[b](memos/b%20c.md) ![](memos/assets/p.png) [r](/memos/d.md) [[memos/b c]] [[./memos/d]]", { from: "a.md", to: "deep/er/a.md", dialect: wiki });
@@ -425,10 +446,10 @@ try {
 
   // The settings: read, written into settings.json (never the folder), the folder read again by them; pictures of the web.
   const settings = await get("/__gallery/folder/settings");
-  assert.deepEqual(settings.body.settings, { attachments: "", exclude: [], gitignore: true, remoteImages: true, trust: "restricted", hidden: [], subpages: true }, "every format shown by default (显示的格式, MF-1); a page beside a folder of its name, its subpages (同名文件夹作为子页面) on");
+  assert.deepEqual(settings.body.settings, { attachments: "", exclude: [], gitignore: true, remoteImages: true, trust: "restricted", formats: [], hidden: [], subpages: true }, "every format shown by default (显示的格式, MF-1), the folder's own the example VSIX (0.5.2); a page beside a folder of its name, its subpages (同名文件夹作为子页面) on");
   assert.equal(settings.body.defaults.attachments, "assets");
   const changed = await post("/__gallery/folder/settings", { exclude: ["项目 2026/"], remoteImages: false, trust: "trusted", attachments: "media" });
-  assert.deepEqual(changed.body.settings, { attachments: "media", exclude: ["项目 2026/"], gitignore: true, remoteImages: false, trust: "trusted", hidden: [], subpages: true }, JSON.stringify(changed.body));
+  assert.deepEqual(changed.body.settings, { attachments: "media", exclude: ["项目 2026/"], gitignore: true, remoteImages: false, trust: "trusted", formats: [], hidden: [], subpages: true }, JSON.stringify(changed.body));
   const project = JSON.parse(await fs.readFile(path.join(state, "settings.json"), "utf8"));
   assert.deepEqual([project.trust, project.remoteImages, project.attachments, project.exclude], ["trusted", false, "media", ["项目 2026/"]]);
   assert.ok(!(await get("/__gallery/folder/tree?dir=")).body.folders.some((each) => each.path === "项目 2026"), "excluded: left out");

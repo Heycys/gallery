@@ -72,16 +72,16 @@ try {
 
   // ---------- the words of a loss ----------
   {
-    const words = lossWords([["breaks", 2], ["icon", 1], ["callout", 1], ["callout", 2], ["nothing-known", 4]]);
-    assert.deepEqual(chinese(words), ["页面图标", "提示块 3 个（写成 [!NOTE]）", "换行 2 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）", "其他 4 处"], "in the table's order, a key twice added up, an unknown one 其他");
+    const words = lossWords([["breaks", 2], ["icon", 1], ["columns", 1], ["columns", 2], ["nothing-known", 4]]);
+    assert.deepEqual(chinese(words), ["页面图标", "分栏 3 个（并排的写成先后）", "换行 2 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）", "其他 4 处"], "in the table's order, a key twice added up, an unknown one 其他");
     assert.ok(english(words).every((line) => !/[一-鿿]/.test(line)), `each in English too: ${english(words).join(" | ")}`);
-    assert.equal(english(lossWords([["callout", 1]]))[0], "1 callout (written as [!NOTE])");
-    assert.equal(english(lossWords([["callout", 2]]))[0], "2 callouts (written as [!NOTE])");
+    // A callout of no type in an Obsidian vault (0.5.2: `[!callout]`, which Obsidian draws as a note); out of a vault none.
+    assert.equal(english(lossWords([["callout-vault", 1]]))[0], "1 callout (shown as a Callout in Obsidian)");
+    assert.equal(english(lossWords([["callout-vault", 2]]))[0], "2 callouts (shown as a Callout in Obsidian)");
+    assert.deepEqual(chinese(lossWords([["callout-vault", 2]])), ["提示块 2 个（Obsidian 里显示成 Callout）"]);
     // md-highlight: a highlight block's icon of no emoji, and one in an Obsidian vault (its callout there).
     assert.deepEqual(chinese(lossWords([["highlight-vault", 2], ["highlight-icon", 1]])), ["高亮块的图标 1 个（Markdown 只能写表情）", "高亮块 2 个（Obsidian 库里写成提示块）"]);
     assert.deepEqual(english(lossWords([["highlight-icon", 1], ["highlight-vault", 2]])), ["1 highlight block icon (Markdown keeps only an emoji)", "2 highlight blocks (a callout in an Obsidian vault)"]);
-    // (In a vault a callout is written as Obsidian writes them, md-highlight's check: the dialog says so.)
-    assert.deepEqual([chinese(lossWords([["callout-vault", 1]]))[0], english(lossWords([["callout-vault", 2]]))[0]], ["提示块 1 个（写成 [!note]）", "2 callouts (written as [!note])"]);
     // Every key's words, in both languages.
     for (const key of LOSS_KEYS) {
       const [one] = lossWords([[key, 2]]);
@@ -180,7 +180,8 @@ try {
     const keys = keysOf(rich.counts);
     // Its sub and its description written (as HTML, in the front matter: tests/unit/gallery-to-markdown.mjs), not lost; a cell's
     // line break a <br> in its row (GitHub and Obsidian show one there: tests/unit/md-roundtrip.mjs), not lost either.
-    assert.deepEqual({ scripts: keys.scripts, breaks: keys.breaks, cells: keys["cell-breaks"], callout: keys.callout, looks: keys.looks, icon: keys.icon, description: keys.description }, { scripts: undefined, breaks: 1, cells: undefined, callout: 1, looks: 1, icon: 1, description: undefined }, `a heading's <br> is lost, a paragraph's and a cell's are not: ${JSON.stringify(keys)}`);
+    assert.deepEqual({ scripts: keys.scripts, breaks: keys.breaks, cells: keys["cell-breaks"], callout: keys.callout, looks: keys.looks, icon: keys.icon, description: keys.description }, { scripts: undefined, breaks: 1, cells: undefined, callout: undefined, looks: 1, icon: 1, description: undefined }, `a heading's <br> is lost, a paragraph's and a cell's are not; the callout none (0.5.2: \`[!callout]\`): ${JSON.stringify(keys)}`);
+    assert.ok(rich.text.includes("> [!callout]\n> 提示"), rich.text);
     assert.ok(rich.text.includes("| 格一<br>格二 |"), rich.text);
     assert.ok(rich.text.startsWith("---\ndescription: 说明\n---\n\n# 周报\n") && rich.text.includes("H<sub>2</sub>O"), rich.text);
     assert.equal(rich.lossless, false);
@@ -294,7 +295,8 @@ try {
     // (Since L4 of T5, read as CommonMark reads it: a code block, lossless; the import's way below.)
     const indented = await convert("markdown", "gallery-html", "说明\n\n    let a = 1;\n", "缩进.md");
     assert.equal(indented.lossless, true, JSON.stringify(indented.counts));
-    assert.ok(indented.text.includes('<div class="doc-code"><div class="doc-code-title"></div><pre><code>let a = 1;</code></pre></div>'), indented.text);
+    // Its title row hidden: a block of no title, as the Markdown page shows it (0.5.2's notes 6.4), written back the same.
+    assert.ok(indented.text.includes('<div class="doc-code doc-code--notitle"><div class="doc-code-title"></div><pre><code>let a = 1;</code></pre></div>'), indented.text);
     await fs.writeFile(path.join(folder, "缩进二.md"), "# 标题\n\n\tlet a = 1;\n");
     const under = await convertInWorker({ from: "markdown", to: "gallery-html", source: "# 标题\n\n\tlet a = 1;\n", file: path.join(folder, "缩进二.md"), stem: "缩进二", legacy: true, scratch: await fs.mkdtemp(path.join(temporary, "scratch-")) });
     assert.deepEqual(keysOf(under.counts), { indented: 1, dropped: 1 }, JSON.stringify(under.counts));

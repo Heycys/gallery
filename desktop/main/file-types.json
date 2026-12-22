@@ -1,15 +1,15 @@
 [
-  {"ext":".md","progId":"HeycysGallery.md","names":{"zh":"Markdown 文档","en":"Markdown document"}},
-  {"ext":".markdown","progId":"HeycysGallery.markdown","names":{"zh":"Markdown 文档","en":"Markdown document"}},
-  {"ext":".html","progId":"HeycysGallery.html","names":{"zh":"HTML 文档","en":"HTML document"}},
-  {"ext":".htm","progId":"HeycysGallery.htm","names":{"zh":"HTML 文档","en":"HTML document"}},
-  {"ext":".csv","progId":"HeycysGallery.csv","names":{"zh":"CSV 表格","en":"CSV table"}},
-  {"ext":".tsv","progId":"HeycysGallery.tsv","names":{"zh":"TSV 表格","en":"TSV table"}},
-  {"ext":".jsonl","progId":"HeycysGallery.jsonl","names":{"zh":"JSON Lines 数据","en":"JSON Lines data"}},
-  {"ext":".ndjson","progId":"HeycysGallery.ndjson","names":{"zh":"JSON Lines 数据","en":"JSON Lines data"}},
-  {"ext":".txt","progId":"HeycysGallery.txt","names":{"zh":"文本文档","en":"Text document"}},
-  {"ext":".log","progId":"HeycysGallery.log","names":{"zh":"日志文件","en":"Log file"}},
-  {"ext":".json","progId":"HeycysGallery.json","names":{"zh":"JSON 文件","en":"JSON file"}},
-  {"ext":".yaml","progId":"HeycysGallery.yaml","names":{"zh":"YAML 文件","en":"YAML file"}},
-  {"ext":".yml","progId":"HeycysGallery.yml","names":{"zh":"YAML 文件","en":"YAML file"}}
+  {"ext":".md","progId":"HeycysGallery.md","icon":"markdown","names":{"zh":"Markdown 文档","en":"Markdown document"}},
+  {"ext":".markdown","progId":"HeycysGallery.markdown","icon":"markdown","names":{"zh":"Markdown 文档","en":"Markdown document"}},
+  {"ext":".html","progId":"HeycysGallery.html","icon":"html","names":{"zh":"HTML 文档","en":"HTML document"}},
+  {"ext":".htm","progId":"HeycysGallery.htm","icon":"html","names":{"zh":"HTML 文档","en":"HTML document"}},
+  {"ext":".csv","progId":"HeycysGallery.csv","icon":"csv","names":{"zh":"CSV 表格","en":"CSV table"}},
+  {"ext":".tsv","progId":"HeycysGallery.tsv","icon":"tsv","names":{"zh":"TSV 表格","en":"TSV table"}},
+  {"ext":".jsonl","progId":"HeycysGallery.jsonl","icon":"jsonl","names":{"zh":"JSON Lines 数据","en":"JSON Lines data"}},
+  {"ext":".ndjson","progId":"HeycysGallery.ndjson","icon":"jsonl","names":{"zh":"JSON Lines 数据","en":"JSON Lines data"}},
+  {"ext":".txt","progId":"HeycysGallery.txt","icon":"txt","names":{"zh":"文本文档","en":"Text document"}},
+  {"ext":".log","progId":"HeycysGallery.log","icon":"log","names":{"zh":"日志文件","en":"Log file"}},
+  {"ext":".json","progId":"HeycysGallery.json","icon":"json","names":{"zh":"JSON 文件","en":"JSON file"}},
+  {"ext":".yaml","progId":"HeycysGallery.yaml","icon":"yaml","names":{"zh":"YAML 文件","en":"YAML file"}},
+  {"ext":".yml","progId":"HeycysGallery.yml","icon":"yaml","names":{"zh":"YAML 文件","en":"YAML file"}}
 ]

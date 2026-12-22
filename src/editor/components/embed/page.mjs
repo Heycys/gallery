@@ -13,6 +13,7 @@ import { TOOLBAR_STYLE, mediaBar, toolButton } from "../media/toolbar.mjs";
 import { EMBED_ICONS } from "./icons.mjs";
 import { HEIGHT, HEIGHT_SIZE, frameAddress, frameOf, frameParts, newEmbed } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // 嵌入 on the page (one of the media blocks, ../media/). A
 // new embed (the "/" menu's 嵌入, made from an empty block: convert.mjs) is a placeholder, a gray bar,
@@ -127,7 +128,8 @@ export function create({ pages, embedUrl, frameable }) {
     }),
   );
   const corners = { left: element("div", { class: "ge-embed-corner", "data-side": "left" }), right: element("div", { class: "ge-embed-corner", "data-side": "right" }) };
-  const tools = () => [bar, corners.left, corners.right];
+  // (No corners where the page's profile has no size dragged: a Markdown page's embed is its link alone, 052-md-links.)
+  const tools = () => (allows("sizes") ? [bar, corners.left, corners.right] : [bar]);
 
   function show(figure) {
     hovered = figure;
@@ -143,6 +145,7 @@ export function create({ pages, embedUrl, frameable }) {
     const { rect } = shape;
     if (bar.parentNode !== shape.layer) shape.layer.append(bar); // in the page before its width is measured
     drawAt(bar, shape.layer, rect.right - 4 - bar.offsetWidth, rect.top + 4);
+    if (!allows("sizes")) return;
     drawAt(corners.left, shape.layer, rect.left, rect.bottom - 20);
     drawAt(corners.right, shape.layer, rect.right - 20, rect.bottom - 20);
   }
@@ -274,7 +277,7 @@ export function create({ pages, embedUrl, frameable }) {
       { label: t("查看原始内容"), icon: EMBED_ICONS.open, run: () => original(target) },
       { label: t("复制链接"), icon: ICONS.copy, run: () => copyLink(target) },
     ];
-    if (target.style.getPropertyValue(HEIGHT) || target.style.getPropertyValue(SPAN)) {
+    if (allows("sizes") && (target.style.getPropertyValue(HEIGHT) || target.style.getPropertyValue(SPAN))) {
       rows.push({ label: t("恢复默认大小"), icon: ICONS.reset, run: () => { if (look(target, { sizes: { [HEIGHT]: null, [SPAN]: null } })) say(t("已恢复默认大小 · Ctrl+Z 撤销")); } });
     }
     return rows;

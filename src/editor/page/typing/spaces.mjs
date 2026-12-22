@@ -15,8 +15,8 @@ import { LINE, WORD, ZWSP, isInlineItem, numberWithUnit } from "../../../shared/
 // after one). Latin punctuation and symbols typed never take one (a review, 2026-11-20: "(" typed
 // before code in English, "." typed after a word by mistake and deleted again). A line break put beside
 // it (Enter, Shift+Enter) always takes it: a line's edge is no neighbour. A "、", "／" or "＠" that opens
-// the "/" or "@" menu is looked at once the menu is closed: still there, as any Chinese mark; taken by
-// the menu with its query, nothing.
+// the "/" or "@" menu, or a bracket of "【【" or "［［" (the "@" menu's "[[" as a Chinese input method types it),
+// is looked at once the menu is closed: still there, as any Chinese mark; taken by the menu with its query, nothing.
 // A deletion never takes a space the reader typed there with the space bar (theirs to delete: no
 // Backspace lands on the character before it), and typing takes one only for Chinese put beside it,
 // as long as the block's text runs on from their typing in this page. Two spaces where one stood go to
@@ -67,9 +67,10 @@ const pairs = (a, b, before) => a !== undefined && b !== undefined && (joins(a, 
 const english = (character, before) => character !== undefined && (character === ITEM || (WORD.test(character) && !HAN.test(character)) || latinEnd(character, before));
 // What deleted beside the space takes its reason away: a Latin letter or digit (C++'s end), code or a formula.
 const latinOrItem = (character, before) => character !== undefined && (character === ITEM || latinEnd(character, before));
-// The characters that open the "/" and "@" menus (slash-menu/ SLASH, at-menu/ AT): one typed alone is
-// looked at once its menu is over, which may take it into a block with its query (createSpacing's park).
-const MENUS = new Set(["、", "／", "＠"]);
+// The characters that open the "/" and "@" menus (slash-menu/ SLASH, at-menu/ AT), and the brackets of "[[" a Chinese input
+// method or full width types (【【, ［［: at-menu/wiki.mjs openerOf): one typed alone is looked at once its menu is over, which may
+// take it into a block with its query (createSpacing's park); a first bracket that opened none, at once.
+const MENUS = new Set(["、", "／", "＠", "【", "［"]);
 // Chinese or a Chinese mark (non-Latin punctuation): what, put beside the space, takes its reason away;
 // beside a space the reader typed (`mine`), Chinese alone.
 const putsAway = (character, mine) => character !== undefined && (HAN.test(character)

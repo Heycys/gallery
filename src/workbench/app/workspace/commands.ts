@@ -14,7 +14,7 @@ import { bindPane, paneShowing, panesShown, paneState, waitForPane } from '../se
 import { leaveBeside, paneBeside } from '../state/splitNav';
 import { openSection, setExpandedKey, treeStore } from '../state/tree';
 import * as api from './api';
-import { askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
+import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
 import * as M from './meta';
 import { columnShown, draftParts, firstPage, followFavorites, learnFolderDocs, pageOf, pageTitle, refreshWorkspace, updateMeta, workspaceStore } from './store';
 import { folderKey, foldersStore, followFolderKeys, hideTrashing, loadFresh, loadLevel, reloadEntries, reorderLevel, revealFolderDoc, setFolderIcon, settleTrashing, showTrashing } from '../state/folders';
@@ -65,7 +65,7 @@ export async function createFolderDoc(id: string, dir: string, format: NewFormat
     dir = doc.dir ?? dir;
     if (under) void loadLevel(id, parentDir(dir), true);
     const entry = `~${id}/${doc.id}`;
-    // 文件夹设置不显示的格式（A3，Q7）：照样建好、马上打开，侧栏里没有那一行，不进改名；页面上面一行说在哪里看得到（UnlistedNote）
+    // 文件夹设置不显示的格式（A3，Q7）：照样建好、马上打开，侧栏里没有那一行，不进改名；底部说一次在哪里看得到，顶栏「···」里有「文件夹设置…」（DocNotice.tsx）
     if (doc.unlisted) {
       await openReport(entry, { skipGuard: true });
       return null;
@@ -708,8 +708,8 @@ function copyText(text: string, done: string) {
 /** 在文件夹中显示：一个自定义页的（page，pages/<slug>/）、写作偏好的（preference）或文件夹里的一处（folder，path），用系统的文件管理器打开 */
 export async function revealFolder(target: { page?: string; preference?: string; folder?: string; path?: string }) {
   try {
-    const { opened, why } = await api.reveal(target);
-    if (!opened) toast(t('没有打开文件夹：{0}', why ?? ''), { duration: 5000 });
+    const answer = await api.reveal(target);
+    if (!answer.opened) toast(api.notRevealed(answer), { duration: 5000 });
   } catch (error) { fail(error); }
 }
 
@@ -869,7 +869,7 @@ export function copyLoosePath(file: string) { copyText(file, t('已复制路径'
 /**
  * 单独打开的文件（2b）：「添加所在的文件夹」把它所在的文件夹加进侧栏（和「添加文件夹…」一样，也是 gallery folder add 做的事）；
  * 加进来以后它就是那个文件夹里的一篇（服务器把它的登记连同历史、批注一起带过去），不再单独列出。
- * 开着的正是那里单独打开的一篇时（FA4：它页面上面那一行的按钮，features/report/LooseNote.tsx；侧栏那一行的菜单也一样）：先请页面交出还在等的修改
+ * 开着的正是那里单独打开的一篇时（FA4：底部提示条上的按钮和顶栏「···」里的一项，features/report/DocNotice.tsx；侧栏那一行的菜单也一样）：先请页面交出还在等的修改
  * （它的运行时加进来时关掉），地址换成文件夹里同一篇的（同一个文件 id，链接一样：navigation.ts moveAddress），列表读完时打开的就是它，不换成别的一篇。
  * 列表在回答之前就变了（服务器的事件流先到，工作台已经换到了别的一篇）时，加完再单独读这一篇、打开它
  */
@@ -907,6 +907,18 @@ export async function forgetLooseFile(id: string) {
   toast(t('已从侧边栏移除「{0}」，文件没动', name), { routine: true });
 }
 
+/**
+ * 侧栏「临时文件」（0.5.2，排查记录 3.3）：hidden 隐藏或显示整栏（标题一起），limit 设上限（调小时服务器只留最近打开的那几个）。
+ * 都只改那份最近列表（src/shared/recent-files.mjs），不忘掉文件的登记、历史、批注，开着的标签页照旧
+ */
+export async function setTempFiles(change: { limit?: number; hidden?: boolean }) {
+  try {
+    await api.setRecentFiles(change);
+  } catch (error) { fail(error); return; }
+  await refreshWorkspace();
+  if (change.hidden === true) toast(t('已隐藏临时文件：在侧栏空白处右键，选「显示临时文件」就能再显示'), { routine: true });
+}
+
 /** 在文件夹中显示（本地文件夹的一行或一栏）：系统的文件管理器打开它所在的文件夹并选中它 */
 export const revealFolderPath = (id: string, relative: string) => (isPreviewGrantId(id) ? revealGrant(id) : revealFolder({ folder: id, path: relative }));
 
@@ -915,8 +927,8 @@ export const revealFolderPath = (id: string, relative: string) => (isPreviewGran
 /** 单独查看的一个文件：在文件夹中显示（服务器先确认它还是授权时的那一个文件） */
 export async function revealGrant(id: string) {
   try {
-    const { opened, why } = await api.grantAction(id, 'reveal');
-    if (!opened) toast(t('没有打开文件夹：{0}', why ?? ''), { duration: 5000 });
+    const answer = await api.grantAction(id, 'reveal');
+    if (!answer.opened) toast(api.notRevealed(answer), { duration: 5000 });
   } catch (error) { fail(error); }
 }
 
@@ -947,7 +959,7 @@ export const externalEditorTip = (format?: string, name = '') => {
 export async function openInExternalEditor(id: string, relative: string) {
   try {
     const answer = await api.openExternalEditor({ folder: id, path: relative });
-    if (!answer.opened) toast(t('没有用外部编辑器打开：{0}', told(answer) ?? answer.why ?? ''), { duration: 6000, action: t('复制路径'), onAction: () => copyFolderPath(id, relative) });
+    if (!answer.opened) { const why = told(answer); toast(why ? t('没有用外部编辑器打开：{0}', why) : t('没有用外部编辑器打开'), { duration: 6000, action: t('复制路径'), onAction: () => copyFolderPath(id, relative) }); }
   } catch (error) { fail(error); }
 }
 
@@ -1033,13 +1045,27 @@ export async function changeFolderIcon(id: string, dir: string, icon: string | n
 /* ---------------- 本地文件夹的拖动（阶段 P6，docs/folders.md「Dragging」；侧栏的拖动在 useTreeDnd.ts） ---------------- */
 
 /**
- * 同一个文件夹里上下拖：只改显示顺序。侧栏先照新顺序画，再存到 Gallery 的数据目录（order.json），文件一个不动；
- * order 是那一层按新顺序的全部文档 id（docs）或子文件夹名字（folders）
+ * 同一个文件夹里上下拖：只改显示顺序，存到 Gallery 的数据目录（order.json），文件一个不动。0.5.2 文件树 ⑤ 起发锚点 move（body：挪哪几行、挪到哪一行的前后或最前最后，
+ * api.folderOrderMove），不再发整层的新顺序。local：那一层读全了（没分页）时按新顺序先在侧栏里画（全部文档 id、子文件夹名字，和原来一样，不出提示）；
+ * 分页读着的大文件夹不先画，服务器存好以后读回来，左下角「已调整顺序 · 撤销」（撤销发答复里的 undo）。那一层这时已经变了（409）说服务器的话，再读一次
  */
-export async function orderFolderRows(id: string, dir: string, order: { docs?: string[]; folders?: string[] }) {
-  reorderLevel(id, dir, order);
+export async function orderFolderRows(id: string, dir: string, body: api.OrderBody, local?: { docs?: string[]; folders?: string[] }) {
+  const level = foldersStore.get().levels[id]?.[dir];
+  const paged = Boolean(level && level !== 'loading' && !('error' in level) && level.pages);
+  if (local && !paged) reorderLevel(id, dir, local);
   try {
-    await api.folderOrder(id, dir, order);
+    const answer = await api.folderOrderMove(id, dir, body);
+    if (paged) toast(t('已调整顺序'), { action: t('撤销'), onAction: () => void undoOrder(id, answer.undo) });
+  } catch (error) {
+    fail(error);
+    void loadLevel(id, dir, true);
+  }
+}
+/** 撤销一次调整顺序：把答复里的 undo 原样发回去（又变了的说服务器的话，再读一次） */
+async function undoOrder(id: string, undo: api.OrderBody & { dir: string }) {
+  const { dir, ...body } = undo;
+  try {
+    await api.folderOrderMove(id, dir, body as api.OrderBody);
   } catch (error) {
     fail(error);
     void loadLevel(id, dir, true);
@@ -1072,7 +1098,7 @@ function pageWord(id: string, dir: string, under?: string): string | null {
  * under（拖到一页那一行的中间，S3）：成为那一页的子页面：移进它的同名文件夹（to 是那个文件夹的路径；还没有时服务器先建，撤销时连它一起拿掉），排在最后。
  * 落进一页的同名文件夹的（under，或落在展开着的那一页的下沿、它的子页面之间）提示说「已成为「方案」的子页面 · 撤销」，和拖动时影子下面那一行一样（pageWord）
  */
-export async function moveFolderEntry(id: string, target: { doc?: string; dir?: string }, to: string, place?: { docs?: string[]; folders?: string[] }, under?: string) {
+export async function moveFolderEntry(id: string, target: { doc?: string; dir?: string }, to: string, place?: { docs?: string[]; folders?: string[] }, under?: string, anchor?: Omit<api.OrderMove, 'move'>) {
   let answer: api.FolderMoved;
   let pages = 0; // 问的时候说过的网页（askLinks.ts）
   let folder: 'with' | 'without' | undefined;
@@ -1096,6 +1122,9 @@ export async function moveFolderEntry(id: string, target: { doc?: string; dir?: 
   const page = pageWord(id, to, under); // 成了一页的子页面（拖到它中间，或落进它展开着的子页面之间）：提示说那一页
   learnFolderDocs(id, null, answer.docs ?? []);
   if (target.dir && answer.from && answer.to) followFolderRename(id, answer.from, answer.to);
+  // 落进的那一层分页读着（0.5.2 文件树 ⑤，没有整层的 place）：移好以后再按锚点挪到落下的地方（移动的撤销把文件移回去，顺序里留下的那一条不碍事）
+  const moved = target.doc ? `doc:${target.doc}` : answer.to ? `dir:${answer.to}` : null;
+  if (anchor && moved) void api.folderOrderMove(id, to, { move: [moved], ...anchor }).catch(() => {});
   if (answer.folder && typeof answer.folder === 'object') followFolderRename(id, answer.folder.from, answer.folder.to);
   revealFolderDoc(id, to);
   reloadLevels(id);
@@ -1110,8 +1139,10 @@ export async function moveFolderEntry(id: string, target: { doc?: string; dir?: 
 
 /**
  * 拖到另一个本地文件夹（3p，docs/folders.md「The lifecycle」：文件夹栏里拖动就是移动磁盘文件，徽标写「移动文件」）：服务器把文件（文件夹连同里面的一切）
- * 移过去，它用到的图片和附件复制到新位置旁边的 assets/，文档的 id、历史版本、批注、图标跟着走。移过去以后有链接会断开时（原文件夹里别的文档链接到它，
- * 或者它链接到原文件夹的文档：相对路径到不了另一个文件夹）先问一句「仍然移动」/ 取消。移完左下角提示「已移至 …」；打开着的是它时，标签页跟到新地址
+ * 移过去，它用到的图片和附件复制到新位置旁边的 assets/，文档的 id、历史版本、批注、图标跟着走。它自己的链接（指向旧文件夹、新文件夹的页面）服务器总是照新位置改写，不问；
+ * 别的文档里有链接指向它时，和同一个文件夹里移动一样问一句（askLinks：有 N 篇文档引用了它，要一并更新链接吗？只移动文件 / 一并更新，多说一个改前改后的例子），
+ * 一并更新写的是跨文件夹的相对路径；只有 Gallery 改不了的（网页、![[ ]] 嵌入、属性、跨盘）时问「取消 / 仍然移动」。
+ * 移完左下角提示「已移至 …」（下面一行：复制的附件、转成 Markdown 链接的 [[ ]]、改不了的几类、不能撤销）；打开着的是它时，标签页跟到新地址
  */
 export async function moveFolderEntryAcross(from: string, target: { doc?: string; dir?: string }, to: string, into: string) {
   let answer: api.FolderMovedAcross;
@@ -1126,6 +1157,7 @@ export async function moveFolderEntryAcross(from: string, target: { doc?: string
   if (moving) await leaveReport();
   await leaveBeside(shown => inEntry(shown, from, target)); // 分屏的另一栏显示着它的也是
   let folder: 'with' | 'without' | undefined; // 子页面的文件夹里混着别的文件时读者的回答（askMixed）
+  let links: 'update' | 'keep' | undefined; // 别的文档里的链接要不要一并更新（没问过是 undefined）
   try {
     answer = await api.folderMoveAcross(from, target, to, into);
     if (answer.ask === 'mixed') {
@@ -1135,15 +1167,10 @@ export async function moveFolderEntryAcross(from: string, target: { doc?: string
       answer = await api.folderMoveAcross(from, target, to, into, undefined, folder);
     }
     if (answer.ask) {
-      const names = (answer.names ?? []).join(t('、'));
-      const choice = await choose({
-        title: t('移到「{0}」以后，有 {1} 处链接会断开', where, answer.count ?? 0),
-        message: t('相对路径到不了另一个文件夹：{0}', answer.more ? t('{0} 等', names) : names),
-        actions: [{ id: 'cancel', label: t('取消') }, { id: 'keep', label: t('仍然移动'), primary: true }],
-        cancelId: 'cancel',
-      });
-      if (choice !== 'keep') return;
-      answer = await api.folderMoveAcross(from, target, to, into, 'keep', folder);
+      const choice = await askLinks(answer, 'move', false, { where, wikis: answer.wikis, left: answer.left, sample: answer.sample });
+      if (!choice) return;
+      links = choice;
+      answer = await api.folderMoveAcross(from, target, to, into, choice, folder);
     }
   } catch (error) { fail(error); reloadLevels(from); return; }
   if (!answer.moved) return;
@@ -1158,16 +1185,19 @@ export async function moveFolderEntryAcross(from: string, target: { doc?: string
   await refreshWorkspace(); // 收藏里的条目跟着换了前缀（服务器已改 favorites.json）
   // 落进那一栏一页的同名文件夹（拖到它那一行上，S3）：说成了那一页的子页面，和拖动时影子下面那一行一样
   const page = pageWord(to, into);
+  // 没能更新的（服务器的 missed）：答了一并更新时网页的名字也在里面，网页在下面「改不了的几类」里另说一句，这里不重复数（和同一个文件夹里一样，missedBesidesPages）
+  const missed = missedBesidesPages(answer.missed, links === 'update' ? answer.left?.pages ?? 0 : 0);
   const said = page !== null
-    ? (answer.missed?.length ? t('已成为「{0}」的子页面；{1} 篇文档里的链接没能更新', page, answer.missed.length) : t('已成为「{0}」的子页面', page))
-    : answer.missed?.length ? t('已移至 {0}；{1} 篇文档里的链接没能更新', `${where}/`, answer.missed.length) : t('已移至 {0}', `${where}/`);
+    ? (missed ? t('已成为「{0}」的子页面；{1} 篇文档里的链接没能更新', page, missed) : t('已成为「{0}」的子页面', page))
+    : missed ? t('已移至 {0}；{1} 篇文档里的链接没能更新', `${where}/`, missed) : t('已移至 {0}', `${where}/`);
   // 跨盘时原件在复制期间被改过、或没删干净（评审 M2；被别的程序占着，或核对以后新写进了原文件夹：只删核对时的那些）：照实说，原件留在原处
   const keptSaid = answer.kept === 'changed' ? t('原来的文件在移动期间被改过，留在了原处，两边各有一份')
     : answer.kept === 'partial' ? (answer.kind === 'doc' ? t('原来的文件正被别的程序占用，没能删掉，留在了原处，两边各有一份') : t('原来的文件夹没能全部删掉：有文件正被别的程序占用，或在移动期间新写了进来，剩下的留在原处'))
     : null;
   const copiedSaid = answer.copied?.length ? t('一起复制了 {0} 个附件到新位置旁边的 assets/', answer.copied.length) : null;
-  const detail = [keptSaid, copiedSaid].filter(Boolean).join(t('；'));
-  toast(said, { duration: keptSaid ? 9000 : 5000, ...(detail ? { detail } : {}), ...(keptSaid ? { tone: 'error' as const } : {}) });
+  const after = [...acrossAfterLines(answer, links), acrossUndoSaid(links)].filter((line): line is string => Boolean(line)); // 转成 Markdown 链接的 [[ ]]、改不了的几类、怎么改回来（问过一并更新才说）
+  const detail = [keptSaid, copiedSaid, ...after].filter(Boolean).join(t('；'));
+  toast(said, { duration: keptSaid || after.length > 2 ? 9000 : after.length ? 7000 : 5000, ...(detail ? { detail } : {}), ...(keptSaid ? { tone: 'error' as const } : {}) });
 }
 
 /**

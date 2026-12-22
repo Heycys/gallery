@@ -1,0 +1,16 @@
+{
+  "listsSessions": true,
+  "reportsCwd": true,
+  "receipts": "query",
+  "idempotent": false,
+  "sessions": [
+    { "id": "sess-a", "title": "报告 A 的会话", "cwd": "{root}/proj/a", "updatedAt": "2026-12-20T08:00:00.000Z", "behavior": "normal" },
+    { "id": "sess-b", "title": "报告 B 的会话", "cwd": "{root}/proj/b", "updatedAt": "2026-12-20T09:00:00.000Z", "behavior": "normal" },
+    { "id": "sess-dup", "title": "回执报两遍", "cwd": "{root}/proj", "updatedAt": "2026-12-20T07:00:00.000Z", "behavior": "duplicate" },
+    { "id": "sess-queue", "title": "只入队、没唤醒", "cwd": "{root}/proj", "updatedAt": "2026-12-20T06:00:00.000Z", "behavior": "queue" },
+    { "id": "sess-silent", "title": "不报回执、查得到", "cwd": "{root}/proj", "updatedAt": "2026-12-20T05:00:00.000Z", "behavior": "silent" },
+    { "id": "sess-lose", "title": "第一次没送到", "cwd": "{root}/proj", "updatedAt": "2026-12-20T04:00:00.000Z", "behavior": "lose" },
+    { "id": "sess-slow", "title": "一轮要很久", "cwd": "{root}/proj", "updatedAt": "2026-12-20T03:00:00.000Z", "behavior": { "steps": [["accepted", 20], ["running", 20], ["done", 60000]] } },
+    { "id": "sess-work", "title": "另一个工作目录", "cwd": "{root}/work", "updatedAt": "2026-12-20T02:00:00.000Z", "behavior": "normal" }
+  ]
+}

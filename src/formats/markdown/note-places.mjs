@@ -28,6 +28,9 @@ const BLANK = /[\s\u200b\ufeff]/;
 const ITEM_CLASS = /(?:^|\s)(?:doc-md-atom|doc-math-inline)(?:\s|$)/;
 const classOf = (node) => node.attrs?.find((entry) => entry.name === "class")?.value ?? "";
 const isItem = (node) => node.tagName === "br" || (node.tagName === "span" && ITEM_CLASS.test(classOf(node)));
+// A cell's list (its tags items of the map's, each a line as treeText reads one) and a cell's picture (an item, no words):
+// render.mjs cellWords and cellPictureOf, 052-md-table-cells.
+const isCellList = (node) => node.tagName === "ul" || node.tagName === "ol";
 
 /**
  * A text block of a view (render.mjs renderView's, its map and all) as the check reads it: { text, map }, `text` its characters
@@ -59,6 +62,25 @@ export function blockText(view, block) {
       if (isItem(child)) {
         const item = block.atomAt?.[items++];
         add(child.tagName === "br" ? "\n" : treeText(child), item && item.start >= 0 && item.end > item.start ? [item.start, item.end] : null);
+        continue;
+      }
+      if (child.tagName === "img") {
+        items++;
+        continue;
+      }
+      if (isCellList(child)) {
+        const tag = () => {
+          const item = block.atomAt?.[items++];
+          add("\n", item && item.start >= 0 && item.end > item.start ? [item.start, item.end] : null);
+        };
+        tag();
+        for (const li of child.childNodes ?? []) {
+          if (!li.tagName) continue;
+          tag();
+          walk(li);
+          tag();
+        }
+        tag();
         continue;
       }
       walk(child);

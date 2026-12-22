@@ -1,8 +1,11 @@
 import { escapeMarkup, escapeText } from "../../../../shared/escape.mjs";
 import { iconMarkup, oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
 import { BLOCK_LEVEL } from "../../../../shared/html-tree.mjs";
+import { fenceInfo } from "../../../../shared/code-fence.mjs";
 import { HIGHLIGHT_COLORS, calloutBrackets, calloutName, highlightLine, isTaskStatus } from "../../../../shared/components/markdown.mjs";
+import { CALLOUT_WORD, calloutKindOf, calloutNested, isCalloutKind } from "../../../../shared/components/callout.mjs";
 import { BLOCK_TYPES, TEXT_TYPES, clipboardOf, unitClipboard } from "../../../components/registry.mjs";
+import { cardTakes, noteOf } from "../../../../shared/markdown-cards.mjs";
 
 // The writers by `clipboard.kind`: how each kind of block is written out, one table for the two that
 // write. A block that says no kind is a paragraph.
@@ -151,6 +154,9 @@ const lineOf = (words, held) => words || (held.length > 0 ? "&nbsp;" : "");
 // its title (one line), then its blocks, all under the quote's mark.
 const calloutLines = (type, meta, fold, title, blocks) => [`${calloutBrackets(type, meta)}${fold === "-" || fold === "+" ? fold : ""}${title ? ` ${title.replace(/\s*\n\s*/g, " ")}` : ""}`, ...blocks]
   .map((line) => (line ? `> ${line}` : ">"));
+// A callout's `[!TYPE]` line (`kind`: GitHub's type, null for none): `[!WARNING]`, `[!callout]`; in an Obsidian vault the same
+// words in small letters.
+const calloutMark = (kind, how) => `[!${kind ? (how.vault ? kind : kind.toUpperCase()) : CALLOUT_WORD}]`;
 // A highlight block's background color (one of HIGHLIGHT_COLORS: doc-highlight-<color>) among `classes`, or null.
 const backgroundOf = (classes) => String(classes ?? "").split(/\s+/).map((name) => /^doc-highlight-([a-z]+)$/.exec(name)?.[1]).find((name) => HIGHLIGHT_COLORS.includes(name)) ?? null;
 // Whether a block written `lines` by `writer` goes right under a quote's `[!type]` line: its writer says it may (`underHead`,
@@ -222,7 +228,7 @@ const taskOf = (checked) => ` data-task="${checked ? "done" : "open"}"`;
 const boldLine = (html) => (html.trim() ? `<p><strong>${html}</strong></p>` : "");
 // A formula block: its TeX in data-latex (what a picture of it or Word's own formula is made of), $$ TeX $$ its words.
 const formulaBlock = (tex) => (tex.trim() ? `<div data-latex="${escapeMarkup(tex)}">$$${escapeText(tex)}$$</div>` : "");
-// Code: its file's name in bold, its text as it is, every space and tab.
+// Code for other programs (rich text): its file's name in bold, its text as it is, every space and tab.
 const codeBlock = (title, text) => `${title ? boldLine(escapeText(title)) : ""}<pre><code>${escapeText(text)}</code></pre>`;
 // A name as the page shows it in a label (a GitHub alert's, as the kit's ::before writes it: Note, Warning; an Obsidian callout's is calloutName's).
 const labelOf = (name) => (name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : "");
@@ -307,11 +313,20 @@ const list = (tag, marker, boxed = false) => ({
   html: (block, how) => `<${tag}${how.rich ? startOf(tag, block.start) : ""}>${block.blocks.map(how.html).join("")}</${tag}>`,
 });
 
-// Code fenced: its title (a file's name) in bold before it where it has one. The fence is
-// longer than any at the start of one of its lines, which would close it.
-function fence({ title, language, lines }) {
-  const mark = "`".repeat(Math.max(2, ...lines.map((line) => /^\s*(`*)/.exec(line)[1].length)) + 1);
-  return [...(title ? [`**${title}**`, ""] : []), `${mark}${language}`, ...lines, mark];
+// Code fenced, its info string as a Markdown page reads and writes it (src/shared/code-fence.mjs, 0.5.2's notes 6.4): its
+// language, its title (title="…"; showtitle=false where its row is hidden; a title of both kinds of quote with its double ones
+// made single, of lines one line) and wrap=false for its author's scrolled lines. A title of no words is none, but title=""
+// where its row shows in 转换为 › Markdown (`empty`: `how.full`, the document in another format, as a Markdown page writes a
+// new code block and as the Markdown it came from wrote it: the conversion's third check reads the two the same); an export,
+// `gallery read` and a copy for other programs write no empty title. The fence is longer than any at the start of one of
+// its lines, which would close it; of tildes where its info string holds a backtick.
+function fence({ title = "", language = "", lines, showTitle = true, wrap = true }, { empty = false } = {}) {
+  const shown = showTitle !== false;
+  const named = title && title.trim() ? title : shown && empty ? "" : null;
+  const info = fenceInfo({ language, title: named, showTitle: shown, wrap: wrap !== false }, { lossy: true }) ?? language;
+  const char = info.includes("`") ? "~" : "`";
+  const mark = char.repeat(Math.max(2, ...lines.map((line) => (char === "`" ? /^\s*(`*)/ : /^\s*(~*)/).exec(line)[1].length)) + 1);
+  return [`${mark}${info}`, ...lines, mark];
 }
 
 const math = (tex) => ["$$", ...tex.split("\n"), "$$"];
@@ -335,12 +350,32 @@ function captioned(line, node, how) {
   return said ? [line, "", said] : [line];
 }
 
+// A link's words that a Markdown reader reads as they are (any ASCII punctuation of its syntax escaped), and a link's title.
+const LABEL_SYNTAX = /[\\[\]*_`<>$~&!|#]/g;
+const labelWords = (text) => text.replace(LABEL_SYNTAX, "\\$&");
+const linkTitleOf = (text) => ` "${text.replace(/["\\]/g, "\\$&")}"`;
+// An address as a link writes it: in <…> where it holds a space or a parenthesis (CommonMark's; none of <, > in an address a card takes).
+const destinationOf = (href) => (/[\s()]/.test(href) ? `<${href}>` : href);
+// A file block, an embed and a bookmark in `how.full` (转换为 › Markdown: 052-md-links) as a Markdown page writes one, its link and
+// the comment that says what it is right after it (src/shared/markdown-cards.mjs: [报告.pdf](报告.pdf)<!-- gallery:file -->, a
+// bookmark's description its link's title), its caption a paragraph after it: what its clipboard's `read` says of it as one
+// (`card`: { note, words, about, caption }); null for one the Markdown page would not take (another address, a name no file is
+// kept by), written as before.
+function cardLines(card, href, how) {
+  if (!card || !cardTakes(card.note, href, card.words, card.about ?? null)) return null;
+  return captioned(`[${labelWords(card.words)}](${destinationOf(href)}${card.about ? linkTitleOf(card.about) : ""})${noteOf(card.note)}`, card.caption, how);
+}
+
 // A card that is a link: its label and address, a file of the report's folder through `how.media`; what it says
-// of the page it links to (`about`: a bookmark's description) the line under it.
+// of the page it links to (`about`: a bookmark's description) the line under it. In `how.full` one a Markdown page takes as
+// itself (cardLines).
 function linked(unit, how, clip) {
   const link = clip.read(unit, how);
   if (!link) return [];
-  const line = `[${link.label}](${link.file ? how.media(link.src, "file", link.name) : link.src})`;
+  const href = link.file ? how.media(link.src, "file", link.name) : link.src;
+  const card = how.full ? cardLines(link.card, href, how) : null;
+  if (card) return card;
+  const line = `[${link.label}](${href})`;
   const about = link.about ? how.inline(escapeText(link.about)).replace(/\s*\n\s*/g, " ") : "";
   const [first, ...rest] = captioned(line, link.caption, how);
   return [first, ...(about ? [about] : []), ...rest];
@@ -407,8 +442,8 @@ export const WRITERS = {
       ? `<ul>${block.blocks.map((item) => how.html({ ...item, task: item.checked ? "done" : "open" })).join("")}</ul>`
       : `<ul>${block.blocks.map((item) => how.html({ ...item, html: `[${escapeText(tick(item.checked, item.status))}] ${item.html}` })).join("")}</ul>`),
   },
-  // A GitHub alert (`alert`: its type, clip.read's of an element) its `[!TYPE]` line first, the type in capitals as
-  // GitHub writes it, its blocks under it. An element's each by the writer of its kind (a heading its #s), an empty line
+  // A quote marked with GitHub's type (`alert`: its type, clip.read's of an element; a page's of before 0.5.2, which pages read
+  // as the callout of that type now) its `[!TYPE]` line first, the type in capitals as GitHub writes it, its blocks under it. An element's each by the writer of its kind (a heading its #s), an empty line
   // between them (lists too), what `how.lines` writes with it (a comment before it) its own.
   quote: {
     underHead: true,
@@ -438,21 +473,36 @@ export const WRITERS = {
     },
     ...asideHtml,
   },
-  // A callout (提示块): GitHub's alert, a note (`> [!NOTE]`), in an Obsidian vault (`how.vault`) Obsidian's callout, a note
-  // (`> [!note]`), its blocks under it, as a Markdown page's paste makes one of it (src/shared/degrade.mjs); its color none.
+  // A callout (提示块, 0.5.2): one of a type GitHub's alert of it (`> [!WARNING]`), one of none `> [!callout]` (Gallery's word:
+  // GitHub shows a quote, `[!callout]` its first line; Obsidian a callout drawn as a note, its title "Callout"); in an Obsidian
+  // vault (`how.vault`) Obsidian's callout of the same words in small letters (`> [!warning]`); its blocks under it, as a
+  // Markdown page writes one (src/formats/markdown/blocks.mjs); its color none. An element of a type where GitHub reads no alert
+  // (`calloutNested`: in a list item, a quote, another callout…) `> [!callout]` out of a vault, as a Markdown page writes it there
+  // (else GitHub and a Markdown page read a quote whose first line is `[!WARNING]`; 转换为 says the type lost, `callout-nested`).
+  // For other programs one of a type is a quote,
+  // its label (Warning) a line in bold first, as a quote marked with it was; one of none the aside it is.
   callout: {
-    copied: (block, how) => markedQuote(how.vault ? "[!note]" : "[!NOTE]", partsOf(block.blocks, how)),
-    exported: (unit, how) => markedQuote(how.vault ? "[!note]" : "[!NOTE]", unitPartsOf(how.unitsOf(unit).filter((child) => !unitLeads(child)), how)),
-    ...asideHtml,
+    copied: (block, how) => markedQuote(calloutMark(isCalloutKind(block.alert) ? block.alert : null, how), partsOf(block.blocks, how)),
+    exported: (unit, how) => markedQuote(calloutMark(how.vault || !calloutNested(unit) ? calloutKindOf(unit) : null, how), unitPartsOf(how.unitsOf(unit).filter((child) => !unitLeads(child)), how)),
+    rich(unit, how) {
+      const kind = calloutKindOf(unit);
+      return kind ? [`<blockquote>${boldLine(escapeText(labelOf(kind)))}${how.lines(how.unitsOf(unit)).join("")}</blockquote>`] : asideHtml.rich(unit, how);
+    },
+    html: (block, how) => (isCalloutKind(block.alert)
+      ? `<blockquote>${how.rich ? boldLine(escapeText(labelOf(block.alert))) : ""}${block.blocks.map(how.html).join("")}</blockquote>`
+      : asideHtml.html(block, how)),
   },
   // A disclosure (折叠列表): <details>, its title in <summary> on the same line, an empty line, its blocks, an empty line,
-  // </details> (GitHub and Obsidian both show it folded; a Markdown page reads the two HTML blocks back as one, and the
-  // Markdown between them as its blocks); `open` where it is. An Obsidian callout (`callout` its type, `meta` its metadata, `fold` its sign):
+  // </details> (GitHub folds it, its blocks drawn inside; Obsidian shows an empty fold and the blocks under it). A Markdown page
+  // reads it back as a disclosure, its blocks editable in it, where its title is plain words (0.5.2's notes 6.5:
+  // src/formats/markdown/wraps.mjs); of one whose title holds a format (how.portable's tags in its <summary>) the two HTML
+  // blocks are read-only there, the blocks between them the page's own, outside any disclosure. `open` where its file has it (a copy's `open`, never the reader's). An Obsidian callout (`callout` its type, `meta` its metadata, `fold` its sign):
   // `> [!type]± title`, its blocks under the quote's mark, a callout in it under two.
   disclosure: {
+    underHead: true, // right under a quote's `[!type]` line (markedQuote): <details> ends a paragraph there, as a nested quote does
     copied: (block, how) => (typeof block.callout === "string"
       ? calloutLines(block.callout, block.meta, block.fold, how.inline(block.html ?? ""), how.lines(block.blocks))
-      : detailsLines(false, how.portable(block.html ?? ""), how.lines(block.blocks))),
+      : detailsLines(block.open === true, how.portable(block.html ?? ""), how.lines(block.blocks))),
     exported(unit, how, clip) {
       const { title, content, callout, meta, fold, open } = clip.read(unit);
       const blocks = content ? how.lines(how.unitsOf(content)) : [];
@@ -495,13 +545,14 @@ export const WRITERS = {
   },
   code: {
     underHead: true,
-    copied: (block) => fence({ language: block.language ?? "", lines: block.text.split("\n") }),
-    exported: (unit, how, clip) => fence(clip.read(unit, how)),
+    copied: (block) => fence({ title: block.title ?? "", language: block.language ?? "", lines: block.text.split("\n"), showTitle: block.showTitle, wrap: block.wrap }),
+    exported: (unit, how, clip) => fence(clip.read(unit, how), { empty: Boolean(how.full) }),
+    // Rich text: its title in bold before it, where its row shows.
     rich(unit, how, clip) {
-      const { title, lines } = clip.read(unit, how);
-      return [codeBlock(title, lines.join("\n"))];
+      const { title, lines, showTitle } = clip.read(unit, how);
+      return [codeBlock(showTitle === false ? "" : title, lines.join("\n"))];
     },
-    html: (block, how) => (how.rich ? codeBlock(block.title ?? "", block.text) : `<pre><code${block.language ? ` class="language-${escapeMarkup(block.language)}"` : ""}>${escapeText(block.text)}</code></pre>`),
+    html: (block, how) => (how.rich ? codeBlock(block.showTitle === false ? "" : block.title ?? "", block.text) : `<pre><code${block.language ? ` class="language-${escapeMarkup(block.language)}"` : ""}>${escapeText(block.text)}</code></pre>`),
   },
   // An empty one says nothing: no $$ $$ to read back as nothing.
   equation: {

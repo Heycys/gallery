@@ -52,6 +52,8 @@ const sameDirectory = (a, b, platform = process.platform) => {
  * the clean launcher on Windows). `cwd`: where every command runs (the user's home folder). `programs`: systemPrograms()'s (a test's).
  */
 function createServer({ node, cli, env = process.env, data, launcherFile, log, platform = process.platform, ready = () => true, cwd = os.homedir(), programs = systemPrograms() }) {
+  // No browser opened by itself (the window is the app's). The reader's 在文件夹中显示 and external editor are not held back by it
+  // (src/workbench/reveal.mjs): GALLERY_NO_SYSTEM_OPEN alone stops those, and only a test sets it.
   const childEnv = { ...env, GALLERY_NO_BROWSER: "1" };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   let last = null; // the last answer that was ok

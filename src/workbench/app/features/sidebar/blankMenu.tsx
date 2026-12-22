@@ -7,6 +7,7 @@ import { newCollection } from '../../workspace/collections';
 import { collapseFolderColumn, expandFolderColumn, folderColumnHasFolders } from '../../workspace/commands';
 import { columnShown, workspaceStore } from '../../workspace/store';
 import { canImport, openImport } from '../transfer/TransferDialogs';
+import { setTempFiles } from '../../workspace/commands';
 import { collectionsShown } from './collectionMenus';
 import { localFolderEntry } from './FolderForm';
 import { startRename } from './RenameInput';
@@ -23,7 +24,8 @@ import { t } from '../../../../shared/i18n/index.mjs';
  * 两组：添加文件夹…（沙盒里、本地文件夹关着时没有）、导入为 Gallery 文档…（导入到「我的文档」，不在时侧栏里第一个文件夹，对话框里照旧能换：
  * TransferDialogs.tsx openImport；一个文件夹也没有时没有）/ 新建合集（有合集的地方才有：collectionsShown；建好就在合集区那一行上改名，合集区随之出现）、
  * 全部折叠 ⇄ 全部展开（一行原地换，点了菜单不关，Menu.tsx 的 flip：侧栏里有展开着的文件夹、子页面、合集、扩展的条目时是「全部折叠」，都收着时是「全部展开」；
- * 什么都展不开时没有这一项）
+ * 什么都展不开时没有这一项）/ 显示临时文件（0.5.2，排查记录 3.3：只在「临时文件」那一节藏起来了时有，在末项「全部折叠」下面先加一条分隔线；点了整栏回来，
+ * 这一项和那条线也就没了；记录的顺序和上限没变过）
  */
 
 /** 侧栏里显示着的几处：文件夹的栏（「全部文件」的另记）、扩展的栏、合集区 */
@@ -77,7 +79,10 @@ export function blankMenuEntries(anchor: HTMLElement, point?: { x: number; y: nu
       onChange: (open: boolean) => (open ? expandSidebar() : collapseSidebar()),
     }] : []),
   ];
-  return [...first, ...(first.length && second.length ? [{ kind: 'sep' as const }] : []), ...second];
+  const ws = workspaceStore.get();
+  const third: MenuEntry[] = ws.foldersOn && ws.recent?.hidden ? [{ icon: 'eye', label: t('显示临时文件'), onSelect: () => void setTempFiles({ hidden: false }) }] : [];
+  const groups = [first, second, third].filter(group => group.length);
+  return groups.flatMap((group, index) => (index ? [{ kind: 'sep' as const }, ...group] : group));
 }
 
 /**

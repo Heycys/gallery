@@ -14,7 +14,7 @@ import { carryFiles } from "./carry.mjs";
 import { createPictures } from "./picture.mjs";
 import { bareAddress, externalContent, readExternal } from "./import/read.mjs";
 import { parseClipboardHTML, tableRows } from "./import/html.mjs";
-import { fromMarkdown } from "./import/markdown.mjs";
+import { fromMarkdown, fromPastedMarkdown } from "./import/markdown.mjs";
 import { readYuque } from "./import/yuque.mjs";
 import { addressOf } from "../links/address.mjs";
 import { pageObjects, pageOf, pageOfUnit, typedAsIs } from "../page-objects.mjs";
@@ -353,9 +353,9 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     if (external.kind === "rich") return { kind: "rich", html: richHtml(external.title), edges: plainEdges(data) };
     if (external.kind === "plain") return external;
     // Made as blocks the page takes (not checked as the clipboard's own data is): none is refused for
-    // another's sake, however many there are.
+    // another's sake, however many there are. (An AI answer's cards kept as written, `failedCards`, said once it is pasted.)
     const made = toBlocks(external.specs, null, pasteOptions());
-    return made.length > 0 ? { kind: "blocks", blocks: made } : { kind: "plain", text: data.getData("text/plain") };
+    return made.length > 0 ? { kind: "blocks", blocks: made, failedCards: external.failedCards ?? 0 } : { kind: "plain", text: data.getData("text/plain") };
   }
 
   // The report the clipboard's own data was copied from (`from`, of the workspace `project`), and whether
@@ -968,9 +968,13 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     }) };
     // (On a page of no profile, a Gallery document, a Markdown page's GitHub alert or Obsidian callout comes in as it is: a quote of its type.)
     let told = false;
+    // (An AI answer's cards the converter could not read pasted as code blocks of their text, gallery-card: said when no
+    // block was left out, which says more.)
+    let failedCards = content.failedCards ?? 0;
     const leftOut = () => {
       const all = dropped + leftOutOfNotes;
-      if (all > 0 && !told) say(t("已粘贴，另有 {0} 块在 Markdown 里没有对应的写法，没有粘贴。", all), "note", 6000);
+      const said = all > 0 ? t("已粘贴，另有 {0} 块在 Markdown 里没有对应的写法，没有粘贴。", all) : failedCards > 0 ? t("有 {0} 张卡片转不了，已保留为代码块。", failedCards) : null;
+      if (said && !told) say(said, "note", 6000);
       told = true;
     };
     // A field of plain text takes the words of what is pasted, whatever that is. What follows is for
@@ -978,6 +982,10 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     // nothing waits for KaTeX.
     if (host && can(host, "plain")) {
       const text = plainOf(content, data);
+      // Words its field cannot hold, refused and said (its host's `refuses`: a Markdown page's code block's title, its fence's
+      // title="…", components/code/index.mjs, as typing them is).
+      const refused = text ? HOSTS[host.getAttribute("data-ge-kind")]?.refuses?.(`${host.textContent}${text}`) : null;
+      if (refused) return void say(refused);
       if (text) insertNodes(host, range, [document.createTextNode(text)]);
       return;
     }
@@ -1026,9 +1034,14 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     if (listed) content = { ...content, kind: "blocks", blocks: listed };
     try {
       if (!host) {
-        // With blocks selected: blocks after them (text as paragraphs, Markdown read).
-        const list = content.kind === "blocks" ? content.blocks
-          : content.kind === "rich" ? [{ type: "paragraph", html: content.html }] : toBlocks(fromMarkdown(content.text, { statuses: taskStatuses() }), null, pasteOptions());
+        // With blocks selected: blocks after them (text as paragraphs, Markdown read as another program's text is: an AI
+        // answer's cards, its badges, import/markdown.mjs fromPastedMarkdown).
+        let list = content.kind === "blocks" ? content.blocks : content.kind === "rich" ? [{ type: "paragraph", html: content.html }] : null;
+        if (!list) {
+          const answer = fromPastedMarkdown(content.text, { statuses: taskStatuses() });
+          failedCards = answer.failed;
+          list = toBlocks(answer.specs, null, pasteOptions());
+        }
         const made = list.length > 0 ? pasteAfter(anchor, list) : null;
         const link = href ? made?.[0].querySelector("a[href]") : null;
         if (link) linkPasted(link, page);

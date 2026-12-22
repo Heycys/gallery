@@ -2,7 +2,7 @@ import { EMBED_ICONS } from "./icons.mjs";
 import { SPAN, SPAN_SIZE } from "../../../shared/media.mjs";
 import { refs } from "../../../shared/document-refs.mjs";
 import { FILE_SANDBOX, WEB_SANDBOX } from "../../../shared/web-links.mjs";
-import { captionHolding, captionNode, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, shownFile } from "../media/parts.mjs";
+import { captionHolding, captionNode, captionWords, fileOf, mediaReadOnly, newMediaFigure, showFile, shownFile, writtenCaption } from "../media/parts.mjs";
 import { barMarkup } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { boxed, plainRow } from "../read-rows.mjs";
@@ -89,7 +89,13 @@ export default {
           if (!src) return null;
           const local = !/^https?:/i.test(src);
           const name = src.split("/").pop();
-          return { label: plain(unit.querySelector(":scope > figcaption")) || (local ? name : src), src, name, file: local };
+          // (`card`: what 转换为 › Markdown writes of it as a Markdown page's, own/writers.mjs cardLines, its words its file's name or its
+          // address, its caption a paragraph after it: 052-md-links.)
+          let shown = name;
+          try {
+            shown = decodeURIComponent(name);
+          } catch {}
+          return { label: plain(unit.querySelector(":scope > figcaption")) || (local ? name : src), src, name, file: local, card: { note: "embed", words: local ? shown : src, caption: writtenCaption(unit) } };
         },
         // None for one whose frame shows what its data cannot say (a page of no https: address, a frame of a
         // class of its own): it would say an empty embed (as an image's: image/index.mjs).

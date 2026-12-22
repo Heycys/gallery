@@ -372,7 +372,7 @@ try {
     const run = promisify(execFile);
     const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
     const root = await workspace("command");
-    const gallery = (args) => run(process.execPath, [bin, "block", ...args], { cwd: temp, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: root, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" } }).then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+    const gallery = (args) => run(process.execPath, [bin, "block", ...args], { cwd: temp, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: root, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" } }).then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     const lines = (text) => text.trimEnd().split(/\r?\n/);
     const installed = await gallery(["pack", "install", FIXTURE]);
     assert.equal(installed.code, 0, installed.stderr);

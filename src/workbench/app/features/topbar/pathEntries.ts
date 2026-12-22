@@ -26,6 +26,8 @@ export function pathEntries(folder: string, rel: string, { what = t('这个文�
 /** 文档、源码和文件预览共用顺序。复制操作排在最前，窄栏收起的工具放在文件操作后。 */
 export interface MoreGroups {
   copy?: MenuEntry[];
+  /** 紧跟在复制路径下面、同一组（JSON 树的「展开层级 ›」，0.5.2：照排查记录 7.1 放在「复制路径」正下方） */
+  afterPath?: MenuEntry[];
   reference?: MenuEntry[];
   view?: MenuEntry[];
   open?: MenuEntry[];
@@ -35,7 +37,7 @@ export interface MoreGroups {
   facts?: MenuEntry[];
 }
 export function moreEntries(paths: ReturnType<typeof pathEntries> | null, groups: MoreGroups, tools: MenuEntry[] = []): MenuEntry[] {
-  const copy = [...(groups.copy ?? []), ...(paths?.copy ?? []), ...(groups.reference ?? [])];
+  const copy = [...(groups.copy ?? []), ...(paths?.copy ?? []), ...(groups.afterPath ?? []), ...(groups.reference ?? [])];
   const view = groups.view ?? [];
   const open = [...(paths?.reveal ?? []), ...(groups.open ?? [])];
   // A lone history action belongs with opening the file. Other single actions (convert,

@@ -95,11 +95,12 @@ async function frameOf(t) {
   throw new Error("no report frame");
 }
 
-// What the sidebar lists: every row of a document's databases (under `within`'s node, else all), with its name, its key, whether
-// it is the current one and how far in its icon stands, in the order the sidebar has them.
+// What the sidebar lists: every row of a document's databases (under `within`'s row: the ones in its section that say they are its
+// document's, data-doc; else all), with its name, its key, whether it is the current one and how far in its icon stands, in the order
+// the sidebar has them. (A local folder's column is one flat list, docs/workbench.md "Local folder columns": they are rows after it.)
 const listed = (t, within = null) => t.page.evaluate((within) => {
-  const roots = within ? [...document.querySelectorAll(within)].map((row) => row.closest(".node")) : [document];
-  return roots.flatMap((root) => [...root.querySelectorAll(".row.db-row")].map((row) => ({
+  const roots = within ? [...document.querySelectorAll(within)].map((row) => [...row.closest(".section").querySelectorAll(".row.db-row")].filter((kid) => kid.dataset.doc === row.dataset.id)) : [[...document.querySelectorAll(".row.db-row")]];
+  return roots.flatMap((rows) => rows.map((row) => ({
     name: row.querySelector(".row-title").textContent,
     key: row.dataset.database,
     selected: row.classList.contains("selected"),
@@ -166,7 +167,8 @@ export const sidebarDatabasesScenarios = {
     await page.goto(`${t.home()}#${t.link("sample")}`, { waitUntil: "load" });
     let frame = await frameOf(t);
     const docRow = await folderDocRow(t, "sample");
-    const inFolder = `${docRow} ~ .db-rows .db-row`;
+    // (each row of a local folder's column stands in its own .row-slot since the window, 0.5.2 file tree ⑤: the rows after it are its slot's siblings' rows)
+    const inFolder = `.row-slot:has(> ${docRow}) ~ .row-slot > .row.db-row`;
     const names = ["多维表格", "总览", "里程碑", "里程碑 2", "风险"];
     t.check(await waitFor(t, async () => (await listed(t)).length === 5, 8000), "five rows listed under the open document", JSON.stringify(await listed(t)));
     let rows = await listed(t, docRow);
@@ -177,10 +179,11 @@ export const sidebarDatabasesScenarios = {
     t.check(doc?.selected && doc.current, "the document's row is the current one", JSON.stringify(doc));
     const indents = await page.evaluate((docRow) => {
       const row = document.querySelector(docRow);
-      const kid = row.closest(".node").querySelector(".row.db-row");
-      return { doc: Math.round(row.querySelector(".row-icon").getBoundingClientRect().left), kid: Math.round(kid.querySelector(".row-icon").getBoundingClientRect().left), docBelow: kid.getBoundingClientRect().top >= row.getBoundingClientRect().bottom - 1 };
+      // the row right after the document's (its column one flat list): its first database's, a tree item one level further in
+      const kid = row.parentElement.nextElementSibling?.firstElementChild;
+      return { doc: Math.round(row.querySelector(".row-icon").getBoundingClientRect().left), kid: Math.round(kid.querySelector(".row-icon").getBoundingClientRect().left), docBelow: kid.getBoundingClientRect().top >= row.getBoundingClientRect().bottom - 1, isDb: kid.matches(".row.db-row") && kid.dataset.doc === row.dataset.id, level: Number(kid.getAttribute("aria-level")) - Number(row.getAttribute("aria-level")), role: kid.getAttribute("role") };
     }, docRow);
-    t.check(indents.kid > indents.doc && indents.docBelow, "a row under the document's, one step further in", JSON.stringify(indents));
+    t.check(indents.isDb && indents.kid > indents.doc && indents.docBelow && indents.level === 1 && indents.role === "treeitem", "a row under the document's, one step further in", JSON.stringify(indents));
     await shootBoth(t, "sidebar-databases-list");
 
     // The pointer on the third database: the block handle beside it. Its row taken from the keys (the pointer stays on the

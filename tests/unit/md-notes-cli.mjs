@@ -90,7 +90,7 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), "md-notes-cli-"));
 const home = path.join(root, "我的文档");
 const data = path.join(root, "data");
 const assets = path.join(root, "assets");
-const childEnv = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
+const childEnv = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
 const started = new Set();
 const gallery = async (args, env = {}) => {
   try {

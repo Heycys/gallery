@@ -261,7 +261,7 @@ try {
   // check and gallery export by its path and the 导出 route's export (exportGalleryFile).
   {
     const offline = async (slug) => (await offlineReports(documentsOf(root)))(slug).then(() => { throw new Error(`${slug} exported`); }, (error) => (error.reason === "check" ? error.failures : Promise.reject(error)));
-    const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { cwd: files, encoding: "utf8", env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" } });
+    const gallery = (...args) => spawnSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { cwd: files, encoding: "utf8", env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" } });
     // What a command's FAIL lines list (gallery check's and gallery export's: "  - <failure>" under "FAIL <document>: …").
     const failedWith = (result) => result.stderr.split(/\r?\n/).filter((line) => line.startsWith("  - ")).map((line) => line.slice(4));
     forget();

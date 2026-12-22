@@ -80,7 +80,7 @@ const snapshotOf = (text) => {
 // gallery export <file> --out <out>, run from the source with `env` beside the tests' own (never a spawnSync: the server it
 // asks runs in this process).
 async function galleryExport(file, out, env = {}, { hint = false } = {}) {
-  const given = { ...process.env, GALLERY_NO_BROWSER: "1", ...env };
+  const given = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", ...env };
   for (const [name, value] of Object.entries(env)) if (value === undefined) delete given[name];
   const child = spawn(process.execPath, [path.join(repo, "src", "cli", "bin.mjs"), "export", file, "--out", out], { env: given, cwd: temporary });
   let said = "";

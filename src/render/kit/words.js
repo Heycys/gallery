@@ -68,6 +68,19 @@ const CODE = {
   "line": { zh: "第 {0} 行", en: "Line {0}" },
   "lines": { zh: "第 {0}–{1} 行", en: "Lines {0}–{1}" },
   "diff-counts": { zh: "新增 {0} 行，删除 {1} 行", en: "Lines added: {0}, removed: {1}" },
+  // A visual block (visual.js, 0.5.2): its language's name, a ChatGPT card's kept as it came (gallery-card), its </> (what it does
+  // now), an empty one's line (styles/visual.css), the line saying it is too large to draw, and how many things it does not show
+  // (their phrases, joined, under the pointer); a picture it does not show that has no alt words (styles/visual.css).
+  "visual-block": { zh: "可视化块", en: "Visual block" },
+  "gallery-card": { zh: "ChatGPT 卡片", en: "ChatGPT card" },
+  "visual-source": { zh: "查看源码", en: "View source" },
+  "visual-drawing": { zh: "收起源码", en: "Hide source" },
+  "visual-empty": { zh: "空的可视化块", en: "Empty visual block" },
+  "visual-big": { zh: "这一块太大，只显示源码", en: "This block is too large to draw, so its source is shown" },
+  "visual-dropped": { zh: "有 {0} 处 Gallery 不显示", en: "Gallery doesn't show {0} things here" },
+  "visual-dropped-one": { zh: "有 1 处 Gallery 不显示", en: "Gallery doesn't show 1 thing here" },
+  "visual-joiner": { zh: "、", en: ", " },
+  "visual-picture": { zh: "图片", en: "Picture" },
 };
 
 // ui.js: the reader's display settings.
@@ -141,7 +154,7 @@ export const KIT_LANGUAGES = ["zh", "en"];
 /** The root's attribute through which Gallery tells the kit the UI's language (never in a file). */
 export const UI_LANGUAGE = "data-ge-language";
 /** The words a stylesheet shows, of the code, lists, math and markdown parts: each by its key, the root's property it reads (var(--doc-word-…)). */
-export const STYLE_WORDS = { "code-title": "--doc-word-code-title", "todo-open": "--doc-word-todo-open", "todo-done": "--doc-word-todo-done", "math-invalid": "--doc-word-math-invalid", "md-html-limit": "--doc-word-md-html-limit", "md-deep-limit": "--doc-word-md-deep-limit", "md-html-hidden": "--doc-word-md-html-hidden" };
+export const STYLE_WORDS = { "code-title": "--doc-word-code-title", "visual-empty": "--doc-word-visual-empty", "visual-picture": "--doc-word-visual-picture", "todo-open": "--doc-word-todo-open", "todo-done": "--doc-word-todo-done", "math-invalid": "--doc-word-math-invalid", "md-html-limit": "--doc-word-md-html-limit", "md-deep-limit": "--doc-word-md-deep-limit", "md-html-hidden": "--doc-word-md-html-hidden" };
 
 /**
  * The language the kit speaks on a page whose root is `root`: the UI's when Gallery said it

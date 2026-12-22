@@ -18,8 +18,8 @@ function dataDirectory({ env = process.env, platform = process.platform, home = 
 
 /**
  * The app's own files in the data folder: `desktop/` is Chromium's userData (Local Storage, the editor's crash buffer, caches;
- * never %APPDATA%\Gallery, which on macOS would be the data folder itself) and holds window.json, desktop.json and session.json (the
- * windows' tabs kept across a restart: session.cjs); the log is
+ * never %APPDATA%\Gallery, which on macOS would be the data folder itself) and holds window.json, window-mini.json (where the small
+ * window was: windows.cjs, 0.5.2), desktop.json and session.json (the windows' tabs kept across a restart: session.cjs); the log is
  * logs/desktop.log beside the server's.
  */
 function appFiles(data) {
@@ -27,6 +27,7 @@ function appFiles(data) {
   return {
     userData: desktop,
     window: path.join(desktop, "window.json"),
+    miniWindow: path.join(desktop, "window-mini.json"),
     state: path.join(desktop, "desktop.json"),
     session: path.join(desktop, "session.json"),
     launcher: path.join(desktop, "gallery-launch.js"),

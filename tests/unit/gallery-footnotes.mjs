@@ -231,7 +231,7 @@ const newNote = (s, label, words) => {
   // Through the command: each a "fix" line to act on, the document still passing.
   const bad = path.join(temporary, "bad.html");
   fs.writeFileSync(bad, doc(`  <p>正文${ref("9")}。</p>\n  <section class="doc-md-footnotes">\n    <div class="doc-md-footnote" data-md-footnote="1"><p>一。</p></div>\n  </section>\n  <p>后面。</p>\n`));
-  const checked = spawnSync(process.execPath, [bin, "check", bad], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1" }, encoding: "utf8", timeout: 180_000 });
+  const checked = spawnSync(process.execPath, [bin, "check", bad], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, encoding: "utf8", timeout: 180_000 });
   const said = `${checked.stdout}${checked.stderr}`;
   assert.equal(checked.status, 0, said);
   assert.match(said, /fix [^\n]*bad\.html: line 12: the footnote reference \[\^9\] names no footnote/, "the command names the reference to no footnote");
@@ -249,7 +249,7 @@ const newNote = (s, label, words) => {
 {
   const file = path.join(temporary, "read.html");
   fs.writeFileSync(file, AGENT);
-  const read = spawnSync(process.execPath, [bin, "read", file], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1" }, encoding: "utf8", timeout: 180_000 });
+  const read = spawnSync(process.execPath, [bin, "read", file], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, encoding: "utf8", timeout: 180_000 });
   assert.equal(read.status, 0, read.stderr);
   assert.match(read.stdout, /正文\[\^b\]，又一个\[\^a\]。/, "a reference reads as its label, as Markdown writes it");
   assert.ok(!read.stdout.includes("doc-md-atom"), "no reference's markup");
@@ -264,7 +264,7 @@ const newNote = (s, label, words) => {
   <ol><li id="user-content-fn-1"><p>脚注的话。 <a href="#user-content-fnref-1" data-footnote-backref class="data-footnote-backref">↩</a></p></li></ol>
   </section>
 `));
-  const shown = spawnSync(process.execPath, [bin, "read", github], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1" }, encoding: "utf8", timeout: 180_000 });
+  const shown = spawnSync(process.execPath, [bin, "read", github], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, encoding: "utf8", timeout: 180_000 });
   assert.equal(shown.status, 0, shown.stderr);
   assert.match(shown.stdout, /┌─ 分区 \{data-footnotes \.footnotes\} · 里面不是块\n[^\n]*文字：Footnotes · 脚注的话。/, "its words");
   assert.ok(shown.stdout.includes('<li id="user-content-fn-1"><p>脚注的话。'), "its HTML as the file has it");
@@ -359,7 +359,7 @@ const newNote = (s, label, words) => {
   const file = path.join(temporary, "export.html");
   fs.writeFileSync(file, AGENT);
   const out = path.join(temporary, "out.html");
-  const made = spawnSync(process.execPath, [bin, "export", file, "--out", out], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1" }, encoding: "utf8", timeout: 180_000 });
+  const made = spawnSync(process.execPath, [bin, "export", file, "--out", out], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, encoding: "utf8", timeout: 180_000 });
   assert.equal(made.status, 0, `${made.stdout}${made.stderr}`);
   // (A quiet console: jsdom cannot parse some of the kit's sheet, which says nothing of the footnotes.)
   const exported = new JSDOM(fs.readFileSync(out, "utf8"), { virtualConsole: new VirtualConsole() }).window.document;

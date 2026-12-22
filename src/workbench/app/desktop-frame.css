@@ -9,8 +9,18 @@
      不然它们盖在顶栏上的那一块点下去会变成拖窗口。
    ========================================================= */
 :root.desktop-frame {
-  --frame-left: env(titlebar-area-x, 0px);
-  --frame-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --frame-env-left: env(titlebar-area-x, 0px);
+  --frame-env-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --frame-left: var(--frame-env-left);
+  --frame-right: var(--frame-env-right);
+}
+/* macOS：两端让出的地方不逐帧跟着 env() 走。改窗口大小（只拖下边也一样）时系统给的可用区左边在 92 和 85 之间来回跳，顶栏的展开按钮、标题、
+   右边的按钮跟着整条左右抖 7px、松手复位（0.5.1 的排查记录 5.1；在测试窗口里把两端临时固定住就不抖了）。这里用 desktopFrame.ts 停下来以后量的
+   （--frame-held-*，写在 <html> 上：红绿灯让出窗口宽减可用区宽，右边 0）；还没量到、全屏时没有它们，照旧用 env()。
+   Windows 不变：按钮在右边、可用区左边一直是 0，env() 本来就稳 */
+:root.desktop-darwin {
+  --frame-left: var(--frame-held-left, var(--frame-env-left));
+  --frame-right: var(--frame-held-right, var(--frame-env-right));
 }
 
 /* 顶栏：空着的地方拖窗口，右边给窗口按钮让出地方。最右边的「···」和窗口按钮之间留 16px：「···」的中线到最小化的中线约 52px，
@@ -35,6 +45,11 @@
    （Topbar.tsx useFullRoom 按这个算：45 + frame-left）。2026-12-14 到 12-16 这里空 5px，后面是返回、前进两个按钮（58px，再空 6px 才是面包屑），
    好让它们在侧栏收起、展开时落在同一处；用户 2026-12-16 让拿掉这两个按钮，这一条跟着去掉 */
 .desktop-frame .app.sb-collapsed .topbar.tb-start { padding-left: calc(12px + var(--frame-left)); }
+/* 这个左内边距和侧栏的宽、展开按钮的宽同一个钟变（--sbDur、--easeSheet，sidebar.css .sb-container、topbar.css .tb-menu）。原来它在侧栏切换的第一帧
+   就一下子变了，macOS 上差的正是红绿灯让出的 92px：收起的第一帧侧栏还占 270、展开按钮还是 0，标签条先被推到 270 + 104 = 374 再往左滑到 137；
+   展开的第一帧是 0 + 33 + 12 = 45，标题先往左跳再往右滑（排查记录 5.2）。同一个钟走，三样一起从头到尾，标题和标签条只往一个方向挪。
+   Windows 上 frame-left 是 0，收起、展开时这个值不变，没有过渡 */
+.desktop-frame .topbar.tb-start { transition: padding-left var(--sbDur) var(--easeSheet); }
 /* 整页打开的多维表格：顶栏让给它自己的头（页面里的，框里的元素拖不动窗口），这一条不拖；只有窗口按钮左边一小块（.tb-drag）拖得动，
    页面的头在右边给按钮和这一块让出地方（Topbar.tsx useFullRoom 的 right） */
 .desktop-frame .topbar.tb-full { -webkit-app-region: no-drag; app-region: no-drag; padding-right: 12px; }

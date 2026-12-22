@@ -375,7 +375,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
 
   // What a press on the 批注 button beside `target` annotates: all the blocks selected when it is one of
   // them, else it alone.
-  const notedBlocks = (target) => (selection.holderOf(target) ? selection.picked : [target]);
+  const notedBlocks = (target) => (heldAt(target) ? selection.picked : [target]);
 
   // The blocks the pointer is at as the reader sees them: a container whose first line acts for it
   // (`firstLineActs`) and the block on that line.
@@ -384,6 +384,21 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
     const first = firstActs(target, kind) ? unitsOf(target).find((child) => !isLead(kind, kindOf(child))) : null;
     return first ? [target, first] : [target];
   }
+
+  // With several blocks selected, the one of them the handle of `target` stands for (selection holderOf),
+  // or null: a container whose first line acts for it stands for the block on that line too (pointedAt),
+  // when that block is among them and the container is not (a quote's first paragraph selected with a
+  // paragraph above it, Ctrl+A twice in a highlight block): the handle there is the one the reader sees
+  // beside that block, so its menu is theirs, a drag takes them all and its 批注 button notes them all.
+  // One block selected: the handle is the container's, as ever.
+  const heldAt = (target) => pointedAt(target).map((node) => selection.holderOf(node)).find(Boolean) ?? null;
+
+  // What a drag from the handle of `target` takes (drag/ start: the selected blocks when it is one of
+  // them): the block on its first line in its place, where heldAt makes the handle that block's.
+  const draggedFrom = (target) => {
+    const first = pointedAt(target)[1];
+    return first && heldAt(target) === first ? first : target;
+  };
 
   // Where the 批注 button beside `target` stands (annotate/ markerSpot), with the pointer right of the
   // block's middle line, or null where it has none: a block that takes an annotation, as do those
@@ -648,7 +663,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
         return;
       }
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) return;
-      if (drag.start(press.target, event.clientX, event.clientY)) press.dragged = true;
+      if (drag.start(draggedFrom(press.target), event.clientX, event.clientY)) press.dragged = true;
       else press = null;
     });
     control.addEventListener("pointerup", (event) => {
@@ -657,9 +672,10 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
       const target = pressed && !pressed.dragged ? pressed.target : null;
       if (drag.active) drag.end(true);
       else if (target) {
-        // A block among several selected (or one inside one of them: an item of a selected list)
-        // keeps them selected: its menu is theirs.
-        const holder = selection.holderOf(target);
+        // A block among several selected (or one inside one of them: an item of a selected list; a
+        // container whose first line acts for it, that line's block among them: heldAt) keeps them
+        // selected: its menu is theirs.
+        const holder = heldAt(target);
         const reopen = menu.isOpen && (holder !== null || selection.picked[0] === target);
         if (holder) menu.close();
         else selection.select(target);
@@ -680,7 +696,7 @@ export function createHandle({ info, active, selection, drag, menu, openMenu, dr
       event.preventDefault();
       const target = current();
       if (!target) return;
-      const holder = selection.holderOf(target);
+      const holder = heldAt(target);
       if (!holder) selection.select(target, { quiet: true });
       open(holder ?? target, event.clientY);
     });

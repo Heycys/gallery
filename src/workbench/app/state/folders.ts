@@ -1,21 +1,26 @@
 import { createStore } from '../lib/store';
 import * as api from '../workspace/api';
 import { forgetFolderDocs, learnFolderDocs, workspaceStore } from '../workspace/store';
-import type { FolderEntryDoc, FolderLevel } from '../workspace/types';
+import type { FolderEntryDoc, FolderLevel, LevelPages } from '../workspace/types';
 import { setExpandedKey, openSection, treeStore } from './tree';
 import { PROJECT_ID, isFolderId } from '../../../shared/project-id.mjs';
 import { shortPageId } from '../../../shared/page-links.mjs';
+import { readFolderChange } from '../../../shared/folder-events.mjs';
+import { LEVEL_PAGE, WINDOW_FROM, mergeLevelPage, pagesWanted } from '../../../shared/tree-rows.mjs';
+import { columnAnchors } from './columnWindow';
 
 /**
  * 本地文件夹的栏读到的几层（docs/folders.md「The column」）：按需读，一栏一开始只读根那一层，展开一个文件夹时才读它那一层
- * （GET /~fp-<文件夹 id>/__gallery/folder/tree?dir=）。读到的文档放进工作区的 reports（store.ts learnFolderDocs），打开它和打开别的文档一样。
+ * （GET /~fp-<文件夹 id>/__gallery/folder/level?view=documents&dir=，0.5.2 文件树 ⑤ 起按页读：先读前 WINDOW_FROM 行，一次答全的和原来一样是整层；
+ * 更多的是分页的层（pages），没读到的位置由窗口要（wantLevelPages，见下面「分页」））。读到的文档放进工作区的 reports（store.ts learnFolderDocs），打开它和打开别的文档一样。
  * 服务器说某个文件夹的文件变了（事件流的 folder <id>），把那一栏读过的几层都重新读一遍；断开后重新连上时（workspace）也是。
  * 带着文档 id 的（folder <id> <doc id>…：外部改名、移动了的文档，id 跟着它走，src/server/folder-runtime.mjs docMoved），先单独读一遍这几篇
  * 换上新的位置和名字，再读那几层：打开着的标签页按 id 跟过去，旧的那一层重新读时不会把它当成没了。
+ * 说了哪几层变了的（… dirs:<层>：文件树计划的 ②，src/shared/folder-events.mjs），只重新读读过的那几层；没说的读过的都重新读。
  * 展开的文件夹记在侧栏树的展开状态里（state/tree.ts，存在这台浏览器上），键是 folderKey(id, dir)。
  */
 export type LevelState = FolderLevel | 'loading' | { error: string };
-/** 「全部文件」读到的一层（A4，docs/folders.md「All files」：GET folder/entries，磁盘上真实的文件夹和文件） */
+/** 「全部文件」读到的一层（A4，docs/folders.md「All files」：磁盘上真实的文件夹和文件；0.5.2 文件树 ⑤ 起读 GET folder/level?view=all，超过 300 行的分页，pages） */
 export type EntriesState = api.EntriesLevel | 'loading' | { error: string };
 interface FoldersState { levels: Record<string, Record<string, LevelState>>; entries: Record<string, Record<string, EntriesState>> }
 
@@ -64,20 +69,200 @@ export function loadLevel(id: string, dir: string, quiet = false): Promise<void>
   const key = folderKey(id, dir);
   const running = reading.get(key);
   if (running) return running;
-  const before = foldersStore.get().levels[id]?.[dir];
   if (!quiet) setLevel(id, dir, 'loading');
-  const task = api.folderTree(id, dir).then(level => {
-    followKids(id, before, level);
-    setLevel(id, dir, { folders: level.folders, documents: level.documents, ...(level.pending ? { pending: true } : {}), ...(level.subpages === false ? { subpages: false as const } : {}) });
-    // 文件夹还没读完时（C1，pending）这一层没列全：只放进、不拿掉（和「全部文件」没列全的一层一样）
-    learnFolderDocs(id, level.pending ? null : dir, level.documents);
-  }, (error: Error & { reason?: string }) => {
-    // 那一层没了（文件夹被删了、里面没有文档了）：拿掉，它的上一层重新读时它也不在了
-    if (error.reason === 'dir' && dir) { setLevel(id, dir, null); learnFolderDocs(id, dir, []); }
+  // 文件夹还没读完时（C1，pending）这一层没列全：只放进、不拿掉（和「全部文件」没列全的一层一样；readPage）；这一层自己还没读到、读失败了（③，coverage.direct）也是
+  const task = readLevel('documents', id, dir).catch((error: Error & { reason?: string }) => {
+    // 那一层没了（文件夹被删了、里面没有文档了）：拿掉，它的上一层重新读时它也不在了。
+    // 展开的是上一层里还没读到的一行（③，unknown）、读了以后里面没有侧栏列的文档：先当成空的一层（不拿掉，免得展开着的它一遍遍重新读），上一层重新读，那一行就不在了
+    const parent = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '';
+    const above = foldersStore.get().levels[id]?.[parent];
+    if (error.reason === 'dir' && dir && above && above !== 'loading' && !('error' in above) && above.folders.some(folder => folder.path === dir && folder.unknown)) {
+      setLevel(id, dir, { folders: [], documents: [] });
+      void loadLevel(id, parent, true);
+    } else if (error.reason === 'dir' && dir) { setLevel(id, dir, null); learnFolderDocs(id, dir, []); }
     else setLevel(id, dir, { error: error.message });
   }).finally(() => reading.delete(key));
   reading.set(key, task);
   return task;
+}
+
+/* ---------------- 分页（0.5.2 文件树 ⑤，docs/workbench.md「Local folder columns」，docs/folders.md「A level by pages」） ---------------- */
+
+type View = 'documents' | 'all';
+/** 同时最多几页在路上，窗口要的页攒多久再发（滚动时不是每一下都发） */
+const PAGES_AT_ONCE = 2;
+const PAGES_AFTER = 50;
+const levelIn = (view: View, id: string, dir: string) => (view === 'documents' ? foldersStore.get().levels[id]?.[dir] : foldersStore.get().entries[id]?.[dir]);
+/** 一层分页读着时它的 pages（一次读全的、正在读、读不出来的：undefined） */
+const pagesIn = (level: unknown): LevelPages | undefined => (level && typeof level === 'object' && !('error' in level) ? (level as { pages?: LevelPages }).pages : undefined);
+/** 请求的号（发出去时数）：一层换了版本以后，换之前发出去的、旧版本的回答丢掉（tree-rows.mjs mergeLevelPage） */
+let seqNext = 0;
+
+/**
+ * 问这一层的一页：带上这一层读到的版本（服务器认得就照它答，不认得答现在的、stale）。fresh：「全部文件」里灰着的层（版本库、依赖、构建的：没人盯着）
+ * 重新读的那一次（展开它、文件夹变了：readLevel 的第一页）不带，服务器重新读一遍（和原来 folder/entries 一样）；它别的页（窗口要的、定位要的）照样带着：
+ * 服务器对不带版本的灰层每次都重新读、版本每次都换，页页不带的话每读一页整层就从这一页重来，窗口跨着两页时两页轮流把对方挤掉，一直读下去（评审查出的）
+ */
+async function readPage(view: View, id: string, dir: string, start: number, limit: number, fresh = false) {
+  const seq = ++seqNext;
+  const level = levelIn(view, id, dir);
+  const pages = pagesIn(level);
+  const dim = view === 'all' && Boolean(level && typeof level === 'object' && 'dim' in level && level.dim);
+  const answer = await api.folderLevel(id, { view, dir, start, limit, ...(pages && !(dim && fresh) ? { version: pages.version } : {}) });
+
+  const before = levelIn(view, id, dir);
+  // 读这一页时还在的层已经被移除或重新开始加载，旧页不能把它放回来。仍在的层按请求序号比较。
+  if (pages && (!before || before === 'loading' || 'error' in before)) return null;
+  const merged = mergeLevelPage(view, before, answer, seq);
+  if (!merged) return null;
+  if (view === 'documents') {
+    const level = merged.level as FolderLevel;
+    followKids(id, before as LevelState | undefined, level);
+    setLevel(id, dir, level);
+  } else setEntries(id, dir, { dir, ...(merged.level as Omit<api.EntriesLevel, 'dir'>) });
+  // 一层在同一版本下全部读完后才移除消失的文档，其他情况只加这一页。
+  const sure = merged.whole && (view === 'documents' ? !answer.pending && !answer.coverage?.direct : !answer.cut);
+  learnFolderDocs(id, sure ? dir : null, merged.docs as FolderEntryDoc[]);
+  return answer;
+}
+
+/**
+ * 分页读着的一层变小到 WINDOW_FROM 行以下了（外部删了一些、移走了一些）：整层重新读一次（一次答全，和别的小层一样不再分页）。
+ * 不然它就一直是分页的层：一栏不到 300 行时不分窗口、不要页，没读到的那几行一直没有（评审查出的）
+ */
+async function wholeAgain(view: View, id: string, dir: string) {
+  const pages = pagesIn(levelIn(view, id, dir));
+  if (!pages || pages.total > WINDOW_FROM) return;
+  await readPage(view, id, dir, 0, WINDOW_FROM);
+}
+
+/**
+ * 读一层（loadLevel、loadEntries）：没分页的（第一次读、原来一次读全的）读前 WINDOW_FROM 行，一次答全的还是整层；分页读着的读窗口现在看着的那几页
+ * （没在看就读第一页），带着读到的版本：还是它，换上这几页（名字、图标可能变了）；不是它了（stale），这一层从这几页重新开始，在看的那一行
+ * 不在里面时按它再找到它的那一页（followAnchor），窗口再按它把滚动放回原处
+ */
+async function readLevel(view: View, id: string, dir: string) {
+  const pages = pagesIn(levelIn(view, id, dir));
+  if (!pages) {
+    await readPage(view, id, dir, 0, WINDOW_FROM);
+    return;
+  }
+  const [from, to] = viewed.get(viewKey(view, id))?.get(dir) ?? [0, 1];
+  const first = Math.floor(from / LEVEL_PAGE) * LEVEL_PAGE;
+  const last = Math.max(first + 1, Math.min(to, pages.total));
+  let stale = false;
+  for (let start = first; start < last; start += LEVEL_PAGE) {
+    const answer = await readPage(view, id, dir, start, LEVEL_PAGE, start === first);
+    if (answer?.stale) stale = true;
+    if (!pagesIn(levelIn(view, id, dir))) return; // 一次答全了（变小了）：整层
+  }
+  await wholeAgain(view, id, dir);
+  // 换了版本（stale；灰着的层不带版本重新读的，答的是新版本、不说 stale）：在看的那一行按它再找到它的那一页
+  const now = pagesIn(levelIn(view, id, dir));
+  if (stale || (now && now.version !== pages.version)) await followAnchor(view, id, dir);
+}
+
+/** 一页的 key（和侧栏那一行的一样：文件夹 dir:<路径>，文档 doc:<文件 id>，「全部文件」里没登记的文件 file:<路径>） */
+const slotKey = (slot: NonNullable<LevelPages['rows'][number]>) => {
+  const item = slot.item as { id?: string; path: string; doc?: { id: string } };
+  return slot.kind === 'dir' ? `dir:${item.path}` : slot.kind === 'doc' ? `doc:${item.id}` : item.doc ? `doc:${item.doc.id}` : `file:${item.path}`;
+};
+/** 这一层换了版本以后：这一栏在看的那一行在这一层、又不在读到的几页里时，问它现在在第几行，读那一页 */
+async function followAnchor(view: View, id: string, dir: string) {
+  const anchor = columnAnchors.get(id);
+  if (!anchor || anchor.view !== view || anchor.dir !== dir) return;
+  const pages = pagesIn(levelIn(view, id, dir));
+  if (!pages || pages.rows.some(slot => slot !== undefined && slotKey(slot) === anchor.key)) return;
+  const found = await api.folderLevelFind(id, view, dir, anchor.key).catch(() => null);
+  if (found) await levelSlots(view, id, dir, found.index, found.index + 1);
+}
+
+/**
+ * 窗口看着的几层的哪几行（每一栏一份：层 → [从第几行, 到第几行)，窗口每次滚过一行、行模型变了就整份换掉，wantLevelPages）：
+ * 没读到的页攒 PAGES_AFTER 毫秒再发，同时最多 PAGES_AT_ONCE 页；一层重新读时（文件夹变了）读的也是这几行所在的页
+ */
+const viewed = new Map<string, Map<string, [number, number]>>();
+const viewKey = (view: View, id: string) => `${view}\n${id}`;
+let wantTimer = 0;
+const queue: { view: View; id: string; dir: string; start: number }[] = [];
+const queued = new Set<string>();
+let flying = 0;
+export function wantLevelPages(view: View, id: string, ranges: Map<string, [number, number]>) {
+  const key = viewKey(view, id);
+  if (ranges.size) viewed.set(key, ranges); else viewed.delete(key);
+  if (!ranges.size) return;
+  clearTimeout(wantTimer);
+  wantTimer = window.setTimeout(drainWants, PAGES_AFTER);
+}
+function drainWants() {
+  for (const [key, ranges] of viewed) {
+    const [view, id] = key.split('\n') as [View, string];
+    for (const [dir, [from, to]] of ranges) {
+      for (const start of pagesWanted(pagesIn(levelIn(view, id, dir)), from, to)) {
+        const job = `${key}\n${dir}\n${start}`;
+        if (queued.has(job)) continue;
+        queued.add(job);
+        queue.push({ view, id, dir, start });
+      }
+    }
+  }
+  pump();
+}
+function pump() {
+  while (flying < PAGES_AT_ONCE && queue.length) {
+    const job = queue.shift()!;
+    flying++;
+    void pageJob(job).finally(() => {
+      flying--;
+      queued.delete(`${viewKey(job.view, job.id)}\n${job.dir}\n${job.start}`);
+      pump();
+    });
+  }
+}
+async function pageJob({ view, id, dir, start }: { view: View; id: string; dir: string; start: number }) {
+  // 排着的时候读到了、整层换了（一次读全了、没了）：不用问了
+  if (!pagesWanted(pagesIn(levelIn(view, id, dir)), start, start + LEVEL_PAGE).length) return;
+  try {
+    const answer = await readPage(view, id, dir, start, LEVEL_PAGE);
+    if (answer?.stale) { await wholeAgain(view, id, dir); await followAnchor(view, id, dir); }
+  } catch { /* 这一页没读到：那几行照旧等着，文件夹再说变了时这一层重新读 */ }
+}
+
+/**
+ * 这一层的 [from, to) 几行都读到（定位、↑ ↓ 走到没读到的行、跨页的选择要的，不等攒、不排队）：这一层还没读的先读；答读到了没有
+ * （读不出来、这一层没了：false）。一次答全的层（没分页）本来就都在
+ */
+export async function levelSlots(view: View, id: string, dir: string, from: number, to: number): Promise<boolean> {
+  const read = levelIn(view, id, dir);
+  if (read === undefined) await (view === 'documents' ? loadLevel(id, dir) : loadEntries(id, dir));
+  else if (read === 'loading') await (view === 'documents' ? reading : readingEntries).get(folderKey(id, dir));
+  for (let tries = 0; tries < 3; tries++) {
+    const level = levelIn(view, id, dir);
+    if (!level || level === 'loading' || 'error' in level) return false;
+    const starts = pagesWanted(pagesIn(level), from, to);
+    if (!starts.length) return true;
+    try {
+      for (const start of starts) {
+        const answer = await readPage(view, id, dir, start, LEVEL_PAGE);
+        if (!answer || answer.stale) break; // 换过版本：按现在的层重新算还缺哪几页
+      }
+    } catch { return false; }
+  }
+  return !pagesWanted(pagesIn(levelIn(view, id, dir)), from, to).length;
+}
+
+/**
+ * 分页读的一层 [start, start + count) 几行的 key 和选择用的几样（跨页的 Shift 连选、全选，state/selection.ts）：按这一层读到的版本问，
+ * 这一层已经变了（stale）答 null，选择那里说「列表刚刚变了，请重新选择」
+ */
+export async function levelKeys(view: View, id: string, dir: string, start: number, count: number): Promise<api.LevelRow[] | null> {
+  const pages = pagesIn(levelIn(view, id, dir));
+  if (!pages) return null;
+  try {
+    const answer = await api.folderLevel(id, { view, dir, start, limit: count, version: pages.version, keys: true });
+    if (pagesIn(levelIn(view, id, dir))?.seq !== pages.seq) return null; // 问完以后，这一层已经换过版本或消失
+    return answer.stale || answer.version !== pages.version || answer.rows.length < Math.min(count, pages.total - start) ? null : answer.rows;
+  } catch { return null; }
 }
 
 /** 读 id 那一栏 dir 那一层，读到的一定是现在的：正在读的那一次可能是在这之前发出去的，等它读完再读一次 */
@@ -166,10 +351,7 @@ export function loadEntries(id: string, dir: string, quiet = false): Promise<voi
   const running = readingEntries.get(key);
   if (running) { if (quiet) readAgain.add(key); return running; }
   if (!quiet) setEntries(id, dir, 'loading');
-  const task = api.folderEntries(id, dir).then(level => {
-    setEntries(id, dir, level);
-    learnFolderDocs(id, level.cut ? null : dir, level.files.flatMap(file => (file.doc ? [file.doc] : [])));
-  }, (error: Error & { reason?: string }) => {
+  const task = readLevel('all', id, dir).catch((error: Error & { reason?: string }) => {
     if (error.reason === 'dir' && dir) setEntries(id, dir, null);
     else setEntries(id, dir, { error: error.message });
   }).finally(() => {
@@ -198,7 +380,7 @@ export function reloadEntries(id: string) {
 /** 「全部文件」读到、列全了的一层（不是正在读、出错、cut 的） */
 const entriesRead = (id: string, dir: string) => {
   const level = foldersStore.get().entries[id]?.[dir];
-  return Boolean(level && level !== 'loading' && !('error' in level) && !level.cut);
+  return Boolean(level && level !== 'loading' && !('error' in level) && !level.cut && !(level.pages && level.pages.loaded < level.pages.total));
 };
 
 /**
@@ -207,7 +389,8 @@ const entriesRead = (id: string, dir: string) => {
  */
 export function reorderLevel(id: string, dir: string, order: { docs?: string[]; folders?: string[] }) {
   const level = foldersStore.get().levels[id]?.[dir];
-  if (!level || level === 'loading' || 'error' in level) return;
+  // 分页读的层（超过 WINDOW_FROM 行）不先画：服务器存好以后读回来（commands.ts orderFolderRows）
+  if (!level || level === 'loading' || 'error' in level || level.pages) return;
   const by = <T>(list: string[] | undefined, keyOf: (item: T) => string) => (a: T, b: T) => {
     if (!list) return 0;
     const at = (item: T) => { const index = list.indexOf(keyOf(item)); return index < 0 ? list.length : index; };
@@ -221,7 +404,9 @@ export function setFolderIcon(id: string, dir: string, icon: string | null) {
   const parent = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '';
   const level = foldersStore.get().levels[id]?.[parent];
   if (!level || level === 'loading' || 'error' in level) return;
-  setLevel(id, parent, { ...level, folders: level.folders.map(folder => (folder.path === dir ? { name: folder.name, path: folder.path, ...(icon ? { icon } : {}) } : folder)) });
+  const changed = (folder: { name: string; path: string; icon?: string }) => { const { icon: _old, ...rest } = folder; return icon ? { ...rest, icon } : rest; };
+  const pages = level.pages && { ...level.pages, rows: level.pages.rows.map(slot => (slot?.kind === 'dir' && (slot.item as { path: string }).path === dir ? { ...slot, item: changed(slot.item as { name: string; path: string }) } : slot)) };
+  setLevel(id, parent, { ...level, folders: level.folders.map(folder => (folder.path === dir ? { name: folder.name, path: folder.path, ...(icon ? { icon } : {}) } : folder)), ...(pages ? { pages } : {}) });
 }
 
 /**
@@ -241,15 +426,17 @@ function askOneAgain(id: string, slug: string) {
       if (askAfter.delete(slug) && workspaceStore.get().reports[slug]) askOneAgain(id, slug);
     });
 }
-function reloadFolder(id: string, asked: ReadonlySet<string> = new Set()) {
+/** dirs：服务器说变了的那几层（文件树计划的 ②），只重新读其中读过的；单独知道的几篇也只问在这几层里的。null：读过的都重新读 */
+function reloadFolder(id: string, asked: ReadonlySet<string> = new Set(), dirs: ReadonlySet<string> | null = null) {
   const read = foldersStore.get().levels[id] ?? {};
   // 首次扫描的完成通知可能早于旧请求的响应，等它结束后再读，避免侧栏保留未配对的文件夹。
-  for (const dir of Object.keys(read)) void loadLevelFresh(id, dir);
+  for (const dir of Object.keys(read)) if (!dirs || dirs.has(dir)) void loadLevelFresh(id, dir);
   for (const report of Object.values(workspaceStore.get().reports)) {
     if (report.kind !== 'folder' || report.workspace !== id || asked.has(report.slug)) continue;
     const rel = report.rel ?? '';
     // 侧栏不列的（A3，unlisted）那一层重新读时管不到：单独再问；「全部文件」读过、列全了的那一层（A4）管得到，它变了自己会重新读
     const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    if (dirs && !dirs.has(parent)) continue;
     if ((!report.unlisted && parent in read) || entriesRead(id, parent)) continue;
     if (askingAgain.has(report.slug)) askAfter.add(report.slug);
     else askOneAgain(id, report.slug);
@@ -262,15 +449,16 @@ export function followFolders() {
   if (following) return;
   following = true;
   api.onFolderChange(message => {
-    const [id, ...moved] = message.split(' ');
+    const { id, moved, dirs: named } = readFolderChange(message);
     if (!isFolderId(id)) return;
     foldersHeard += 1;
-    if (!moved.length) return reloadFolder(id);
+    const dirs = named ? new Set(named) : null;
+    if (!moved.length) return reloadFolder(id, new Set(), dirs);
     // 每个 id 问到的那一篇（3p：合并掉的 id 问到的是合并它的那一篇，服务器按 resolve 答）
     // 文件夹说找不到的（移至回收站、删了）：从 reports 拿掉（5a-T）
     const found = new Map<string, string>();
     void Promise.all(moved.map(doc => api.folderDoc(id, doc).then(answer => { learnFolderDocs(id, null, [answer]); found.set(doc, answer.id); }, (error: Error & { reason?: string }) => { if (error.reason === 'missing') forgetFolderDocs(id, [`~${id}/${doc}`]); }))).then(async () => {
-      reloadFolder(id, new Set(moved.map(doc => `~${id}/${doc}`)));
+      reloadFolder(id, new Set(moved.map(doc => `~${id}/${doc}`)), dirs);
       // 打开着的是其中一篇的老地址：别的文件夹里的（3p：别的程序把它移到另一个登记的文件夹，登记表按 inode 跟了过来，文件 id 不变），
       // 或者一个合并掉的 id（待确认的记录接受了它，它的 id 指向那条记录）：标签页跟到新地址（navigation 在这里按需取，免得两边互相引用）
       const { currentEntry, openReport } = await import('./navigation');
@@ -351,7 +539,8 @@ export async function learnFolderDoc(id: string, doc: string): Promise<string | 
 /**
  * 统一文件夹里的「第一篇」（5a-P）：旧工作区打开着的没了、地址打不开时进「目录里的第一份」，统一文件夹的侧栏里只有文件夹，没有那样的目录，
  * 这里是它的样子：侧栏里第一个（还在的）文件夹那一栏里看得见的第一篇，也就是根那一层排在最前的文档；根上只有文件夹时进第一个文件夹找，
- * 一层层往下（附件的 assets/ 侧栏不列，也不进），那一栏一篇都没有时看下一栏。读过的层用读过的，没读的单独问（不放进侧栏）；找到的那一篇
+ * 一层层往下（附件的 assets/ 侧栏不列，也不进），那一栏一篇都没有时看下一栏。0.5.2 文件树 ⑤ 起整个交给服务器找（GET folder/first，正在移到回收站的几行带上 skip，
+ * 一栏问一次，不再一层层读）；找到的那一篇
  * 放进 reports、上面几层展开。找过、之后文件夹没变过（folder、workspace 事件）时答找到的条目（一篇都没有时 null）；没找过时开始找，
  * 先答找的那一次（找完 navigation.ts ensureCurrent 再来一次）
  */
@@ -372,7 +561,7 @@ export function firstFolderDoc(): string | null | Promise<void> {
 }
 async function seekFirst(columns: string[], key: string) {
   for (const id of columns) {
-    const found = await firstIn(id, '', 0);
+    const found = await firstIn(id);
     if (!found) continue;
     const entry = `~${id}/${found.doc.id}`;
     learnFolderDocs(id, null, [found.doc]);
@@ -383,21 +572,12 @@ async function seekFirst(columns: string[], key: string) {
   }
   firstFound = { key, entry: null };
 }
-async function firstIn(id: string, dir: string, depth: number): Promise<{ doc: FolderEntryDoc; dir: string } | null> {
-  const read = foldersStore.get().levels[id]?.[dir];
-  const level = read && read !== 'loading' && !('error' in read) ? read : await api.folderTree(id, dir).catch(() => null);
-  if (!level) return null;
+async function firstIn(id: string): Promise<{ doc: FolderEntryDoc; dir: string } | null> {
   // 正在移到回收站的几行不算（tree-place：打开着的那篇移走时换到这里，navigation.ts leaveForTrash）
-  const trashing = trashingStore.get();
-  const doc = level.documents.find(each => !trashingAt(trashing, id, each.path));
-  if (doc) return { doc, dir };
-  if (depth >= 32) return null;
-  for (const folder of level.folders) {
-    if (folder.name.toLowerCase() === 'assets' || trashingAt(trashing, id, folder.path)) continue;
-    const found = await firstIn(id, folder.path, depth + 1);
-    if (found) return found;
-  }
-  return null;
+  const prefix = `${id}\n`;
+  const skip = Object.keys(trashingStore.get()).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+  const found = await api.folderFirst(id, '', skip).catch(() => null);
+  return found?.doc ? { doc: found.doc, dir: found.dir ?? '' } : null;
 }
 
 /** 一篇本地文件夹的文档（条目 ~fp-<文件夹 id>/<文件 id>）在侧栏里看得见：它所在的那一栏打开，上面几层展开 */

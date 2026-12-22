@@ -2,10 +2,18 @@ import { codeSpan, destination, displayWidth, escapeWords } from "./escape.mjs";
 import { itemBody, itemMarker, linesOf, ownLines, unitLines } from "./source.mjs";
 import { CALLOUT, CALLOUT_FOLD, CALLOUT_META, HIGHLIGHT_COLORS, TASK, calloutBrackets, highlightLine } from "../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../shared/emoji/icon-value.mjs";
+import { CALLOUT_KIND, CALLOUT_WORD, isCalloutKind } from "../../shared/components/callout.mjs";
 import { htmlPicture, htmlPictureLines } from "./pictures.mjs";
 import { PICTURE_RATIO, embedParts, markdownAlt, shareOfWidth, sizeHint, sizeText } from "../../shared/markdown-picture.mjs";
 import { READING_WIDTH, SPAN_SIZE } from "../../shared/media.mjs";
 import { parseMarkdown } from "./parse.mjs";
+import { tileSlots } from "../../shared/table-slots.mjs";
+import { fenceInfo } from "../../shared/code-fence.mjs";
+import { NOTITLE, NOWRAP } from "../../shared/code-lines.mjs";
+import { alignCell } from "./table-looks.mjs";
+import { ALIGN_CLOSE, alignHead, detailsHead } from "./wraps.mjs";
+import { boxLook, isAlignBox } from "./align-runs.mjs";
+import { cardKind, cardLine, cardNote, cardRead } from "./cards.mjs";
 
 // The Markdown of a block the write puts somewhere: one moved as it
 // was is its own lines (its containers' prefixes taken off: the place it goes puts its own on); one restored is the
@@ -22,6 +30,16 @@ const textOf = (node) => (node.nodeName === "#text" ? node.value : (node.childNo
 
 /** Whether a unit of the engine's result (or the view's) is a highlight block (div.doc-panel: a Markdown file's `> [!highlight]`, md-highlight). */
 export const isPanel = (entry) => entry?.tag === "div" && classes(entry.scan.node).includes("doc-panel");
+/**
+ * Whether a unit of the engine's result (or the view's) is Gallery's callout (div.doc-callout: a Markdown file's `> [!WARNING]`
+ * at the top level, of GitHub's type, or `> [!callout]`, of none; 0.5.2's notes 6.2).
+ */
+export const isCalloutBox = (entry) => entry?.tag === "div" && classes(entry.scan.node).includes("doc-callout");
+/** A callout's `[!TYPE]` line (`entry` the engine's: isCalloutBox): GitHub's type as the document writes its alerts, `[!callout]` for none. */
+export const calloutHead = (ctx, entry) => {
+  const type = attr(entry.scan.node, CALLOUT_KIND);
+  return `[!${isCalloutKind(type) ? ctx.alertWord(type) : CALLOUT_WORD}]`;
+};
 /** Whether a unit is a highlight block's icon (div.doc-icon, its emoji on the block's first line). */
 export const isIcon = (entry) => entry?.tag === "div" && classes(entry.scan.node).includes("doc-icon");
 /**
@@ -91,6 +109,7 @@ export function generate(ctx, id, item = null) {
   const swapped = remarked ? remarkedLines(restored, entry.tag === "ol", entry.tag === "ol" ? ctx.delimiters.get(id) : ctx.bullets.get(id)) : null;
   if (swapped) return { lines: swapped, reused: true };
   const node = entry.scan.node;
+  if (isAlignBox(entry)) return alignLines(ctx, id, entry);
   switch (entry.tag) {
     case "p": {
       const words = ctx.wordsOf(id, { mode: "lines" });
@@ -127,10 +146,20 @@ export function generate(ctx, id, item = null) {
       return lines;
     }
     case "hr": return { lines: [ctx.ruleLine()] };
+    case "details": return detailsLines(ctx, id, entry);
     case "figure": {
+      // A file, a bookmark, an embed (052-md-links, cards.mjs): its link and its comment, the link's words as the file wrote them
+      // where they still say the same (cardLabel).
+      if (cardKind(node)) {
+        const card = cardRead(node);
+        if (!card) return { reason: "unsupported" };
+        const words = (text) => escapeWords(text, { tier: 1, obsidian: Boolean(ctx.dialect?.obsidian), before: "[", after: "]" });
+        return { lines: [cardLine(card, { words, destination, label: cardLabel(ctx, ctx.unitOf(id), card) })] };
+      }
       if (!classes(node).includes("doc-image")) return { reason: "unsupported" };
+      // Its caption (052-md-image): its words, plain (degrade.mjs made them so), the figure's (pictures.mjs htmlPictureLines).
       const caption = elementsOf(node).find((child) => child.tagName === "figcaption");
-      if (caption && textOf(caption).trim()) return { reason: "unsupported" };
+      const told = caption && textOf(caption).trim() ? textOf(caption).replace(/[\r\n\t]+/g, " ") : "";
       const link = elementsOf(node).find((child) => child.tagName === "a");
       const img = (link ? elementsOf(link) : elementsOf(node)).find((child) => child.tagName === "img");
       if (!img) return { reason: "unsupported" };
@@ -145,7 +174,8 @@ export function generate(ctx, id, item = null) {
       // An embed of Obsidian's (data-md-wiki: one the file has, or a picture pasted in a vault whose links are wikilinks,
       // docs/folders.md "Pictures pasted"), written as Obsidian writes it: its width its `|` part (S8: `![[a.png|200]]`), its
       // words after its name where they are not its name (the view's alt), its side the file's note's (put.mjs noteSplice).
-      if (attr(img, "data-md-wiki") !== undefined) return link || !src || /[[\]|\n]/.test(src) ? { reason: "unsupported" } : embedLines(ctx, old, src, attr(img, "alt") ?? "", share, shaped);
+      // (An embed has no caption: degrade.mjs puts one after it, a paragraph.)
+      if (attr(img, "data-md-wiki") !== undefined) return link || !src || /[[\]|\n]/.test(src) || told ? { reason: "unsupported" } : embedLines(ctx, old, src, attr(img, "alt") ?? "", share, shaped);
       // Its width and side (md-blocks, 2026-12-13): what `![alt](src)` cannot say is written as HTML GitHub and Obsidian
       // both read (pictures.mjs: `<img … width>` at the left, in `<p align="…">` centred or at the right), in the form the
       // file had it in where it had one; a picture centred with no width, `![alt](src)` as ever, unless the file had it
@@ -153,7 +183,12 @@ export function generate(ctx, id, item = null) {
       // `![alt|200](src)` (S8), the HTML only for a side.
       // Its titles (`![alt](src "title")`, a link's, the view's img's and a's title) go with it either way. The HTML the
       // file had is its value (the node's: its containers' prefixes taken off), wherever it stands.
-      const was = old?.type === "html" ? htmlPicture(old.node?.value ?? ctx.md.slice(old.start, old.end)) : null;
+      // With a caption it is a figure (`<figure>`, its picture's line, `<figcaption>`, `</figure>`: pictures.mjs), in the
+      // file's form of it where it had one; a figure whose caption went is a picture of none, as one made new is (the
+      // picture's own text kept while it is the same).
+      const had = old?.type === "html" ? htmlPicture(old.node?.value ?? ctx.md.slice(old.start, old.end)) : null;
+      const gone = Boolean(had?.figure && had.caption && !told);
+      const was = gone ? null : had;
       const title = attr(img, "title") ?? null;
       const linkTitle = link ? attr(link, "title") ?? null : null;
       const vault = Boolean(ctx.dialect?.obsidian);
@@ -162,7 +197,10 @@ export function generate(ctx, id, item = null) {
       // So is one of a height in Obsidian's words (`![200x100](a.png)`, its PICTURE_RATIO), which that HTML has no words for: a
       // width given on the page takes its height off, and it has its sides again (S8's check).
       if (vault && side !== "center" && !was && ((share !== null && Number(share) < SPAN_SIZE.min) || shaped)) return { reason: "unsupported" };
-      if (side !== "center" || (share !== null && !vault) || was) return { lines: htmlPictureLines({ src, alt: attr(img, "alt") ?? "", title, share, side, href: link ? attr(link, "href") ?? "" : null, linkTitle }, was), html: true };
+      if (side !== "center" || (share !== null && !vault) || was || told) {
+        const form = gone ? { ...had, wrapper: null, aligned: null, oneLine: false, figure: false, caption: null } : was;
+        return { lines: htmlPictureLines({ src, alt: attr(img, "alt") ?? "", title, share, side, href: link ? attr(link, "href") ?? "" : null, linkTitle, caption: told }, form), html: true };
+      }
       const label = vault ? vaultLabel(ctx, old, attr(img, "alt") ?? "", share, shaped) : (attr(img, "alt") ?? "").replace(/[[\]\\]/g, (ch) => `\\${ch}`);
       if (label.reason) return label;
       const spliced = vault ? labelSpliced(ctx, id, old, label) : null;
@@ -173,6 +211,15 @@ export function generate(ctx, id, item = null) {
     }
     case "div": {
       const kinds = classes(node);
+      // Gallery's callout (0.5.2): `[!WARNING]` (GitHub's type, as the document writes its alerts) or `[!callout]` (of none) on
+      // its first line, its blocks under the quote's mark; one holding nothing that line alone (it reads back as one, of a type
+      // too: render.mjs). A class or a type besides: none.
+      if (kinds.includes("doc-callout")) {
+        const type = attr(node, CALLOUT_KIND);
+        if (kinds.length > 1 || (type !== undefined && !isCalloutKind(type))) return { reason: "unsupported" };
+        const lines = quoteLines(ctx, entry, [calloutHead(ctx, entry)]);
+        return lines;
+      }
       // A highlight block: `[!highlight]`, its color after a `|` and its emoji after it on its first line (`[!highlight|yellow] 💡`),
       // its blocks under the quote's mark as a GitHub alert's are; one of no blocks that line alone (it reads back as one).
       if (kinds.includes("doc-panel")) {
@@ -221,6 +268,20 @@ function remarkedLines(lines, ordered, mark) {
 }
 
 // ---------- pictures in Obsidian's words (S8 of the Obsidian alignment, ob-picture-size) ----------
+
+// The words of the file's link of card `card` as written (`old`: the unit it was, a paragraph of a link and a card's comment), where
+// they still say what the card does: a file's name, a bookmark's title, an embed's address the same (an embed has no words of its
+// own); else null (the card's own).
+const mdText = (node) => (node.type === "text" || node.type === "inlineCode" ? node.value : (node.children ?? []).map(mdText).join(""));
+function cardLabel(ctx, old, card) {
+  const [link, note] = old?.node?.type === "paragraph" ? old.node.children : [];
+  if (link?.type !== "link" || note?.type !== "html" || cardNote(note.value) !== card.kind || !link.children.length) return null;
+  const [first, last] = [link.children[0].position?.start.offset, link.children.at(-1).position?.end.offset];
+  if (first === undefined || last === undefined) return null;
+  const said = mdText(link).replace(/\s+/g, " ").trim();
+  const same = card.kind === "embed" ? link.url === card.src : said === (card.kind === "file" ? card.name : card.title);
+  return same && !/[\r\n]/.test(ctx.md.slice(first, last)) ? ctx.md.slice(first, last) : null;
+}
 
 // The size a picture block's width (`share`, its figure's --doc-span) is written as in Obsidian's words, or null for none:
 // with a shape (`shaped`, its PICTURE_RATIO "W / H" read, the one a height in Obsidian's words gave: a width given on the page
@@ -368,13 +429,51 @@ function noteLines(ctx, entry) {
   return { lines };
 }
 
-// A quote's lines (a GitHub alert's, an Obsidian callout's): `head` (its first lines, a mark's), then each block it
+// A disclosure's lines (折叠列表, 0.5.2's notes 6.5: a container wrapped in HTML, wraps.mjs): `<details>` (` open` where the engine's
+// has it: the file's, the page never sends the reader's), its title its summary's plain words (degrade.mjs made them so),
+// on one line; a blank line, its blocks a blank line between two, a blank line, `</details>`. Its blocks take no prefix of its
+// own (they are of the box it stands in as Markdown reads them). One holding nothing (an empty paragraph on the page: Markdown
+// holds none) its two lines a blank line apart (it reads back as one of no blocks).
+function detailsLines(ctx, id, entry) {
+  const node = entry.scan.node;
+  if (classes(node).some((name) => name !== "doc-details")) return { reason: "unsupported" };
+  const title = ctx.detailsTitle(id);
+  if (title.reason) return title;
+  const lines = [detailsHead(attr(node, "open") !== undefined, title.text), ""];
+  for (const child of entry.children) {
+    const made = generate(ctx, child);
+    if (made.reason) return made;
+    lines.push(...made.lines, "");
+  }
+  lines.pop();
+  return { lines: [...lines, "", "</details>"] };
+}
+
+// A run of aligned blocks (052-md-align: align-runs.mjs, a box of put's of the blocks side by side of one look): its opening as the
+// file wrote it while its look is the same, else as wraps.mjs writes one (`<div align="center">`, `<div style="margin-left: 2em">`),
+// a blank line, its blocks a blank line apart, a blank line, `</div>`.
+function alignLines(ctx, id, entry) {
+  if (entry.children.length === 0) return { reason: "empty" };
+  const look = boxLook(entry.scan.node);
+  const was = ctx.unitOf(id);
+  const written = was?.wrap?.tag === "div" && was.wrap.align === look.align && was.wrap.indent === look.indent ? ctx.md.slice(was.wrap.open[0], was.wrap.open[1]).trim() : "";
+  const lines = [written && !/[\r\n]/.test(written) ? written : alignHead(look.align, look.indent), ""];
+  for (const child of entry.children) {
+    const made = generate(ctx, child);
+    if (made.reason) return made;
+    lines.push(...made.lines, "");
+  }
+  return { lines: [...lines, ALIGN_CLOSE] };
+}
+
+// A quote's lines (a callout's, an Obsidian callout's, a highlight block's): `head` (its first lines, a mark's), then each block it
 // holds, a blank line between two, every line under the document's quote mark.
 // Right under the head line, as GitHub's and Obsidian's examples write it, a block that would end the head's line
 // there (a paragraph goes on as the content's first lines: render.mjs reads the head's line alone); after a blank line
 // one that could not (a table, a rule, which would make the head a heading, a formula, a list not starting at 1 or
-// with an empty first item).
-const UNDER_HEAD = new Set(["p", "ul", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"]);
+// with an empty first item). A disclosure's <details> line ends the head's paragraph as a quote's mark does (an HTML block of
+// CommonMark's sixth kind interrupts a paragraph: wraps.mjs reads it so).
+const UNDER_HEAD = new Set(["p", "ul", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "details"]);
 function quoteLines(ctx, entry, head, children = entry.children) {
   const mark = ctx.quoteMark();
   const lines = head.map((line) => mark + line);
@@ -458,22 +557,27 @@ export function itemLines(ctx, id, { marker, spaces = 1, todo = false }) {
   return { lines: [line0, ...rest.map(indented)] };
 }
 
-// A code block's lines: its fence (the nearest one's character, long enough for what it holds), its language.
+// A code block's lines: its fence (the nearest one's character, long enough for what it holds; tildes where its info string
+// holds a backtick, which a fence of backticks cannot), its info string (src/shared/code-fence.mjs): its language, its title
+// (title="…", showtitle=false where its row is hidden; none for a hidden row of no words: a fence of no title, as the view reads
+// one) and wrap=false for its author's scrolled lines.
 function codeLines(ctx, id, node) {
   const code = ctx.codeOf(id);
   if (code === null) return { reason: "unsupported" };
-  const title = elementsOf(node).find((child) => classes(child).includes("doc-code-title"));
-  if (title && textOf(title).trim()) return { reason: "unsupported" };
-  const language = attr(node, "data-language") ?? "";
-  const [char, length] = ctx.fenceStyle();
+  const heading = elementsOf(node).find((child) => classes(child).includes("doc-code-title"));
+  const words = heading ? textOf(heading) : "";
+  const shown = Boolean(heading) && !classes(node).includes(NOTITLE);
+  const info = fenceInfo({ language: attr(node, "data-language") ?? "", title: shown || words !== "" ? words : null, showTitle: shown, wrap: !classes(node).includes(NOWRAP) });
+  if (info === null) return { reason: "unsupported" };
+  let [char, length] = ctx.fenceStyle();
+  if (char === "`" && info.includes("`")) [char, length] = ["~", 3];
   let longest = 0;
   for (const line of code.split("\n")) {
     const found = /^ {0,3}(`+|~+)/.exec(line);
     if (found && found[1][0] === char) longest = Math.max(longest, found[1].length);
   }
   const fence = char.repeat(Math.max(length, longest + 1));
-  if (char === "`" && language.includes("`")) return { reason: "unsupported" };
-  return { lines: [fence + language, ...(code === "" ? [] : code.split("\n")), fence] };
+  return { lines: [fence + info, ...(code === "" ? [] : code.split("\n")), fence] };
 }
 
 /**
@@ -484,40 +588,30 @@ function codeLines(ctx, id, node) {
  * not) or, new, the compact way: | a | b |.
  */
 export function tableLines(ctx, id, node, style = ctx.tableStyle(id)) {
-  const table = elementsOf(node).find((child) => child.tagName === "table");
-  if (!table) return { reason: "unsupported" };
-  const rows = [];
-  const walk = (each) => {
-    for (const child of elementsOf(each)) {
-      if (child.tagName === "tr") rows.push(elementsOf(child).filter((cell) => cell.tagName === "td" || cell.tagName === "th"));
-      else if (child.tagName === "thead" || child.tagName === "tbody") walk(child);
-    }
-  };
-  walk(table);
-  if (rows.length === 0) return { reason: "unsupported" };
-  const columns = Math.max(...rows.map((row) => row.length));
-  const aligns = rows[0].map((cell) => classes(cell).find((name) => /^doc-align-(left|center|right)$/.test(name))?.slice(10) ?? null);
-  while (aligns.length < columns) aligns.push(null);
-  // The engine's cells (scan's blocks, row by row) and the view's, rows and columns lined up by what they say.
+  // The engine's cells (scan's blocks, in reading order) by their slots: a merged cell's words in the slot it begins at, every
+  // other slot it covers an empty cell of the file's (052-md-table-merge; table-looks.mjs says the merge in the note).
   const parts = ctx.tree.get(id).parts ?? [];
-  // A row's key: its cells' words, of the columns `picks` (all of them: null).
-  const keyRows = (list, width, text, blocks, picks = null) => {
-    const keys = [];
-    for (let row = 0; row * width < list.length; row++) {
-      const cells = list.slice(row * width, row * width + width);
-      keys.push((picks ? picks.map((column) => cells[column]) : cells).map((at) => (at === undefined ? "" : ctx.innerOf(text, blocks[at]))).join(SEP));
-    }
-    return keys;
-  };
+  const grid = slotGrid(node, parts);
+  if (!grid) return { reason: "unsupported" };
+  const { cells: rows, columns } = grid;
+  // Each column's alignment: its topmost cell of that column alone's (table-looks.mjs alignCell), as the view reads it.
+  const aligns = grid.first.map((cell) => classes(cell).find((name) => /^doc-align-(left|center|right)$/.test(name))?.slice(10) ?? null);
+  // The view's cells by their slots too (its first row its file's; a slot of a row the file wrote short an empty cell).
   const was = ctx.old.get(id);
   const oldParts = was?.parts ?? [];
   const oldColumns = style.columns ?? 0;
+  const oldGrid = oldColumns ? slotGrid(was?.scan?.node, oldParts) : { cells: [], columns: 0 };
+  if (!oldGrid || (oldColumns && oldGrid.columns !== oldColumns)) return { reason: "unsupported" };
+  const oldRows = oldGrid.cells;
+  // A row's key: its cells' words, of the columns `picks` (all of them: null).
+  const keyRows = (list, text, blocks, picks = null) => list.map((cells) => (picks ? picks.map((column) => cells[column]) : cells).map((at) => (at === undefined ? "" : ctx.innerOf(text, blocks[at]))).join(SEP));
+  const firstWords = (list, text, blocks) => (list[0] ?? []).map((at) => (at === undefined ? "" : ctx.innerOf(text, blocks[at])));
   const colMap = oldColumns === columns ? new Map(Array.from({ length: columns }, (_, index) => [index, index]))
-    : pairs(oldParts.slice(0, oldColumns).map((at) => ctx.innerOf(ctx.before, ctx.was.blocks[at])), parts.slice(0, columns).map((at) => ctx.innerOf(ctx.result, ctx.now.blocks[at])));
+    : pairs(firstWords(oldRows, ctx.before, ctx.was.blocks), firstWords(rows, ctx.result, ctx.now.blocks));
   // Columns added or taken away: rows lined up by the words of the columns lined up by their headers (where any is).
   const kept = oldColumns !== columns && colMap.size ? [...colMap.entries()].sort((a, b) => a[0] - b[0]) : null;
-  const newKeys = keyRows(parts, columns, ctx.result, ctx.now.blocks, kept && kept.map(([column]) => column));
-  const oldKeys = oldColumns ? keyRows(oldParts, oldColumns, ctx.before, ctx.was.blocks, kept && kept.map(([, column]) => column)) : [];
+  const newKeys = keyRows(rows, ctx.result, ctx.now.blocks, kept && kept.map(([column]) => column));
+  const oldKeys = oldColumns ? keyRows(oldRows, ctx.before, ctx.was.blocks, kept && kept.map(([, column]) => column)) : [];
   const rowMap = pairs(oldKeys, newKeys);
   const hidden = hiddenCells(ctx, id, oldColumns, oldKeys, newKeys, rowMap);
   if (hidden.reason) return hidden;
@@ -527,14 +621,14 @@ export function tableLines(ctx, id, node, style = ctx.tableStyle(id)) {
   for (let row = 0; row < rows.length; row++) {
     const line = [];
     for (let column = 0; column < columns; column++) {
-      const at = parts[row * columns + column];
+      const at = rows[row][column];
       if (at === undefined) {
         line.push("");
         continue;
       }
       const oldRow = rowMap.get(row);
       const oldColumn = colMap.get(column);
-      const oldAt = oldRow !== undefined && oldColumn !== undefined ? oldParts[oldRow * oldColumns + oldColumn] : undefined;
+      const oldAt = oldRow !== undefined && oldColumn !== undefined ? oldRows[oldRow]?.[oldColumn] : undefined;
       const text = ctx.cellText(at, oldAt);
       if (typeof text !== "string") return text;
       line.push(text);
@@ -546,7 +640,11 @@ export function tableLines(ctx, id, node, style = ctx.tableStyle(id)) {
   const widths = Array.from({ length: columns }, (_, column) => (style.aligned ? Math.max(3, ...texts.map((line) => measure(line[column]))) : 0));
   const pad = style.pad ?? " ";
   const cellText = (text, column) => (style.aligned ? text + " ".repeat(Math.max(0, widths[column] - measure(text))) : text);
-  const row = (cells) => (style.edges ? `|${pad}${cells.join(`${pad}|${pad}`)}${pad}|` : cells.join(" | "));
+  // A row of a table of no pipes at its edges whose first or last cell is empty (a slot a merged cell covers, a cell emptied)
+  // takes them (GFM reads a leading or a trailing pipe as an edge: `| 5 | 6` and `4 | 5 |` two cells, not three; review of
+  // 052-md-table-merge), its other rows as they are. `words`: its cells' words, unpadded.
+  const edged = (cells) => `|${pad}${cells.join(`${pad}|${pad}`)}${pad}|`;
+  const row = (cells, words = cells) => (style.edges || words[0] === "" || words[words.length - 1] === "" ? edged(cells) : cells.join(" | "));
   // The delimiter row with the space inside its pipes it had (|:--|--:| or | :-- | --: |).
   const dpad = style.delimiterPad ?? pad;
   const delimiterRow = (cells) => (style.edges ? `|${dpad}${cells.join(`${dpad}|${dpad}`)}${dpad}|` : cells.join(dpad ? " | " : "|"));
@@ -566,10 +664,48 @@ export function tableLines(ctx, id, node, style = ctx.tableStyle(id)) {
     // A row that says what it said, in a table not aligned: its line as written. Written again: its cells past the header
     // row's width (none the page shows) after its own, as they were written.
     if (!style.aligned && oldLine !== undefined && oldColumns === columns && oldKeys[oldRow] === newKeys[index]) lines.push(oldLine);
-    else lines.push(row([...line.map(cellText), ...(hidden.rows.has(index) ? [hidden.rows.get(index)] : [])]));
+    else {
+      const after = hidden.rows.has(index) ? [hidden.rows.get(index)] : [];
+      lines.push(row([...line.map(cellText), ...after], [...line, ...after]));
+    }
     if (index === 0) lines.push(sameDelimiters ? style.lines[1] : delimiterRow(aligns.map(delimiterCell)));
   });
   return { lines: lines.map((line) => line.replace(/[ \t]+$/, "")) };
+}
+
+/**
+ * A table's frame (`node`, parse5's) with its cells' blocks (`parts`: scan's, one a cell, in reading order) by their slots
+ * (shared/table-slots.mjs): { cells (rows of the part of the cell that begins at each slot, undefined for a slot a merged cell
+ * covers), columns, first (the cell element whose alignment is each column's: table-looks.mjs alignCell) }, or null where its cells are not as many as
+ * its parts or their spans tile no rectangle. A table of no merged cell whose rows are of other lengths (none the page makes)
+ * is read row by row as it was before merged cells, a short row's missing slots undefined.
+ */
+function slotGrid(node, parts) {
+  const table = elementsOf(node).find((child) => child.tagName === "table");
+  if (!table) return null;
+  const rows = [];
+  const walk = (each, head) => {
+    for (const child of elementsOf(each)) {
+      if (child.tagName === "tr") rows.push({ head, cells: elementsOf(child).filter((cell) => cell.tagName === "td" || cell.tagName === "th") });
+      else if (child.tagName === "thead" || child.tagName === "tbody") walk(child, child.tagName === "thead");
+    }
+  };
+  walk(table, false);
+  if (rows.length === 0 || rows.reduce((sum, row) => sum + row.cells.length, 0) !== parts.length) return null;
+  const span = (cell, name) => {
+    const value = Number(attr(cell, name) ?? 1);
+    return Number.isInteger(value) && value >= 1 ? value : 1;
+  };
+  let at = 0;
+  const refs = rows.map((row) => row.cells.map((cell) => ({ cell, part: parts[at++] })));
+  const slots = tileSlots(rows.map((row, r) => ({ section: row.head, cells: refs[r].map((ref) => ({ ref, rowspan: span(ref.cell, "rowspan"), colspan: span(ref.cell, "colspan") })) })));
+  if (slots) {
+    const cells = slots.matrix.map((row, r) => row.map((ref, c) => (slots.places.get(ref).r === r && slots.places.get(ref).c === c ? ref.part : undefined)));
+    return { cells, columns: slots.columns, first: Array.from({ length: slots.columns }, (_, column) => alignCell(slots, column, (ref) => ref.cell)) };
+  }
+  if (rows.some((row) => row.cells.some((cell) => span(cell, "rowspan") > 1 || span(cell, "colspan") > 1))) return null;
+  const columns = Math.max(...rows.map((row) => row.cells.length));
+  return { cells: refs.map((row) => Array.from({ length: columns }, (_, c) => row[c]?.part)), columns, first: Array.from({ length: columns }, (_, c) => refs[0][c]?.cell ?? null) };
 }
 
 // The cells of a table's rows past its header row's width (GFM reads them as nothing: the page never shows them) for its

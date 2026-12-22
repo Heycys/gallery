@@ -17,6 +17,17 @@ export function useOption(key: BooleanKey): [boolean, (next: boolean) => void] {
   const value = useSyncExternalStore(changes.subscribe, () => Boolean(preference(key)));
   return [value, next => { setPreference(key, next); invalidate(); }];
 }
+// 新建块的默认值（设置 › 组件列表 › 内置块，src/shared/new-blocks.mjs）：一个开关、三个字
+type NewBlockKey = 'rememberNewBlocks' | 'newCodeTitle';
+type NewBlockWord = 'newCallout' | 'newHighlightColor' | 'newHighlightIcon';
+export function useNewBlockSwitch(key: NewBlockKey): [boolean, (next: boolean) => void] {
+  const value = useSyncExternalStore(changes.subscribe, () => Boolean(preference(key)));
+  return [value, next => { setPreference(key, next); invalidate(); }];
+}
+export function useNewBlockWord(key: NewBlockWord): [string, (next: string) => void] {
+  const value = useSyncExternalStore(changes.subscribe, () => String(preference(key)));
+  return [value, next => { setPreference(key, next); invalidate(); }];
+}
 
 // The editor stores 0 for automatic width. Match the bounds of MARGIN in editor/page/margin.mjs.
 export const outline = { min: 160, max: 360, initial: 200 };

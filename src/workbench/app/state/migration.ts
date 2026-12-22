@@ -187,8 +187,8 @@ export async function startMigration(target: { source: string } | { id: string }
 /** 完成的卡片上备份旁边的「显示」：在系统的文件管理器里打开这个迁移的备份（服务按状态文件找，页面不给路径） */
 export async function revealMigrationBackup(id: string) {
   try {
-    const { opened, why } = await api.revealMigrationBackup(id);
-    if (!opened) toast(t('没有打开文件夹：{0}', why ?? ''), { duration: 5000 });
+    const answer = await api.revealMigrationBackup(id);
+    if (!answer.opened) toast(api.notRevealed(answer), { duration: 5000 });
   } catch (error) {
     toast((error as Error).message || t('操作失败'), { tone: 'error', duration: 5000 });
   }

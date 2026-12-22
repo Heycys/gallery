@@ -13,7 +13,7 @@ import { addStyle, element, mount } from "./ui.mjs";
 // character beside what is typed). Its corners 6px round as the menus' fields are (a square box was a user's
 // 2026-12-04 report; 0.5px until then), its gray --ge-hover (--ge-field, 3%, was too pale, 2026-12-04), and
 // on the last one, where asked, a hint after it in the tertiary gray
-// (链接到页面或块…, 输入以搜索), dropped where it would pass the block's right edge. It is drawn over the
+// (链接到页面或文件…, 输入以搜索), dropped where it would pass the block's right edge. It is drawn over the
 // text, not in it: the block holds the characters typed and nothing else, so that an input method,
 // offsets, undo and a commit know nothing of it. Painted again with nothing moved it writes nothing: in
 // a detail card it stands among what the page's mutations are read from (frames.mjs).

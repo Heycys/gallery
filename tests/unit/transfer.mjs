@@ -405,8 +405,10 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ["a highlight block of words (md-highlight: a Markdown page's highlight block)", '<div class="doc-panel">plain <strong>text</strong></div>', "> [!highlight]\nplain **text**".replace("\nplain", "\n> plain")],
     ["a highlight block's emoji and background", '<div class="doc-panel doc-highlight-yellow doc-text-red"><div class="doc-icon">💡</div><p>话</p><div class="doc-table-wrap"><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div></div>', "> [!highlight|yellow] 💡\n> 话\n>\n> | a |\n> | --- |\n> | 1 |"],
     ["a highlight block of a glyph icon: none, a table first after an empty line", '<div class="doc-panel"><div class="doc-icon" data-icon="/icons/airplane_blue.svg"></div><div class="doc-table-wrap"><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div></div>', "> [!highlight]\n>\n> | a |\n> | --- |\n> | 1 |"],
-    ["a callout of words (written the old way)", '<div class="doc-callout">plain <strong>text</strong></div>', "> [!NOTE]\n> plain **text**"],
-    ["a callout of blocks: GitHub's alert, a note", '<div class="doc-callout"><p>提示</p><ul><li>一</li></ul></div>', "> [!NOTE]\n> 提示\n>\n> - 一"],
+    ["a callout of words (written the old way)", '<div class="doc-callout">plain <strong>text</strong></div>', "> [!callout]\n> plain **text**"],
+    ["a callout of blocks, of no type: [!callout] (0.5.2)", '<div class="doc-callout"><p>提示</p><ul><li>一</li></ul></div>', "> [!callout]\n> 提示\n>\n> - 一"],
+    ["a callout of a type: GitHub's alert", '<div class="doc-callout" data-callout="caution"><p>提示</p></div>', "> [!CAUTION]\n> 提示"],
+    ["an old GitHub alert of a Gallery document (a quote of its type before 0.5.2)", '<blockquote data-md-alert="tip"><p>提示</p></blockquote>', "> [!TIP]\n> 提示"],
     ["a section of words", '<section class="doc-panel">节字</section>', "节字"],
     ["nothing of what no reader sees", "<script>var a = 1;</script><style>p { color: red }</style><template><p>模板</p></template><noscript>无脚本</noscript><p>段</p>", "段"],
   ]) assert.equal(await written(main), `# T\n\n${text}`, name);

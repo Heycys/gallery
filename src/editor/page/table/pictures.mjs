@@ -1,4 +1,4 @@
-import { UPLOAD_LIMITS, assetFile, mediaAddress, mediaPath, mediaUrl, sizeLimit } from "../../../shared/media.mjs";
+import { UPLOAD_LIMITS, assetFile, folderPictureUrl, mediaAddress, mediaPath, mediaUrl, sizeLimit } from "../../../shared/media.mjs";
 import { currentProjectBase, pageDocument, workspaceAddress } from "../../../shared/workspace-address.mjs";
 import { cellPicture, pictureFile } from "../../components/table/index.mjs";
 import { refs } from "../../../shared/document-refs.mjs";
@@ -52,7 +52,8 @@ function atRoot(src) {
 }
 // A file of the document's folder as a cell writes it, by the rule its place's (shared/document-refs.mjs, 2a: the server tells the page):
 // the old layout's assets/<file> (shared/media.mjs assetFile), as before; a folder's document's picture's path from it.
-const FOLDER_FILE = { test: (src) => (refs().name === "assets" ? src.startsWith("assets/") && assetFile(src) : refs().file(src, "picture")) };
+// (A Markdown document's: any picture its .md names by a path from its folder, MARKDOWN_REFS' cellPicture.)
+const FOLDER_FILE = { test: (src) => (refs().cellPicture ? refs().cellPicture(src) : refs().name === "assets" ? src.startsWith("assets/") && assetFile(src) : refs().file(src, "picture")) };
 const CELL = '[data-ge-kind="cell"]';
 // The name of a picture's file in its address (its last part, its escapes read).
 const nameOf = (src) => {
@@ -224,7 +225,8 @@ export function createCellPictures({ active, recordStep, say, upload }) {
 
   // ---------- pictures pasted ----------
 
-  const sent = async (blob, name) => (await upload("image", { name, type: blob.type, data: await blobBase64(blob) })).path;
+  // (`cell`: a picture of a cell's, which a Markdown file names by its path from the .md: the server's upload, 052-md-table-cells.)
+  const sent = async (blob, name) => (await upload("image", { name, type: blob.type, data: await blobBase64(blob), cell: true })).path;
 
   /**
    * Picture files pasted into a cell (a screenshot, a copied picture), each sent to the document's
@@ -258,9 +260,14 @@ export function createCellPictures({ active, recordStep, say, upload }) {
       const blob = response.ok ? await response.blob() : null;
       return blob && /^image\//.test(blob.type) && blob.size <= UPLOAD_LIMITS.image ? { path: await sent(blob, name) } : null;
     };
-    if (file && report) return copied(elsewhere ? workspaceAddress(mediaPath("asset", encodeURIComponent(report), file), project) : mediaUrl("asset", encodeURIComponent(report), file), file.split("/").pop());
+    if (file && report) {
+      const name = file.split("/").pop();
+      const kept = await copied(elsewhere ? workspaceAddress(mediaPath("asset", encodeURIComponent(report), file), project) : mediaUrl("asset", encodeURIComponent(report), file), name);
+      // (A Markdown document's picture is served by its folder's file route, the asset route none of it: 052-md-table-cells.)
+      return kept ?? (elsewhere ? null : copied(workspaceAddress(folderPictureUrl(report, file)), name));
+    }
     if (DATA.test(src)) return copied(src, "image");
-    if (WEB.test(src)) return { path: (await upload("image", { url: src })).path };
+    if (WEB.test(src)) return { path: (await upload("image", { url: src, cell: true })).path };
     return null;
   }
 

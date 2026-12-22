@@ -24,6 +24,8 @@ import { FOLDER_PREFIX } from "../shared/project-id.mjs";
 //   facts(fileId) all() text(fileId) setTodos(fileId, items) placeOf(fileId)   the cards' (null / [] for none)
 //   listen(tell) / told(kinds)    what changed in a folder's documents, told the pages that read the cards (each runtime's tellData)
 //   roots()                       the registered folders' roots (a moved document's links into them written for its new place)
+//   running()                     0.5.2 双链: the registered folders whose runtimes are open now, [{ project, name, runtime }]: a
+//                                 backlink or a peek asked of another folder, never one opened for it
 
 // How many documents' facts are read at once for the cards (each a file read and parsed), the event loop let go between
 // each one's (3e's review: a folder of thousands read at once held up the server for over a second).
@@ -46,11 +48,11 @@ async function inTurns(jobs, run, atOnce = FACTS_AT_ONCE) {
 
 /**
  * `folderIds()`: the project ids (fp-<folder id>) of the folders registered now; `runtimeOf(project)`: that folder's
- * runtime (./folder-runtime.mjs), made as its first request would, or null; `rootOf(project)`: its root as the registry has it
- * (none: its runtime's); `files`: the FileRegistry (who a file id is);
- * `platform`: how the files' paths compare (case folded on Windows and macOS).
+ * runtime (./folder-runtime.mjs), made as its first request would, or null; `openOf(project)`: that runtime if it is open now, else
+ * null (none made: running()); `rootOf(project)`: its root as the registry has it (none: its runtime's); `files`: the FileRegistry
+ * (who a file id is); `platform`: how the files' paths compare (case folded on Windows and macOS).
  */
-export function createDocumentLibrary({ folderIds = () => foldersShown() ?? [], runtimeOf, rootOf = (project) => folderRoot(project), files = null, platform = process.platform, logger = console } = {}) {
+export function createDocumentLibrary({ folderIds = () => foldersShown() ?? [], runtimeOf, openOf = () => null, rootOf = (project) => folderRoot(project), files = null, platform = process.platform, logger = console } = {}) {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const fold = platform === "win32" || platform === "darwin";
   const keyOf = (file) => {
@@ -226,6 +228,13 @@ export function createDocumentLibrary({ folderIds = () => foldersShown() ?? [], 
     /** Whether `fileId` is a document of the library. */
     async has(fileId) {
       return Boolean(await ownerOf(fileId));
+    },
+    /** 0.5.2 双链: the registered folders whose runtimes are open now ([{ project, name, runtime }], by `openOf`), none opened for it. */
+    running() {
+      return (folderIds() ?? []).flatMap((project) => {
+        const runtime = openOf(project);
+        return runtime ? [{ project, name: runtime.root ? pathApi.basename(runtime.root) || runtime.root : nameOf(project), runtime }] : [];
+      });
     },
     /** `tell(kinds)` hears what kinds of the cards' facts changed in a folder's documents; returns what stops it. */
     listen(tell) {

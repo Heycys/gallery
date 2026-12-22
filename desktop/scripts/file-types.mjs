@@ -6,10 +6,11 @@
 // The list of the files the system offers Gallery for (docs/desktop.md "Opening files from the system"): one place says it, the rows
 // of the format registry (src/shared/format-rows.mjs: `open.associate`, a boolean on every row), and this script makes of them the
 // three copies the desktop project cannot import them for:
-//   desktop/main/file-types.json   what the main process reads (the settings card's list of formats) and the installer's helper reads
-//                                  (the ProgIDs it adds to the system's registry): one { ext, progId, names: { zh, en } } an extension
+//   desktop/main/file-types.json   what the main process reads (设置 › 文件关联's list of formats) and the installer's helper reads
+//                                  (the ProgIDs it adds to the system's registry, each with its document icon): one
+//                                  { ext, progId, icon, names: { zh, en } } an extension
 //   electron-builder.yml           mac.fileAssociations, by type, the macOS Info.plist's CFBundleDocumentTypes (rank Alternate: a
-//                                  candidate of the system's 打开方式, never its default)
+//                                  candidate of the system's 打开方式, never its default; CFBundleTypeIconFile the type's document icon)
 //   the installer's ProgIDs        one per extension, `HeycysGallery.` and the extension without its dot: the name is never changed
 //                                  (what the person's own choice of Gallery as the default is remembered by, the system's, not
 //                                  ours); the name keeps the account's name in the one written form the public tree allows
@@ -40,38 +41,53 @@ export const TYPE_NAMES = Object.freeze({
   ".log": { zh: "日志文件", en: "Log file" },
 });
 
+/**
+ * The document icon of each kind of file (desktop/build/doc-icons/<name>.ico and .icns, made by desktop/scripts/make-doc-icons.mjs):
+ * one design, the format told by its drawing and short name; the extensions of one format share it.
+ */
+export const TYPE_ICONS = Object.freeze({
+  ".md": "markdown", ".markdown": "markdown", ".html": "html", ".htm": "html", ".csv": "csv", ".tsv": "tsv", ".jsonl": "jsonl",
+  ".ndjson": "jsonl", ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".txt": "txt", ".log": "log",
+});
+
 /** The program identifier of the files of extension `extension` (".md"): `HeycysGallery.md`. */
 export const progIdOf = (extension) => `HeycysGallery.${extension.replace(/^\./, "")}`;
 
 /** The extensions the rows offer Gallery for, each once, in the rows' order (a plain page's and a Gallery document's .html are one). */
 export const associatedExtensions = (rows = [...FORMATS, ...PREVIEWS]) => [...new Set(rows.filter((row) => row.open?.associate === true).flatMap((row) => row.match.extensions ?? []))];
 
-/** The list: [{ ext, progId, names: { zh, en } }], one for each extension the rows offer. */
+/** The list: [{ ext, progId, icon, names: { zh, en } }], one for each extension the rows offer. */
 export function fileTypes(rows) {
   return associatedExtensions(rows).map((ext) => {
     const names = TYPE_NAMES[ext];
     if (!names) throw new Error(`${ext} is offered to the system (open.associate) but has no name in TYPE_NAMES (desktop/scripts/file-types.mjs): add it, in Chinese and in English`);
-    return { ext, progId: progIdOf(ext), names: { zh: names.zh, en: names.en } };
+    const icon = TYPE_ICONS[ext];
+    if (!icon) throw new Error(`${ext} is offered to the system (open.associate) but has no document icon in TYPE_ICONS (desktop/scripts/file-types.mjs): add one (desktop/scripts/make-doc-icons.mjs draws it)`);
+    return { ext, progId: progIdOf(ext), icon, names: { zh: names.zh, en: names.en } };
   });
 }
 
 /** The text of desktop/main/file-types.json: an entry a line. */
 export const renderTypes = (types = fileTypes()) => `[\n${types.map((type) => `  ${JSON.stringify(type)}`).join(",\n")}\n]\n`;
 
-/** The list as electron-builder's mac.fileAssociations says it: the extensions of one name together, the English name, an editor that is only an alternate. */
+/**
+ * The list as electron-builder's mac.fileAssociations says it: the extensions of one name together, the English name, an editor that
+ * is only an alternate, and the type's document icon (build/doc-icons/<name>.icns: electron-builder copies it into the app's
+ * Resources and names it in CFBundleTypeIconFile).
+ */
 export function macAssociations(types = fileTypes()) {
   const byName = new Map();
   for (const type of types) {
-    if (!byName.has(type.names.en)) byName.set(type.names.en, []);
-    byName.get(type.names.en).push(type.ext.replace(/^\./, ""));
+    if (!byName.has(type.names.en)) byName.set(type.names.en, { ext: [], icon: type.icon });
+    byName.get(type.names.en).ext.push(type.ext.replace(/^\./, ""));
   }
-  return [...byName].map(([name, ext]) => ({ ext, name, role: "Editor", rank: "Alternate" }));
+  return [...byName].map(([name, { ext, icon }]) => ({ ext, name, role: "Editor", rank: "Alternate", icon: `doc-icons/${icon}` }));
 }
 
 /** The block as it stands in electron-builder.yml, under `mac:`. */
 export const renderMac = (associations = macAssociations()) => [
   "  fileAssociations:",
-  ...associations.flatMap((each) => [`    - ext: [${each.ext.join(", ")}]`, `      name: ${each.name}`, `      role: ${each.role}`, `      rank: ${each.rank}`]),
+  ...associations.flatMap((each) => [`    - ext: [${each.ext.join(", ")}]`, `      name: ${each.name}`, `      role: ${each.role}`, `      rank: ${each.rank}`, `      icon: ${each.icon}`]),
 ].join("\n") + "\n";
 
 /** The file as it is on the disk, its line ends read as one kind (a checkout may have changed them). */

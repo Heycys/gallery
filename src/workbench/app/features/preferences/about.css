@@ -47,9 +47,3 @@ body:not(.dragging) .about-copy:active:not(:disabled) { background: var(--fillSt
 /* 设置菜单「检查更新…」右边的“有新版本”和设置按钮上的点（sidebar.css .ws-dot.update）：同一个蓝点 */
 .about-kbd-new { display: inline-flex; align-items: center; gap: 6px; color: var(--blueTex); }
 .about-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--newDot); }
-
-/* 设置 › 默认打开方式…（FileAssoc.tsx）：和检查更新一样宽；格式的名字一行，扩展名一行（等宽、小一点） */
-.about-card.about-assoc { width: min(440px, 100%); }
-.about-assoc .about-detail { margin: 8px 0 0; }
-.about-assoc .about-detail + .about-detail { margin-top: 2px; }
-.about-exts { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }

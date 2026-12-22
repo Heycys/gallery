@@ -10,7 +10,7 @@ import { multipleWritingPreferences } from './multiple-preferences.mjs';
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { startupSettings } from "./startup-settings.mjs";
-import { fileAssocCard, skillInstallCard, updateCheck, updateReady } from "./scenarios/about-cards.mjs";
+import { fileAssociations, skillInstallCard, updateCheck, updateReady } from "./scenarios/about-cards.mjs";
 import { embedInit } from "./scenarios/embed-entry.mjs";
 import { embedDiskIndependent, embedGuard, embedPanelRestore, embedQuote, embedRevoke, embedSnapshotVersions, embedStalePanel } from "./scenarios/embed-host.mjs";
 import { embedRelocate, embedTopLevelPort, embedV2Guard, embedV2Hello, embedV2Look, embedV2Quote, embedV2Stale } from "./scenarios/embed-v2.mjs";
@@ -22,15 +22,16 @@ import { embedDisconnect, embedDraftPlaces, embedHostCrash, embedLateReceipt, em
 import { embedApplyCopy, embedFileAgent, embedFileConflict, embedFileEdit, embedFileHandOverEarly, embedFileTwoPanels } from "./scenarios/embed-file.mjs";
 import { embedQuoteDraft, embedQuotePreview, embedSdkHost, embedSdkMemory, embedTwoHosts, embedV2Versions } from "./scenarios/embed-accept.mjs";
 import { embedBudget } from "./scenarios/embed-budget.mjs";
-import { extensionColumns, extensionSettings, extensionWorkbench } from "./extension-ui.mjs";
+import { extensionColumns, extensionDocuments, extensionSettings, extensionWorkbench } from "./extension-ui.mjs";
 import { folderTree } from "./scenarios/folder-sidebar.mjs";
-import { desktopMacTitleBar } from "./scenarios/desktop-title-bar.mjs";
+import { desktopMacTitleBar, desktopTitleBarSteady } from "./scenarios/desktop-title-bar.mjs";
 import { folderUnifiedAddCard, folderUnifiedFirstStart, folderUnifiedG1 } from "./scenarios/folder-unified.mjs";
-import { migrationCardBlocked, migrationCardFolder, migrationCardRun, migrationCardStart, migrationCardStates, migrationCardUnsaved } from "./scenarios/migration-card.mjs";
+import { migrationCardBlocked, migrationCardFolder, migrationCardRun, migrationCardStart, migrationCardStates, migrationCardUnsaved, migrationLeftovers } from "./scenarios/migration-card.mjs";
 import { unifiedStartNewUser, unifiedStartOldUser } from "./scenarios/unified-start.mjs";
 import { welcomeTour } from "./scenarios/welcome-tour.mjs";
 import { folderExternal, folderPage } from "./scenarios/folder-page.mjs";
 import { folderLinks, folderMarkdown, folderMarkdownKept, folderSearch } from "./scenarios/folder-markdown.mjs";
+import { acrossLinksRead } from "./scenarios/across-links-read.mjs";
 import { folderBlockRefs } from "./scenarios/folder-block-refs.mjs";
 import { folderEmbeds, folderEmbedsEdit } from "./scenarios/folder-embeds.mjs";
 import { folderGalleryHtml, folderGalleryHtmlFiles, folderGalleryHtmlLook, folderGalleryHtmlLookMenu, folderGalleryHtmlNew, folderGalleryHtmlRepair, folderGalleryHtmlTooLarge } from "./scenarios/folder-gallery-html.mjs";
@@ -39,15 +40,19 @@ import { folderGalleryHtmlLinks, folderGalleryHtmlMore, folderGalleryHtmlTitled,
 import { folderNewOther, folderNewTop } from "./scenarios/folder-new-menu.mjs";
 import { folderOpenPassed } from "./scenarios/folder-open-passed.mjs";
 import { folderEarlyOpen } from "./scenarios/folder-early-open.mjs";
+import { folderCoverage } from "./scenarios/folder-coverage.mjs";
+import { folderExtrasFirstClick, folderExtrasToggle } from "./scenarios/folder-extras-toggle.mjs";
 import { sidebarAllFiles } from "./scenarios/sidebar-all-files.mjs";
+import { sidebarWindow, sidebarWindowDocs, sidebarWindowHuge, sidebarWindowShrink, sidebarWindowSpeed } from "./scenarios/sidebar-window.mjs";
+import { iconThemes } from "./scenarios/icon-themes.mjs";
 import { sidebarSelect } from "./scenarios/sidebar-select.mjs";
-import { batchAcross, batchLooseFiles, batchMoveSplit, batchMoveTrash, batchPartial } from "./scenarios/batch-files.mjs";
+import { acrossBatchUpdate, batchAcross, batchLooseFiles, batchMoveSplit, batchMoveTrash, batchPartial } from "./scenarios/batch-files.mjs";
 import { folderLooseTrash } from "./scenarios/folder-loose-files.mjs";
 import { looseNearbyNote } from "./scenarios/loose-nearby-note.mjs";
 import { folderExportCards, folderReferences, folderReferencesUnified } from "./scenarios/folder-references.mjs";
-import { folderEdit, folderEditBesideHeld, folderEditDeletedWhileHeld, folderEditConvertedOldCopy, folderEditCodeOldCopy, folderEditBesideHeldFast, folderEditBesideHeldParagraph, folderEditBesideHeldTask, folderEditEmpty, folderEditEmptied, folderEditEmptiedOldCopy, folderEditEmptyPlace, folderEditExternal, folderEditInHeldList, folderEditInHeldListTheirs, folderEditOldCopy, folderEditRefused, folderEditRun, folderEditRunBack, folderEditRunCut, folderEditRunHeld, folderEditUndoPutBack, folderEditRefusedTogether, folderEditRefusedTogetherTyped, folderEditTypedInHeld, folderMarkdownLooks, folderMarkdownPictures, folderTasks } from "./scenarios/folder-edit.mjs";
+import { folderEdit, folderEditBesideHeld, folderEditDeletedWhileHeld, folderEditDeletedBesideEmptied, folderEditDeletedBesideEmptiedTyped, folderEditMadeBesideEmptied, folderEditConvertedOldCopy, folderEditCodeOldCopy, folderEditBesideHeldFast, folderEditBesideHeldParagraph, folderEditBesideHeldTask, folderEditEmpty, folderEditEmptied, folderEditEmptiedOldCopy, folderEditEmptyPlace, folderEditExternal, folderEditInHeldList, folderEditInHeldListTheirs, folderEditOldCopy, folderEditRefused, folderEditRun, folderEditRunBack, folderEditRunCut, folderEditRunHeld, folderEditUndoPutBack, folderEditRefusedTogether, folderEditRefusedTogetherTyped, folderEditTypedInHeld, folderMarkdownLooks, folderMarkdownPictures, folderMarkdownFigures, folderMarkdownCards, folderTasks } from "./scenarios/folder-edit.mjs";
 import { laterAtOnce } from "./scenarios/folder-later.mjs";
-import { folderDeepHeadings, folderHeadingDelete, folderPasteFormulas, folderProfileCodeMarks, folderProfileMenus, folderProfilePaste, folderProfileWrites } from "./scenarios/folder-profile.mjs";
+import { folderAlign, folderDeepHeadings, folderHeadingDelete, folderPasteFormulas, folderProfileCodeMarks, folderProfileMenus, folderProfilePaste, folderProfileWrites, folderTableCells } from "./scenarios/folder-profile.mjs";
 import { folderAlert, folderCallout, folderDeepHtml, folderDeepMarkdown, folderInlineHtml, folderQuoteBlocks, folderQuoteType } from "./scenarios/folder-quotes.mjs";
 import { folderConvertHighlight, folderHighlight, folderHighlightLooks, folderHighlightOneLine, folderHighlightVault, folderHighlightVaultPaste } from "./scenarios/folder-highlight.mjs";
 import { folderObsidianBits } from "./scenarios/folder-obsidian-bits.mjs";
@@ -56,8 +61,14 @@ import { folderObsidianInlineHtml } from "./scenarios/folder-obsidian-inline-htm
 import { folderObsidianTags } from "./scenarios/folder-obsidian-tags.mjs";
 import { folderObsidianTaskStates } from "./scenarios/folder-obsidian-tasks.mjs";
 import { galleryOldCallout, galleryQuoteType, galleryTaskItems, galleryWikilink } from "./scenarios/gallery-quotes.mjs";
+import { linkTabsBrowser, peekChip, peekFileFacts, peekMarkdownLink, peekNoWrite, peekNotNested, peekPicture, peekWikilink, vaultCreateOnClick } from "./scenarios/link-peek.mjs";
+import { linkAddressCopy, linkAddressEdit, linkAddressShown, peekBlockLink } from "./scenarios/link-address.mjs";
+import { folderCalloutLooks, folderCalloutTypes, galleryCalloutTypes } from "./scenarios/callout-types.mjs";
+import { newBlockPrefs } from "./scenarios/new-block-prefs.mjs";
 import { folderCostlyMarkdown } from "./scenarios/folder-costly.mjs";
+import { clickBelowContainers, folderClickBelowContainers } from "./scenarios/click-below.mjs";
 import { folderFootnoteCard, folderFootnoteDelete, folderFootnoteEdit, folderFootnoteJump, folderFootnoteList, folderFootnoteNew, folderFootnoteSlashIme } from "./scenarios/folder-footnotes.mjs";
+import { aiWidgetPaste } from "./scenarios/ai-widget-paste.mjs";
 import { formatBarDefaults, formatBarDrag, formatBarShape, formatBarShots } from "./scenarios/format-bar-order.mjs";
 import { formatBarMoreSteady } from "./scenarios/format-bar-steady.mjs";
 import { galleryFootnoteAgentUndo, galleryFootnoteBar, galleryFootnoteDialog, galleryFootnoteExport, galleryFootnoteInCard, galleryFootnotePaste, galleryFootnoteSlash } from "./scenarios/gallery-footnotes.mjs";
@@ -79,11 +90,12 @@ import { folderLatexBib, folderLatexFile } from "./scenarios/folder-latex.mjs";
 import { polishExternal, polishIsolated, polishNetBar, polishSidebar, polishToasts } from "./scenarios/workbench-polish.mjs";
 import { folderDragAsk, folderDragMove, folderDragOrder, folderDragUndo } from "./scenarios/folder-drag.mjs";
 import { folderDragMany } from "./scenarios/folder-drag.mjs";
-import { folderDeleteRecycle, folderDragAcross } from "./scenarios/folder-lifecycle.mjs";
+import { acrossAskShapes, acrossMoveBack, acrossMoveUpdate, folderDeleteRecycle, folderDragAcross } from "./scenarios/folder-lifecycle.mjs";
 import { folderConvertLossless, folderConvertLossy, folderConvertReadOnly, folderConvertConfig, folderConvertDataLossy, folderConvertMarkdownView } from "./scenarios/folder-convert.mjs";
 import { collectionsDeleteToast, collectionsDrag, collectionsFirst, collectionsFoldItem, collectionsMissing, collectionsNesting, collectionsNew, collectionsRemove, collectionsRename } from "./scenarios/collections.mjs";
 import { folderFavorites, folderFavoritesMissing } from "./scenarios/folder-favorites.mjs";
 import { folderDataCsv, folderDataFollow, folderDataIcon, folderDataJsonl, folderDataLarge } from "./scenarios/folder-data.mjs";
+import { folderOwnFormats } from "./scenarios/folder-own-formats.mjs";
 import { folderTextAppended, folderTextCut, folderTextEdit, folderTextFormats, folderTextIme, folderTextKept, folderTextKeptOver, folderTextMerged, folderTextQuota, folderTextStartup, folderTextSwitches, folderTextUndo } from "./scenarios/folder-text.mjs";
 import { sourceViewData, sourceViewGallery, sourceViewMarkdown, sourceViewUnwritten, sourceViewWeb } from "./scenarios/source-view.mjs";
 import { topbarSourceFormats, topbarSourceJson, topbarSourcePlaces } from "./scenarios/topbar-source.mjs";
@@ -110,17 +122,22 @@ import { workbenchSettings, workbenchSettingsSmall } from "./scenarios/workbench
 import { docTabsOpenIntents } from "./scenarios/doc-tabs-open.mjs";
 import { docTabsDrag, docTabsNoJump, docTabsOverflow, docTabsTwoStates } from "./scenarios/doc-tabs-bar.mjs";
 import { docTabsGuard, docTabsGuardAgent, docTabsGuardClose, docTabsGuardReplace } from "./scenarios/doc-tabs-guard.mjs";
+import { windowHandoffAgentWrite, windowHandoffDesktopOpen, windowHandoffMove, windowHandoffRefused, windowHandoffTargetGone } from "./scenarios/window-handoff.mjs";
+import { tabDragOutBlocked, tabDragOutDesktopStub, tabDragOutWeb } from "./scenarios/doc-tabs-drag-out.mjs";
+import { miniWindowBack, miniWindowLayout, miniWindowSetting } from "./scenarios/mini-window.mjs";
 import { docTabsKeys } from "./scenarios/doc-tabs-keys.mjs";
 import { desktopWindow, docTabsHistory, steppedByTab } from "./scenarios/doc-tabs-history.mjs";
 import { docTabsIdentity } from "./scenarios/doc-tabs-identity.mjs";
 import { docTabsWarm } from "./scenarios/doc-tabs-warm.mjs";
 import { splitBars, splitNarrowCollapse, splitPanesBasic, splitWarmBudget } from "./scenarios/split-view.mjs";
-import { splitOpenSide, splitFocusNoLeave, splitSwapNoReload, splitCloseSide, splitCloseOtherTab, splitWindowClose, splitRestore, splitSameFace, splitFollowsFile } from "./scenarios/split-view-nav.mjs";
+import { splitOpenSide, splitFocusNoLeave, splitSwapNoReload, splitCloseSide, splitCloseOtherTab, splitCloseLast, splitWindowClose, splitRestore, splitSameFace, splitFollowsFile } from "./scenarios/split-view-nav.mjs";
 import { splitAsyncBound, splitDeleteScoped, splitDropPage, splitStatus } from "./scenarios/split-view-bound.mjs";
+import { agentSend } from "./scenarios/agent-send.mjs";
 import { splitEntries } from "./scenarios/split-view-entries.mjs";
-import { treeDragSplit, treeDragSplitRoom, treeDragSplitShots, treeDragSplitSource } from "./scenarios/tree-drag-split.mjs";
-import { treeFileDrop, treeFileDropShots } from "./scenarios/tree-file-drop.mjs";
-import { splitSourceClose, splitSameFileGate, splitSameFileMoved } from "./scenarios/split-view-same.mjs";
+import { treeDragIntoMarkdown, treeDragSplit, treeDragSplitRoom, treeDragSplitShots, treeDragSplitSource } from "./scenarios/tree-drag-split.mjs";
+import { treeDragOutDesktopStub, treeDragOutLateEnd, treeDragOutReturn, treeDragOutWeb } from "./scenarios/tree-drag-out.mjs";
+import { treeFileDrop, treeFileDropPeek, treeFileDropShots } from "./scenarios/tree-file-drop.mjs";
+import { splitCloseLastSame, splitSourceClose, splitSameFileGate, splitSameFileMoved } from "./scenarios/split-view-same.mjs";
 import { splitLiveBackSaving, splitLiveBackSoon, splitLiveCarry, splitLiveIme, splitLiveLook, splitLiveMarkdown, splitLiveRefused, splitLiveRefusedTyping, splitLiveReloadPress, splitLiveRepress, splitLiveSamePlace, splitLiveSameRow, splitLiveSlowSave, splitLiveTable, splitLiveTableFocus } from "./scenarios/split-view-live.mjs";
 import { webSplitEntries, webSplitShots, webTabsMouse, webTabsEntryShots, webTabsKept, webTabsKeys, webTabsStrip } from "./scenarios/web-split.mjs";
 import { tableFrameWidth } from "./scenarios/table-frame-width.mjs";
@@ -128,12 +145,20 @@ import { docTabsRestore } from "./scenarios/doc-tabs-restore.mjs";
 import { quickOpen } from "./scenarios/quick-open.mjs";
 import { fileViewShell } from "./scenarios/file-view.mjs";
 import { docMenuFacts, fileBarOneRow, fileBarSqueeze } from "./scenarios/file-bar.mjs";
+import { backlinksCount, backlinksHidden, backlinksLook, backlinksNarrow, backlinksOpen, backlinksPdf, backlinksRefresh } from "./scenarios/backlinks-button.mjs";
 import { imageViewer } from "./scenarios/image-viewer.mjs";
 import { pdfReader } from "./scenarios/pdf-reader.mjs";
 import { fileNoticesSplit } from "./scenarios/file-notices.mjs";
 import { folderYamlBudget, folderYamlConflict, folderYamlEdit, folderYamlKept, folderYamlTab } from "./scenarios/folder-yaml.mjs";
 import { folderTextEncoding, folderTextLimited, folderTextReading, folderTextStream } from "./scenarios/folder-text-reading.mjs";
 import { folderTextSize } from "./scenarios/folder-text-size.mjs";
+import { folderJsonLevels } from "./scenarios/folder-json-levels.mjs";
+import { folderCodeViewState } from "./scenarios/code-view-state.mjs";
+import { codeTitleMenu, folderCodeTitle } from "./scenarios/code-title.mjs";
+import { visualEdit } from "./scenarios/visual-edit.mjs";
+import { visualLook } from "./scenarios/visual-look.mjs";
+import { folderDetails } from "./scenarios/folder-details.mjs";
+import { markdownRoundtrip052 } from "./scenarios/markdown-roundtrip-052.mjs";
 import { popSecondPress, popSecondPressPage, topbarFindLit, topbarTextSize } from "./scenarios/topbar-pop.mjs";
 import { gridHeadAlign, gridHeadNewCsv, gridHeadNewJsonl, gridHeadRoom, gridHeadSort, gridMenuIcons } from "./scenarios/grid-head.mjs";
 import { lookSizeRow } from "./scenarios/look-size.mjs";
@@ -158,6 +183,7 @@ import { folderDataConflict, folderDataConflictCard, folderDataHeld, folderDataM
 import { folderDirIcon, folderRenameInPlace } from "./scenarios/sidebar-rename.mjs";
 import { subpagesRenameMixed, subpagesTrashPair, subpagesUnconvertFolder } from "./scenarios/subpages-life.mjs";
 import { subpagesDrag, subpagesLifecycle, subpagesMarkdownSlash, subpagesNew, subpagesPageBlock, subpagesPicker, subpagesShots, subpagesTree } from "./scenarios/subpages.mjs";
+import { mentionFiles, wikiMenuCancel, wikiMenuGallery, wikiMenuIme, wikiMenuNew, wikiMenuPlain, wikiMenuTargets, wikiMenuVault } from "./scenarios/link-menu.mjs";
 import { subpagesExportDialog } from "./scenarios/subpages-export.mjs";
 import { renameConverts, renameSteady, treeMenusNoNewTab, treeMenusShots } from "./scenarios/tree-menus.mjs";
 import { blankMenuPick, menuTidyBlank, menuTidyCollections, menuTidyNew, menuTidyRows, menuTidySettings, menuTidyShots, pickLanguage } from "./scenarios/menu-tidy.mjs";
@@ -195,7 +221,8 @@ import { gestureCostScenarios } from "./gesture-cost.mjs";
 import { mediaSeekScenarios } from "./scenarios/media-seek.mjs";
 import { mediaPlayer, mediaPlayerSwap } from "./scenarios/media-player.mjs";
 import { previewOpen } from "./scenarios/preview-open.mjs";
-import { looseFold, previewTabsKept } from "./scenarios/loose-fold.mjs";
+import { previewTabsKept } from "./scenarios/loose-fold.mjs";
+import { tempFiles } from "./scenarios/temp-files.mjs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -299,7 +326,7 @@ export const scenarios = {
   skillInstallCard,
   updateCheck,
   updateReady,
-  fileAssocCard,
+  async fileAssociations(t) { return fileAssociations(t, { openHome, waitFor, workbenchPost }); },
   // A snapshot's page framed by a host of the scenario's own (tests/browser/scenarios/embed-entry.mjs): init, ready, a quote.
   embedInit,
   // The same under a mock host (tests/fixtures/embed-host/, tests/browser/scenarios/embed-host.mjs): two versions of one path, a
@@ -8870,6 +8897,8 @@ ${main}
   // rows of small cells columns, its list items, table and headings as before; written as the page
   // writes those blocks, nothing of the copy's left; one undo step takes it all away; it exports. HTML
   // of a look of its own (a web page's styled divs) and bare items holding divs make no card.
+  // An AI answer's cards pasted (0.5.2): ChatGPT's text/plain read, a card a ```gallery fence, one it cannot read ```gallery-card (tests/browser/scenarios/ai-widget-paste.mjs).
+  async aiWidgetPaste(t) { return aiWidgetPaste(t, { openHome, workbenchPost, filledStarter }); },
   async aiCardsPaste(t) {
     t.newReport("cards", "卡片");
     await t.write(filledStarter(await t.read("cards"), "\n    <p>粘贴之前的一段。</p>"), "cards");
@@ -18578,6 +18607,74 @@ let second = 2;
     await checkOverlays(t, "nothing stray");
   },
 
+  // A to-do Enter made, sent, turned while its commit was on its way (answers held: t.hold) into a paragraph by Enter
+  // and back into a to-do by "[x] ", checked: a new element of its identity, which the answer names the unit. The file
+  // gets its box checked, as the page shows it (0.5.2's gate: todoList under load wrote it unchecked, commit.mjs apply
+  // left the element off the page as the unit's). Turned into a paragraph alone (another type), it is converted. So too an
+  // item of the file turned and turned back at once (no answer to wait for), and a paragraph "[] " made a to-do, turned and
+  // turned back while that conversion went: the element of the unit is the one standing for it (commit.mjs standing).
+  async todoCheckedWhileSaving(t) {
+    const { page } = t;
+    await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
+    <header class="doc-header"><h1 class="doc-title">待办</h1></header>
+    <p>要做的事</p>
+    <ul class="doc-todo"><li>买牛奶</li><li data-checked>订机票</li></ul>
+    <p>还有一段</p>
+  </main>`));
+    await t.open();
+    const body = async () => (await t.read()).replace(/ data-block-id="[^"]*"/g, "").match(/<\/header>([\s\S]*)<\/main>/)[1].replace(/\s+/g, " ").replace(/> </g, "><").trim();
+    const shown = () => page.evaluate(() => [...document.querySelectorAll("main ul.doc-todo > li")].map((item) => `${item.hasAttribute("data-checked") ? "x" : " "}${item.textContent}`).join("|"));
+    await t.caret("订机票", { where: "end" });
+    await t.hold(true);
+    await t.press("Enter");
+    await t.held();
+    await t.press("Enter"); // the empty to-do a paragraph
+    await t.type("[x] "); // and a checked to-do again, in the list above
+    await t.type("已办好");
+    await t.hold(false);
+    await t.settle();
+    let text = await body();
+    t.check((await shown()) === " 买牛奶|x订机票|x已办好", "the page: 已办好 checked", await shown());
+    t.check(text.includes('<ul class="doc-todo"><li>买牛奶</li><li data-checked>订机票</li><li data-checked>已办好</li></ul>'), "the file: 已办好 checked too", text);
+    // Turned into a paragraph while its commit was on its way: written a paragraph.
+    await t.caret("已办好", { where: "end" });
+    await t.hold(true);
+    await t.press("Enter");
+    await t.held();
+    await t.press("Enter");
+    await t.type("一段话");
+    await t.hold(false);
+    await t.settle();
+    text = await body();
+    t.check(text.includes("<li data-checked>已办好</li></ul><p>一段话</p><p>还有一段</p>"), "an item turned into a paragraph meanwhile: a paragraph after the list", text);
+    // An item of the file (emptied, saved) turned into a paragraph and back, checked, before any commit: no answer to wait
+    // for, the element of the unit replaced all the same (commit.mjs standing).
+    await t.caret("买牛奶", { where: "all" });
+    await t.press("Backspace");
+    await t.settle();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("[x] ");
+    await t.type("买面包");
+    await t.settle();
+    text = await body();
+    t.check((await shown()).startsWith("x买面包|") && text.includes('<ul class="doc-todo"><li data-checked>买面包</li><li data-checked>订机票</li>'), "an item of the file turned and turned back at once: checked in the file", text);
+    // A paragraph of the file (emptied, saved) made a to-do by "[] ", sent; while that commit is on its way, turned into a
+    // paragraph by Enter and back by "[x] ": the answer makes it a to-do, its element one made since.
+    await t.caret("一段话", { where: "all" });
+    await t.press("Backspace");
+    await t.settle();
+    await t.hold(true);
+    await t.type("[] ");
+    await t.held();
+    await t.press("Enter");
+    await t.type("[x] ");
+    await t.type("退房");
+    await t.hold(false);
+    await t.settle();
+    text = await body();
+    t.check((await shown()).endsWith("|x退房") && text.includes("<li data-checked>退房</li></ul><p>还有一段</p>"), "a paragraph made a to-do, turned and turned back while that went: checked in the file", text);
+  },
+
   // 流程图 (ol.doc-flow, its steps nodes: components/flowchart/): made from the "/" menu, one node
   // with its title empty and bold armed; its nodes typed (Enter in a title a paragraph of the node,
   // Enter on that empty last block the next node's title, what is typed in a title bold); side by side
@@ -22187,7 +22284,8 @@ let second = 2;
     for (const [label, selector, blocks, written] of [
       ["a list with the class", "main ul.doc-panel", [{ type: "bullets", blocks: [{ type: "item", html: "列表一的字", lists: [] }, { type: "item", html: "列表二的字", lists: [] }] }], "<ul><li>列表一的字</li><li>列表二的字</li></ul>"],
       ["a highlight block of words", "main div.doc-panel", [{ type: "highlight", blocks: [{ type: "paragraph", html: "plain text" }] }], '<div class="doc-panel"><p>plain text</p></div>'],
-      ["a disclosure with the class", "main details.doc-panel", [{ type: "details", html: "折叠题", blocks: [{ type: "paragraph", html: "折叠的字" }] }], "折叠的字</p></div></details><p>"],
+      // its file's open carried (0.5.2: whether it is open is the reader's, its file's where it starts; a copy takes the file's)
+      ["a disclosure with the class", "main details.doc-panel", [{ type: "details", html: "折叠题", blocks: [{ type: "paragraph", html: "折叠的字" }], open: true }], "折叠的字</p></div></details><p>"],
     ]) {
       await openBlockMenu(t, selector, { dy: 12 });
       await t.press("Escape");
@@ -22205,9 +22303,9 @@ let second = 2;
     }
   },
 
-  // The page exports a callout as a GitHub note. Plain Markdown brings back a highlight block
-  // with the note icon. Older <aside> copies keep their default icon. Gallery's own data restores
-  // the original callout, and HTML retains its usual paste behavior.
+  // The page exports a callout of no type as `> [!callout]` (0.5.2; a GitHub note before), which plain Markdown brings back
+  // as the callout (a highlight block with the note icon before), `> [!WARNING]` one of that type. Older <aside> copies keep
+  // their default icon. Gallery's own data restores the original callout, and HTML retains its usual paste behavior.
   async calloutOnTheClipboard(t) {
     const { page } = t;
     await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
@@ -22229,7 +22327,7 @@ let second = 2;
       return Object.fromEntries([...transfer.types].map((type) => [type, transfer.getData(type)]));
     });
     t.check(selected.join() === "doc-callout", "its first line's handle selects the callout", JSON.stringify(selected));
-    t.check(copied["text/plain"] === "> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一项", "its Markdown matches the exported GitHub note", JSON.stringify(copied["text/plain"]));
+    t.check(copied["text/plain"] === "> [!callout]\n> 提示**加粗**的话\n>\n> - 一项", "its Markdown matches the export: [!callout]", JSON.stringify(copied["text/plain"]));
     t.check(copied["text/html"] === "<div><p>提示<strong>加粗</strong>的话</p><ul><li>一项</li></ul></div>", "its HTML: a group of its blocks", copied["text/html"]);
 
     const pasteAt = (flavours) => page.evaluate((flavours) => {
@@ -22242,7 +22340,8 @@ let second = 2;
     const blocks = "<p>提示<strong>加粗</strong>的话</p><ul><li>一项</li></ul>";
     const panel = (icon) => `</div><div class="doc-panel"><div class="doc-icon">${icon}</div>${blocks}</div><p>结尾</p>`;
     const back = [
-      ["its Markdown alone", { "text/plain": copied["text/plain"] }, panel("ℹ️")],
+      ["its Markdown alone", { "text/plain": copied["text/plain"] }, `</div><div class="doc-callout">${blocks}</div><p>结尾</p>`],
+      ["GitHub's warning", { "text/plain": copied["text/plain"].replace("[!callout]", "[!WARNING]") }, `</div><div class="doc-callout" data-callout="warning">${blocks}</div><p>结尾</p>`],
       ["legacy Markdown", { "text/plain": "<aside>\n提示**加粗**的话\n\n- 一项\n\n</aside>" }, panel("💡")],
       ["its HTML alone (one line: Notion reads HTML with no plain text beside it so)", { "text/html": copied["text/html"] }, "</div><p>提示<strong>加粗</strong>的话 • 一项</p><p>结尾</p>"],
       ["both", { "text/html": copied["text/html"], "text/plain": copied["text/plain"] }, `</div>${blocks}<p>结尾</p>`],
@@ -22253,8 +22352,8 @@ let second = 2;
       await t.sleep(200);
       await t.settle();
       const saved = await file();
-      t.check(saved.includes(expected) && !/aside|&lt;|\[!NOTE\]/.test(saved), `${label} retains its blocks without literal markers`, saved);
-      t.check(!/<\/?aside|\[!NOTE\]/.test(await page.evaluate(() => document.querySelector("main").textContent)), `${label} shows no literal marker on the page`);
+      t.check(saved.includes(expected) && !/aside|&lt;|\[!callout\]|\[!WARNING\]/.test(saved), `${label} retains its blocks without literal markers`, saved);
+      t.check(!/<\/?aside|\[!callout\]|\[!WARNING\]/.test(await page.evaluate(() => document.querySelector("main").textContent)), `${label} shows no literal marker on the page`);
       await t.combo("Control", "z");
       await t.settle();
       t.check((await file()) === original, `${label}: one undo step`, await file());
@@ -22265,8 +22364,8 @@ let second = 2;
     const saved = await file();
     await page.reload({ waitUntil: "load" });
     await t.ready();
-    const reloaded = await page.evaluate(() => [...document.querySelectorAll("main .doc-panel p, main .doc-panel li")].map((node) => node.textContent));
-    t.check((await file()) === saved && saved.includes(panel("ℹ️")) && reloaded.join("|") === "提示加粗的话|一项", "the note and its list survive reload", await file());
+    const reloaded = await page.evaluate(() => [...[...document.querySelectorAll("main > .doc-callout")].at(-1).querySelectorAll("p, li")].map((node) => node.textContent));
+    t.check((await file()) === saved && saved.includes(back[0][2]) && reloaded.join("|") === "提示加粗的话|一项", "the callout and its list survive reload", await file());
   },
 
   // A box that always holds a block (holdsOne) that the file has empty (a callout the editor before
@@ -23827,7 +23926,7 @@ let second = 2;
     for (const [label, plain, html, expected] of [
       ["a callout in an item", "- 项\n    <aside>\n    项里提示\n    </aside>\n- 下一项", null, /^<ul><li>项 ?<div class="doc-panel">.*项里提示.*<\/div> ?<\/li><li>下一项<\/li><\/ul><p>尾段<\/p>$/],
       ["a card's blocks", "- 全家桶\n\n    第一段\n\n    ```\n    x\n    ```\n\n    后一段\n\n- 下一张", null, /^<ul><li>全家桶 ?<p>第一段<\/p>.*<p>后一段<\/p> ?<\/li><li>下一张<\/li><\/ul><p>尾段<\/p>$/],
-      ["复制页面内容's card", "- 全家桶\n\n    第一段 **粗**\n\n    | 名 |\n    | --- |\n    | 值 |\n\n    $$\n    a+b\n    $$\n\n    - 一\n        - 二\n            - 三\n\n    ```js\n    const a = 1;\n    ```\n\n    <aside>\n    卡里的提示\n    </aside>", null, /^<ul><li>全家桶 ?<p>第一段 <strong>粗<\/strong><\/p> ?<div class="doc-table-wrap">.*<div class="doc-math-block">.*<ul><li>一.*<div class="doc-code".*卡里的提示.*<\/li><\/ul><p>尾段<\/p>$/],
+      ["复制页面内容's card", "- 全家桶\n\n    第一段 **粗**\n\n    | 名 |\n    | --- |\n    | 值 |\n\n    $$\n    a+b\n    $$\n\n    - 一\n        - 二\n            - 三\n\n    ```js\n    const a = 1;\n    ```\n\n    <aside>\n    卡里的提示\n    </aside>", null, /^<ul><li>全家桶 ?<p>第一段 <strong>粗<\/strong><\/p> ?<div class="doc-table-wrap">.*<div class="doc-math-block">.*<ul><li>一.*<div class="doc-code[ "].*卡里的提示.*<\/li><\/ul><p>尾段<\/p>$/],
       ["HTML of an item holding a paragraph", "项\n第二段\n小题\n下一项", "<ul><li><p>项</p><p>第二段</p><h3>小题</h3></li><li>下一项</li></ul>", /^<ul><li>项 ?<p>第二段<\/p> ?<h3>小题<\/h3> ?<\/li><li>下一项<\/li><\/ul><p>尾段<\/p>$/],
     ]) {
       await caret();
@@ -24410,23 +24509,35 @@ let second = 2;
     text = await slash("/glk", "高项字");
     t.check(text.includes('<ol><li>高项前</li></ol><div class="doc-panel"><div class="doc-icon">💡</div><p>高项字</p></div><p>隔三</p>'), "/ 高亮块 in an empty list item: a highlight block holding a paragraph", text);
 
-    // A whole quote, and a whole highlight block, turned into a disclosure: every block in its
-    // content, the title empty, as a group's blocks go (the reader's rule).
-    const boxOver = async (first, last) => {
+    // A whole quote, and a whole highlight block, turned into a disclosure from its own menu: every
+    // block in its content, the title empty, as a group's blocks go (the reader's rule). Its own menu
+    // is its first line's handle's with nothing selected; with all its blocks selected (a box over
+    // them) that handle is theirs since 052-block-looks (heldAt, as their other handles are): the
+    // menu of 已选中 2 块, whose 折叠列表 puts them in one as they are (the group's).
+    const clear = async () => {
       await page.keyboard.press("Escape");
       await page.mouse.click(4, 4);
+    };
+    const boxOver = async (first, last) => {
+      await clear();
       const top = await rectOf(t, first, true);
       const bottom = await rectOf(t, last);
       const left = await page.evaluate(() => document.querySelector("main > p").getBoundingClientRect().left);
       await drawBox(t, { x: left - 60, y: top.top + 3 }, { x: left + 80, y: (bottom.top + bottom.bottom) / 2 });
     };
-    for (const [label, first, last, before, inner] of [
-      ["a whole quote", "引一", "引二", "<blockquote><p>引一</p><p>引二</p></blockquote>", "<p>引一</p><p>引二</p>"],
-      ["a whole highlight block", "高一", "高二", '<div class="doc-panel"><div class="doc-icon">💡</div><p>高一</p><p>高二</p></div>', "<p>高一</p><p>高二</p>"],
+    const menuTitle = () => page.evaluate(() => document.querySelector(".ge-pop .ge-pop-title")?.textContent ?? null);
+    for (const [label, first, last, before, inner, tag] of [
+      ["a whole quote", "引一", "引二", "<blockquote><p>引一</p><p>引二</p></blockquote>", "<p>引一</p><p>引二</p>", "blockquote"],
+      ["a whole highlight block", "高一", "高二", '<div class="doc-panel"><div class="doc-icon">💡</div><p>高一</p><p>高二</p></div>', "<p>高一</p><p>高二</p>", "div"],
     ]) {
       await boxOver(first, last);
+      await menuOf(first);
+      const boxed = { selected: await selected(), title: await menuTitle() };
+      t.check(JSON.stringify(boxed.selected) === JSON.stringify([`p:${first}`, `p:${last}`]) && boxed.title === "已选中 2 块", `${label}'s blocks selected by a box: its first line's handle opens their menu`, JSON.stringify(boxed));
+      await clear();
       const was = await file();
       await menuOf(first);
+      t.check(JSON.stringify(await selected()) === JSON.stringify([`${tag}:${first}${last}`]), `${label}, nothing selected: its first line's handle opens its own menu`, JSON.stringify(await selected()));
       await pick("折叠列表");
       await t.settle();
       text = await file();
@@ -24751,8 +24862,8 @@ let second = 2;
   },
 
   // Which blocks take a color (registry.mjs COLOR_FAMILIES, the user's): the 颜色 row of the block
-  // menu for text, a callout, a code block and a file, none for a formula block, a bookmark, a quote,
-  // a divider or a table; a background picked for a callout and a code block is written as the kit's
+  // menu for text, a callout, a code block, a file and a quote (its paragraphs': looksHeld, 0.5.2), none for a formula block,
+  // a bookmark, a divider or a table; a background picked for a callout and a code block is written as the kit's
   // class and drawn in the block's own look, and they offer no text color; a file takes both, as a
   // text block does (the user's of 2026-11-24): its figure's fill and its name's color.
   async colorKinds(t) {
@@ -24791,7 +24902,7 @@ let second = 2;
       return { background: style.backgroundColor, color: style.color };
     }, selector);
     // What the block menu offers: a color for the kinds that take one.
-    for (const [selector, takes] of [["main > p", true], ["main .doc-callout", true], ["main .doc-code", true], ["main .doc-math-block", false], ["main figure.doc-file", true], ["main figure.doc-bookmark", false], ["main > blockquote", false], ["main > hr", false], ["main table", false]]) {
+    for (const [selector, takes] of [["main > p", true], ["main .doc-callout", true], ["main .doc-code", true], ["main .doc-math-block", false], ["main figure.doc-file", true], ["main figure.doc-bookmark", false], ["main > blockquote", true], ["main > hr", false], ["main table", false]]) {
       const rows = await openBlockMenu(t, selector, { dy: 10 });
       t.check(rows.some((row) => row.text === "颜色") === takes, `${selector}: 颜色 ${takes ? "is" : "is not"} in its block menu`, JSON.stringify(rows));
       await page.keyboard.press("Escape");
@@ -24854,9 +24965,206 @@ let second = 2;
     await page.mouse.move(5, 5);
     t.check(own.rect.every((side, index) => Math.abs(side - fill.rect[index]) <= 1) && Math.abs(own.corner - fill.corner) <= 0.5 && hovered.lit !== "rgba(0, 0, 0, 0)" && Math.abs(hovered.hover - fill.corner) <= 0.5,
       "a file's fill is its own rectangle, where its selection lies, as round; under the pointer its row's fill as round", JSON.stringify({ own, fill, hovered }));
-    // A quote, which takes none, has none.
+    // A quote, which takes none of its own (its paragraphs do), has none.
     t.check(!(await body()).includes("<blockquote class="), "a quote takes no color class", await body());
     await checkOverlays(t, "nothing stray");
+  },
+
+  // 颜色 › and 对齐与缩进 › for several selected blocks (0.5.2, the user's of 2026-12-21: "对于支持颜色或缩进的块，如果被多选了，那么手柄
+  // 选项卡里面应该也要有对应的功能，当然如果选中的里面有不支持的那么就没有对应的功能"). A container whose first line acts for it (a
+  // highlight block, a quote) has there the handle of its first block when that block is selected with others (handle/ heldAt):
+  // its menu is theirs, 已选中 2 块 with both rows, a pick for both, one undo step, a drag from it taking them all. A whole list,
+  // a flowchart and a quote count as their items, nodes and paragraphs (registry.mjs looksHeld): a paragraph and a list 颜色 ›
+  // on the paragraph and each item (an item it holds colored with it), a heading and a quote 对齐与缩进 › on the heading and each
+  // paragraph, undone in one step that selects the two again; a quote of one paragraph has both rows of its own; a paragraph and
+  // a whole flowchart a menu that opens (convert.mjs memberTargets threw) and a background on each node. A divider among them:
+  // neither row. An export and the read-only page draw them.
+  async groupLooks(t) {
+    const { page } = t;
+    await t.agentEdit(pageOf("多选", `<p>前段</p>
+    <h2>标题</h2>
+    <blockquote><p>引一</p><p>引二</p></blockquote>
+    <div class="doc-panel"><p>高一</p><p>高二</p></div>
+    <blockquote><p>单引</p></blockquote>
+    <p>表前</p>
+    <ul><li>项一</li><li>项二<ul><li>子项</li></ul></li></ul>
+    <p>流前</p>
+    <ol class="doc-flow"><li><p><strong>节一</strong></p></li><li><p><strong>节二</strong></p></li></ol>
+    <hr>
+    <p>尾段</p>`));
+    await t.open();
+    const body = async () => (await t.read()).replace(/ data-block-id="[^"]*"/g, "").match(/<\/header>([\s\S]*)<\/main>/)[1].replace(/\s+/g, " ").replace(/> </g, "><").trim();
+    const picked = () => page.evaluate(() => window.__gallerySelected().map((node) => `${node.getAttribute("data-ge-unit-kind")}:${node.textContent.trim().slice(0, 2)}`).join());
+    const rowsOf = (rows) => rows.filter((row) => !row.type).map((row) => row.text);
+    const title = () => page.evaluate(() => document.querySelector(".ge-pop .ge-pop-title")?.textContent ?? null);
+    const undo = async () => { await t.combo("Control", "z"); await t.settle(); };
+    const redo = async () => { await t.combo("Control", "y"); await t.settle(); };
+    const clear = async () => {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => { getSelection().removeAllRanges(); document.activeElement?.blur?.(); });
+      await page.mouse.move(5, 5);
+      await t.sleep(150);
+    };
+    // The block holding `words` selected, then the one after it (↓) or before it (↑) too.
+    const pair = async (words, key = "ArrowDown") => {
+      await clear();
+      await t.caret(words, { where: "start" });
+      await page.keyboard.press("Escape");
+      await page.keyboard.down("Shift");
+      await page.keyboard.press(key);
+      await page.keyboard.up("Shift");
+      await t.sleep(150);
+    };
+    // A box from the page's margin over the block holding `words` (with Shift: added to what is selected).
+    const boxOver = async (words, shift = false) => {
+      const at = await page.evaluate((words) => {
+        const units = [...document.querySelectorAll("main [data-ge-unit-kind]")].filter((node) => node.textContent.includes(words) && node.getClientRects().length > 0);
+        const node = units.find((each) => !units.some((other) => other !== each && each.contains(other)));
+        node.scrollIntoView({ block: "center" });
+        return node.getBoundingClientRect().toJSON();
+      }, words);
+      if (shift) await page.keyboard.down("Shift");
+      await drawBox(t, { x: at.left - 60, y: at.top + 2 }, { x: at.left + 80, y: (at.top + at.bottom) / 2 });
+      if (shift) await page.keyboard.up("Shift");
+    };
+
+    // Ctrl+A twice in a highlight block: its two paragraphs. From its first line's handle, their menu: 颜色 › (text and
+    // background) and 对齐与缩进 ›, each a pick for both.
+    await t.caret("高一", { where: "end" });
+    await t.combo("Control", "a");
+    await t.sleep(150);
+    await t.combo("Control", "a");
+    await t.sleep(150);
+    const inPanel = await picked();
+    const panelRows = rowsOf(await openBlockMenu(t, "main .doc-panel", { dy: 10 }));
+    const panelTitle = await title();
+    const panelColors = await pickInMenu(t, "颜色", "红色文本");
+    let text = await body();
+    t.check(inPanel === "paragraph:高一,paragraph:高二" && panelTitle === "已选中 2 块" && panelRows.includes("对齐与缩进") && panelColors.titles.includes("文本颜色") && panelColors.titles.includes("背景颜色")
+      && text.includes('<p class="doc-text-red">高一</p><p class="doc-text-red">高二</p>'),
+      "a highlight block's two paragraphs selected: its first line's handle opens their menu, 颜色 › on both", JSON.stringify({ inPanel, panelTitle, panelRows, titles: panelColors.titles, text }));
+    await openBlockMenu(t, "main .doc-panel", { dy: 10 });
+    await pickInMenu(t, "对齐与缩进", "居中对齐");
+    const centred = /<p class="[^"]*doc-align-center[^"]*">高一<\/p><p class="[^"]*doc-align-center[^"]*">高二<\/p>/;
+    text = await body();
+    t.check(centred.test(text) && (await picked()) === inPanel, "对齐与缩进 › 居中对齐: both centred, both still selected", JSON.stringify({ text, picked: await picked() }));
+    // A drag from that handle takes both (cancelled by Esc: nothing moved).
+    const grip = await page.evaluate(() => {
+      const rect = document.querySelector("main .doc-panel").getBoundingClientRect();
+      return { x: rect.left + 20, y: rect.top + 10 };
+    });
+    await page.mouse.move(grip.x, grip.y);
+    await t.sleep(250);
+    const handle = await page.$eval(".ge-handle .ge-grip", (node) => { const rect = node.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; });
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 2, handle.y + 30, { steps: 6 });
+    await t.sleep(150);
+    const dragged = await page.evaluate(() => [...document.querySelectorAll("main [data-ge-dragging]")].map((node) => node.textContent.trim()).join());
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await t.sleep(150);
+    t.check(dragged === "高一,高二" && centred.test(await body()), "a drag from it takes both paragraphs", JSON.stringify({ dragged }));
+    await undo();
+    text = await body();
+    t.check(text.includes('<p class="doc-text-red">高一</p><p class="doc-text-red">高二</p>') && (await picked()) === inPanel, "one undo step: both as they were, both selected", JSON.stringify({ text, picked: await picked() }));
+    await redo();
+
+    // A paragraph, then (Shift) a quote's first paragraph, boxed: from the quote's first line, their menu.
+    await clear();
+    await boxOver("前段");
+    await boxOver("引一", true);
+    const boxed = await picked();
+    const quoteRows = rowsOf(await openBlockMenu(t, "main > blockquote", { dy: 10 }));
+    const quoteTitle = await title();
+    await page.keyboard.press("Escape");
+    t.check(boxed === "paragraph:前段,paragraph:引一" && quoteTitle === "已选中 2 块" && quoteRows.includes("对齐与缩进") && quoteRows.includes("颜色") && (await picked()) === boxed,
+      "a quote's first paragraph selected with a paragraph: its first line's handle opens their menu", JSON.stringify({ boxed, quoteTitle, quoteRows }));
+
+    // A heading and a whole quote: 对齐与缩进 › on the heading and each paragraph, one undo step selecting the two again.
+    await pair("标题");
+    const withQuote = await picked();
+    const headingRows = rowsOf(await openBlockMenu(t, ":selected"));
+    await pickInMenu(t, "对齐与缩进", "居中对齐");
+    text = await body();
+    const quoteCentred = text.includes('<h2 class="doc-align-center">标题</h2><blockquote><p class="doc-align-center">引一</p><p class="doc-align-center">引二</p></blockquote>');
+    await undo();
+    const quoteUndone = await body();
+    const reselected = await picked();
+    await redo();
+    t.check(withQuote === "heading:标题,quote:引一" && headingRows.includes("对齐与缩进") && headingRows.includes("颜色") && quoteCentred && quoteUndone.includes("<h2>标题</h2><blockquote><p>引一</p><p>引二</p></blockquote>") && reselected === withQuote,
+      "a heading and a quote: both rows, 居中对齐 on the heading and each paragraph (none on the quote), one undo step selecting them again", JSON.stringify({ withQuote, headingRows, text, quoteUndone, reselected }));
+
+    // A quote of one paragraph: both rows in its own menu, its paragraph given the pick.
+    await clear();
+    const singleRows = rowsOf(await openBlockMenu(t, "main > blockquote:nth-of-type(2)", { dy: 10 }));
+    await pickInMenu(t, "颜色", "黄色背景");
+    text = await body();
+    t.check(singleRows.includes("对齐与缩进") && singleRows.includes("颜色") && text.includes('<blockquote><p class="doc-highlight-yellow">单引</p></blockquote>'),
+      "a quote of one paragraph: 颜色 › and 对齐与缩进 › of its own, its paragraph given the color", JSON.stringify({ singleRows, text }));
+
+    // A paragraph and a whole list: 颜色 › (no 对齐), on the paragraph and each item, the item one holds red with it; one undo step.
+    await pair("表前");
+    const withList = await picked();
+    const listRows = rowsOf(await openBlockMenu(t, ":selected"));
+    await pickInMenu(t, "颜色", "红色文本");
+    text = await body();
+    const listRed = text.includes('<p class="doc-text-red">表前</p><ul><li class="doc-text-red">项一</li><li class="doc-text-red">项二<ul><li>子项</li></ul></li></ul>');
+    const inherited = await page.evaluate(() => {
+      const color = (words) => getComputedStyle([...document.querySelectorAll("main li")].find((node) => node.firstChild?.textContent?.trim() === words)).color;
+      return { item: color("项一"), held: color("子项"), plain: getComputedStyle(document.querySelector("main > p")).color };
+    });
+    await undo();
+    const listUndone = await body();
+    await redo();
+    t.check(withList === "paragraph:表前,list:项一" && listRows.includes("颜色") && !listRows.includes("对齐与缩进") && listRed && inherited.held === inherited.item && inherited.item !== inherited.plain
+      && listUndone.includes("<p>表前</p><ul><li>项一</li><li>项二<ul><li>子项</li></ul></li></ul>"),
+      "a paragraph and a list: 颜色 › on the paragraph and each item (the one an item holds red too), no 对齐; one undo step", JSON.stringify({ withList, listRows, text, inherited, listUndone }));
+
+    // A paragraph and a whole flowchart: the menu opens (it threw), 颜色 › on the paragraph and each node.
+    await pair("流前");
+    const withFlow = await picked();
+    const flowRows = await openBlockMenu(t, ":selected");
+    await pickInMenu(t, "颜色", "蓝色背景");
+    text = await body();
+    t.check(withFlow === "paragraph:流前,flowchart:节一" && flowRows.some((row) => row.type) && rowsOf(flowRows).includes("颜色") && !rowsOf(flowRows).includes("对齐与缩进")
+      && (text.match(/<li class="doc-highlight-blue"><p><strong>节[一二]<\/strong><\/p><\/li>/g) ?? []).length === 2 && text.includes('<p class="doc-highlight-blue">流前</p>') && !text.includes('<ol class="doc-flow doc-'),
+      "a paragraph and a flowchart: its menu opens, 颜色 › on the paragraph and each node", JSON.stringify({ withFlow, flowRows, text }));
+
+    // A divider among them: neither row.
+    await pair("尾段", "ArrowUp");
+    const withRule = await picked();
+    const ruleRows = rowsOf(await openBlockMenu(t, ":selected"));
+    await page.keyboard.press("Escape");
+    t.check(withRule === "rule:,paragraph:尾段" && ruleRows.some((row) => row.startsWith("删除")) && !ruleRows.includes("颜色") && !ruleRows.some((row) => row.startsWith("对齐")), "a divider and a paragraph: no 颜色, no 对齐", JSON.stringify({ withRule, ruleRows }));
+    await clear();
+
+    // An export and the read-only page draw them.
+    await t.settle();
+    const drawn = (reader) => reader.evaluate(() => {
+      const find = (words) => [...document.querySelectorAll("main p, main h2, main li")].find((node) => node.firstChild?.textContent?.trim() === words || node.textContent.trim() === words);
+      const style = (words) => getComputedStyle(find(words));
+      const plain = style("前段").color;
+      return {
+        panel: ["高一", "高二"].every((words) => style(words).textAlign === "center" && style(words).color !== plain),
+        quote: ["标题", "引一", "引二"].every((words) => style(words).textAlign === "center"),
+        list: ["表前", "项一", "子项"].every((words) => style(words).color === style("高一").color),
+        single: style("单引").backgroundColor !== "rgba(0, 0, 0, 0)",
+        nodes: [...document.querySelectorAll("main ol.doc-flow > li")].every((node) => getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)"),
+      };
+    });
+    const exported = t.exportReport();
+    const address = t.url();
+    await page.goto(exported, { waitUntil: "load" });
+    await page.waitForSelector("[data-doc-ready]", { timeout: 15000 });
+    const inExport = await drawn(page);
+    await page.goto(`${address}?present`, { waitUntil: "load" });
+    await page.waitForSelector("main ol.doc-flow > li", { timeout: 15000 });
+    await t.sleep(300);
+    const inPresent = await drawn(page);
+    const editing = await page.evaluate(() => document.documentElement.hasAttribute("data-ge-editing"));
+    t.check(Object.values(inExport).every(Boolean) && Object.values(inPresent).every(Boolean) && !editing, "an export and the read-only page: centred, colored, the nodes' backgrounds", JSON.stringify({ inExport, inPresent, editing }));
   },
 
   // A background on words (base.css --doc-mark, the user's of 2026-11-06): each of the nine a step
@@ -24945,7 +25253,7 @@ let second = 2;
   // palette's blue, as one given that blue; a text color its words only, the line its fill's. Selected, its
   // fill lies 6px past its square box, 6px round (--doc-box-reach). 颜色 › on it has no 默认背景:
   // 蓝色背景 is ringed for none, and picking it takes the class away (an undo step, as any pick).
-  // Its type's icon is a box whose left side is a thick bar.
+  // Its type's icon is a bar beside a circle with an exclamation mark (the user's of 2026-12-21: the same in all three kinds of document).
   async calloutLook(t) {
     const { page } = t;
     const { COLORS } = await import("../../src/shared/colors.mjs");
@@ -24991,7 +25299,7 @@ let second = 2;
     // before it, theirs apart.
     await openBlockMenu(t, "main > .doc-callout", { dy: 10 });
     const icon = await page.evaluate(() => document.querySelector('.ge-pop .ge-type[aria-label="提示块"] svg')?.innerHTML ?? null);
-    t.check(Boolean(icon?.includes('fill="currentColor"')) && icon.includes("<rect"), "its type's icon: a box whose left side is a thick bar", icon);
+    t.check(Boolean(icon?.includes("<circle")) && /<path d="M4\.75 4\.5v11"/.test(icon) && !icon.includes("<rect"), "its type's icon: a bar beside a circle with an exclamation mark", icon);
     await page.keyboard.press("Escape");
     const wrap = await page.evaluate(() => {
       const callout = document.querySelector("main > .doc-callout");
@@ -29842,6 +30150,11 @@ ${Array.from({ length: 10 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
     await page.mouse.up();
     t.check(crossing && !cancelled, "text selected across blocks, then the pointer cancelled: the page's own selection is over", JSON.stringify({ crossing, cancelled }));
     await page.keyboard.press("Escape");
+    // Esc selects those blocks; the format bar shown for their text goes a task later, with the new
+    // selection. Till then it stands over the highlight block below, and the one move onto 高二 next
+    // would land on its 文本 button: no handle, none till the pointer moves again.
+    await page.waitForFunction(() => !document.querySelector(".ge-format:not([hidden])"), { timeout: 2000 }).catch(() => {});
+    t.check(await page.evaluate(() => !document.querySelector(".ge-format:not([hidden])")), "Esc on text selected across blocks: the format bar goes");
 
     // The second block of a highlight block dragged to above its icon (the first one's handle is the
     // highlight block's): the icon is no place of its own, so the place is right after it: the line
@@ -35402,7 +35715,7 @@ function score(count: number) {
     let text = await t.read();
     t.check(/<div class="doc-code-title"[^>]*>src\/score\.ts（新）<\/div>/.test(text), "its title is saved as typed", text.match(/[^\n]*doc-code-title[^\n]*/)?.[0]);
 
-    // Folded by its arrow: only the header shows; saved as a class; undone.
+    // Folded by its arrow: only the header shows; the reader's (0.5.2: data-ge-view-fold, never the file's class), no undo step.
     const press = async (selector) => {
       const at = await page.evaluate((block, selector) => {
         const rect = document.querySelector(block).querySelector(selector).getBoundingClientRect();
@@ -35428,7 +35741,7 @@ function score(count: number) {
     const languageFill = await page.evaluate((block) => getComputedStyle(document.querySelector(block).querySelector(".doc-code-language")).backgroundColor, block);
     t.check(languageFill !== "rgba(0, 0, 0, 0)" && languageFill !== "transparent", "its language button takes the hover fill under the pointer", languageFill);
     await press(".doc-code-fold");
-    const folded = await page.evaluate((block) => { const node = document.querySelector(block); return { on: node.classList.contains("doc-code--folded"), pre: getComputedStyle(node.querySelector(":scope > pre")).display }; }, block);
+    const folded = await page.evaluate((block) => { const node = document.querySelector(block); return { on: node.getAttribute("data-ge-view-fold") === "1", pre: getComputedStyle(node.querySelector(":scope > pre")).display }; }, block);
     t.check(folded.on && folded.pre === "none", "the arrow folds it to its header", JSON.stringify(folded));
     // Folded, its language and copy show only while the pointer is over it, as when open
     // (codeFoldedTools holds it in the exported file too); its language is not picked then.
@@ -35442,23 +35755,20 @@ function score(count: number) {
     t.check(away === "0" && under === "1" && !picker, "folded: its language and copy only under the pointer, its language not picked", JSON.stringify({ away, under, picker }));
     await t.settle();
     text = await t.read();
-    t.check(/<div class="doc-code doc-code--folded"/.test(text), "saved as a class of the block");
-    await t.combo("Control", "z");
-    await t.settle();
-    text = await t.read();
-    t.check(!text.includes("doc-code--folded") && !(await page.evaluate((block) => document.querySelector(block).classList.contains("doc-code--folded"), block)), "undo unfolds it, in the file too");
+    t.check(!text.includes("doc-code--folded") && !text.includes("data-ge-view"), "never in the file (the reader's reading state)");
+    await press(".doc-code-fold");
+    t.check(await page.evaluate((block) => !document.querySelector(block).hasAttribute("data-ge-view-fold") && getComputedStyle(document.querySelector(block).querySelector(":scope > pre")).display !== "none", block), "the arrow again unfolds it");
 
-    // Its code clicked into (open for editing), the arrow still folds it away; undone.
+    // Its code clicked into (open for editing), the arrow still folds it away; again, it unfolds.
     await press(":scope > pre");
     const opened = await page.evaluate((block) => document.activeElement === document.querySelector(block).querySelector(':scope > pre > code[data-ge-kind="code"]'), block);
     await press(".doc-code-fold");
-    const foldedOpen = await page.evaluate((block) => { const node = document.querySelector(block); return { on: node.classList.contains("doc-code--folded"), pre: getComputedStyle(node.querySelector(":scope > pre")).display }; }, block);
+    const foldedOpen = await page.evaluate((block) => { const node = document.querySelector(block); return { on: node.getAttribute("data-ge-view-fold") === "1", pre: getComputedStyle(node.querySelector(":scope > pre")).display }; }, block);
     t.check(opened && foldedOpen.on && foldedOpen.pre === "none", "its code clicked into first, the arrow still folds it away", JSON.stringify({ opened, ...foldedOpen }));
-    await t.combo("Control", "z");
-    await t.settle();
+    await press(".doc-code-fold");
 
     // Its long lines wrap, a line's number at its first row; the wrap button scrolls them instead
-    // (saved as a class), each line one row.
+    // (the reader's: data-ge-view-wrap, never in the file), each line one row.
     await press(":scope > pre");
     await t.combo("Control", "End");
     await t.press("Enter");
@@ -35477,7 +35787,9 @@ function score(count: number) {
     await t.settle();
     text = await t.read();
     const scrolled = await rows();
-    t.check(/<div class="doc-code doc-code--nowrap"/.test(text) && scrolled.rows === scrolled.lines && scrolled.numbers === scrolled.lines, "the wrap button scrolls its long lines instead, saved as a class", JSON.stringify(scrolled));
+    const viewWrap = await page.evaluate((block) => document.querySelector(block).getAttribute("data-ge-view-wrap"), block);
+    t.check(!text.includes("doc-code--nowrap") && viewWrap === "0" && scrolled.rows === scrolled.lines && scrolled.numbers === scrolled.lines, "the wrap button scrolls its long lines instead, not in the file", JSON.stringify({ ...scrolled, viewWrap }));
+    await press(".doc-code-wrap");
 
     // Its language: the label opens the menu (自动识别 current, the language it looks like beside
     // it), its search field focused; "py" and Enter pick Python, saved and shown; undone, 自动识别 again.
@@ -35507,12 +35819,12 @@ function score(count: number) {
     t.check(into.kind === "code" && into.text.startsWith("export function"), "Enter in its title goes into its code", JSON.stringify(into));
 
     // Its code open: the arrow beside line 1 (a brace's content) folds lines 2-4, their numbers gone
-    // from the gutter, "…" after line 1; saved; undone.
+    // from the gutter, "…" after line 1; the reader's (data-ge-view-lines), never in the file; again, unfolded.
     const folds = () => page.evaluate((block) => {
       const node = document.querySelector(block);
       const host = node.querySelector(':scope > pre > code[data-ge-kind="code"]');
       return {
-        attribute: node.getAttribute("data-folded-lines"),
+        attribute: node.getAttribute("data-ge-view-lines") ?? node.getAttribute("data-folded-lines"),
         hidden: host ? [...host.children].flatMap((line, index) => getComputedStyle(line).display === "none" ? [index + 1] : []) : null,
         numbers: [...node.querySelectorAll(".ge-code-number")].slice(0, 3).map((number) => number.textContent),
         arrows: [...node.querySelectorAll(".ge-code-fold")].map((arrow) => Number(arrow.getAttribute("data-line")) + 1),
@@ -35547,12 +35859,12 @@ function score(count: number) {
     await t.settle();
     text = await t.read();
     state = await folds();
-    t.check(state.attribute === "1" && state.hidden.join() === "2,3,4" && state.numbers.join() === "1,5,6" && /<div class="doc-code[^>]* data-folded-lines="1"/.test(text), "the arrow folds its structure: lines 2-4 hidden, saved", JSON.stringify(state));
-    await t.combo("Control", "z");
+    t.check(state.attribute === "1" && state.hidden.join() === "2,3,4" && state.numbers.join() === "1,5,6" && !text.includes("data-folded-lines"), "the arrow folds its structure: lines 2-4 hidden, not in the file", JSON.stringify(state));
+    await press(".ge-code-fold");
     await t.settle();
     text = await t.read();
     state = await folds();
-    t.check(state.attribute === null && state.hidden.length === 0 && !text.includes("data-folded-lines"), "undone, in the file too", JSON.stringify(state));
+    t.check(state.attribute === null && state.hidden.length === 0 && !text.includes("data-folded-lines"), "again: unfolded", JSON.stringify(state));
 
     // Folded again, Enter at the end of line 1 (inside its structure) opens it; undoing the Enter folds it again.
     await press(".ge-code-fold");
@@ -35571,7 +35883,7 @@ function score(count: number) {
     await t.combo("Control", "z");
     state = await folds();
     t.check(state.attribute === "1" && state.hidden.join() === "2,3,4", "undoing the Enter folds it again", JSON.stringify(state));
-    await t.combo("Control", "z");
+    await press(".ge-code-fold");
     await t.settle();
 
     // Its code not open (the kit's lines): the arrow folds it, opening nothing; "…" unfolds it.
@@ -35587,11 +35899,11 @@ function score(count: number) {
       const node = document.querySelector(block);
       return { open: !node.querySelector(":scope > pre[data-ge-code]"), hidden: [...node.querySelectorAll(".doc-code-line")].flatMap((line, index) => getComputedStyle(line).display === "none" ? [index + 1] : []) };
     }, block);
-    t.check(!kitFolded.open && kitFolded.hidden.join() === "2,3,4" && /data-folded-lines="1"/.test(text), "not open, the arrow folds it, opening nothing; saved", JSON.stringify(kitFolded));
+    t.check(!kitFolded.open && kitFolded.hidden.join() === "2,3,4" && !text.includes("data-folded-lines"), "not open, the arrow folds it, opening nothing; not in the file", JSON.stringify(kitFolded));
     await press(".doc-code-line-more");
     await t.settle();
     text = await t.read();
-    t.check(!text.includes("data-folded-lines") && (await page.evaluate((block) => document.querySelectorAll(block + " .doc-code-line--hidden").length, block)) === 0, "\"…\" unfolds it, saved");
+    t.check(!text.includes("data-folded-lines") && (await page.evaluate((block) => document.querySelectorAll(block + " .doc-code-line--hidden").length, block)) === 0, "\"…\" unfolds it");
     await checkOverlays(t, "nothing stray");
 
     // An excerpt (data-line-start, as an Agent writes one): its range of lines beside its title, the
@@ -35927,6 +36239,183 @@ const name = "中文名字";</code></pre></div>
     const result = { state: await t.state(), file: await filed("code") };
     t.check(result.state === "saved" && result.file === before.replace("中文中丙", "中文中丙丁"), "code: no compositionend, Ctrl+S as a 229 key: saved", JSON.stringify(result));
     await page.evaluate(() => window.removeEventListener("compositionend", window.__swallow, true));
+  },
+
+  // A reader's reading state on a Gallery document (0.5.2, 03 §4; docs/editor.md "Reading state"): a code block folded, its long
+  // lines scrolled, a structure folded, its frame dragged shorter, an Agent's fold opened, a disclosure its file opens closed. No
+  // commit is asked, the file's bytes, time and history are as they were, Ctrl+Z undoes none of it; the page opened again: as the
+  // reader left it; another document of the same blocks: as its file says. The code typed into while its state stands: the file's
+  // classes as they were (the Agent's fold kept, none of the reader's); the disclosure's title typed: its file's open kept; the
+  // folded block copied: pasted as its file has it.
+  async codeViewState(t) {
+    const { page } = t;
+    const code = ["function total(items) {", "  let sum = 0;", "  for (const item of items) sum += item;", "  return sum;", "}", ...Array.from({ length: 60 }, (_, index) => `const value${index + 1} = ${index + 1};`)].join("\n");
+    const BODY = `
+    <header class="doc-header"><h1 class="doc-title">阅读状态</h1></header>
+    <p>前文</p>
+    <div class="doc-code" data-language="js"><div class="doc-code-title">a.js</div><pre><code>${code}</code></pre></div>
+    <div class="doc-code doc-code--folded" data-language="js"><div class="doc-code-title">b.js</div><pre><code>let b = 2;</code></pre></div>
+    <details class="doc-details" open><summary><span class="doc-details-summary-label">默认展开</span></summary><div class="doc-details-content"><p>里面的字</p></div></details>
+    <p>尾段</p>`;
+    const fill = (text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>${BODY}</main>`);
+    await t.agentEdit(fill);
+    await t.open();
+    const stamp = async (slug) => {
+      const file = t.path(slug);
+      return `${createHash("sha256").update(await fs.readFile(file)).digest("hex")} ${(await fs.stat(file)).mtimeMs}`;
+    };
+    const versions = (slug) => page.evaluate(async ({ project, id }) => {
+      const { token } = await (await fetch("/__gallery/workspace/info")).json();
+      const response = await fetch(`/~${project}/__gallery/edit/history`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gallery-Token": token }, body: JSON.stringify({ slug: id, action: "versions", all: true }) });
+      return (await response.json()).versions?.length ?? -1;
+    }, { project: t.project, id: t.fileId(slug) });
+    const commits = [];
+    const listen = (request) => { if (request.url().includes("/__gallery/edit/commit")) commits.push(request.url()); };
+    page.on("request", listen);
+    const center = (title, selector) => page.evaluate((title, selector) => {
+      const node = [...document.querySelectorAll("main .doc-code")].find((each) => each.querySelector(":scope > .doc-code-title")?.textContent === title);
+      const part = selector ? node.querySelector(selector) : node;
+      part.scrollIntoView({ block: "center" });
+      const rect = part.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, bottom: rect.bottom, left: rect.left, width: rect.width };
+    }, title, selector);
+    const press = async (title, selector) => {
+      const block = await center(title);
+      await page.mouse.move(block.x, block.y, { steps: 3 });
+      await t.sleep(150);
+      const at = await center(title, selector);
+      await page.mouse.move(at.x, at.y, { steps: 3 });
+      await t.sleep(150);
+      await page.mouse.click(at.x, at.y);
+      await t.sleep(250);
+    };
+    const stateOf = (title) => page.evaluate((title) => {
+      const node = [...document.querySelectorAll("main .doc-code")].find((each) => each.querySelector(":scope > .doc-code-title")?.textContent === title);
+      const pre = node.querySelector(":scope > pre");
+      return {
+        fold: node.getAttribute("data-ge-view-fold"), wrap: node.getAttribute("data-ge-view-wrap"), lines: node.getAttribute("data-ge-view-lines"), height: node.getAttribute("data-ge-view-height"),
+        shown: getComputedStyle(pre).display !== "none", tall: Math.round(pre.getBoundingClientRect().height),
+        hidden: [...node.querySelectorAll(".doc-code-line")].filter((line) => getComputedStyle(line).display === "none").length,
+        classes: node.className,
+      };
+    }, title);
+    const detailsOpen = () => page.evaluate(() => document.querySelector("main details.doc-details").open);
+    const before = { stamp: await stamp(), versions: await versions() };
+    t.check(before.versions >= 1, "its history holds versions", JSON.stringify(before));
+
+    // a.js: its long lines scrolled, line 1's structure folded, its frame dragged 300px shorter, then folded to its header.
+    await press("a.js", ".doc-code-wrap");
+    await press("a.js", ".doc-code-line-fold");
+    const tall = (await stateOf("a.js")).tall;
+    // Its bottom edge in the window (the block taller than half of it), the pointer coming over the block first.
+    const edge = await page.evaluate(() => {
+      const node = [...document.querySelectorAll("main .doc-code")].find((each) => each.querySelector(":scope > .doc-code-title")?.textContent === "a.js");
+      node.scrollIntoView({ block: "end" });
+      scrollBy(0, 200);
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, bottom: rect.bottom };
+    });
+    await page.mouse.move(edge.x, edge.bottom - 40, { steps: 3 });
+    await t.sleep(150);
+    await page.mouse.move(edge.x, edge.bottom + 2, { steps: 2 });
+    await t.sleep(250);
+    await page.mouse.down();
+    await page.mouse.move(edge.x, edge.bottom - 150, { steps: 4 });
+    await page.mouse.move(edge.x, edge.bottom - 300, { steps: 4 });
+    await t.sleep(100);
+    await page.mouse.up();
+    await t.sleep(300);
+    let a = await stateOf("a.js");
+    t.check(a.wrap === "0" && a.lines === "1" && a.height === "px" && a.hidden === 3 && a.tall < tall - 200, "a.js: scrolled, its structure folded, its frame shorter, each the reader's", JSON.stringify({ a, tall }));
+    await press("a.js", ".doc-code-fold");
+    // b.js, which the Agent wrote folded: opened. The disclosure its file has open: closed.
+    await press("b.js", ".doc-code-fold");
+    await page.evaluate(() => document.querySelector("main details.doc-details > summary").scrollIntoView({ block: "center" }));
+    const summary = await page.evaluate(() => { const rect = document.querySelector("main details.doc-details > summary").getBoundingClientRect(); return { x: rect.left + 6, y: rect.top + rect.height / 2 }; });
+    await page.mouse.click(summary.x, summary.y);
+    await t.sleep(300);
+    a = await stateOf("a.js");
+    let b = await stateOf("b.js");
+    t.check(a.fold === "1" && !a.shown && b.fold === "0" && b.shown && b.classes.includes("doc-code--folded") && !(await detailsOpen()), "a.js folded, b.js opened (its class kept), the disclosure closed", JSON.stringify({ a, b }));
+    // Ctrl+Z: none of it undone.
+    await t.caret("尾段");
+    await t.combo("Control", "z");
+    await t.sleep(400);
+    a = await stateOf("a.js");
+    b = await stateOf("b.js");
+    t.check(a.fold === "1" && b.fold === "0" && !(await detailsOpen()), "Ctrl+Z undoes none of it", JSON.stringify({ a, b }));
+    // The page idle: no commit asked, the file and its history as they were.
+    await t.sleep(1500);
+    const after = { stamp: await stamp(), versions: await versions() };
+    t.check(commits.length === 0 && after.stamp === before.stamp && after.versions === before.versions, "no commit asked; the file's bytes, time and history as they were", JSON.stringify({ commits, before, after }));
+    // Kept in this browser alone, by the document's key and each block's.
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("gallery-edit:view-state") ?? "null"));
+    const entries = Object.values(kept?.docs ?? {})[0] ?? {};
+    t.check(Object.keys(kept?.docs ?? {}).length === 1 && Object.keys(entries).length === 3, "kept in localStorage's gallery-edit:view-state: the three blocks", JSON.stringify(kept));
+
+    // Opened again: as the reader left it.
+    await t.open();
+    a = await stateOf("a.js");
+    b = await stateOf("b.js");
+    t.check(a.fold === "1" && a.wrap === "0" && a.lines === "1" && a.height === "px" && !a.shown && b.fold === "0" && b.shown && !(await detailsOpen()), "opened again: as the reader left it", JSON.stringify({ a, b }));
+    await press("a.js", ".doc-code-fold");
+    a = await stateOf("a.js");
+    t.check(a.shown && a.hidden === 3 && a.tall < tall - 200, "a.js unfolded: its structure still folded, its frame still shorter", JSON.stringify(a));
+    t.check(commits.length === 0 && (await stamp()) === before.stamp, "still no commit, the file as it was", JSON.stringify(commits));
+
+    // Another document of the same blocks: as its file says.
+    t.newReport("other", "另一篇");
+    await t.agentEdit(fill, "other");
+    await t.open("other");
+    a = await stateOf("a.js");
+    b = await stateOf("b.js");
+    t.check(a.fold === null && a.wrap === null && a.lines === null && a.height === null && a.shown && b.fold === null && !b.shown && (await detailsOpen()), "another document: as its file says", JSON.stringify({ a, b }));
+
+    // The code typed into while its state stands (a.js's lines folded and scrolled, b.js opened over its file's fold): the file's
+    // classes as they were, none of the reader's.
+    await t.open();
+    await press("a.js", ":scope > pre");
+    await t.combo("Control", "End");
+    await t.type(" // 加");
+    await press("b.js", ":scope > pre");
+    await t.combo("Control", "End");
+    await t.type(" // 改");
+    await t.caret("默认展开");
+    await t.press("End");
+    await t.type("（改）");
+    await t.settle();
+    let text = await t.read();
+    const tags = text.match(/<div class="doc-code(?: [^"]*)?"[^>]*>/g) ?? []; // the blocks' own, not their titles'
+    t.check(text.includes("value60 = 60; // 加") && text.includes("let b = 2; // 改") && tags.length === 2 && !tags[0].includes("doc-code--") && !tags[0].includes("data-folded-lines") && !tags[0].includes("style") && tags[1].includes("doc-code--folded") && !/data-ge-|--ge-/.test(text),
+      "typed into: the words saved, a.js's tag with none of the reader's state, b.js's keeping the Agent's fold", JSON.stringify(tags));
+    t.check(/<details class="doc-details" open[^>]*><summary><span class="doc-details-summary-label">默认展开（改）<\/span>/.test(text) && !(await detailsOpen()), "the disclosure's title typed in while the reader has it closed: its file's open kept", text.match(/<details[^\n]*/)?.[0]);
+
+    // a.js folded by the reader, copied and pasted after 尾段: pasted as its file has it (open), with none of the reader's state.
+    await press("a.js", ".doc-code-fold");
+    await page.keyboard.press("Escape");
+    await t.sleep(150);
+    const box = await page.evaluate(() => {
+      const node = [...document.querySelectorAll("main .doc-code")].find((each) => each.querySelector(":scope > .doc-code-title")?.textContent === "a.js");
+      node.scrollIntoView({ block: "center" });
+      return node.getBoundingClientRect().toJSON();
+    });
+    await drawBox(t, { x: box.left - 90, y: box.top + 4 }, { x: box.left + 40, y: box.bottom - 4 });
+    await t.combo("Control", "c");
+    await t.sleep(150);
+    await t.caret("尾段");
+    await t.press("End");
+    await t.combo("Control", "v");
+    await t.sleep(400);
+    await t.settle();
+    text = await t.read();
+    const pasted = await page.evaluate(() => {
+      const all = [...document.querySelectorAll("main .doc-code")].filter((each) => each.querySelector(":scope > .doc-code-title")?.textContent === "a.js");
+      const last = all.at(-1);
+      return { count: all.length, fold: last.getAttribute("data-ge-view-fold"), lines: last.getAttribute("data-ge-view-lines"), shown: getComputedStyle(last.querySelector(":scope > pre")).display !== "none" };
+    });
+    const written = (text.match(/<div class="doc-code(?: [^"]*)?"[^>]*>/g) ?? []).filter((tag) => !tag.includes("doc-code--folded"));
+    t.check(pasted.count === 2 && pasted.fold === null && pasted.lines === null && pasted.shown && written.length === 2 && !/data-ge-|--ge-|data-folded-lines|doc-code--nowrap/.test(text), "copied while folded: pasted open, none of the reader's state in the file", JSON.stringify({ pasted, written }));
+    page.off("request", listen);
   },
 
   // A folded code block's toolbar (its language and copy) shows only while the pointer is over the
@@ -40426,7 +40915,8 @@ return delta;</code></pre>
     const shots = process.env.GALLERY_TEST_SHOTS || null;
     t.newReport("menu2", "菜单二");
     // The regular folder row keeps its own four groups (SidebarFolder.tsx folderRowMenu).
-    // The page's top bar has copy, view, reveal/source, transfer, optional preview, layout and facts.
+    // The page's top bar has copy, view, reveal/source, transfer, layout and facts; 隔离预览, an action alone, joins the
+    // transfer group before it (pathEntries.ts moreEntries merges a lone action into the group beside it).
     const rowOf = async (entry) => folderDocRow(t, entry);
     const shape = () => t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-head, .menu .menu-item, .menu .menu-sep, .menu .menu-foot")].map((node) => {
       if (node.classList.contains("menu-head")) return `head:${node.textContent}`;
@@ -40502,7 +40992,7 @@ return delta;</code></pre>
       const top = await shape();
       await shoot("topbar-menu");
       await close();
-      t.check(JSON.stringify(top.slice(0, 16)) === JSON.stringify(["item:复制页面内容", "item:复制底稿路径", "sep", "item:演示视图", "item:历史版本", "sep", "item:在文件夹中显示", "item:切换为源码视图", "sep", "item:导出", "item:转换为", "sep", "item:隔离预览", "sep", "item:字体与布局", "switch:目录"]) && top.filter((entry) => entry === "foot").length === 1 && top[top.length - 1] === "foot" && !top.includes("item:复制本地路径"), "the top bar groups paired copy and source commands, export, layout and facts", JSON.stringify(top));
+      t.check(JSON.stringify(top.slice(0, 15)) === JSON.stringify(["item:复制页面内容", "item:复制底稿路径", "sep", "item:演示视图", "item:历史版本", "sep", "item:在文件夹中显示", "item:切换为源码视图", "sep", "item:导出", "item:转换为", "item:隔离预览", "sep", "item:字体与布局", "switch:目录"]) && top.filter((entry) => entry === "foot").length === 1 && top[top.length - 1] === "foot" && !top.includes("item:复制本地路径"), "the top bar groups paired copy and source commands, export, layout and facts", JSON.stringify(top));
     } finally {
       await fs.rm(path.join(t.root, "menus2"), { recursive: true, force: true, maxRetries: 5 });
     }
@@ -42537,8 +43027,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // page in a workbench: the workbench goes there in the same tab, with no new tab and no frame of
   // its own taken away; what was typed a moment before is in the file and comes back with the way
   // back. A document's new title leaves a link good and the address shows the new one. A link opens
-  // in a tab of its own with Ctrl or the middle button, where the route gives the document's page,
-  // for documents called doc and report too.
+  // in a tab of the window's with Ctrl or the middle button (0.5.2 双链; before, a browser's tab), the
+  // address its link, for documents called doc and report too.
   async pageLinkClick(t) {
     const { page } = t;
     await linkedPages(t);
@@ -42587,30 +43077,44 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(await waitFor(t, async () => (await address()) === `#${t.link("target", "改过的标题")}`), "and the address shows the new title", await address());
     await start();
 
-    // Ctrl and the middle button: a tab of its own, a workbench with the document open, the address
-    // its link, for doc and report too. (The row's 在新标签页打开 that did so too is gone since 2026-12-16: none in its menu.)
-    const opened = (tab, slug, link) => tab.page.waitForFunction((slug, link) => document.querySelector(`iframe.report-frame[src="${slug}"]`)?.contentDocument?.querySelector("[data-doc-ready]") && decodeURIComponent(location.hash) === link, { timeout: 15000 }, pagePath(t, slug), link).then(() => true, () => false);
-    await page.keyboard.down("Control");
-    await clickIn(t, shownFrame(t), ".to-doc");
-    await page.keyboard.up("Control");
-    let tab = await tabs.next();
-    await tab.page.bringToFront();
-    t.check(await opened(tab, "doc", linkTo("doc", "叫 doc 的文档")), "Ctrl+click: a workbench at the document called doc, by its link", tab.page.url());
-    await tabs.close(tab);
-    await page.keyboard.down("Control");
-    await clickIn(t, shownFrame(t), "a.doc-link-mention");
-    await page.keyboard.up("Control");
-    tab = await tabs.next();
-    await tab.page.bringToFront();
-    t.check(await opened(tab, "doc", linkTo("doc", "叫 doc 的文档")), "Ctrl+click on a page block: the same", tab.page.url());
-    await tabs.close(tab);
+    // Ctrl and the middle button: a tab of the window's at the document, the address its link, no browser's tab, for doc and report
+    // too (0.5.2 双链: the browser's workbench tells its pages `tabs` as the desktop app's does; before, a browser's tab with a
+    // workbench of its own). That tab closed, the page's own shown again. (The row's 在新标签页打开 is gone since 2026-12-16.)
+    const windowTabs = () => page.evaluate(async () => {
+      const state = (await import("/src/workbench/app/state/tabs.ts")).tabsStore.get();
+      return { ids: state.tabs.map((tab) => tab.id), slugs: state.tabs.map((tab) => tab.target.slug), active: state.active };
+    });
+    const inTab = async (label, slug, link, press) => {
+      const before = await windowTabs();
+      await press();
+      let now = before;
+      const opened = await waitFor(t, async () => {
+        now = await windowTabs();
+        return now.ids.length === before.ids.length + 1 && now.slugs[now.ids.indexOf(now.active)] === `~${t.project}/${t.fileId(slug)}`;
+      }, 15000);
+      t.check(opened, `${label}: a tab of the window's at its document`, JSON.stringify({ before, now }));
+      t.check(await waitFor(t, async () => (await address()) === link), `${label}: the address its link`, await address());
+      t.check(tabs.waiting === 0, `${label}: no browser's tab`, String(tabs.waiting));
+      await tabs.drop();
+      if (opened) await page.evaluate(async (id) => (await import("/src/workbench/app/state/navigation.ts")).closeTab(id), now.active);
+      t.check(await waitFor(t, async () => (await windowTabs()).active === before.active && (await frameSrc(t)) === pagePath(t), 15000), `${label}: its tab closed, the page shown again`, JSON.stringify({ tabs: await windowTabs(), src: await frameSrc(t) }));
+      await frameReady(t, "sample");
+    };
+    await inTab("Ctrl+click", "doc", linkTo("doc", "叫 doc 的文档"), async () => {
+      await page.keyboard.down("Control");
+      await clickIn(t, shownFrame(t), ".to-doc");
+      await page.keyboard.up("Control");
+    });
+    await inTab("Ctrl+click on a page block", "doc", linkTo("doc", "叫 doc 的文档"), async () => {
+      await page.keyboard.down("Control");
+      await clickIn(t, shownFrame(t), "a.doc-link-mention");
+      await page.keyboard.up("Control");
+    });
     t.check(await shownFrame(t).evaluate(() => getSelection().isCollapsed), "and it selects nothing");
-    const at = await inFrame(t, shownFrame(t), ".to-report");
-    await page.mouse.click(at.x, at.y, { button: "middle" });
-    tab = await tabs.next();
-    await tab.page.bringToFront();
-    t.check(await opened(tab, "report", linkTo("report", "叫 report 的文档")), "a middle click: a workbench at the document called report, its file's name in the link", tab.page.url());
-    await tabs.close(tab);
+    await inTab("a middle click (a document called report, its file's name in the link)", "report", linkTo("report", "叫 report 的文档"), async () => {
+      const at = await inFrame(t, shownFrame(t), ".to-report");
+      await page.mouse.click(at.x, at.y, { button: "middle" });
+    });
     t.check((await frameSrc(t)) === pagePath(t), "the page stays", await frameSrc(t));
     tabs.stop();
   },
@@ -42758,7 +43262,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(await waitRows(1), "the next character typed does");
     await t.press("Escape");
 
-    // A link to a document: its title in the field, its address kept.
+    // A link to a document: its address as its file writes it in the field (0.5.2; its title before), 346px; the copy the whole address.
     await page.evaluate(() => {
       window.__copied = [];
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.__copied.push(text); } } });
@@ -42767,7 +43271,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.caret("已有的", { after: "到目标" });
     await t.combo("Control", "k");
     await page.waitForFunction(() => document.querySelector(".ge-link input")?.value, { timeout: 3000 });
-    t.check((await page.$eval(".ge-link input", (input) => input.value)) === "目标页", "a link to a page shows the page's title", await page.$eval(".ge-link input", (input) => input.value));
+    const held = await page.evaluate(() => ({ value: document.querySelector(".ge-link input").value, width: document.querySelector(".ge-link").getBoundingClientRect().width }));
+    t.check(held.value === hrefOf(t, "target", "plainone") && held.width === 346, "a link to a page shows its address as the file writes it, in a card 346 wide", JSON.stringify(held));
     await clickControl(t, '.ge-link button[aria-label="复制链接"]');
     t.check((await page.evaluate(() => window.__copied.join())) === `${origin}/#${t.link("target")}/plainone`, "the copy button copies the whole address, by the link", await page.evaluate(() => window.__copied.join()));
     await t.press("Enter");
@@ -43308,7 +43813,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await client.send("Input.insertText", { text: "＠" });
     await t.sleep(250);
     let shown = await state();
-    t.check(shown.open && shown.field === 1 && shown.hint === "链接到页面或块…", "＠ opens it", JSON.stringify(shown));
+    t.check(shown.open && shown.field === 1 && shown.hint === "链接到页面或文件…", "＠ opens it", JSON.stringify(shown));
     await compose("g");
     await compose("g's");
     shown = await state();
@@ -43771,7 +44276,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const menu = document.querySelector(".ge-pop").getBoundingClientRect();
       return { text: mark.textContent, fill: style.backgroundColor, outline: style.outlineStyle, radius: style.borderTopLeftRadius, events: style.pointerEvents, mine: text.innerHTML, top: Math.abs((rect.top + rect.bottom) / 2 - (words.top + words.bottom) / 2), left: rect.left - words.left, wide: rect.width, menu: menu.top - rect.bottom, size: style.fontSize, own: getComputedStyle(text).fontSize, parent: mark.parentElement.localName };
     });
-    t.check(look.text === "链接到页面或块…" && look.fill !== "rgba(0, 0, 0, 0)" && look.outline === "none" && look.radius === "6px" && look.events === "none" && look.size === look.own, "a pale field with its hint, over the text and the text's size", JSON.stringify(look));
+    t.check(look.text === "链接到页面或文件…" && look.fill !== "rgba(0, 0, 0, 0)" && look.outline === "none" && look.radius === "6px" && look.events === "none" && look.size === look.own, "a pale field with its hint, over the text and the text's size", JSON.stringify(look));
     t.check(look.mine === "第一段@" && look.parent === "body", "no element of it in the block", JSON.stringify(look));
     t.check(look.left > 0 && look.top < 2 && look.wide > 100 && look.menu >= 0, "at the @, the list under it", JSON.stringify(look));
     await t.type("周");
@@ -44001,7 +44506,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.caret("后面的段落");
     await t.type(" @");
     await t.sleep(300);
-    t.check((await page.$eval(".ge-at", (node) => node.textContent)) === "链接到页面或块…", "the hint where there is room");
+    t.check((await page.$eval(".ge-at", (node) => node.textContent)) === "链接到页面或文件…", "the hint where there is room");
     await t.press("Escape");
   },
 
@@ -44190,7 +44695,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async linkCardStill(t) {
     const { page } = t;
     const { start } = await morePages(t);
-    const card = () => shownFrame(t).evaluate(() => document.querySelector(".ge-link input")?.value ?? null);
+    // A link to a file of the folder brings its peek since 0.5.2 (link-peek.mjs), by the link card's rule of a still pointer.
+    const card = () => shownFrame(t).evaluate(() => document.querySelector(".ge-link input")?.value ?? (document.querySelector(".ge-peek") ? "peek" : null));
     await clickIn(t, shownFrame(t), ".to-block");
     t.check(await arrived(t, "target", "plainone"), "a link clicked: its page shows", await frameSrc(t));
     await start();
@@ -45536,7 +46042,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // What a reader is shown of where a link leads goes by the title, never the folder: the card resting
   // on a link brings, for a page in the trash too, its copy button, what a link made says, the
   // search's rows. Only a link to what never was can say no more than it says.
-  async linkShownByTitle(t) {
+  async linkShownByAddress(t) {
     const { page } = t;
     await linkedPages(t);
     // The folder studio's: a document's address goes by its file's name (t.link), what is shown of it by its title; a document in
@@ -45552,19 +46058,23 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.__copied.push(text); } } });
     });
     const origin = new URL(t.home()).origin;
+    // A link to a file of the folder brings its peek on a rest since 0.5.2 (link-peek.mjs), its card the peek's 编辑链接's and
+    // Ctrl+K's, the caret in it: the same card, so what it shows is asked by Ctrl+K here. Its field shows the link's address as the
+    // file writes it (0.5.2 link-address; the page's title before), its copy the address that opens it (by the page's file name).
     const rest = async (selector) => {
-      const at = await centerOf(t, selector);
-      await page.mouse.move(at.x, at.y, { steps: 3 });
+      const words = await page.$eval(selector, (link) => link.textContent);
+      await t.caret(words, { after: words.slice(0, 1) });
+      await t.combo("Control", "k");
       await page.waitForFunction(() => document.querySelector(".ge-link input")?.value, { timeout: 4000 });
       const shown = await page.$eval(".ge-link input", (input) => input.value);
       await clickControl(t, '.ge-link button[aria-label="复制链接"]');
       const copied = await page.evaluate(() => window.__copied.at(-1));
-      await page.mouse.move(5, 5);
+      await page.keyboard.press("Escape");
       await page.waitForFunction(() => !document.querySelector(".ge-link"), { timeout: 3000 });
       return { shown, copied };
     };
     let card = await rest(".to-block");
-    t.check(card.shown === "目标页" && card.copied === `${origin}/#${t.link("target")}/plainone`, "a link to a block: its page's title, and the address by it", JSON.stringify(card));
+    t.check(card.shown === hrefOf(t, "target", "plainone") && card.copied === `${origin}/#${t.link("target")}/plainone`, "a link to a block: its path and block as the file writes them, and the address by it", JSON.stringify(card));
     card = await rest(".to-binned");
     t.check(card.shown === hrefOf(t, "report-8"), "a page in the bin: what the link says, as one there never was", JSON.stringify(card));
     card = await rest(".to-none");
@@ -45572,7 +46082,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     // A new title (the folder studio's: the Agent's, written into its file; its address stays its file name's).
     await t.agentEdit((text) => text.replace("<title>目标页</title>", "<title>改过的标题</title>").replace('<h1 class="doc-title">目标页</h1>', '<h1 class="doc-title">改过的标题</h1>'), "target");
     card = await rest(".to-page");
-    t.check(card.shown === "改过的标题" && card.copied === `${origin}/#${t.link("target")}`, "a title changed since: as it is now", JSON.stringify(card));
+    t.check(card.shown === hrefOf(t, "target") && card.copied === `${origin}/#${t.link("target")}`, "a title changed since: the path still (no title in the field), the address as it was", JSON.stringify(card));
 
     await select(t, "再一段可以加链接的字", "可以加链接");
     await page.keyboard.down("Control");
@@ -46309,6 +46819,11 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // and shut (scenarios/desktop-title-bar.mjs).
   async desktopMacTitleBar(t) { return desktopMacTitleBar(t, { openHome, frameReady }); },
 
+  // The desktop app's title bar holding still (0.5.1's troubleshooting notes 5.1, 5.2): on macOS the traffic lights' room held while the
+  // window is resized (the system's title bar area starting at 85 and 92 by turns), the crumbs and the tabs going one way as the sidebar
+  // opens and shuts; Windows and a browser where they were (scenarios/desktop-title-bar.mjs).
+  async desktopTitleBarSteady(t) { return desktopTitleBarSteady(t, { openHome }); },
+
   // The sidebar's 收藏 as a gallery command and the browsers share them (src/shared/favorites.mjs, favorite-merge.mjs; docs/workbench.md
   // "Favorites"): one a command sets (POST favorite, what gallery favorite sends) shows in 收藏 at once and is in the user's data folder (favorites.json); one it
   // takes away leaves 收藏; a star the reader sets reaches the file, and taken off leaves it.
@@ -46503,9 +47018,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // over the page and back into the sidebar it is the sidebar's drag again, reordering, the document untouched; a
   // custom page shown takes none.
   async pageDropRefused(t) {
-    // The folder studio's: no web link or other workspace's draft in its sidebar; a folder's own row and a Markdown document
-    // shown (its "@" opens nowhere: no page block there) take none instead, and out over the page and back the drag is the folder
-    // column's again (back on its own folder: nothing moves).
+    // The folder studio's: no web link or other workspace's draft in its sidebar; a folder's own row takes none instead, a Markdown
+    // document shown is let go of with Esc (nothing written), and out over the page and back the drag is the folder column's again
+    // (back on its own folder: nothing moves).
     return pageDropRefusedInFolder(t);
   },
 
@@ -46522,6 +47037,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async multipleWritingPreferences(t) { return multipleWritingPreferences(t, { openHome, settingsMenu, waitFor }); },
   async extensionWorkbench(t) { return extensionWorkbench(t, { openHome, waitFor }); },
   async extensionColumns(t) { return extensionColumns(t, { openHome, waitFor }); },
+  async extensionDocuments(t) { return extensionDocuments(t, { openHome, waitFor }); },
   // Local folders (docs/folders.md, stage P1a): tests/browser/scenarios/folder-*.mjs.
   async folderTree(t) { return folderTree(t, { openHome, waitFor, workbenchPost, sideBox }); },
   // One entry and the default folder, the unified folders' switch on (stage 3c): tests/browser/scenarios/folder-unified.mjs.
@@ -46540,11 +47056,15 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async migrationCardUnsaved(t) { return migrationCardUnsaved(t, { waitFor }); },
   async migrationCardBlocked(t) { return migrationCardBlocked(t, { waitFor, sideColumnMenu }); },
   async migrationCardFolder(t) { return migrationCardFolder(t, { waitFor }); },
+  // What a migration left in 我的文档, folded away (0.5.2, docs/folders.md "What the migration left").
+  async migrationLeftovers(t) { return migrationLeftovers(t, { waitFor, sideColumnMenu }); },
   async folderPage(t) { return folderPage(t, { openHome, waitFor, workbenchPost }); },
   async folderExternal(t) { return folderExternal(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdown(t) { return folderMarkdown(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdownKept(t) { return folderMarkdownKept(t, { openHome, waitFor, workbenchPost }); },
   async folderLinks(t) { return folderLinks(t, { openHome, waitFor, workbenchPost }); },
+  // 052-across-read: a vault's link into a document of another registered folder drawn as found, opened at the heading it names (tests/browser/scenarios/across-links-read.mjs).
+  async acrossLinksRead(t) { return acrossLinksRead(t, { openHome, waitFor, workbenchPost }); },
   async folderBlockRefs(t) { return folderBlockRefs(t, { openHome, waitFor, workbenchPost }); },
   async folderEmbeds(t) { return folderEmbeds(t, { openHome, waitFor, workbenchPost }); },
   async folderEmbedsEdit(t) { return folderEmbedsEdit(t, { openHome, waitFor, workbenchPost }); },
@@ -46570,8 +47090,20 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderOpenPassed(t) { return folderOpenPassed(t, { openHome, waitFor, workbenchPost }); },
   // C1: a folder's first full read held back: its column, a known document, a renamed file and the search answered before it (tests/browser/scenarios/folder-early-open.mjs).
   async folderEarlyOpen(t) { return folderEarlyOpen(t, { openHome, waitFor, workbenchPost }); },
+  // ① of the file tree's plan: what a folder's read did not reach said in its column, the add card, the search, 全部文件 (tests/browser/scenarios/folder-coverage.mjs).
+  async folderCoverage(t) { return folderCoverage(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  // 1.3 of the 0.5.2 file tree: the foot of a column says 其他文件 where 全部文件 lists more, 隐藏文件 once it does; no tag on the heading (tests/browser/scenarios/folder-extras-toggle.mjs).
+  async folderExtrasToggle(t) { return folderExtrasToggle(t, { openHome, waitFor, workbenchPost }); },
+  // The first 其他文件 after a refresh (and 隐藏文件 after one in 全部文件) swaps the column in one step, no flash (tests/browser/scenarios/folder-extras-toggle.mjs).
+  async folderExtrasFirstClick(t) { return folderExtrasFirstClick(t, { openHome, waitFor, workbenchPost }); },
   // A4: a local folder's column in 全部文件, the information page of a file Gallery cannot open (tests/browser/scenarios/sidebar-all-files.mjs).
   async sidebarAllFiles(t) { return sidebarAllFiles(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarWindow(t) { return sidebarWindow(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarWindowDocs(t) { return sidebarWindowDocs(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarWindowSpeed(t) { return sidebarWindowSpeed(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarWindowHuge(t) { return sidebarWindowHuge(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarWindowShrink(t) { return sidebarWindowShrink(t, { openHome, waitFor, workbenchPost }); },
+  async iconThemes(t) { return iconThemes(t, { openHome, waitFor, workbenchPost }); },
   // Choosing several rows of a local folder's column: Ctrl/Shift+click, Ctrl+A, the keys, the bar, pruned by what is read again (tests/browser/scenarios/sidebar-select.mjs).
   async sidebarSelect(t) { return sidebarSelect(t, { openHome, waitFor, workbenchPost }); },
   async batchMoveTrash(t) { return batchMoveTrash(t, { openHome, waitFor, workbenchPost }); },
@@ -46579,6 +47111,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async batchLooseFiles(t) { return batchLooseFiles(t, { openHome, waitFor, workbenchPost }); },
   async batchAcross(t) { return batchAcross(t, { openHome, waitFor, workbenchPost }); },
   async batchMoveSplit(t) { return batchMoveSplit(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2: moving into another folder asks the way a move inside one folder does, and 一并更新 writes relative paths across (tests/browser/scenarios/batch-files.mjs).
+  async acrossBatchUpdate(t) { return acrossBatchUpdate(t, { openHome, waitFor, workbenchPost }); },
   async folderLooseTrash(t) { return folderLooseTrash(t, { openHome, waitFor, workbenchPost, settingsMenu }); },
   async folderGalleryHtmlTitled(t) { return folderGalleryHtmlTitled(t, { openHome, waitFor, workbenchPost }); },
   async folderGalleryHtmlMore(t) { return folderGalleryHtmlMore(t, { openHome, waitFor, workbenchPost }); },
@@ -46611,6 +47145,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderEditRefusedTogetherTyped(t) { return folderEditRefusedTogetherTyped(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdownLooks(t) { return folderMarkdownLooks(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdownPictures(t) { return folderMarkdownPictures(t, { openHome, waitFor, workbenchPost }); },
+  async folderMarkdownFigures(t) { return folderMarkdownFigures(t, { openHome, waitFor, workbenchPost }); },
+  async folderMarkdownCards(t) { return folderMarkdownCards(t, { openHome, waitFor, workbenchPost }); },
   // Stage P2b: a folder's Markdown page offers what Markdown writes alone, what is pasted degraded (tests/browser/scenarios/folder-profile.mjs).
   async folderPasteFormulas(t) { return folderPasteFormulas(t, { openHome, workbenchPost }); },
   async folderHeadingDelete(t) { return folderHeadingDelete(t, { openHome, workbenchPost }); },
@@ -46619,6 +47155,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderProfilePaste(t) { return folderProfilePaste(t, { openHome, waitFor, workbenchPost, pageOf }); },
   async folderProfileWrites(t) { return folderProfileWrites(t, { openHome, waitFor, workbenchPost, clickControl, openBlockMenu }); },
   async folderProfileCodeMarks(t) { return folderProfileCodeMarks(t, { openHome, waitFor, workbenchPost, clickControl }); },
+  // 052-md-align: a Markdown page's paragraphs and headings aligned and indented, runs of <div align> (tests/browser/scenarios/folder-profile.mjs).
+  async folderAlign(t) { return folderAlign(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
+  // 052-md-table-cells: a Markdown page's cell holds lists and pictures (tests/browser/scenarios/folder-profile.mjs).
+  async folderTableCells(t) { return folderTableCells(t, { openHome, waitFor, workbenchPost, pngOf }); },
   // Stage P2e: every form edited where it shows: quotes of blocks, GitHub's alerts, Obsidian's callouts, footnotes, HTML (tests/browser/scenarios/folder-quotes.mjs).
   async folderQuoteBlocks(t) { return folderQuoteBlocks(t, { openHome, waitFor, workbenchPost }); },
   async folderAlert(t) { return folderAlert(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
@@ -46643,9 +47183,29 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderObsidianTaskStates(t) { return folderObsidianTaskStates(t, { openHome, waitFor, workbenchPost }); },
   // md-quote-types: a Gallery document takes a Markdown page's quotes of a type, tasks among plain items and wikilinks (tests/browser/scenarios/gallery-quotes.mjs).
   async galleryQuoteType(t) { return galleryQuoteType(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
+  async galleryCalloutTypes(t) { return galleryCalloutTypes(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
+  async folderCalloutTypes(t) { return folderCalloutTypes(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
+  async newBlockPrefs(t) { return newBlockPrefs(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu, settingsMenu }); },
+  async folderCalloutLooks(t) { return folderCalloutLooks(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
   async galleryOldCallout(t) { return galleryOldCallout(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
   async galleryTaskItems(t) { return galleryTaskItems(t, { openHome, waitFor, workbenchPost, dragBlock }); },
   async galleryWikilink(t) { return galleryWikilink(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2 双链: a link's peek and its clicks (tests/browser/scenarios/link-peek.mjs).
+  async peekChip(t) { return peekChip(t, { openHome, waitFor, workbenchPost }); },
+  async peekWikilink(t) { return peekWikilink(t, { openHome, waitFor, workbenchPost }); },
+  async peekMarkdownLink(t) { return peekMarkdownLink(t, { openHome, waitFor, workbenchPost }); },
+  async peekPicture(t) { return peekPicture(t, { openHome, waitFor, workbenchPost }); },
+  async peekFileFacts(t) { return peekFileFacts(t, { openHome, waitFor, workbenchPost }); },
+  async peekNoWrite(t) { return peekNoWrite(t, { openHome, waitFor, workbenchPost }); },
+  async peekNotNested(t) { return peekNotNested(t, { openHome, waitFor, workbenchPost }); },
+  async linkTabsBrowser(t) { return linkTabsBrowser(t, { openHome, waitFor, workbenchPost }); },
+  async vaultCreateOnClick(t) { return vaultCreateOnClick(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2 link-address: a link's address in its card and its peek, their copies, a block link to a document not opened yet
+  // (tests/browser/scenarios/link-address.mjs).
+  async linkAddressShown(t) { return linkAddressShown(t, { openHome, waitFor, workbenchPost }); },
+  async linkAddressEdit(t) { return linkAddressEdit(t, { openHome, waitFor, workbenchPost }); },
+  async linkAddressCopy(t) { return linkAddressCopy(t, { openHome, waitFor, workbenchPost }); },
+  async peekBlockLink(t) { return peekBlockLink(t, { openHome, waitFor, workbenchPost }); },
   async folderInlineHtml(t) { return folderInlineHtml(t, { openHome, waitFor, workbenchPost }); },
   // md-fix-html: an HTML block nested too deep, a grey line, its source byte for byte (tests/browser/scenarios/folder-quotes.mjs).
   async folderDeepHtml(t) { return folderDeepHtml(t, { openHome, waitFor, workbenchPost }); },
@@ -46661,6 +47221,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderFootnoteEdit(t) { return folderFootnoteEdit(t, { openHome, waitFor, workbenchPost }); },
   async folderFootnoteList(t) { return folderFootnoteList(t, { openHome, waitFor, workbenchPost }); },
   async folderFootnoteSlashIme(t) { return folderFootnoteSlashIme(t, { openHome, waitFor, workbenchPost }); },
+  // 052-click-below: a click below a highlight block, a 提示块, an open disclosure or a section ending with an empty paragraph writes
+  // after the block, not into it; one paragraph for two clicks (tests/browser/scenarios/click-below.mjs).
+  async clickBelowContainers(t) { return clickBelowContainers(t, { pageOf }); },
+  async folderClickBelowContainers(t) { return folderClickBelowContainers(t, { openHome, waitFor, workbenchPost }); },
   // A Gallery document's footnotes: the format bar's 脚注, "/" 脚注, the area before the detail cards, the export numbered (tests/browser/scenarios/gallery-footnotes.mjs).
   async galleryFootnoteBar(t) { return galleryFootnoteBar(t, { openHome, waitFor, workbenchPost }); },
   // The format bar's buttons in their default places and in the reader's own (tests/browser/scenarios/format-bar-order.mjs).
@@ -46691,6 +47255,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderEditOldCopy(t) { return folderEditOldCopy(t, { openHome, waitFor, workbenchPost }); },
   async folderEditBesideHeld(t) { return folderEditBesideHeld(t, { openHome, waitFor, workbenchPost }); },
   async folderEditDeletedWhileHeld(t) { return folderEditDeletedWhileHeld(t, { openHome, waitFor, workbenchPost }); },
+  async folderEditDeletedBesideEmptied(t) { return folderEditDeletedBesideEmptied(t, { openHome, waitFor, workbenchPost }); },
+  async folderEditDeletedBesideEmptiedTyped(t) { return folderEditDeletedBesideEmptiedTyped(t, { openHome, waitFor, workbenchPost }); },
+  async folderEditMadeBesideEmptied(t) { return folderEditMadeBesideEmptied(t, { openHome, waitFor, workbenchPost }); },
   async folderEditConvertedOldCopy(t) { return folderEditConvertedOldCopy(t, { openHome, waitFor, workbenchPost }); },
   async folderEditCodeOldCopy(t) { return folderEditCodeOldCopy(t, { openHome, waitFor, workbenchPost }); },
   async folderEditBesideHeldParagraph(t) { return folderEditBesideHeldParagraph(t, { openHome, waitFor, workbenchPost }); },
@@ -46789,6 +47356,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderVaultRoot(t) { return folderVaultRoot(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   async folderSettingsUnread(t) { return folderSettingsUnread(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   async folderTextFormats(t) { return folderTextFormats(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  // 0.5.2: a folder's own formats (文件夹设置… › 显示的格式 › 添加新格式; tests/browser/scenarios/folder-own-formats.mjs).
+  async folderOwnFormats(t) { return folderOwnFormats(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   async folderTextEdit(t) { return folderTextEdit(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
   async folderTextIme(t) { return folderTextIme(t, { openHome, waitFor, workbenchPost }); },
   async folderTextStartup(t) { return folderTextStartup(t, { openHome, waitFor, workbenchPost }); },
@@ -46875,6 +47444,19 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async docTabsGuardClose(t) { return docTabsGuardClose(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
   async docTabsGuardAgent(t) { return docTabsGuardAgent(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
   async docTabsGuardReplace(t) { return docTabsGuardReplace(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
+  async windowHandoffMove(t) { return windowHandoffMove(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async windowHandoffRefused(t) { return windowHandoffRefused(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async windowHandoffTargetGone(t) { return windowHandoffTargetGone(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async windowHandoffAgentWrite(t) { return windowHandoffAgentWrite(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async windowHandoffDesktopOpen(t) { return windowHandoffDesktopOpen(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  // A tab dragged out of the window: moved to a browser's new tab or the desktop app's new window (tests/browser/scenarios/doc-tabs-drag-out.mjs).
+  async tabDragOutWeb(t) { return tabDragOutWeb(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async tabDragOutBlocked(t) { return tabDragOutBlocked(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async tabDragOutDesktopStub(t) { return tabDragOutDesktopStub(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  // The desktop app's small window: no sidebar, the back arrow to the main window, 设置 › 文件关联's 从资源管理器打开的文件 (scenarios/mini-window.mjs).
+  async miniWindowLayout(t) { return miniWindowLayout(t, { openHome }); },
+  async miniWindowBack(t) { return miniWindowBack(t, { waitFor, paragraph: PARAGRAPH }); },
+  async miniWindowSetting(t) { return miniWindowSetting(t, { openHome }); },
   async docTabsKeys(t) { return docTabsKeys(t, { openHome, frameReady }); },
   async docTabsHistory(t) { return docTabsHistory(t, { openHome, frameReady }); },
   // blockLinkBack and pageLinkBack in the desktop app's window, the way back and forth by tab (doc-tabs-history.mjs): the test's
@@ -46893,17 +47475,22 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async splitSwapNoReload(t) { return splitSwapNoReload(t, { openHome, waitFor, workbenchPost }); },
   async splitCloseSide(t) { return splitCloseSide(t, { openHome, waitFor, workbenchPost }); },
   async splitCloseOtherTab(t) { return splitCloseOtherTab(t, { openHome, waitFor, workbenchPost }); },
+  async splitCloseLast(t) { return splitCloseLast(t, { openHome, waitFor, workbenchPost }); },
   async splitWindowClose(t) { return splitWindowClose(t, { openHome, waitFor, workbenchPost }); },
   async splitRestore(t) { return splitRestore(t, { openHome, waitFor, workbenchPost }); },
   async splitSameFace(t) { return splitSameFace(t, { openHome, waitFor, workbenchPost }); },
   async splitFollowsFile(t) { return splitFollowsFile(t, { openHome, waitFor, workbenchPost }); },
   async splitAsyncBound(t) { return splitAsyncBound(t, { openHome, waitFor, workbenchPost, copyDocument, writeNotes, clickAt, noteListRow, entryOf }); },
+  // 发送给 Agent… in the list of 批注 with the fake Agent tool (scenarios/agent-send.mjs): the dialog, the sessions, the deliveries' states,
+  // the checks before a send (moved, the session's folder), 查一下现在的状态, 重发, 复制会话 ID, 解除绑定, no tool usable, a split's pane.
+  async agentSend(t) { return agentSend(t, { openHome, waitFor, clickAt, noteRowMore, noteListRow, writeNotes, copyDocument, entryOf }); },
   async splitDeleteScoped(t) { return splitDeleteScoped(t, { openHome, waitFor, workbenchPost, copyDocument, writeNotes, clickAt, noteListRow, entryOf }); },
   async splitDropPage(t) { return splitDropPage(t, { openHome, waitFor, workbenchPost, copyDocument, writeNotes, clickAt, noteListRow, entryOf }); },
   async splitStatus(t) { return splitStatus(t, { openHome, waitFor, workbenchPost, copyDocument, writeNotes, clickAt, noteListRow, entryOf }); },
   async splitEntries(t) { return splitEntries(t, { openHome, waitFor, workbenchPost }); },
   // One file in two panes, its two views (SV6; tests/browser/scenarios/split-view-same.mjs).
   async splitSourceClose(t) { return splitSourceClose(t, { openHome, waitFor, workbenchPost }); },
+  async splitCloseLastSame(t) { return splitCloseLastSame(t, { openHome, waitFor, workbenchPost }); },
   async splitSameFileGate(t) { return splitSameFileGate(t, { openHome, waitFor, workbenchPost }); },
   async splitSameFileMoved(t) { return splitSameFileMoved(t, { openHome, waitFor, workbenchPost }); },
   // A file's two views side by side, both editing (split-live; tests/browser/scenarios/split-view-live.mjs).
@@ -46935,9 +47522,17 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async treeDragSplitSource(t) { return treeDragSplitSource(t, { openHome, waitFor, workbenchPost }); },
   async treeDragSplitShots(t) { return treeDragSplitShots(t, { openHome, waitFor, workbenchPost }); },
   async treeDragSplitRoom(t) { return treeDragSplitRoom(t, { openHome, waitFor, workbenchPost }); },
+  async treeDragIntoMarkdown(t) { return treeDragIntoMarkdown(t, { openHome, waitFor, workbenchPost }); },
   // Files and folders of the system dropped into the sidebar's tree (the user's 2026-12-18, item 76; tests/browser/scenarios/tree-file-drop.mjs).
   async treeFileDrop(t) { return treeFileDrop(t, { openHome, waitFor, workbenchPost }); },
   async treeFileDropShots(t) { return treeFileDropShots(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2: the sidebar shut, files of the system dragged to the window's left edge bring it out and keep it out (same file).
+  async treeFileDropPeek(t) { return treeFileDropPeek(t, { openHome, waitFor, workbenchPost }); },
+  // Rows of the sidebar dragged out of the window to other programs (0.5.2; tests/browser/scenarios/tree-drag-out.mjs).
+  async treeDragOutDesktopStub(t) { return treeDragOutDesktopStub(t, { openHome, waitFor }); },
+  async treeDragOutReturn(t) { return treeDragOutReturn(t, { openHome, waitFor }); },
+  async treeDragOutWeb(t) { return treeDragOutWeb(t, { openHome, waitFor }); },
+  async treeDragOutLateEnd(t) { return treeDragOutLateEnd(t, { openHome, waitFor }); },
   // A table's frame as wide as its table where motion is reduced (tests/browser/scenarios/table-frame-width.mjs).
   async tableFrameWidth(t) { return tableFrameWidth(t, { openHome, waitFor, workbenchPost }); },
   // TB8: a window's tabs kept and opened again, files opened from the system as tabs (tests/browser/scenarios/doc-tabs-restore.mjs).
@@ -46950,6 +47545,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async fileBarSqueeze(t) { return fileBarSqueeze(t, { openHome, waitFor, workbenchPost }, { desktop: true }); },
   async fileBarSqueezeWeb(t) { return fileBarSqueeze(t, { openHome, waitFor, workbenchPost }, { desktop: false }); },
   async docMenuFacts(t) { return docMenuFacts(t, { openHome, waitFor, workbenchPost }); },
+  // The top bar's 「N 个引用」 and its list of sources (0.5.2's 双链; scenarios/backlinks-button.mjs: the folder's answer, or GALLERY_BACKLINKS_FAKE=1 the page's own; backlinksLook always the page's).
+  async backlinksHidden(t) { return backlinksHidden(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksCount(t) { return backlinksCount(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksOpen(t) { return backlinksOpen(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksNarrow(t) { return backlinksNarrow(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksPdf(t) { return backlinksPdf(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksRefresh(t) { return backlinksRefresh(t, { openHome, waitFor, workbenchPost }); },
+  async backlinksLook(t) { return backlinksLook(t, { openHome, waitFor, workbenchPost }); },
   // The picture view: fitted, 1∶1, the wheel, a drag, the backdrop, through its level, copied, full screen, written again (scenarios/image-viewer.mjs).
   async imageViewer(t) { return imageViewer(t, { openHome, waitFor, workbenchPost }); },
   // The PDF reader in a frame of the chart sandbox's: pages, scale, find, selecting, ranges, its troubles (scenarios/pdf-reader.mjs).
@@ -46988,6 +47591,17 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderTextStream(t) { return folderTextStream(t, { openHome, waitFor, workbenchPost }); },
   // T3: 显示 › 字体大小 of a plain text page and its 设置为全局默认 (tests/browser/scenarios/folder-text-size.mjs).
   async folderTextSize(t) { return folderTextSize(t, { openHome, waitFor, workbenchPost }); },
+  async folderJsonLevels(t) { return folderJsonLevels(t, { openHome, waitFor, workbenchPost }); },
+  async folderCodeViewState(t) { return folderCodeViewState(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2's notes 6.4: a code block's title in its fence, its toolbar's "…" (显示标题, 全部折叠 / 全部展开): tests/browser/scenarios/code-title.mjs.
+  async folderCodeTitle(t) { return folderCodeTitle(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.2 可视化块 drawn by the kit on a Markdown page, a Gallery document, the read-only page and an export: tests/browser/scenarios/visual-look.mjs.
+  async visualLook(t) { return visualLook(t, { openHome, waitFor, workbenchPost }); },
+  async folderDetails(t) { return folderDetails(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
+  async markdownRoundtrip052(t) { return markdownRoundtrip052(t, { openHome, waitFor, workbenchPost }); },
+  async codeTitleMenu(t) { return codeTitleMenu(t, { waitFor }); },
+  // 0.5.2 (md-visual-blocks §4.1–4.4): a 可视化块 on the page that edits it, a Markdown page's and a Gallery document's (tests/browser/scenarios/visual-edit.mjs).
+  async visualEdit(t) { return visualEdit(t, { openHome, waitFor, workbenchPost }); },
   // The user's of 2026-12-16 (items 11 to 13): 显示's 字体大小 row, 查找 and 搜索 lit while open, a second press closing what the first
   // opened (tests/browser/scenarios/topbar-pop.mjs).
   async topbarTextSize(t) { return topbarTextSize(t, { openHome, waitFor, workbenchPost }); },
@@ -47040,6 +47654,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // 3p: a delete into the system's bin and 撤销, a drag into another local folder (tests/browser/scenarios/folder-lifecycle.mjs).
   async folderDeleteRecycle(t) { return folderDeleteRecycle(t, { openHome, waitFor, workbenchPost, settingsMenu }); },
   async folderDragAcross(t) { return folderDragAcross(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
+  // 0.5.2: moving into another folder asks about the other documents linking to it, 一并更新 writes relative paths across, and back again (tests/browser/scenarios/folder-lifecycle.mjs).
+  async acrossMoveUpdate(t) { return acrossMoveUpdate(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
+  async acrossMoveBack(t) { return acrossMoveBack(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
+  async acrossAskShapes(t) { return acrossAskShapes(t, { openHome }); },
   // MF-18a: 转换为 › on a row's menu and the top bar's (tests/browser/scenarios/folder-convert.mjs).
   async folderConvertLossless(t) { return folderConvertLossless(t, { openHome, waitFor, workbenchPost }); },
   async folderConvertLossy(t) { return folderConvertLossy(t, { openHome, waitFor, workbenchPost }); },
@@ -47151,6 +47769,15 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // A subpage made in a page (S4): a Gallery document's "/" 页面 given a new name, a Markdown page's "/" 子页面.
   async subpagesPageBlock(t) { return subpagesPageBlock(t, { openHome, waitFor, workbenchPost }); },
   async subpagesMarkdownSlash(t) { return subpagesMarkdownSlash(t, { openHome, waitFor, workbenchPost }); },
+  // The link menu (0.5.2 双链): "[[", its input method's brackets, 新建「…」; the folder's files, headings and a vault's wikilinks (tests/browser/scenarios/link-menu.mjs).
+  async wikiMenuGallery(t) { return wikiMenuGallery(t, { pageOf, hrefOf, targetOf, waitFor }); },
+  async wikiMenuIme(t) { return wikiMenuIme(t, { pageOf, hrefOf, waitFor }); },
+  async wikiMenuNew(t) { return wikiMenuNew(t, { pageOf, hrefOf, openHome, waitFor, workbenchPost }); },
+  async mentionFiles(t) { return mentionFiles(t, { openHome, waitFor, workbenchPost }); },
+  async wikiMenuTargets(t) { return wikiMenuTargets(t, { openHome, waitFor, workbenchPost }); },
+  async wikiMenuVault(t) { return wikiMenuVault(t, { openHome, waitFor, workbenchPost }); },
+  async wikiMenuPlain(t) { return wikiMenuPlain(t, { openHome, waitFor, workbenchPost }); },
+  async wikiMenuCancel(t) { return wikiMenuCancel(t, { openHome, waitFor, workbenchPost }); },
   // 导出's 包含子页面: the switch of a page with subpages, the zip downloaded as the disk lays them out (tests/browser/scenarios/subpages-export.mjs).
   async subpagesExportDialog(t) { return subpagesExportDialog(t, { openHome, waitFor, workbenchPost, topbarMenu }); },
   // The sidebar rows' menus without 在新标签页打开, the rename that moves no word, a name typed with another extension (tests/browser/scenarios/tree-menus.mjs).
@@ -47171,7 +47798,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async extensionSettings(t) { return extensionSettings(t, { openHome, waitFor }); },
   // A picture, a PDF, a sound, a video opened by itself (the media plan's P7: scenarios/preview-open.mjs).
   async previewOpen(t) { return previewOpen(t, { openHome, waitFor, workbenchPost }); },
-  async looseFold(t) { return looseFold(t, { openHome, waitFor, workbenchPost }); },
+  // The sidebar's 临时文件 (0.5.2: the files last opened by themselves, scenarios/temp-files.mjs).
+  async tempFiles(t) { return tempFiles(t, { openHome, waitFor }); },
   async previewTabsKept(t) { return previewTabsKept(t, { openHome, frameReady, workbenchPost }); },
 
 
@@ -48570,11 +49198,12 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await choose("复制路径");
     t.check(await waitFor(t, async () => (copied = await t.page.evaluate(() => window.__copied)) === path.join(t.places.customPages, "reading", "page.html"), 15000), "its own page.html's path", String(copied));
 
-    // 在文件夹中显示: the server is asked for this page's folder (no file manager in the tests: said so).
+    // 在文件夹中显示: the server is asked for this page's folder (no file manager in the tests, GALLERY_NO_SYSTEM_OPEN: said so in the
+    // reader's words, never the variable's name as 0.5.1's sidebar showed it).
     await t.page.evaluate(() => { window.__posts.length = 0; });
     await openMenu();
     await choose("在文件夹中显示");
-    t.check(await waitFor(t, async () => /没有打开文件夹：GALLERY_NO_BROWSER/.test(await toastText(t)), 8000)
+    t.check(await waitFor(t, async () => { const text = await toastText(t); return /没有打开文件夹：这个 Gallery 服务设成了不打开系统里的程序/.test(text) && !/GALLERY_|is set/.test(text); }, 8000)
       && (await t.page.evaluate(() => window.__posts)).some(([url, body]) => url.endsWith("/reveal") && body === JSON.stringify({ page: "reading" })),
       "在文件夹中显示 asks for the page's folder: found there, only the file manager missing", JSON.stringify(await t.page.evaluate(() => window.__posts)));
 
@@ -52052,7 +52681,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const listed = await listNow();
     t.check(listed[listed.indexOf("head:找不到原来的位置") + 1] === "改短一点", "its row right under the head", JSON.stringify(listed));
     await noteRowMore(t, "改短一点");
-    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["标为已完成", "重新指定位置", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 标为已完成, 重新指定位置, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
+    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["标为已完成", "重新指定位置", "发送给 Agent…", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 标为已完成, 重新指定位置, 发送给 Agent…, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
     await shoot("w7-1-lost-list");
     await chooseSub("重新指定位置");
     t.check(await waitFor(t, async () => (await notes(frame)).placing === id && await said(frame, "选中一段字或几块，这条批注就挂到那里"), 3000), "placing: the page says what to do", await toastText(t));
@@ -52300,7 +52929,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await waitFor(t, () => frame.evaluate(() => document.querySelectorAll(".ge-note-marker").length === 2), 5000);
     await waitFor(t, async () => (await noteList(t))?.rows.length === 2, 3000);
     const list = await noteList(t);
-    t.check(list.actions[0]?.label === "复制批注" && list.actions[0]?.kbd === "2 条" && !list.actions[0]?.off && list.actions[1]?.label === "全部删除", "the list's actions: 复制批注 · 2 条, 全部删除", JSON.stringify(list));
+    t.check(list.actions[0]?.label === "发送给 Agent…" && list.actions[0]?.kbd === "2 条" && list.actions[1]?.label === "复制批注" && list.actions[1]?.kbd === "2 条" && !list.actions[1]?.off && list.actions[2]?.label === "全部删除", "the list's actions: 发送给 Agent… · 2 条 (agentSend's), 复制批注 · 2 条, 全部删除", JSON.stringify(list));
     await noteListRow(t, "复制批注");
     let copied = null;
     t.check(await waitFor(t, async () => (copied = await t.page.evaluate(() => window.__copied)) !== null && /已复制 2 条批注/.test(await toastText(t)), 10000), "copied, said even with 减少通知", await toastText(t));
@@ -52473,11 +53102,11 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const actions = async () => (await noteList(t))?.actions.map((each) => `${each.label}${each.kbd ? ` · ${each.kbd}` : ""}`).join(" | ");
     await clickAt(t, ".annot-btn");
     t.check(await waitFor(t, async () => (await tabs()) === "open:2* resolved:1", 4000), "the list's tabs: 未处理 2, 已完成 1 (no 待你确认)", await tabs());
-    t.check((await actions()) === "复制批注 · 2 条 | 删除已完成 · 1 条 | 全部删除", "its actions: 复制批注 · 2 条, 删除已完成 · 1 条, 全部删除", await actions());
+    t.check((await actions()) === "发送给 Agent… · 2 条 | 复制批注 · 2 条 | 删除已完成 · 1 条 | 全部删除", "its actions: 发送给 Agent… · 2 条, 复制批注 · 2 条, 删除已完成 · 1 条, 全部删除", await actions());
     // 标为已完成 in a row's ···: resolved, its card 已完成 and quiet.
     await t.page.evaluate(() => [...document.querySelectorAll(".annot-list .menu-scroll .menu-item")].find((node) => node.textContent.includes("第一条")).querySelector(".mi-more").click());
     const subLabels = () => t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .mi-label")].map((node) => node.textContent));
-    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["标为已完成", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 标为已完成, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
+    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["标为已完成", "发送给 Agent…", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 标为已完成, 发送给 Agent…, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
     await t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === "标为已完成").click());
     t.check(await waitFor(t, async () => (await onDisk("done0001"))?.status === "resolved", 5000) && Boolean((await onDisk("done0001")).resolvedAt), "标为已完成: resolved, with when", JSON.stringify(await onDisk("done0001")));
     t.check(await waitFor(t, async () => !(await cards()).some((each) => each.id === "done0001"), 8000), "its card put away", JSON.stringify(await cards()));
@@ -52485,7 +53114,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.sleep(300);
     if (!(await t.page.$(".annot-list"))) await clickAt(t, ".annot-btn");
     t.check(await waitFor(t, async () => (await tabs()) === "open:1* resolved:2", 4000), "the tabs: 未处理 1, 已完成 2", await tabs());
-    t.check((await actions()) === "复制批注 · 1 条 | 删除已完成 · 2 条 | 全部删除", "its actions: 复制批注 · 1 条, 删除已完成 · 2 条, 全部删除", await actions());
+    t.check((await actions()) === "发送给 Agent… · 1 条 | 复制批注 · 1 条 | 删除已完成 · 2 条 | 全部删除", "its actions: 发送给 Agent… · 1 条, 复制批注 · 1 条, 删除已完成 · 2 条, 全部删除", await actions());
     // 删除已完成: the resolved ones only, a toast with 撤销.
     await noteListRow(t, "删除已完成");
     // (the file in page order, as a check writes it)
@@ -52626,7 +53255,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(list?.rows?.includes("加一句说明适合谁看") && !list.muted.some(Boolean), "its row among the completed, drawn as any row", JSON.stringify(list));
     await noteRowMore(t, "加一句说明适合谁看");
     const subLabels = () => t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .mi-label")].map((node) => node.textContent));
-    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["恢复为未处理", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 恢复为未处理, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
+    t.check(await waitFor(t, async () => JSON.stringify(await subLabels()) === JSON.stringify(["恢复为未处理", "发送给 Agent…", "复制这一条给 Agent", "删除这条批注"]), 3000), "its ···: 恢复为未处理, 发送给 Agent…, 复制这一条给 Agent, 删除这条批注", JSON.stringify(await subLabels()));
     await shoot("w7b-2-restore");
     await t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === "恢复为未处理").click());
     t.check(await waitFor(t, async () => (await onDisk("加一句说明适合谁看"))?.status === "open", 5000), "恢复为未处理: open again", JSON.stringify(await noteFile(t)));
@@ -54504,7 +55133,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check((await lit()).length === 0, "opened: no row lit", JSON.stringify(await lit()));
     t.check(JSON.stringify(list.rows.map((row) => row.text.slice(0, 3))) === JSON.stringify(["整块的", "一条很", "折起来"]), "a row each, in page order", JSON.stringify(list.rows));
     t.check(list.rows[0].quote.startsWith("这份页面集中展示") && list.rows[1].quote === "再选择能够准确表达关系的组件" && list.rows[2].quote.startsWith("某实验得分为"), "the words a gray line below, a block's as they read now", JSON.stringify(list.rows));
-    t.check(list.actions[0].label === "复制批注" && list.actions[0].kbd === "3 条" && list.actions[1].label === "全部删除", "复制批注 with the count, 全部删除", JSON.stringify(list.actions));
+    t.check(list.actions[0].label === "发送给 Agent…" && list.actions[1].label === "复制批注" && list.actions[1].kbd === "3 条" && list.actions[2].label === "全部删除", "发送给 Agent…, 复制批注 with the count, 全部删除", JSON.stringify(list.actions));
     const cut = await page.evaluate(() => {
       const line = [...document.querySelectorAll(".annot-list .mi-line")][2];
       const style = getComputedStyle(line);
@@ -60857,14 +61486,15 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       t.check((await row("code")).switches === "on" && (await row("code")).name === "代码块", "a block that can be taken out of the menus");
       const labels = await page.evaluate(() => ["code", "paragraph"].map((id) => document.querySelector(`.comp-row[data-id="${id}"] [role="switch"]`).getAttribute("aria-label")));
       t.check(["code", "paragraph"].every((id) => tips[id] === "") && JSON.stringify(labels) === JSON.stringify(["在文档菜单里显示：代码块", "在文档菜单里显示：文本"]), "a built-in's switch is the custom blocks' one, its words in the group's line and its label, not on each row", JSON.stringify([tips, labels]));
-      t.check(await page.evaluate(() => [...document.querySelectorAll(".comp-lead")].at(-1).textContent.startsWith("每个块右边的开关是「在文档菜单里显示」")), "the line says what the switch is");
+      t.check(await page.evaluate(() => [...document.querySelectorAll(".comp-lead")].some((lead) => lead.textContent === "每个块右边的开关控制它是否出现在 “/” 等菜单里，已有的块不受影响；可展开的块能设新建样式。")), "the line says what the switch is, in one line (2026-12-21)"); // (文件图标 has a line of its own after it)
       // Each built-in line with its mark left of its name: the "/" menu's drawing, at its size; a package's with none.
       const { CODE_ICON, SECTION_ICON } = await import("../../src/editor/components/icons.mjs");
       const marks = await page.evaluate((code, section) => {
         const same = (svg, markup) => { const probe = document.createElement("div"); probe.innerHTML = markup; return Boolean(svg) && probe.firstElementChild.isEqualNode(svg); };
         return {
-          rows: [...document.querySelectorAll(".comp-row")].map((row) => {
-            const svg = row.querySelector(":scope > .comp-icon > svg");
+          rows: [...document.querySelectorAll(".comp-row:not(.comp-theme)")].map((row) => { // (文件图标's themes are rows of their own after the blocks)
+            // (提示块, 高亮块 and 代码块 open as a custom block does, 0.5.2's notes 6.3: their mark inside their line's button.)
+            const svg = row.querySelector(":scope > .comp-icon > svg, :scope.comp-block > .comp-line > .comp-head > .comp-icon > svg");
             const box = svg?.getBoundingClientRect();
             const name = row.querySelector(".comp-name").getBoundingClientRect();
             return { id: row.getAttribute("data-id"), mark: Boolean(svg), size: box && `${box.width}x${box.height}`, before: Boolean(box) && box.right <= name.left - 6, level: Boolean(box) && Math.abs((box.top + box.bottom) / 2 - (name.top + name.bottom) / 2) <= 1.5 };
@@ -67249,7 +67879,8 @@ const sideBox = (t, selector) => t.page.evaluate((selector) => { const rect = do
 // pageDropRefused in the folder studio: over the title the line stands above the first block, over a code block beside it (never
 // into the title's or the code's words), Esc cancels either, nothing written; a folder's own row (no document) never shows a line;
 // out over the page and back over the folder column the drag is the column's again (let go on its own folder: nothing moves); a
-// Markdown document shown takes none (its profile allows no page block, as its "@" opens nowhere); a custom page shown takes none.
+// Markdown document shown takes one as a Gallery document does since 0.5.2 (its line over its words; Esc: nothing written; let go:
+// treeDragIntoMarkdown); a custom page shown takes none.
 async function pageDropRefusedInFolder(t) {
   // The window 2200 wide, as pageDropInText's: every point of the column in the report area's middle, not its edges' 28%.
   await t.page.setViewport({ width: 2200, height: 900 });
@@ -67323,8 +67954,8 @@ async function pageDropRefusedInFolder(t) {
   await t.sleep(800);
   t.check((await tree()) === treeBefore && (await t.read()) === before, "let go on its own folder: nothing moved, the document untouched", await tree());
 
-  // A Markdown document shown: dragged over its words no line, nothing written (let go, it would open beside it: its halves
-  // are where a split goes, tree-drag-split.mjs; Esc here).
+  // A Markdown document shown: dragged over its words the line, as in a Gallery document (0.5.2; let go: tree-drag-split.mjs
+  // treeDragIntoMarkdown); Esc: nothing written.
   const mdRow = '.row.folder-doc[data-scope="folder"][data-path="笔记.md"]';
   await t.page.waitForSelector(mdRow, { timeout: 15000 });
   const mdBefore = await fs.readFile(path.join(studio, "笔记.md"), "utf8");
@@ -67333,7 +67964,7 @@ async function pageDropRefusedInFolder(t) {
   await t.sleep(800);
   const md = shownFrame(t);
   const words = await pagePoint(t, md, "一段 Markdown 文字", 2);
-  await pageDrag(t, await row(targetRow), words, async () => t.check(!(await shows(md)) && !(await caret(md)), "a Markdown document: no line over its words"), { cancel: true });
+  await pageDrag(t, await row(targetRow), words, async () => t.check((await shows(md)) && !(await caret(md)), "a Markdown document: the line over its words, as a Gallery document's"), { cancel: true });
   await t.sleep(800);
   t.check((await fs.readFile(path.join(studio, "笔记.md"), "utf8")) === mdBefore && !(await md.evaluate(() => Boolean(document.querySelector("main a.doc-link-mention")))), "and nothing written into it", await fs.readFile(path.join(studio, "笔记.md"), "utf8"));
 

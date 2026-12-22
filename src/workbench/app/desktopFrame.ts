@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { themeStore } from './state/theme';
+import { miniWindow } from './windowKind';
 import './desktop-frame.css';
 
 /**
@@ -32,18 +33,58 @@ interface Overlay extends EventTarget {
 }
 const overlay = (): Overlay | null => (navigator as Navigator & { windowControlsOverlay?: Overlay }).windowControlsOverlay ?? null;
 
-/** 窗口按钮占去的地方（CSS px）：左边（macOS 的红绿灯）、右边（Windows 的三个按钮）；没有叠着的按钮时（全屏、浏览器里）都是 0 */
-export function frameRoom(): { left: number; right: number } {
+/**
+ * 窗口按钮占去的地方（CSS px）：左边（macOS 的红绿灯）、右边（Windows 的三个按钮）；没有叠着的按钮时（全屏、浏览器里）是 null。
+ * macOS 上按标题栏可用区的宽算：改窗口大小时可用区的左边（titlebar-area-x）会在 92 和 85 之间来回跳几帧，宽一直不变
+ * （0.5.1 的排查记录 5.1，Electron 45 在 macOS 27 上量的：宽 970 的窗口，可用区一直 878 宽，左边 92、85 交替），
+ * 红绿灯让出的就是窗口的宽减去可用区的宽（92），右边没有按钮（是 0，不是跳出来的 7）。Windows 照旧按左边（0）和宽算
+ */
+function overlayRoom(): { left: number; right: number } | null {
   const wco = overlay();
-  if (!desktopFrame || !wco?.visible || typeof wco.getTitlebarAreaRect !== 'function') return { left: 0, right: 0 };
+  if (!desktopFrame || !wco?.visible || typeof wco.getTitlebarAreaRect !== 'function') return null;
   const rect = wco.getTitlebarAreaRect();
-  if (!rect || rect.width <= 0) return { left: 0, right: 0 };
+  if (!rect || rect.width <= 0) return null;
+  if (bridge()?.platform === 'darwin') {
+    const taken = Math.max(0, Math.round(window.innerWidth - rect.width));
+    // 红绿灯在左边（可用区不从 0 开始）；从右往左排的系统语言下它们在右边（Electron 这时可用区从 0 开始）
+    return rect.x > 0 ? { left: taken, right: 0 } : { left: 0, right: taken };
+  }
   return { left: Math.max(0, Math.round(rect.x)), right: Math.max(0, Math.round(window.innerWidth - rect.x - rect.width)) };
 }
+
+/** 窗口按钮占去的地方（CSS px）：左边（macOS 的红绿灯）、右边（Windows 的三个按钮）；没有叠着的按钮时（全屏、浏览器里）都是 0 */
+export function frameRoom(): { left: number; right: number } {
+  return overlayRoom() ?? { left: 0, right: 0 };
+}
+
+/**
+ * macOS：两端让出的地方不跟着 env(titlebar-area-*) 逐帧变（拖窗口下边时 env 的左边一帧 85、一帧 92，顶栏整条左右抖 7px，排查记录 5.1），
+ * 用停下来以后量的（readRoom：窗口变大小、缩放、全屏进出，最后一次之后 50ms）写在 <html> 上：--frame-held-left、--frame-held-right
+ * （desktop-frame.css 的 --frame-left、--frame-right 用它们）。量不到（还没有窗口按钮的地方、全屏）就去掉，样式表照旧用 env()（全屏时是 0）。
+ * Windows 不用：窗口按钮在右边不跳，env() 本来就稳，照旧一个像素不变
+ */
+let holding = false;
+let held = '';
+const hold = () => {
+  if (!holding) return;
+  const seen = overlayRoom();
+  const key = seen ? `${seen.left} ${seen.right}` : '';
+  if (key === held) return;
+  held = key;
+  const style = document.documentElement.style;
+  if (seen) {
+    style.setProperty('--frame-held-left', `${seen.left}px`);
+    style.setProperty('--frame-held-right', `${seen.right}px`);
+  } else {
+    style.removeProperty('--frame-held-left');
+    style.removeProperty('--frame-held-right');
+  }
+};
 
 const roomListeners = new Set<() => void>();
 let room = { left: 0, right: 0 };
 const readRoom = () => {
+  hold();
   const next = frameRoom();
   if (next.left === room.left && next.right === room.right) return;
   room = next;
@@ -91,14 +132,18 @@ function tellShell() {
 
 /**
  * 启动时（main.tsx，画第一帧之前）：<html> 加上 desktop-frame（和 desktop-win32 / desktop-darwin），样式表按它让出窗口按钮的地方、标出能拖动的地方；
- * 之后跟着外观（浅色、深色）、缩放和窗口按钮的地方变化告诉外壳
+ * 之后跟着外观（浅色、深色）、缩放和窗口按钮的地方变化告诉外壳。
+ * 桌面版的小窗口（windowKind.ts，0.5.2）再加 gallery-mini（Linux 有系统的标题栏、没有 desktop-frame 时也加）：没有侧栏，顶栏左头是返回箭头
  */
 export function startDesktopFrame() {
+  if (miniWindow()) document.documentElement.classList.add('gallery-mini');
   const api = bridge();
   if (!api) return;
   const root = document.documentElement;
   root.classList.add('desktop-frame');
   if (api.platform === 'darwin' || api.platform === 'win32') root.classList.add(`desktop-${api.platform}`);
+  holding = api.platform === 'darwin';
+  hold();
   room = frameRoom();
   // 换外观：data-theme 由 state/theme.ts 的订阅写上，这一轮的订阅都跑完后（微任务）样式就是新的；不等下一帧（藏着的窗口没有帧）。
   // 窗口变大小、缩放、全屏进出：一阵里的最后一次之后说

@@ -23,7 +23,7 @@ const linked = path.join(scratch, "linked");
 const third = path.join(linked, "third");
 const env = {
   ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, GALLERY_SANDBOX: "",
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1",
   GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: source,
   GALLERY_DATA_DIR: realData, GALLERY_CACHE_DIR: realData,
   GALLERY_ASSETS_DIR: path.join(scratch, "assets"), GALLERY_SYSTEM_TRASH: path.join(scratch, "system-trash"),

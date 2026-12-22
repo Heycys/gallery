@@ -147,7 +147,7 @@ for (const name of ["data", "assets", "folder"]) await fs.mkdir(path.join(state,
 const environment = {
   ...process.env,
   GALLERY_DATA_DIR: path.join(state, "data"), GALLERY_ASSETS_DIR: path.join(state, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(state, "folder"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh", NODE_DISABLE_COMPILE_CACHE: "1",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh", NODE_DISABLE_COMPILE_CACHE: "1",
 };
 Object.assign(process.env, environment);
 

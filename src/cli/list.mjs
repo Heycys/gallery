@@ -9,8 +9,9 @@ import { readFolders, realFolderKey } from "../shared/folders.mjs";
 // path holds one: no file is read for its title, a synced drive would download it), after where 我的文档 and the writing
 // preferences are (./report-start.mjs startLines). gallery list <an added folder's path> [<words>...] (any other folder's path is a
 // word: MF-16c) and --folder <path or id>: that folder alone, every file (./folder.mjs folderDocuments, folderSections). --json:
-// { folders: [{ id, name, path, there, total, documents: [{ path, file, doc, edited, parent? (a subpage's page) }] }] }. --tree is gone with the tree (said in
-// one line, exit 1); --all is what this lists anyway.
+// { folders: [{ id, name, path, there, total, totalExact, coverage, documents: [{ path, file, doc, edited, parent? (a subpage's page) }] }] }
+// (①: `coverage` what of each folder the read reached, ./folder.mjs folderDocuments; `totalExact` whether `total` is all it holds; the
+// text says the folders not read). --tree is gone with the tree (said in one line, exit 1); --all is what this lists anyway.
 
 // The folders' documents (./folder.mjs folderDocuments).
 const localFolders = async (options = {}) => {
@@ -19,7 +20,7 @@ const localFolders = async (options = {}) => {
   return Array.isArray(found) ? found : [];
 };
 // A subpage's `parent`: its page's path (docs/folders.md "Subpages"), none for a document that is no page's.
-const foldersJson = (folders) => folders.map(({ id, name, root, there, total, documents }) => ({ id, name, path: root, there, total, documents: documents.map(({ path: relative, file, doc, edited, parent }) => ({ path: relative, file, doc, edited: edited ? new Date(edited).toISOString() : null, ...(parent ? { parent } : {}) })) }));
+const foldersJson = (folders) => folders.map(({ id, name, root, there, total, totalExact, coverage, documents }) => ({ id, name, path: root, there, total, totalExact, coverage, documents: documents.map(({ path: relative, file, doc, edited, parent }) => ({ path: relative, file, doc, edited: edited ? new Date(edited).toISOString() : null, ...(parent ? { parent } : {}) })) }));
 
 // gallery list [<words>...] --folder <path or id> [--json]: one folder's documents, every one.
 async function listFolder(only, words, { json }) {
@@ -40,7 +41,8 @@ async function listFolder(only, words, { json }) {
   if (json) return void console.log(JSON.stringify({ folders: foldersJson(found) }, null, 2));
   const lines = folderSections(found, { words });
   if (!lines.length) console.log(`本地文件夹「${found[0].name}」里没有路径含有 ${words.split(/\s+/).map((word) => `"${word}"`).join(" 或 ")} 的 Markdown 文件（gallery list --folder ${found[0].id} 列出全部 ${found[0].total} 篇）。`);
-  else if (!found[0].total && !words) console.log(`本地文件夹「${found[0].name}」：${found[0].root}（${found[0].id}）里还没有 Markdown 文件。`);
+  // ①: one it could not read whole is not said empty (its lines say what it did not read).
+  else if (!found[0].total && !words && found[0].coverage?.state !== "partial") console.log(`本地文件夹「${found[0].name}」：${found[0].root}（${found[0].id}）里还没有 Markdown 文件。`);
   for (const line of lines) console.log(line);
 }
 

@@ -251,7 +251,7 @@ export async function formatBarDefaults(t, context) {
   await openFile(t, context, "defaults-markdown", "格式条.md", MARKDOWN);
   await selectWords(t, "第一段的话", "选中这几个字");
   const markdown = await barNow(t);
-  t.check(ids(markdown) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate", "a Markdown page's bar and 更多", ids(markdown));
+  t.check(ids(markdown) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate,color,underline", "a Markdown page's bar and 更多", ids(markdown));
   t.check(markdown.notes === 0 && markdown.last.includes("ge-format-turn"), "no 批注 row under the type row", JSON.stringify(markdown));
   t.check(markdown.morePlace.x === gallery.morePlace.x && markdown.morePlace.y === gallery.morePlace.y && markdown.width === gallery.width, "更多 in the same place on both, the bars as wide", JSON.stringify({ gallery: [gallery.morePlace, gallery.width], markdown: [markdown.morePlace, markdown.width] }));
   await openMoreList(t);
@@ -422,10 +422,10 @@ export async function formatBarDrag(t, context) {
   t.check((await barNow(t)).rows.join("/") === pushed.rows.join("/"), "another Gallery document: the same order", ids(await barNow(t)));
   await openFile(t, context, "drag-markdown", "格式条.md", MARKDOWN, { fresh: false });
   await selectWords(t, "第一段的话", "选中这几个字");
-  t.check(ids(await barNow(t)) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate", "a Markdown page: its own order, the default", ids(await barNow(t)));
+  t.check(ids(await barNow(t)) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate,color,underline", "a Markdown page: its own order, the default", ids(await barNow(t)));
   // A Markdown page's own drag: 删除线 into 更多; the Gallery order untouched.
   await dragAlong(t, await tileOf(t, "strike"), [await placeAt(t, 7), 400, () => listRowAt(t, 2), 200]);
-  t.check(ids(await barNow(t)).startsWith("brush,bold,italic,clear / code,formula,more | link,annotate,strike") && (await kept(t, MD_PREF)) === "brush,bold,italic,clear,code,formula|highlight,link,annotate,strike", "a Markdown page's drag: kept as its own (高亮, a vault's alone, kept in its place: S5)", JSON.stringify({ now: ids(await barNow(t)), kept: await kept(t, MD_PREF) }));
+  t.check(ids(await barNow(t)).startsWith("brush,bold,italic,clear / code,formula,more | link,annotate,strike") && (await kept(t, MD_PREF)) === "brush,bold,italic,clear,code,formula|highlight,link,annotate,strike,color,underline", "a Markdown page's drag: kept as its own (高亮, a vault's alone, kept in its place: S5; 文字颜色 and 下划线 at 更多's end since 052-md-marks)", JSON.stringify({ now: ids(await barNow(t)), kept: await kept(t, MD_PREF) }));
   t.check((await kept(t, GALLERY_PREF)) === "italic,bold,brush,link,color,underline,clear|formula,rich,code,annotate,strike,mdFootnote,dialog", "the Gallery order untouched", String(await kept(t, GALLERY_PREF)));
 
   // 恢复默认顺序: the default again, kept as such, its footer icon gone.
@@ -440,7 +440,7 @@ export async function formatBarDrag(t, context) {
   t.check(resetAt?.end <= 5 && resetAt.name === "恢复默认顺序" && resetAt.svg && !resetAt.text && resetAt.size >= 22, "reset is an accessible icon at the right of the hint", JSON.stringify(resetAt));
   await t.page.click(BAR + " .ge-more-reset");
   await t.sleep(400);
-  t.check(ids(await barNow(t)) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate" && (await kept(t, MD_PREF)) === "" && !(await t.status()).includes("恢复默认顺序") && !await t.page.$(BAR + " .ge-more-reset:not([hidden])"), "恢复默认顺序: the default kept without a banner", JSON.stringify({ now: ids(await barNow(t)), kept: await kept(t, MD_PREF), status: await t.status() }));
+  t.check(ids(await barNow(t)) === "brush,bold,italic,strike / clear,code,formula,more | link,annotate,color,underline" && (await kept(t, MD_PREF)) === "" && !(await t.status()).includes("恢复默认顺序") && !await t.page.$(BAR + " .ge-more-reset:not([hidden])"), "恢复默认顺序: the default kept without a banner", JSON.stringify({ now: ids(await barNow(t)), kept: await kept(t, MD_PREF), status: await t.status() }));
 }
 
 // formatBarShape (the visual check of 2026-12-16): 更多's list opens beside the bar, level with 更多, clear of the bar's rows and

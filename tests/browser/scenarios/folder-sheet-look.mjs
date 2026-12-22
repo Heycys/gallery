@@ -9,7 +9,8 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // folderSheetLook:
 //   - 只读 beside the file's name where 已保存 is (the session's badge: .session-badge.muted, its tip why), none in the top bar's
 //     right; no cell bar over the grid (no .sv-cellbar). Two tabs on one bar: 只读 in the top bar's right (.tb-readonly, its
-//     tip why). Split, one tab per pane: 只读 beside the workbook's name again, none on the CSV's bar;
+//     tip why). Split, one tab per pane: each pane's bar its strip of tabs (0.5.2), so 只读 at the workbook's bar's right as with two
+//     tabs, none on the CSV's bar;
 //   - a cell whose words the cell cuts (a long note, two lines) pressed: a card under it with its words whole, the cell not under
 //     the card, the card inside the window (a press on it the cell's under it: the next cell pressed through it); a short cell: no
 //     card; a formula: its formula alone where its cell shows its result whole, its result under it where the cell cuts it (A44,
@@ -756,7 +757,9 @@ export async function folderSheetLook(t, helpers) {
     }
   }
   // ---------- 26 with tabs: the desktop app's window (one tab, two, the split view) ----------
-  // One tab per pane (item 88): 只读 beside the name. Only a strip of tabs displaces the name and moves 只读 to the right.
+  // One tab in a window of one pane: 只读 beside the name. A strip of tabs displaces the name and moves 只读 to the right: two tabs, and
+  // the split view, where each pane's bar is its strip of tabs however many (0.5.2, the report's 5.3; item 88 gave a pane of one tab the
+  // plain bar).
   if (STAGE !== "before") {
     const readOnlyNow = (pane = null) => t.page.evaluate((pane) => {
       const bar = document.querySelector(pane ? `.report-pane[data-pane="${pane}"] > .topbar` : ".topbar");
@@ -772,6 +775,8 @@ export async function folderSheetLook(t, helpers) {
     }, pane);
     const besideName = (bar) => bar.tabs === 0 && bar.shown && bar.badge === "只读" && bar.muted && bar.tip?.includes("Excel")
       && bar.after !== null && bar.after >= 0 && bar.after < 20 && bar.right === null;
+    // A split pane's bar of the workbook's one tab: 只读 at its right with its tip why, none beside a name (the tab there).
+    const atRight = (bar) => bar.tabs === 1 && bar.shown && bar.right === "只读" && bar.badge === null && Boolean(bar.tip?.includes("Excel"));
     await t.page.evaluateOnNewDocument(() => {
       if (window !== window.top) return;
       window.galleryDesktop = { titleBar: "overlay", platform: "win32", setTitleBar() {}, confirmClose: async () => true };
@@ -808,15 +813,15 @@ export async function folderSheetLook(t, helpers) {
       t.check(Boolean(pane), "the workbook in its own pane beside the CSV");
       if (pane) {
         const csv = await readOnlyNow(pane === "a" ? "b" : "a");
-        t.check(csv.shown && csv.focused && csv.tabs === 0 && csv.badge === null && csv.right === null, "the focused CSV has its own plain bar without 只读", JSON.stringify(csv));
+        t.check(csv.shown && csv.focused && csv.tabs === 1 && csv.badge === null && csv.right === null, "the focused CSV has its own bar, its one tab, without 只读", JSON.stringify(csv));
         const other = await readOnlyNow(pane);
-        t.check(!other.focused && besideName(other), "the workbook still has 只读 and its Excel tip beside its name", JSON.stringify(other));
+        t.check(!other.focused && atRight(other), "the workbook's bar (its one tab) still has 只读 at its right with its Excel tip", JSON.stringify(other));
         t.check(await press(t, frame, "3:2"), "the workbook cell pressed");
         await pause(600);
         t.check(await waitFor(t, async () => {
           const bar = await readOnlyNow(pane);
-          return bar.focused && besideName(bar);
-        }, 8000), "the focused workbook keeps 只读 beside its name", JSON.stringify(await readOnlyNow(pane)));
+          return bar.focused && atRight(bar);
+        }, 8000), "the focused workbook keeps 只读 at its bar's right", JSON.stringify(await readOnlyNow(pane)));
       }
       await shot(t, "xlsx-split");
     }

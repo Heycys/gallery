@@ -119,8 +119,9 @@ import { untie } from "./runtime/spacing.js";
         trust: false,
         macros,
         ignoredTags: [...MATH_IGNORED_TAGS],
-        // A block of data (a database) holds no formula to draw: its cells are values, its drawing React's.
-        ignoredClasses: ["katex", "katex-display", INVALID, SKIPPED, DATA_ONLY],
+        // A block of data (a database) holds no formula to draw: its cells are values, its drawing React's. Nor does what a
+        // visual block draws (code.js visual.js: its code's, where $…$ is no formula).
+        ignoredClasses: ["katex", "katex-display", INVALID, SKIPPED, DATA_ONLY, "doc-visual"],
         errorCallback(message, error) {
           console.warn("[DocMath]", message, error);
         },

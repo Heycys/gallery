@@ -258,6 +258,8 @@ export function createBlocks({ slug = "", units, boxes, active, struct, look, sa
       selection.select(target, { quiet: true });
       blockMenu.open(target, rect);
     },
+    /** 下载为图片 of a block, as its menu's row does it (a 可视化块's "…": components/code/page.mjs); null where the page has none. */
+    picture: picture ? (target) => picture(target, info) : null,
     /** The reader is typing: the handle steps aside until the pointer moves. */
     typing() {
       handle.typing();

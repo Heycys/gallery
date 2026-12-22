@@ -198,7 +198,8 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     // (A page whose file keeps no width, a Markdown one's, gives the picture none: what it shows is what the file says.)
     const span = !allows("imageWidth") ? "" : figure.style.getPropertyValue(SPAN) || (replacing ? "" : naturalShare(figure, pixels));
     if (span) next.style.setProperty(SPAN, span);
-    next.replaceChildren(...pictureParts(doc, path, assetUrl(path), captionOf(figure)?.innerHTML ?? "", cropped));
+    const parts = pictureParts(doc, path, assetUrl(path), captionOf(figure)?.innerHTML ?? "", cropped);
+    next.replaceChildren(...parts);
     media.place(figure, next, { replacing, pasted });
     if (replacing && !quiet) say(t("已替换图片 · Ctrl+Z 撤销"));
   }
@@ -260,7 +261,11 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     for (const button of Object.values(tools)) button.draw();
     const { rect, layer } = shape;
     tools.align.style.display = figure.style.getPropertyValue(SPAN).trim() === "1" || !allows("imageAlign") || tooNarrow(figure) ? "none" : ""; // a picture as wide as it can be has no side
-    tools.caption.style.display = allows("imageCaption") ? "" : "none"; // (the page's profile: a Markdown document's pictures have no caption)
+    // (The page's profile: a Markdown document's pictures have a caption since 0.5.2, a figure's, 052-md-image; an embed of
+    // Obsidian's, `![[name]]`, has no words for one; nor, as for its side, a Markdown picture of a height in Obsidian's words,
+    // `![x|200x100](a.png)`, whose figure's HTML would say no height, until a width given on the page takes it off.)
+    const shaped = pageProfile()?.name === "markdown" && Boolean(figure.style.getPropertyValue(PICTURE_RATIO).trim());
+    tools.caption.style.display = allows("imageCaption") && !img.hasAttribute("data-md-wiki") && !shaped ? "" : "none";
     if (bar.parentNode !== layer) layer.append(bar); // in the page before its width is measured
     const fits = rect.right - rect.left >= bar.offsetWidth + 2 * INSET;
     drawAt(bar, layer, fits ? rect.right - INSET - bar.offsetWidth : rect.right - bar.offsetWidth, fits ? rect.top + INSET : rect.top - AT - GAP - bar.offsetHeight);
@@ -427,6 +432,13 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
       }
     }, { src: original ? assetUrl(original) : img.src, crop: original ? cropOf(img.getAttribute("data-crop")) : null });
   }
+  // A picture the page can crop: one of the document's folder (a Markdown page's may be a web address, whose pixels the page
+  // cannot read: 052-md-image), the one it was cropped from too.
+  const WEB = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+  const croppable = (figure) => {
+    const img = imageOf(figure);
+    return Boolean(img) && !WEB.test((fileOf(img, "src") ?? "").trim()) && !WEB.test((img.getAttribute("data-original") ?? "").trim());
+  };
   // A double-click on a picture that opens large (src/shared/zoom.mjs: an image block's, or one in a
   // table, a card, a column) views it while editing (a double-click on a page that can be edited, a
   // click on one that cannot: the kit's viewer, runtime/zoom.js, leaves a click on the page edited to
@@ -452,7 +464,7 @@ export function create({ pages, assetUrl, copyPicture = async () => false }) {
     rows.push({ label: t("替换图片"), icon: ICONS.swap, run: () => setTimeout(() => pick(target)) });
     rows.push({ label: t("复制图片"), icon: ICONS.copy, run: () => copyPicture(target) });
     if (target.style.getPropertyValue(SPAN) && allows("imageWidth")) rows.push({ label: t("恢复原始大小"), icon: ICONS.reset, run: () => { if (look(target, { sizes: { [SPAN]: null, [PICTURE_RATIO]: null } })) say(t("已恢复原始大小 · Ctrl+Z 撤销")); } });
-    if (allows("imageCrop")) rows.push({ label: t("裁剪图片"), icon: CROP_ICON, run: () => setTimeout(() => crop(target)) });
+    if (allows("imageCrop") && croppable(target)) rows.push({ label: t("裁剪图片"), icon: CROP_ICON, run: () => setTimeout(() => crop(target)) });
     rows.push({ label: t("下载"), icon: TOOL_ICONS.download, run: () => download(imageOf(target)) });
     return rows;
   }

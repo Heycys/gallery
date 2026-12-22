@@ -12,7 +12,7 @@ import { putParagraph } from "./paragraph-put.mjs";
 import { editProperties } from "./properties.mjs";
 import { put } from "./put.mjs";
 import { renderView } from "./render.mjs";
-import { readPictureSides } from "./table-looks.mjs";
+import { readPictureCrops, readPictureSides } from "./table-looks.mjs";
 
 // The jobs of the worker a Markdown file is read and written in (./markdown-worker.mjs; ./bounded.mjs starts it and holds each
 // job to its time limit: docs/folders.md "A file too costly to read"). Each takes and gives plain data alone, as a message
@@ -310,7 +310,8 @@ export const JOBS = {
     const head = parsed.tree.children[0];
     const front = head?.position && (head.type === "yaml" || head.type === "toml") ? { kind: head.type, start: head.position.start.offset, end: head.position.end.offset } : null;
     let note = null;
-    if (dialect?.obsidian) for (const node of parsed.tree.children) if (node.type === "html" && node.position && node.value.startsWith("<!--") && readPictureSides(node.value)) note = { start: node.position.start.offset, end: node.position.end.offset };
+    // (A vault's note of its embeds' sides; since 052-md-image any file's note of its pictures' crops: their lines follow a move.)
+    for (const node of parsed.tree.children) if (node.type === "html" && node.position && node.value.startsWith("<!--") && ((dialect?.obsidian && readPictureSides(node.value)) || readPictureCrops(node.value))) note = { start: node.position.start.offset, end: node.position.end.offset };
     return { bom: parsed.bom, references: referencesOf(parsed, { dialect: dialect ?? {}, html }).map((reference) => ({ ...reference, source: parsed.md.slice(reference.start, reference.end) })), front, note };
   },
 };

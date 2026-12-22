@@ -99,7 +99,7 @@ for (let candidate = high; candidate >= low && port === null; candidate--) if (a
 assert.ok(port, "a free port");
 const env = {
   ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(base, "trash"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_PORT: String(port), TMPDIR: temp, TEMP: temp, TMP: temp,
 };
 for (const name of ["GALLERY_UNIFIED", "GALLERY_WORKSPACE", "GALLERY_SANDBOX", "GALLERY_NO_PREVIEW", "GALLERY_NO_DEFAULT_HOME"]) delete env[name];

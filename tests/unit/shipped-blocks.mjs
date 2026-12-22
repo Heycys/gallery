@@ -1177,7 +1177,7 @@ if (findBrowser()) {
   const run = promisify(execFile);
   const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
   for (const { id } of shipped) {
-    const { stdout = "", stderr = "", message = "" } = await run(process.execPath, [bin, "block", "check", id], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" }, maxBuffer: 1 << 24 }).catch((error) => error);
+    const { stdout = "", stderr = "", message = "" } = await run(process.execPath, [bin, "block", "check", id], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" }, maxBuffer: 1 << 24 }).catch((error) => error);
     assert.ok(stdout.trimEnd().endsWith(`OK   ${id}`), `${id} passes gallery block check:\n${stdout}${stderr}${message}`);
     assert.ok(!/^\s*(?:note|FAIL)\b/m.test(stdout), `${id}: nothing to say:\n${stdout}`);
   }

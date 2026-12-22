@@ -527,7 +527,7 @@ const change = (text, op, options) => {
     await runtime.close();
   }
   // gallery read and gallery check of the file (a file opened by itself: its own data folder).
-  const env = { ...process.env, GALLERY_DATA_DIR: path.join(temporary, "cli-data"), GALLERY_NO_BROWSER: "1", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "cli-home"), GALLERY_LANGUAGE: "zh" };
+  const env = { ...process.env, GALLERY_DATA_DIR: path.join(temporary, "cli-data"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "cli-home"), GALLERY_LANGUAGE: "zh" };
   const gallery = (...args) => spawnSync(process.execPath, [path.join(root, "src", "cli", "bin.mjs"), ...args], { env, encoding: "utf8", timeout: 120_000 });
   const nested = path.join(temporary, "nested.html");
   // (with a viewport line, which gallery check asks of every document)

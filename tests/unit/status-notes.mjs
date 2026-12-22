@@ -338,7 +338,7 @@ const json = (result) => JSON.parse(result.stdout);
   const label = "周报.html";
   const htmlFile = path.join(home, label);
   const started = new Set();
-  const childEnv = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
+  const childEnv = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh" };
   const gallery = async (args, env = {}) => {
     try {
       const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd: home, env: { ...childEnv, ...env } });

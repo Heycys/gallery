@@ -70,6 +70,10 @@ export const READS_AT_MOST = 200;
 export const MISSING_KEPT = 30 * 24 * 60 * 60 * 1000;
 /** How many times a change is made again on a shard another process wrote under it (its lock taken: a hung holder). */
 const WRITE_TRIES = 5;
+/** The records syncOrigins looks at between two turns of the event loop (documents/ read once: a few ms of them). */
+const ORIGINS_SLICE = 2000;
+/** The same when documents/ did not read and each record is asked of the disk (an existsSync each, about 20 µs). */
+const ORIGINS_SLICE_DISK = 500;
 
 const goodTime = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString());
 const newRevision = () => randomBytes(6).toString("hex");
@@ -269,6 +273,16 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
   };
   // What a change compares to say whether its shard is written: each record's fields but its evidence (a change of that is `dirty`).
   const signature = (shard) => JSON.stringify([...shard.records.values()].map((record) => [record.fileId, record.folderId, record.relativePath, record.format, record.state, record.nativeId, record.revision, record.placeholder ?? null, record.trashed ?? null, record.missingSince ?? null, record.recycled ?? null, record.merged ?? null, record.declined ?? null, record.explicit ?? null]));
+  // ② of the file tree's plan (0.5.2; docs/folders.md "The tree's index"): each shard counts the changes of its records' fields but
+  // their evidence (`structure`: each time its signature is another than the one it last counted), so that what lists the folder
+  // (the runtime's tree index) reads its records again only once they changed. Counted as a change takes them in (before it is
+  // written: what reads the records meanwhile already sees them), as they are read again from the file (another process wrote it),
+  // and as a record is taken out of the shard by another's read (shardFor: a move across folders cut short).
+  const restructured = (shard, signed) => {
+    if (signed === shard.shaped) return;
+    shard.shaped = signed;
+    shard.structure += 1;
+  };
   // The records shard `key`'s file holds now ({ records: Map, text: what was read, null for no file }); one that does not
   // read set aside (said), its previous version put back in its place where that reads.
   function readShard(key, file) {
@@ -333,7 +347,7 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     const file = shardFile(key);
     const stamp = stampOf(file);
     const { records, text } = readShard(key, file);
-    shard = { key, file, records, byKey: new Map(), byFold: new Map(), stamp: text === null ? stampOf(file) : stamp, text, signed: "", dirty: new Set(), queue: Promise.resolve(), checked: now(), folds: undefined, prevKept: false };
+    shard = { key, file, records, byKey: new Map(), byFold: new Map(), stamp: text === null ? stampOf(file) : stamp, text, signed: "", dirty: new Set(), queue: Promise.resolve(), checked: now(), folds: undefined, prevKept: false, structure: 1, shaped: null };
     for (const [fileId, record] of shard.records) {
       // A file id in two shards (a move across folders cut short): the one whose file is there keeps it (the reviews' L6), the
       // one first read where both or neither are.
@@ -341,11 +355,13 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
         const other = shards.get(where.get(fileId));
         if (other && fileThere(key, record) && !fileThere(other.key, other.records.get(fileId))) {
           other.records.delete(fileId);
+          other.structure += 1;
           where.set(fileId, key);
         } else shard.records.delete(fileId);
       } else where.set(fileId, key);
     }
     shard.signed = signature(shard);
+    shard.shaped = shard.signed;
     indexed(shard);
     shards.set(key, shard);
     return shard;
@@ -370,6 +386,7 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     shard.text = text;
     shard.stamp = text === null ? stampOf(shard.file) : stamp;
     shard.signed = signature(shard);
+    restructured(shard, shard.signed);
     indexed(shard);
   }
   // The shard written whole over the text it was read as (false: another text there, nothing written), synced, renamed over;
@@ -398,9 +415,16 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       for (let tries = 0; ; tries++) {
         fresh(shard, tries > 0);
         const before = shard.signed;
-        const answer = await task(shard);
+        let answer;
+        try {
+          answer = await task(shard);
+        } catch (error) {
+          restructured(shard, signature(shard)); // a task that changed records before it threw: they are as it left them
+          throw error;
+        }
         indexed(shard);
         const after = signature(shard);
+        restructured(shard, after);
         if (!shard.dirty.size && after === before) return answer;
         const touched = new Set(shard.dirty);
         if (await writeShard(shard, after)) {
@@ -524,16 +548,28 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
   // commit, which keeps its history first), and only where something is kept of the file (states.has): never a folder made
   // for a file of no history. Each record looked at once a place (a large folder's shard written at each evidence flush never
   // looks at its thousands of files again); one whose state comes later has its origin.json at its next write or move.
+  // A pass reads documents/ once as it starts (states.keptIds) and asks has() with what it read: a record of no folder there is
+  // passed without a look at the disk (052-ft5-origins: 160,000 existsSync in a row were 3.3 s of a large folder's first
+  // read); a folder made there after it started is one whose state came later. documents/ that does not read: each record
+  // asked of the disk, as before. The loop lets the event loop turn every ORIGINS_SLICE records (ORIGINS_SLICE_DISK when it
+  // asks the disk), each record taken as the shard holds it then (a change made meanwhile is the one looked at).
   const origins = new Map(); // file id -> the origin last looked at (its JSON)
   async function syncOrigins(shard, touched = new Set()) {
     if (!states?.origin) return;
     const root = shard.key === "" ? null : rootFor(shard.key) ?? null;
-    for (const record of [...shard.records.values()]) {
+    const read = states.keptIds ? await Promise.resolve().then(() => states.keptIds()).catch(() => null) : null;
+    const kept = read instanceof Set ? read : null;
+    const slice = kept ? ORIGINS_SLICE : ORIGINS_SLICE_DISK;
+    let count = 0;
+    for (const fileId of [...shard.records.keys()]) {
+      if (++count % slice === 0) await new Promise((resolve) => setImmediate(resolve));
+      const record = shard.records.get(fileId);
+      if (!record) continue;
       const origin = { folderId: record.folderId, relativePath: record.relativePath, nativeId: record.nativeId ?? null, root, recycled: record.recycled ?? null };
       const key = JSON.stringify(origin);
       if (origins.get(record.fileId) === key && !touched.has(record.fileId)) continue;
       origins.set(record.fileId, key);
-      if (states.has(record.fileId)) await states.origin(record.fileId, origin);
+      if (states.has(record.fileId, kept)) await states.origin(record.fileId, origin);
     }
   }
   // The records of shard `key` made again of the origin.json files that name its folder: "missing" at their paths (none
@@ -604,6 +640,14 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     records(folderId) {
       return [...shardFor(shardKey(folderId)).records.values()].map(copyOf);
     },
+    /**
+     * How many times the records of folder `folderId` changed (② of the file tree's plan: their fields but their evidence, as this
+     * process changed them or read them again from the file; restructured above): the same number while records() would list the
+     * same records, so that a reader keeping what it worked out of them reads them again only once it is another.
+     */
+    structure(folderId) {
+      return shardFor(shardKey(folderId)).structure;
+    },
     // A cold eight-character link needs only the local registry. No folder runtime or directory
     // walk, including for slow, filtered and collection-only folders. No persistent link records.
     pageAddresses(projects) {
@@ -672,11 +716,16 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
      * `heard`: paths of records the caller looked at itself and found no longer holding their file, which may leave them though
      * `partial` covers them (C1: a file located while the folder's first full read is on its way, `partial` the whole folder, and
      * the record of its inode whose own path holds it no more: renamed while Gallery was not running, followed, never made anew).
+     * `defer` (③, a folder's first read taken in part way: ./folder-discover.mjs): a listed path no record holds whose file may be one of
+     * the records `partial` keeps (the same device and inode, the same content hash or Native ID as one of them: a file moved while
+     * Gallery was not running into a folder read before the one it left) is left out for now, no record made of it, so that it is
+     * followed as one once its old folder is read (a later reconcile of the same read, the last one whole) and never split in two
+     * records; `deferred` lists them.
      * Resolves to { moved: [{ fileId, from, to, by }], made: [paths of new records], lost: [{ fileId, path }] (present before,
-     * not now), verdicts: Map(path -> verdict), dropped: [file ids], skipped: "absent" (the folder's root not there: nothing
+     * not now), verdicts: Map(path -> verdict), dropped: [file ids], deferred: [paths left out by `defer`], skipped: "absent" (the folder's root not there: nothing
      * done), "replaced" (its root another folder now than the one registered: nothing done) or absent }.
      */
-    async reconcile(folderId, present, { touched = new Set(), full = false, partial = [], statOf = async () => null, readOf = null, expected = () => null, arriving = () => null, skip = () => false, explicit = null, heard = new Set() } = {}) {
+    async reconcile(folderId, present, { touched = new Set(), full = false, partial = [], statOf = async () => null, readOf = null, expected = () => null, arriving = () => null, skip = () => false, explicit = null, heard = new Set(), defer = false } = {}) {
       const key = shardKey(folderId);
       const told = explicit !== null; // A3: whether the caller says which are explicit (else those not in `present` left alone)
       explicit ??= new Set();
@@ -715,8 +764,18 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
         // A file at a present record's path: that file (its format as read now), but another Native ID.
         const vanished = [];
         const apart = new Map(); // file id -> the path another Native ID now holds (never matched to it)
-        // Whether `relativePath` is under a subfolder the listing did not read whole: its record not given up.
-        const unread = (relativePath) => !heard.has(relativePath) && partial.some((dir) => dir === "" || relativePath === dir || relativePath.startsWith(`${dir}/`));
+        // Whether `relativePath` is under a subfolder the listing did not read whole: its record not given up. (③: `partial` may hold
+        // thousands of folders, a first read part way: each record's folders above it looked up in a set, never every folder of it.)
+        const unreadDirs = new Set(partial);
+        const unread = (relativePath) => {
+          if (heard.has(relativePath)) return false;
+          if (unreadDirs.has("")) return true;
+          for (let dir = relativePath; dir.includes("/"); ) {
+            dir = dir.slice(0, dir.lastIndexOf("/"));
+            if (unreadDirs.has(dir)) return true;
+          }
+          return unreadDirs.has(relativePath);
+        };
         for (const record of shard.records.values()) {
           if (record.state !== "present" || record.trashed) continue;
           const relative = listed.get(exactKey(record.relativePath));
@@ -806,8 +865,23 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
           if (!back) moved.push({ fileId, from, to: relativePath, by, ...(fromFolder !== undefined ? { fromFolder } : {}) });
         }
         const taken = new Set(pairs.map((pair) => pair.relativePath));
+        // ③ (`defer`): a path whose file may be a record kept under `partial` (by its inode, its hash, its Native ID) left for later.
+        const deferred = [];
+        const kept = defer ? staying.filter((record) => !listed.has(exactKey(record.relativePath))) : [];
+        const keptBy = { inodes: new Set(), sha256: new Set(), nativeIds: new Set() };
+        for (const record of kept) {
+          if (record.evidence.ino) keptBy.inodes.add(`${record.evidence.dev ?? ""}:${record.evidence.ino}`);
+          if (record.evidence.sha256) keptBy.sha256.add(record.evidence.sha256);
+          const native = record.nativeId ?? record.evidence.nativeId;
+          if (native) keptBy.nativeIds.add(native);
+        }
+        const mayBeKept = (evidence) => Boolean(kept.length && evidence && ((evidence.ino && keptBy.inodes.has(`${evidence.dev ?? ""}:${evidence.ino}`)) || (evidence.sha256 && keptBy.sha256.has(evidence.sha256)) || (evidence.nativeId && keptBy.nativeIds.has(evidence.nativeId))));
         for (const each of come) {
           if (taken.has(each.relativePath)) continue;
+          if (mayBeKept(each.evidence)) {
+            deferred.push(each.relativePath);
+            continue;
+          }
           make(shard, { relativePath: each.relativePath, evidence: each.evidence, format: present.get(each.relativePath) ?? null, explicit: explicit.has(each.relativePath) });
           made.push(each.relativePath);
           verdicts.set(each.relativePath, matched.unsure.paths.has(each.relativePath) ? "pending" : "new");
@@ -844,7 +918,7 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
             dropped.push(record.fileId);
           }
         }
-        return { moved, made, lost, verdicts, dropped, across };
+        return { moved, made, lost, verdicts, dropped, across, deferred };
       }).then(async (done) => {
         // The records taken across: out of their own shards now (a cut short leaves one in both: the shard whose file is
         // there keeps it as it is read, shardFor).

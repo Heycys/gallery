@@ -63,6 +63,7 @@ const LIST_BUDGET = 250; // ms: what one answer of 历史版本's list spends wo
 const maxBody = 2 * 1024 * 1024;
 const maxUpload = UPLOAD_REQUEST_LIMIT; // the biggest upload, as base64
 const maxSnapshots = 50;
+const KNEW_MOST = 8; // the versions a revert check recalls where the page's blocks stood (handleReverted)
 const maxMerges = 3; // a commit is applied again to a file changed meanwhile at most this often
 const REMOVED_KEPT = 200; // units a Markdown document's commits deleted kept for an undo of each (put.mjs `removed`)
 const REMOVED_FOR = 30 * 60 * 1000; // and for how long (ms)
@@ -419,15 +420,22 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
   // tested), around each synchronous step taken of it: its view, its page's map, its commit and its put.
   const refsOf = (slug) => format.refsOf?.(slug) ?? null;
   const shown = (source, slug, options) => withRefs(refsOf(slug), () => format.view(source, slug, options));
+  // The tests of a document whose tests are its text's alone (`byText`: a Markdown file's, MARKDOWN_REFS), else none (the old
+  // layout's, as before): what its other steps that scan a view take besides its view, page, commit and put (its review's look,
+  // a commit's answer learnt again, the revert check), so that each finds the blocks its commit found (052-md-table-cells' review:
+  // a cell holding a picture of pics/ a block under them, none under the old layout's, the reader's words in it put back by an
+  // old copy then never listed by the revert check, no card).
+  const textRefs = (slug) => (refsOf(slug)?.byText ? refsOf(slug) : null);
   // The scan of the text a document's pages see, kept across requests (source/blocks.mjs keepLastScan, N1 of 2026-12-12): of
   // its page made (preview) and of each commit (the text its pages see after it), which the next commit's scope takes as its
-  // base's. Of a document whose references are tested by the text alone (`refsOf` none: a local folder's Markdown, the one a
-  // save of which parses a view of megabytes); a Gallery document's tests are its place's, made anew each request, under which
-  // no scan is ever taken again. Its key this engine's own; forgotten when a read finds the pages see another text (a write
+  // base's. Of a document whose references are tested by the text alone (`refsOf` none, or tests that are the same object
+  // always, `byText`: a local folder's Markdown, shared/document-refs.mjs MARKDOWN_REFS, the one a save of which parses a view of
+  // megabytes); a Gallery document's tests are its place's, made anew each request, under which no scan is ever taken again. Its key this engine's own; forgotten when a read finds the pages see another text (a write
   // of someone else's), and when its pages are gone a while (forgetScan, the folder's runtime: its last page's events closed).
   const scanKey = (slug) => `${engineKey} ${slug}`;
   const keepScanOf = (slug, scope, text) => {
-    if (refsOf(slug) === null) withRefs(null, () => keepLastScan(scanKey(slug), scope, text));
+    const tests = refsOf(slug);
+    if (tests === null || tests.byText) withRefs(tests, () => keepLastScan(scanKey(slug), scope, text));
   };
   // The same, only when scope `scope` scanned `text` (a request that took someone else's write: its review's look scanned the
   // view its pages see now, which the next commit takes as its base, md-agent-save); else what is kept stays (read() forgets
@@ -453,6 +461,9 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
   const pageOf = isPage ?? (() => false);
   const reviews = format.reviews ? createChanges({
     directoryOf: states ? (slug) => stateOf(slug)?.changes ?? null : null, shown: (source, slug) => shown(source, slug).text, bornOf: documents.bornOf, log, valid: documents.valid,
+    // (A document whose tests are its text's alone, a Markdown file's: its look's steps under them, so that the view it scans is
+    // the one its next commit takes, keepHeldScan.)
+    testsOf: textRefs,
     isPage: pageOf,
     source: format.review ?? null,
   }) : noReviews((slug, source) => hashOf(shown(source, slug).text));
@@ -593,7 +604,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     // Its dialect (`dialect`: { obsidian }, a local folder's, stage P2e): an Obsidian vault's page offers Obsidian's callout.
     const dialect = format.dialectOf?.(slug) ?? null;
     // `outside`: someone else's write is 外部修改 to the page (a local folder's: an Agent, Obsidian, an editor alike).
-    const payload = scriptJson({ slug, token, ...packMap(map), components, kit: blockKit(kitTags), hidden: catalog.settings.hidden, ...(format.profile ? { profile: format.profile } : {}), ...(tests ? { rule: tests.name } : {}), ...(dialect ? { dialect } : {}), ...(format.outside ? { outside: true } : {}), ...(guessed?.length ? { guessed } : {}) });
+    const payload = scriptJson({ slug, token, ...packMap(map), components, kit: blockKit(kitTags), hidden: catalog.settings.hidden, ...(format.profile ? { profile: format.profile } : {}), ...(tests ? { rule: tests.told ?? tests.name } : {}), ...(dialect ? { dialect } : {}), ...(format.outside ? { outside: true } : {}), ...(guessed?.length ? { guessed } : {}) });
     const snippet = `<script type="application/json" id="doc-edit-map" data-doc-dev>${payload}</script>
   <script data-doc-dev>document.currentScript.remove(); import(${scriptJson(editor)});</script>`;
     const head = `<style data-doc-dev>.doc-display { display: none; }</style>
@@ -766,7 +777,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
       // (Its answer not worked out: the ids its put kept for a text never written dropped, `written`, before the error goes on.)
       const learnt = () => {
         try {
-          return withScans(() => format.receipt(result, out.view.text), scope);
+          return withScans(() => withRefs(textRefs(slug), () => format.receipt(result, out.view.text)), scope);
         } catch (error) {
           if (!out.same) format.written?.(slug, out.file, false);
           throw error;
@@ -1036,7 +1047,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
   // commit does, and is answered busy after that. The reader's blocks it took out with no card raised
   // (`replaced`, `seen`) are kept for the review's bar (markMine).
   async function handleReverted(body, until) {
-    const { slug, opening, texts = [], units = [], instances = [], pageIds = null, taken = [] } = body;
+    const { slug, opening, knew = null, texts = [], units = [], instances = [], pageIds = null, taken = [] } = body;
     if (typeof slug !== "string" || !slugPattern.test(slug) || !Array.isArray(texts) || !Array.isArray(units) || !Array.isArray(instances)) return [400, { ok: false, reason: "body" }];
     const { source, held } = await settled(slug);
     if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
@@ -1047,11 +1058,28 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     if (report === null) return [404, { ok: false, reason: "missing" }];
     const { text: current, version } = report;
     const openingSource = typeof opening === "string" && versionPattern.test(opening) ? await recall(opening, slug) : null;
+    // The version the page last knew each block it made or moved in (a unit's `knew`, autosave.mjs `keptWith`: the newest a check
+    // of its answered about that held the block, kept here as it is answered; else the request's `knew`), where the block stood:
+    // a page held by a card shows an older one (revertedUnits `knew`). KNEW_MOST versions at most; each used kept again, the
+    // ones used last staying (remember: its snapshot's time touched), so that the writes a standing card sees go by keep it.
+    // Not kept (a restart's memory, more than its snapshots since): where the page has them, as before.
+    const knewOf = (entry) => (typeof entry?.knew === "string" ? entry.knew : knew);
+    const knewTexts = new Map(); // version -> its text
+    for (const each of new Set(units.map(knewOf))) {
+      if (knewTexts.size >= KNEW_MOST) break;
+      if (typeof each !== "string" || !versionPattern.test(each) || each === version) continue;
+      const text = await recall(each, slug);
+      if (text === null) continue;
+      knewTexts.set(each, text);
+      remember(each, text, slug);
+    }
+    const knewSource = knewTexts.size > 0 ? (entry) => knewTexts.get(knewOf(entry)) ?? null : null;
     // A format whose block ids no one else writing the file sees (a Markdown document's shadow ids, matched again to every
     // write: formats.mjs) says nothing by an id being there of what that writer saw (revertedUnits `externalSeesIds`); and a
     // text the page committed is the same as one the file holds as the format holds texts (`alikeWords`: Markdown keeps no
     // space at a text block's edges), so that one put back is found though the page wrote it with such a space.
-    const check = withScans(() => revertCheck({ current, opening: openingSource, texts, units, instances, pageIds, taken: Array.isArray(taken) ? taken : [], externalSeesIds: format.externalSeesIds !== false, alike: format.alikeWords }), scope);
+    const check = withScans(() => withRefs(textRefs(slug), () => revertCheck({ current, opening: openingSource, texts, units, instances, pageIds, taken: Array.isArray(taken) ? taken : [], externalSeesIds: format.externalSeesIds !== false, alike: format.alikeWords, knew: knewSource })), scope);
+    remember(version, current, slug); // the version answered about, which the page's next check may say it last knew
     const seen = new Set(check.units.filter((entry) => entry.seen).map((entry) => entry.key));
     const ids = [...check.replaced, ...units.filter((entry) => seen.has(entry?.key) && typeof entry.id === "string" && entry.from === undefined).map((entry) => entry.id)];
     // The review not kept (its folder unwritable, the disk full): the bar's line not said, the check answered all the same,

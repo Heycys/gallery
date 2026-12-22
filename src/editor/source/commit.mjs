@@ -1153,16 +1153,20 @@ export function revertedUnits(asked) {
  * `seen` ones are the reader's saved blocks the write took out with no card raised, which the bar of the Agent's changes
  * counts among what it deleted (the service's `mine`: docs/editor.md "Agent's changes").
  */
-function unitsBack({ current, units = [], alone = true, pageIds = null, taken = [], externalSeesIds = true }) {
+function unitsBack({ current, units = [], alone = true, pageIds = null, taken = [], externalSeesIds = true, knew = null }) {
   const scanned = scan(current);
   const out = [];
   const gone = new Map(); // the file's id of each the file no longer has -> where the page had it (`between`)
+  const stood = standingIn(knew);
   for (const entry of units) {
     if (typeof entry?.id !== "string" || (typeof entry.key !== "string" && typeof entry.key !== "number")) continue;
     const hits = scanned.units.filter((unit) => unit.blockId === entry.id);
     if (hits.length === 0) {
-      out.push({ key: entry.key, gone: true, entry });
-      gone.set(entry.id, entry.between);
+      // Where it stood in the version the page last knew it in, when that version has it (`knew`): the page may show an older one.
+      const where = stood?.(entry);
+      const placed = where ? { ...entry, between: where.between, parent: where.parent, beside: where.ids } : entry;
+      out.push({ key: entry.key, gone: true, entry: placed });
+      gone.set(entry.id, placed.between);
       continue;
     }
     if (hits.length > 1 || entry.from === undefined || entry.from === entry.parent || entry.from === "" || entry.parent === "") continue;
@@ -1201,6 +1205,59 @@ function unitsBack({ current, units = [], alone = true, pageIds = null, taken = 
   };
 }
 
+// How many units on each side of one the page made it names (page/commit.mjs BESIDE).
+const BESIDE = 3;
+
+/**
+ * Where each block stood in the version of the file the page last knew it in (`knew`; its text as the page's are, the format's
+ * view): that version's text, the same for every block, or a function of the block's entry giving the text of its own (the
+ * service's, by the entry's `knew`: autosave.mjs `keptWith`, the newest version a revert check of the page answered about that
+ * held the block, which the service kept as it answered), null for none; or null with none. A function of a block's entry
+ * giving, where that version has the block once, { between, parent, ids }: the units before and after it in its box as
+ * unitsBack's `between` names them (each by its id and its hash, BESIDE on each side at most, then null where the box's start
+ * or end comes), the id of the unit it is in (null for none, "" for one with none), and the ids of every unit of that version;
+ * null where it has it not, or more than once. A page held by a card (it takes no write in until the reader has answered every
+ * card: autosave.mjs tryPull), or one that has not taken a write in yet, shows an older version than the one it was answered
+ * about: what an earlier write left beside its block (the two tags of a Markdown run of one alignment whose paragraph that
+ * write deleted, read as two HTML blocks) is new to the page, and was taken for the blocks a later write that took the block
+ * out put in its place (the Markdown fuzz's seed 6 of 0.5.2, 052-md-align-loss: no card, the reader's words on the page alone).
+ * As that version has them, they stood beside the block before that write: no replacement of it. Never a version without the
+ * block (one a check answered it gone in, its card up since): every check after it would judge by the page's place again, and
+ * withdraw that card at the next write (052-md-align-loss's review).
+ */
+function standingIn(knew) {
+  if (typeof knew === "string") {
+    const one = standingInText(knew);
+    return (entry) => one(entry.id);
+  }
+  if (typeof knew !== "function") return null;
+  const byText = new Map(); // each version's text -> standingInText of it
+  return (entry) => {
+    const text = knew(entry);
+    if (typeof text !== "string") return null;
+    if (!byText.has(text)) byText.set(text, standingInText(text));
+    return byText.get(text)(entry.id);
+  };
+}
+
+// standingIn of one version's text: a function of a block's id.
+function standingInText(knew) {
+  let scanned = null;
+  let ids = null;
+  return (id) => {
+    scanned ??= scan(knew);
+    const hits = scanned.units.filter((unit) => unit.blockId === id);
+    if (hits.length !== 1) return null;
+    const [unit] = hits;
+    ids ??= new Set(scanned.units.map((other) => other.blockId).filter((other) => typeof other === "string" && other));
+    const inBox = scanned.units.filter((other) => other.box === unit.box);
+    const at = inBox.indexOf(unit);
+    const ref = (other) => ({ ...(typeof other.blockId === "string" && other.blockId ? { id: other.blockId } : {}), hash: unitHash(knew, other) });
+    const side = (list) => [...list.slice(0, BESIDE).map(ref), ...(list.length <= BESIDE ? [null] : [])];
+    return { between: [side(inBox.slice(0, at).reverse()), side(inBox.slice(at + 1))], parent: unit.parent === null ? null : scanned.units[unit.parent].blockId ?? "", ids };
+  };
+}
+
 
 /**
  * Whether the file holds blocks where a unit stood that it no longer has, by where the page had it
@@ -1220,7 +1277,9 @@ function unitsBack({ current, units = [], alone = true, pageIds = null, taken = 
  * file has without the id the page knows it by, its words the same, says the write is from before the commit
  * that named it (a block made on the page names those beside it: commit.mjs touchBeside), an earlier read's:
  * nothing tells its place. Not where it stood alone in its box, or a unit beside it is not found once:
- * nothing tells its place, and it is put back as before.
+ * nothing tells its place, and it is put back as before. Where the version the page last knew has the unit (standingIn: the
+ * entry's `between` and `parent` as it stood there), the units of that version are no more new than the page's (`beside`): they
+ * stood in the file with it before the write that took it out.
  */
 function replacedHere(current, scanned, gone, known) {
   let hashes = null;
@@ -1245,7 +1304,7 @@ function replacedHere(current, scanned, gone, known) {
     }
     return undefined;
   };
-  return ({ between, holds, parent }) => {
+  return ({ between, holds, parent, beside = null }) => {
     if (!Array.isArray(between) || between.length !== 2) return false;
     const [first, last] = [anchor(between[0], 0), anchor(between[1], 1)];
     if (first === undefined || last === undefined || (first === null && last === null) || (first && last && first.box !== last.box)) return false;
@@ -1255,7 +1314,7 @@ function replacedHere(current, scanned, gone, known) {
     const inBox = scanned.units.filter((unit) => unit.box === (first ?? last).box);
     const standing = inBox.slice(first ? inBox.indexOf(first) + 1 : 0, last ? inBox.indexOf(last) : inBox.length);
     const old = [...known.taken, ...(Array.isArray(holds) ? holds : [])];
-    return standing.length > 0 && !standing.some((unit) => (unit.blockId !== null && known.ids.has(unit.blockId)) || isOneOf(unit, old));
+    return standing.length > 0 && !standing.some((unit) => (unit.blockId !== null && (known.ids.has(unit.blockId) || Boolean(beside?.has(unit.blockId)))) || isOneOf(unit, old));
   };
 }
 
@@ -1263,16 +1322,17 @@ function replacedHere(current, scanned, gone, known) {
  * The revert check (POST /__gallery/edit/reverted): of what the page committed, made, moved and its
  * components wrote, what someone else's write put back (revertedTexts, revertedUnits, revertedParts),
  * answered together, since a block taken out and replaced is the writer's own change only where that write
- * put back nothing else of the page's. `taken`: the units the page took out (revertedUnits); `externalSeesIds` its; `alike`
- * textsBack's. Returns
+ * put back nothing else of the page's. `taken`: the units the page took out (revertedUnits); `externalSeesIds` its; `knew` the text
+ * of the version the page last knew, or a function of a block's entry giving that of the version it last knew the block in,
+ * where the blocks it made stood (unitsBack, standingIn); `alike` textsBack's. Returns
  * { reverted, units, replaced, parts, kept, unsure } (`replaced`: the file's ids of the blocks taken for the writer's replacement and
  * so not in `units`, unitsBack's; `kept`: the keys of the texts the file holds as the page committed them; `unsure`: of
  * those whose block cannot be told from another: textsBack).
  */
-export function revertCheck({ current, opening = null, texts = [], units = [], instances = [], pageIds = null, taken = [], externalSeesIds = true, alike = undefined }) {
+export function revertCheck({ current, opening = null, texts = [], units = [], instances = [], pageIds = null, taken = [], externalSeesIds = true, alike = undefined, knew = null }) {
   const { reverted, kept, unsure } = textsBack({ current, opening, texts, pageIds, alike });
   const parts = revertedParts({ current, instances, pageIds });
-  const { listed, replaced } = unitsBack({ current, units, alone: reverted.length === 0 && parts.length === 0 && unsure.length === 0, pageIds, taken, externalSeesIds });
+  const { listed, replaced } = unitsBack({ current, units, alone: reverted.length === 0 && parts.length === 0 && unsure.length === 0, pageIds, taken, externalSeesIds, knew });
   return { reverted, units: listed, replaced, parts, kept, unsure };
 }
 

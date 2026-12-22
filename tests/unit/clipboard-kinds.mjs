@@ -16,7 +16,8 @@ const PARAGRAPH_TYPES = ["paragraph", "note", "item", "step"];
 // with it), what is no block of the flow (a detail card), and the "/" menu's makers of another type's unit on a
 // Markdown page (a GitHub alert, a quote of its own: copied and pasted as one), and a Markdown page's footnotes (each, and
 // their area, made by "/" 脚注 alone: copied as their words). (An Obsidian callout, a quote of its type, is copied as itself.)
-const NOT_COPIED_TYPES = ["tab", "dialog", "githubAlert", "mdFootnote", "mdFootnotes"];
+// A 可视化块 is made by "/" as a code block (data-ge-type="code", data-language="gallery"), and copied as one.
+const NOT_COPIED_TYPES = ["tab", "dialog", "mdFootnote", "mdFootnotes", "visual"];
 // The one unit kind that is written as a paragraph.
 const PARAGRAPH_UNITS = ["paragraph"];
 

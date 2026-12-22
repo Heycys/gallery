@@ -32,8 +32,8 @@ import { lineIndent, removeLines, retitle, textOf } from "./text.mjs";
 import { isComponent } from "./units.mjs";
 import { stableBlockIds } from "../../shared/ids.mjs";
 import { nativeIdIn } from "../../core/documents/registry.mjs";
-import { oldCalloutSplices } from "../../shared/old-callouts.mjs";
-import { CALLOUT as MD_CALLOUT } from "../../shared/components/markdown.mjs";
+import { isOldAlert, oldAlertSplices, oldCalloutSplices } from "../../shared/old-callouts.mjs";
+import { ALERT as MD_ALERT, CALLOUT as MD_CALLOUT } from "../../shared/components/markdown.mjs";
 import { refs } from "../../shared/document-refs.mjs";
 
 // Natural HTML made the kit's (docs/editor.md, "Natural HTML"): what an Agent writes as any web page
@@ -1590,9 +1590,9 @@ export function naturalizeMapped(written) {
   function walk(node, parent = null, text = false) {
     // A container's loose words: paragraphs (a disclosure's are made with its content, in block();
     // a panel made of an aside, and a box of the kit's that always holds a block, have their words in
-    // paragraphs whether they hold blocks or not).
+    // paragraphs whether they hold blocks or not; so does a quote of GitHub's type, the callout it is seen as below).
     const words = () => runsOf(node.childNodes).length > 0;
-    if (looseHolder(node) && (looseWords(node) || ((panels.has(node) || holdsOneBlock(node)) && words()))) paragraphs(node.childNodes);
+    if (looseHolder(node) && (looseWords(node) || ((panels.has(node) || holdsOneBlock(node) || isOldAlert(node)) && words()))) paragraphs(node.childNodes);
     else if (flowStep(node) && start(node)) stepWords(node); // a flowchart's step written the short way: a node
     for (const child of node.childNodes ?? []) {
       if (isText(child)) {
@@ -1639,7 +1639,9 @@ export function naturalizeMapped(written) {
   if (source.includes(HEADED.header)) headedCards(document);
   // An Obsidian callout as Gallery wrote one before 2026-12-17 (a disclosure's shell, never released): the one written now, a
   // quote of its type, silently, as an older detail card above (../../shared/old-callouts.mjs: its tags alone, what it holds
-  // as written). In main and the cards outside it, a package's instance's slots (its own region is its own).
+  // as written). And GitHub's alert as a Gallery document held it before 0.5.2 (a quote marked with its type): the callout of
+  // that type (提示块, div.doc-callout[data-callout]), silently too, its tags alone. In main and the cards outside it, a
+  // package's instance's slots (its own region is its own).
   const oldCallouts = (node) => {
     for (const child of node.childNodes ?? []) {
       if (!child.tagName || SKIPPED.has(child.tagName)) continue;
@@ -1647,11 +1649,11 @@ export function naturalizeMapped(written) {
         instanceSlots(child).forEach(oldCallouts);
         continue;
       }
-      for (const { start: from, end: to, text, opens = null, closes = null } of oldCalloutSplices(child, source) ?? []) splice(from, to, text, { opens, closes });
+      for (const { start: from, end: to, text, opens = null, closes = null } of oldCalloutSplices(child, source) ?? oldAlertSplices(child, source) ?? []) splice(from, to, text, { opens, closes });
       oldCallouts(child);
     }
   };
-  if (source.includes(MD_CALLOUT)) oldCallouts({ childNodes: [main, ...strays] });
+  if (source.includes(MD_CALLOUT) || source.includes(MD_ALERT)) oldCallouts({ childNodes: [main, ...strays] });
   // Each stray card at main's end, the line of main's end tag kept for that tag when it has one of its
   // own; the lines it stood on go with it, so the file keeps its count.
   for (const card of strays) {

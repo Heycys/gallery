@@ -4,13 +4,13 @@ import { addByCommand } from "./folder-sidebar.mjs";
 
 // A Gallery document takes what a Markdown page has (md-quote-types, 2026-12-14; docs/editor.md "Quotes", "Profiles"), in
 // the real browser:
-// galleryQuoteType: a quote's block menu has 类型 on a Gallery document too, the folder's platform's types: in a folder that is
-//   no Obsidian vault 无类型 and GitHub's five, on a quote GitHub reads (the page itself, a section) and not on one in a list;
-//   one picked written as the quote's data-md-alert, another its attribute alone, Ctrl+Z taking it back; the "/" menu with no
-//   second 提示块; a GitHub alert copied on a Markdown page pasted with its type; in a vault Obsidian's thirteen at any depth
-//   (a quote in a list too), a callout titled, its type switched, a folded one opened on the page (the file as it was), and
-//   all of it there when the page is loaded again; an Obsidian callout pasted into the first folder's document keeps its
-//   type and lists Obsidian's (its own platform's).
+// galleryQuoteType: a Gallery document's quote has no 类型 (0.5.2's notes 6.2; 提示块 has it: callout-types.mjs), its 转换为
+//   offering 提示块, in a folder that is no Obsidian vault and in one; the "/" menu with no second 提示块; a GitHub alert copied
+//   on a Markdown page pasted with its type (a 提示块 of it, data-callout); in a vault an Obsidian callout's 类型 Obsidian's
+//   thirteen and no 无类型 at any depth (one in a list too), a callout titled, its type switched, a folded one opened on the
+//   page (the file as it was), and all of it there when the page is loaded again; an Obsidian callout pasted into the first
+//   folder's document keeps its type and lists Obsidian's (its own platform's). (From md-quote-types to 0.5.2 a quote had
+//   类型, GitHub's five written data-md-alert, Obsidian's thirteen in a vault.)
 // galleryOldCallout (ob-callout-shell's check): a vault's Gallery document of before 2026-12-17, its callouts in a disclosure's
 //   shell (src/shared/old-callouts.mjs), drawn as callouts (a new one's look; `-` folded, its button; no sign no button), their
 //   类型 Obsidian's, Bug written as a callout now, the others as written, a title typed, the same after a reload.
@@ -120,8 +120,6 @@ async function slashRows(t, words) {
 
 const GITHUB = doc("引用的类型", `  <p>开头一段。</p>
   <blockquote><p>一个普通的引用块。</p></blockquote>
-  <section class="doc-section"><h2>一节</h2><blockquote><p>分区里的引用。</p></blockquote></section>
-  <ul><li>一项<blockquote><p>列表里的引用。</p></blockquote></li></ul>
   <h4>四级标题</h4>
   <h5>五级标题</h5>
   <p>五级标题下的一段。</p>
@@ -130,15 +128,19 @@ const GITHUB = doc("引用的类型", `  <p>开头一段。</p>
 `);
 const VAULT_DOC = doc("库里的文档", `  <p>开头一段。</p>
   <blockquote><p>一个普通的引用块。</p></blockquote>
+  <blockquote data-md-callout="tip"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Tip"></span></div><p>一个提示。</p></blockquote>
   <blockquote data-md-callout="faq" data-md-fold="-" data-md-folded><div class="doc-md-callout-title"><span class="doc-md-callout-label">折起来的</span></div><p>藏着的话。</p></blockquote>
-  <ul><li>一项<blockquote><p>列表里的引用。</p></blockquote></li></ul>
+  <ul><li>一项<blockquote data-md-callout="bug"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Bug"></span></div><p>列表里的标注。</p></blockquote></li></ul>
   <p>结尾一段。</p>
 `);
+
+// Whether a block menu's rows hold no 类型.
+const noType = (menu) => !menu.some((row) => !row.type && row.text.includes("类型"));
 
 export async function galleryQuoteType(t, context) {
   const { page } = t;
   const { openBlockMenu, pickInMenu } = context;
-  // ---- a folder that is no vault: GitHub's five ----
+  // ---- a folder that is no vault ----
   await t.write(GITHUB);
   await t.open();
   t.check(await page.evaluate(() => Boolean(document.querySelector("main[data-doc-file]"))), "a folder's Gallery document");
@@ -146,40 +148,10 @@ export async function galleryQuoteType(t, context) {
   const heads = await page.evaluate(() => Object.fromEntries(["h4", "h5", "h6", "p"].map((tag) => { const style = getComputedStyle(document.querySelector(`main > ${tag}`)); return [tag, { size: style.fontSize, weight: style.fontWeight, color: style.color }]; })));
   t.check(heads.h5.size === "14px" && heads.h6.size === "14px" && heads.h5.weight === "700" && heads.h6.weight === "700" && heads.h6.color !== heads.h5.color && heads.h5.color === heads.h4.color, "h5 and h6 drawn as the kit's headings, the sixth muted", JSON.stringify(heads));
   await shot(t, "headings", ["main > h4", "main > h6 + p"]);
-  await shot(t, "quote-before", "main > blockquote");
+  // A quote has no 类型 (0.5.2's notes 6.2: 提示块 has it, callout-types.mjs); its 转换为 offers 提示块.
   const menu = await openBlockMenu(t, "main > blockquote p");
   await shot(t, "quote-menu");
-  t.check(menu.some((row) => !row.type && row.text.includes("类型")), "the quote's block menu has 类型", JSON.stringify(menu));
-  if (SHOTS) {
-    await pickInMenu(t, "类型", null);
-    await shot(t, "quote-type-menu");
-  }
-  let types = await pickInMenu(t, "类型", "Warning");
-  t.check(JSON.stringify(types.choices) === JSON.stringify(["无类型", "Note", "Tip", "Important", "Warning", "Caution"]) && types.current.join() === "无类型", "类型 on a Gallery document's quote: 无类型 checked, GitHub's five", JSON.stringify(types));
-  await t.settle();
-  t.check(/<blockquote data-md-alert="warning"[^>]*>\s*<p[^>]*>一个普通的引用块。<\/p>\s*<\/blockquote>/.test(await t.read()), "Warning: written as the quote's data-md-alert, its paragraph in it", await t.body());
-  const drawn = await page.evaluate(() => getComputedStyle(document.querySelector('main > blockquote[data-md-alert="warning"]'), "::before").content);
-  t.check(drawn === '"Warning"', "drawn as GitHub draws a warning", drawn);
-  await shot(t, "quote-warning", "main > blockquote");
-  await t.combo("Control", "z");
-  await t.settle();
-  t.check(!(await t.read()).includes("data-md-alert") && (await page.evaluate(() => Boolean(document.querySelector("main > blockquote:not([data-md-alert])")))), "Ctrl+Z: a plain quote again, in the file and on the page", await t.body());
-  await t.combo(["Control", "Shift"], "z");
-  await t.settle();
-  t.check((await t.read()).includes('<blockquote data-md-alert="warning"'), "redone", await t.body());
-  // Another type: its attribute alone.
-  await openBlockMenu(t, "main > blockquote[data-md-alert]", { dy: 14 });
-  types = await pickInMenu(t, "类型", "Tip");
-  t.check(types.current.join() === "Warning", "an alert's 类型: its own checked", JSON.stringify(types));
-  await t.settle();
-  t.check((await t.read()).includes('<blockquote data-md-alert="tip"') && !(await t.read()).includes("warning"), "Tip: the attribute alone", await t.body());
-  // In a section: GitHub reads it there. In a list: no 类型.
-  await openBlockMenu(t, "main section blockquote p");
-  await pickInMenu(t, "类型", "Note");
-  await t.settle();
-  t.check(/<section[^>]*>.*<blockquote data-md-alert="note"/s.test(await t.read()), "a quote in a section given a type", await t.body());
-  const nested = await openBlockMenu(t, "main li blockquote p");
-  t.check(!nested.some((row) => !row.type && row.text.includes("类型")), "a quote in a list: no 类型 (GitHub reads none there)", JSON.stringify(nested));
+  t.check(noType(menu) && menu.some((row) => row.type && row.text === "提示块"), "a Gallery document's quote: no 类型 in its block menu, 转换为 › 提示块", JSON.stringify(menu));
   await page.keyboard.press("Escape");
   // The "/" menu: Gallery's 提示块 alone, no second one.
   const rows = await slashRows(t, "结尾一段");
@@ -187,39 +159,33 @@ export async function galleryQuoteType(t, context) {
   await t.settle();
   t.check((await cards(t)) === 0, "no card");
 
-  // ---- a GitHub alert copied on a Markdown page, pasted here: its type with it ----
+  // ---- a GitHub alert copied on a Markdown page (a 提示块 of its type there), pasted here: a 提示块 of its type ----
   const notes = await makeFolder(t, context, "notes", { "note.md": "# 提示\n\n> [!CAUTION]\n> 从 Markdown 复制的提示。\n" });
   await page.goto(notes.address(await notes.docOf("note.md")), { waitUntil: "load" });
   await t.ready();
-  const alert = await copyBlock(t, "从 Markdown 复制的提示", "blockquote[data-md-alert]");
+  const alert = await copyBlock(t, "从 Markdown 复制的提示", ".doc-callout[data-callout]");
   t.check(Boolean(alert["application/x-gallery-blocks"]) && alert["application/x-gallery-blocks"].includes("caution"), "the alert copied as the page's own blocks, its type with it", Object.keys(alert).join());
   await t.open();
   await t.caret("结尾一段");
   await t.press("Enter");
   await paste(t, alert);
   await t.settle();
-  t.check(/<blockquote data-md-alert="caution"[^>]*>\s*<p[^>]*>从 Markdown 复制的提示。<\/p>/.test(await t.read()) && !(await t.read()).includes("doc-callout"), "pasted: a quote of its type, no Gallery callout", await t.body());
+  t.check(/<div class="doc-callout"[^>]* data-callout="caution"[^>]*>\s*<p[^>]*>从 Markdown 复制的提示。<\/p>/.test(await t.read()) && !(await t.read()).includes("data-md-alert"), "pasted: a 提示块 of its type (no quote marked data-md-alert, as before 0.5.2)", await t.body());
   if (SHOTS) {
     await page.keyboard.press("Escape");
-    await page.evaluate(() => document.querySelector('main blockquote[data-md-alert="caution"]')?.scrollIntoView({ block: "center" }));
+    await page.evaluate(() => document.querySelector('main .doc-callout[data-callout="caution"]')?.scrollIntoView({ block: "center" }));
     await shot(t, "pasted-alert");
   }
 
-  // ---- an Obsidian vault: Obsidian's thirteen ----
+  // ---- an Obsidian vault: its callouts Obsidian's thirteen, no 无类型 ----
   const vault = await makeFolder(t, context, "vault", { "库里的文档.html": VAULT_DOC, "标注.md": "# 标注\n\n> [!tip] 从库里复制的标注\n> 标注的内容。\n" }, { vault: true });
   const vaultDoc = await vault.docOf("库里的文档.html");
   const vaultFile = () => vault.file("库里的文档.html");
   await page.goto(vault.address(vaultDoc), { waitUntil: "load" });
   await t.ready();
-  await openBlockMenu(t, "main > blockquote p");
-  if (SHOTS) {
-    await pickInMenu(t, "类型", null);
-    await shot(t, "vault-type-menu");
-  }
-  types = await pickInMenu(t, "类型", "Tip");
-  t.check(types.choices[0] === "无类型" && types.choices.length === 14 && types.choices.includes("Bug") && types.current.join() === "无类型", "in a vault: 无类型 checked, Obsidian's thirteen", JSON.stringify(types));
-  await t.settle();
-  t.check(/<blockquote data-md-callout="tip"[^>]*>\s*<div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Tip"><\/span><\/div>\s*<p[^>]*>一个普通的引用块。<\/p>/.test(await vaultFile()) && !(await vaultFile()).includes("<details"), "Tip: a callout (a quote of its type, ob-callout-shell), its title row, its paragraph after it", await vaultFile());
+  const plainMenu = await openBlockMenu(t, "main > blockquote:not([data-md-callout]) p");
+  t.check(noType(plainMenu), "in a vault a plain quote has no 类型 either", JSON.stringify(plainMenu));
+  await page.keyboard.press("Escape");
   await shot(t, "callout-tip", 'main blockquote[data-md-callout="tip"]');
   // Its title typed, its type switched (the title kept).
   await caretInTitle(t, 'main blockquote[data-md-callout="tip"]');
@@ -227,11 +193,15 @@ export async function galleryQuoteType(t, context) {
   await t.settle();
   t.check((await vaultFile()).includes('data-md-default="Tip">加的标题</span>'), "its title typed: its label's words", await vaultFile());
   await openBlockMenu(t, 'main blockquote[data-md-callout="tip"] > .doc-md-callout-title');
-  types = await pickInMenu(t, "类型", "Warning");
-  t.check(types.current.join() === "Tip" && types.choices[0] === "无类型", "a callout's 类型: 无类型 first, its own checked", JSON.stringify(types));
+  if (SHOTS) {
+    await pickInMenu(t, "类型", null);
+    await shot(t, "vault-type-menu");
+  }
+  let types = await pickInMenu(t, "类型", "Warning");
+  t.check(types.choices.length === 13 && !types.choices.includes("无类型") && types.choices.includes("Bug") && types.current.join() === "Tip", "a callout's 类型: Obsidian's thirteen, no 无类型, its own checked", JSON.stringify(types));
   await t.settle();
   t.check((await vaultFile()).includes('data-md-callout="warning"') && (await vaultFile()).includes("加的标题"), "Warning: its type, the title kept", await vaultFile());
-  // A folded one: shut, its fold button opens it on the page, the file as it was; the new one (no sign) has none.
+  // A folded one: shut, its fold button opens it on the page, the file as it was; one of no sign has none.
   t.check(await page.evaluate(() => document.querySelector('main blockquote[data-md-callout="faq"]')?.hasAttribute("data-md-folded") && !document.querySelector('main blockquote[data-md-callout="warning"] .doc-md-callout-fold')), "the folded callout shut; one of no fold sign no button");
   const before = await vaultFile();
   const arrow = await page.evaluate(() => {
@@ -246,16 +216,17 @@ export async function galleryQuoteType(t, context) {
   t.check(await page.evaluate(() => !document.querySelector('main blockquote[data-md-callout="faq"]').hasAttribute("data-md-folded") && document.querySelector('main blockquote[data-md-callout="faq"] > p').getClientRects().length > 0), "its button opens it");
   await t.sleep(1200);
   t.check((await vaultFile()) === before, "opening it writes nothing", await vaultFile());
-  // At any depth: a quote in a list given a type.
-  await openBlockMenu(t, "main li blockquote p");
-  await pickInMenu(t, "类型", "Bug");
+  // At any depth: a callout in a list, its type switched.
+  await openBlockMenu(t, "main li blockquote[data-md-callout] > .doc-md-callout-title");
+  types = await pickInMenu(t, "类型", "Info");
+  t.check(types.choices.length === 13 && types.current.join() === "Bug", "a callout in a list: Obsidian's thirteen there too (Obsidian reads one at any depth)", JSON.stringify(types));
   await t.settle();
-  t.check(/<li[^>]*>一项\s*<blockquote data-md-callout="bug"/.test(await vaultFile()), "a quote in a list: a callout there (Obsidian reads one at any depth)", await vaultFile());
+  t.check(/<li[^>]*>一项\s*<blockquote data-md-callout="info"/.test(await vaultFile()), "a callout in a list given another type", await vaultFile());
   // Loaded again: all of it.
   await page.reload({ waitUntil: "load" });
   await t.ready();
   const again = await page.evaluate(() => [...document.querySelectorAll("main [data-md-callout]")].map((node) => node.getAttribute("data-md-callout")));
-  t.check(JSON.stringify(again) === JSON.stringify(["warning", "faq", "bug"]), "loaded again: the callouts", JSON.stringify(again));
+  t.check(JSON.stringify(again) === JSON.stringify(["warning", "faq", "info"]), "loaded again: the callouts", JSON.stringify(again));
   // An Obsidian callout copied in the vault, pasted into the first folder's document: a callout still, its 类型 Obsidian's.
   await page.goto(vault.address(await vault.docOf("标注.md")), { waitUntil: "load" });
   await t.ready();
@@ -269,13 +240,13 @@ export async function galleryQuoteType(t, context) {
   t.check(/<blockquote data-md-callout="tip"[^>]*>\s*<div class="doc-md-callout-title"><span class="doc-md-callout-label"[^>]*>从库里复制的标注<\/span>/.test(await t.read()), "pasted: a callout of its type, its title", await t.body());
   await openBlockMenu(t, 'main blockquote[data-md-callout="tip"] > .doc-md-callout-title');
   types = await pickInMenu(t, "类型", null);
-  t.check(types.choices.length === 14 && types.current.join() === "Tip", "its 类型 Obsidian's (its own platform's), outside a vault too", JSON.stringify(types));
+  t.check(types.choices.length === 13 && types.current.join() === "Tip", "its 类型 Obsidian's (its own platform's), outside a vault too", JSON.stringify(types));
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  // Loaded again: the alerts and the callout of this one.
+  // Loaded again: the 提示块 and the callout of this one, each where it was.
   await t.open();
-  const shown = await page.evaluate(() => [...document.querySelectorAll("main [data-md-alert], main [data-md-callout]")].map((node) => node.getAttribute("data-md-alert") ?? node.getAttribute("data-md-callout")));
-  t.check(JSON.stringify([...shown].sort()) === JSON.stringify(["caution", "note", "tip", "tip"]) && shown[0] === "tip" && shown[1] === "note", "loaded again: each type where it was", JSON.stringify(shown));
+  const shown = await page.evaluate(() => [...document.querySelectorAll("main [data-md-alert], main [data-md-callout], main [data-callout]")].map((node) => node.getAttribute("data-md-alert") ?? node.getAttribute("data-md-callout") ?? node.getAttribute("data-callout")));
+  t.check(JSON.stringify(shown) === JSON.stringify(["tip", "caution"]), "loaded again: each type where it was", JSON.stringify(shown));
   t.check((await cards(t)) === 0, "no card");
 }
 
@@ -363,7 +334,7 @@ export async function galleryOldCallout(t, context) {
   // Its 类型: Obsidian's, its own checked; another picked written as a callout's (the shell the ladder writes whole).
   await openBlockMenu(t, 'main blockquote[data-md-callout="question"] > .doc-md-callout-title');
   const types = await pickInMenu(t, "类型", "Bug");
-  t.check(types.choices[0] === "无类型" && types.choices.length === 14 && types.current.join() === "Question", "an old callout's block menu: 类型, Obsidian's thirteen, its own checked", JSON.stringify(types));
+  t.check(!types.choices.includes("无类型") && types.choices.length === 13 && types.current.join() === "Question", "an old callout's block menu: 类型, Obsidian's thirteen (no 无类型 since 0.5.2), its own checked", JSON.stringify(types));
   await t.settle();
   let written = await file();
   t.check(/<blockquote data-md-callout="bug" data-md-fold="-"[^>]*><div class="doc-md-callout-title"><span class="doc-md-callout-label"[^>]*>折起来的问题<\/span><\/div>/.test(written) && !written.includes('data-md-callout="question"'), "Bug: written as a callout is now", written);

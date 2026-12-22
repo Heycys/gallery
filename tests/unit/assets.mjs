@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ASSETS, assetProblems, assetTags, earlyScriptFailures, kitTags, pruneUnusedKitTags, tagFailures, usedAssets, withKitCopies, withKitTags, withNeededKitTags } from "../../src/render/assets.mjs";
-import { kitFileNames } from "../../src/render/kit-build.mjs";
+import { kitFileNames, loadKitFile } from "../../src/render/kit-build.mjs";
 import { checkReports } from "../../src/render/pipeline.mjs";
 import { renderReportHtml } from "../../src/render/report-html.mjs";
 import { loadReports, starterPage } from "../../src/render/reports.mjs";
@@ -22,6 +22,9 @@ assert.deepEqual(assetTags(["dialogs"]), ['<script src="/kit/dialogs.js" data-do
 assert.deepEqual(assetTags(["state"]), [], "what every page loads, none");
 assert.deepEqual(assetTags(["katex-auto-render", "dialogs"], (asset) => `/${asset.id}`).map((tag) => /data-doc-(?:kit|vendor)="([^"]+)"/.exec(tag)[1]), ["dialogs", "katex", "katex-auto-render"], "with what they load after, in load order");
 assert.deepEqual(kitFileNames, ASSETS.filter((asset) => asset.file).map((asset) => asset.file), "kit-build.mjs makes the kit files of the list");
+// No kit file names an address of the server's (/__gallery/…): an export carries them, and its file holds none (the offlineExport
+// scenario); a page the server makes says the kit its routes in scripts of its own (src/server/page-pipeline.mjs).
+for (const name of kitFileNames) assert.ok(!(await loadKitFile(name)).includes("/__gallery/"), `kit/${name} names an address of the server's`);
 
 // A folder of this test's, where the documents of the renders below (named x) have their place; the pages are given in memory.
 const here = fs.mkdtempSync(path.join(os.tmpdir(), "report-assets-"));

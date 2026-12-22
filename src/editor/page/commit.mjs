@@ -63,7 +63,7 @@ const BESIDE = 3;
  * the map's units and boxes; getLayout, setLayout: the layout collectEdits works against;
  * restore: what a page that is gone knew (save), to take up where it was (autosave.mjs recover).
  */
-export function createCommits({ root, map, baselines, units, boxes, getLayout, setLayout, restore = null }) {
+export function createCommits({ root, map, baselines, units, boxes, getLayout, setLayout, restore = null, arrived = null }) {
   // The version the page names its units by where it has no id for one (`opening`: map.version), and each unit's
   // place in it (its number there, and its hash there), by page unit: the one the page opened on, every unit of
   // it at its own number, until the page takes in someone else's write in place (pulled: that version from
@@ -583,6 +583,26 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   };
   const lackedKey = (units) => [...units].sort((a, b) => a - b).join();
 
+  // A unit whose element left the page for another of its identity and its type (convert.mjs standsFor: an empty to-do
+  // turned into a paragraph by Enter and back into a to-do by "[x] ", checked; an item of the file so, or one a commit made
+  // that was on its way, or one a conversion on its way had made a to-do): that element is the unit's in the layout from
+  // now on, its looks still those the layout holds (what the file has), so that what differs on it (its box checked) goes
+  // with the next commit. Left the element off the page, no look of the unit was read again (core.mjs toggledUnits,
+  // sizedUnits, attributedUnits), and a commit's snapshot took the new one's looks as written: the page checked, the file
+  // not (0.5.2's gate, todoList under load). Read after marks(), which marks one of another type converted: its conversion
+  // carries all of it. The page's elements by identity are read in one pass (firstByAttribute), and only when some unit's
+  // element is off the page (a large part of a long page deleted, not committed yet: thousands).
+  function standing(layout) {
+    if (!layout?.types) return;
+    let byIdentity = null;
+    for (const [id, node] of layout.elements) {
+      if (node.isConnected || removed.has(id)) continue;
+      byIdentity ??= firstByAttribute(root, ELEMENT_ID);
+      const now = byIdentity.get(map.units[id]?.cid) ?? null;
+      if (now && idOf(now) === id && !now.hasAttribute("data-ge-convert") && ownTypeOf(now) === layout.types.get(id)) layout.elements.set(id, now);
+    }
+  }
+
   /**
    * What changed on the page since the last commit (collectEdits), its marks written first; the
    * answer it gave last when nothing changed since (generation).
@@ -596,7 +616,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     // their units. Always read the edits. Re-project marks for structural changes, edits
     // to the table, and any conflict whose read-only locks may depend on nearby words.
     const refresh = !sameLayout || needsMarks || discarded.size || lacked.size || issues.size;
-    if (refresh) marks();
+    if (refresh) {
+      marks();
+      standing(getLayout());
+    }
     const markdown = map.profile === "markdown";
     const paragraph = !refresh && largeMarkdown(map) && changedHost && !doubled.length
       ? collectParagraph(root, baselines, getLayout(), last.collected, changedHost) : null;
@@ -1767,6 +1790,8 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       if (!next.elements.has(id) || removed.has(id)) continue;
       for (const part of LOOKS) if (look[part] !== undefined) next[part].set(id, look[part]);
     }
+    // (A unit whose element left the page meanwhile for another of its identity and its type is that one from the next
+    // collect on: standing.)
     // A unit is in the one box the file has it in.
     for (const [box, order] of orders) {
       next.orders.set(box, order);
@@ -2429,8 +2454,13 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       marks();
       // What a component does of a unit of its kind a load shows, before the editor reads it (a code block the kit
       // decorates and draws: components' `arrived`), and a text block a component keeps itself (a code block's:
-      // `prepare`, as enter() has it prepare one), now that the marks name each by the page's numbers.
-      for (const element of framing.layout.elements.values()) if (element.isConnected) pageOfUnit(element)?.arrived?.(element);
+      // `prepare`, as enter() has it prepare one), now that the marks name each by the page's numbers. What the reader keeps of
+      // each in this browser (`arrived`: page/view-state.mjs, a code block folded, a disclosure open) applied as at a load.
+      for (const element of framing.layout.elements.values()) {
+        if (!element.isConnected) continue;
+        pageOfUnit(element)?.arrived?.(element);
+        arrived?.(element);
+      }
       for (const block of framing.closed) pageOfHost(block.kind)?.prepare?.(block);
       // The frames of what was put in, as a load marks them: read once the marks say what is a box and a text block.
       markFrames(root, framing.layout, framing.hosts);

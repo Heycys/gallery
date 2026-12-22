@@ -11,7 +11,8 @@ import { unresolvedSheet } from "../shared/folder-link-sheet.mjs";
 //   - a Markdown link's address read as the file writes it, relative to the document's folder ("/…" from the
 //     folder's root), its %-escapes undone; its #fragment a heading's anchor as GitHub writes it (anchors.mjs);
 //   - a wikilink ([[笔记]], [[笔记#标题|别名]]) as Obsidian finds it: the exact path first (from the document's folder,
-//     then from the root, .md added when it has no extension), then the one document of the folder of that name;
+//     then from the root, .md added when it has no extension), then the one document of the folder of that name (one of
+//     another ending, [[计划.html]], [[数据.csv]], by that very name first, else a note of that name and .md);
 //     several of that name: none (the page says so), as Obsidian would ask;
 //   - a wikilink that names no document, a file of the folder that is none (a picture, a PDF: Obsidian's other files, written
 //     with their ending, GB SPEC 8.2): by its path from the document's folder, then from the root, then the one file of that
@@ -34,7 +35,7 @@ import { unresolvedSheet } from "../shared/folder-link-sheet.mjs";
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
-const lower = (text) => text.toLowerCase();
+const lower = (text) => String(text ?? "").toLowerCase();
 const parentOf = (relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "");
 const decoded = (text) => {
   try {
@@ -152,14 +153,17 @@ function documentNamed(docs, from, target, inner = "") {
   // A vault's path from its root that is not this folder's (`inner`): a note of the vault elsewhere, maybe, whose path's end
   // a file here may share ([[pages/x]] beside a/pages/x.md): Gallery never reads it, so it is none here.
   if (inner && written.includes("/")) return { missing: target };
-  // By name: the documents whose path ends with what is written (its name, or its last folders and its name), .md or not.
-  const tail = lower(MARKDOWN.test(written) ? written : `${written}.md`).replace(/^\/+/, "");
-  const tailOther = lower(MARKDOWN.test(written) ? written : `${written}.markdown`).replace(/^\/+/, "");
+  // By name: the documents whose path ends with what is written (its name, or its last folders and its name). A target of an ending
+  // no note has (计划.html, 数据.csv: a Gallery document, a CSV, any record of another ending) by that very name first, as Obsidian
+  // finds a file of another ending (052-link-menu-server: until then only `${name}.md` was looked for by name, so [[计划.html]] of a
+  // page in another folder found no document, and wikiFile led it to the file as one Gallery does not open); else, .md or not.
   const byName = byNameOf(docs);
-  const found = [...new Set([tail, tailOther].flatMap((end) => byName.get(baseName(end)) ?? []))].filter((doc) => {
+  const ending = (ends) => [...new Set(ends.flatMap((end) => byName.get(baseName(end)) ?? []))].filter((doc) => {
     const key = lower(doc.path);
-    return [tail, tailOther].some((end) => key === end || key.endsWith(`/${end}`));
+    return ends.some((end) => key === end || key.endsWith(`/${end}`));
   });
+  const own = endsAsFile(written) ? ending([lower(written).replace(/^\/+/, "")]) : [];
+  const found = own.length ? own : ending([`${written}.md`, `${written}.markdown`].map((end) => lower(MARKDOWN.test(written) ? written : end).replace(/^\/+/, "")));
   if (found.length === 1) return { doc: found[0] };
   if (found.length > 1) return { ambiguous: found.map((doc) => doc.path).sort() };
   return { missing: target };
@@ -238,9 +242,12 @@ export async function vaultLinkTarget(docs, from, href, { isFile, named = null, 
  * heading of another that is not there leads to that document all the same (Obsidian draws it resolved); a web address or another
  * scheme is none of these and none missing. `isFile`, `named`: wikiFile's (`isFile` `exists` unless given). `inner`: a folder of
  * a vault added alone (vaultInner's), given to each of these as a click's resolve gives it, that what is drawn paler is what a
- * click finds nothing at. Resolves to { wiki: [...], href: [...] }, each as given.
+ * click finds nothing at. `across(address)` (0.5.2; none: as before): whether a link that leads out of the folder (linkTarget's
+ * `outside`) leads into a document of another registered folder, the click's answer (folder-runtime.mjs acrossAnswer: a click
+ * opens it); true is none missing, a link out of the folder into no such document is missing, as before. Resolves to
+ * { wiki: [...], href: [...] }, each as given.
  */
-export async function missingLinks({ docs, from, wiki = [], href = [], exists, isFile = exists, named = null, inner = "" }) {
+export async function missingLinks({ docs, from, wiki = [], href = [], exists, isFile = exists, named = null, inner = "", across = null }) {
   const missing = { wiki: [], href: [] };
   for (const inside of new Set(wiki)) {
     if (wikiTarget(docs, from, inside, { inner }).missing === undefined) continue;
@@ -249,6 +256,7 @@ export async function missingLinks({ docs, from, wiki = [], href = [], exists, i
   for (const address of new Set(href)) {
     const target = linkTarget(from, address, { inner });
     const there = target.kind !== "outside" && !(target.kind === "path" && target.path && !(await exists(target.path)));
+    if (!there && target.kind === "outside" && across && (await across(address))) continue;
     if (!there && !(target.kind === "path" && (await vaultLinkTarget(docs, from, address, { isFile, named, inner })))) missing.href.push(address);
   }
   return missing;
@@ -310,8 +318,9 @@ export function headingFor(headings, wanted, { wiki = false, nested = false } = 
   if (!value) return null;
   const one = (list, value) => {
     const anchor = value.replace(/^user-content-/, "");
-    const byAnchor = () => list.find((each) => each.anchor === anchor) ?? list.find((each) => lower(each.anchor) === lower(anchor));
-    const byWords = () => list.find((each) => lower(each.text.trim()) === lower(value));
+    // A heading with no anchor or no words (a view's of an HTML page, whose headings may have no id) is passed by, never thrown on.
+    const byAnchor = () => list.find((each) => each.anchor === anchor) ?? list.find((each) => typeof each.anchor === "string" && lower(each.anchor) === lower(anchor));
+    const byWords = () => list.find((each) => typeof each.text === "string" && lower(each.text.trim()) === lower(value));
     const bySlug = () => list.find((each) => each.anchor === slugOf(value));
     return (wiki ? byWords() ?? bySlug() : byAnchor() ?? byWords() ?? bySlug()) ?? null;
   };

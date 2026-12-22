@@ -75,7 +75,10 @@ export default {
         read(unit, { plain }) {
           const card = unit.querySelector(":scope > a.doc-bookmark-card");
           const href = card?.getAttribute("href");
-          return href ? { label: plain(card.querySelector(".doc-bookmark-title")) || href, src: href, about: plain(card.querySelector(".doc-bookmark-description")), caption: writtenCaption(unit) } : null;
+          if (!href) return null;
+          const [title, about] = [plain(card.querySelector(".doc-bookmark-title")), plain(card.querySelector(".doc-bookmark-description"))];
+          // (`card`: what 转换为 › Markdown writes of it as a Markdown page's, own/writers.mjs cardLines: 052-md-links.)
+          return { label: title || href, src: href, about, caption: writtenCaption(unit), card: { note: "bookmark", words: title || href, about: about || null, caption: writtenCaption(unit) } };
         },
         // None for one that shows what its data cannot say (as an image's: image/index.mjs): a link of a
         // class of its own, which it would say is no page, or an icon or cover of no file of the folder (an

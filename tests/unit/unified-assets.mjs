@@ -201,7 +201,7 @@ try {
   // A custom emoji: the asset folder's emoji-library/ (gallery emoji add, as the workbench's picker adds one).
   const png = path.join(base, "face.png");
   fs.writeFileSync(png, Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f0005000201c8a3f0ad0000000049454e44ae426082", "hex"));
-  const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" };
+  const env = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" };
   execFileSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "emoji", "add", "u3a-face", png], { env, stdio: "pipe" });
   assert.equal(JSON.parse(fs.readFileSync(path.join(assets, "emoji-library", "library.json"), "utf8"))[0].name, "u3a-face", "gallery emoji add: the asset folder's library");
 
@@ -382,7 +382,7 @@ try {
     }
     const cliData = path.join(base, "cli-data");
     const cliWs = path.join(base, "cli-ws");
-    const cliEnv = { ...process.env, GALLERY_DATA_DIR: cliData, GALLERY_DEFAULT_WORKSPACE: cliWs, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1" };
+    const cliEnv = { ...process.env, GALLERY_DATA_DIR: cliData, GALLERY_DEFAULT_WORKSPACE: cliWs, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1" };
     execFileSync(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), "block", "key", "api.example.com", "CLI"], { env: cliEnv, stdio: "pipe" });
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cliData, "keys.json"), "utf8")), { "api.example.com": "CLI" }, "gallery block key: the data folder's keys.json");
     assert.ok(!exists(path.join(cliWs, ".gallery", "keys.json")), "never the default folder's .gallery/keys.json");

@@ -1,8 +1,11 @@
 import path from "node:path";
 import { parse as parseHtml } from "parse5";
 import { isScalar, isSeq, parseDocument, visit } from "yaml";
+import { referenceHref } from "../core/documents/references.mjs";
 import { referencesIn } from "../formats/markdown/bounded.mjs";
-import { pictureLineMoved } from "../formats/markdown/table-looks.mjs";
+import { cropLineMoved, pictureLineMoved } from "../formats/markdown/table-looks.mjs";
+import { escapeAttribute } from "../shared/escape.mjs";
+import { wikiLabel, wikiParts } from "../shared/wikilinks.mjs";
 import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
 
 // A local folder's links rewritten as files move (docs/folders.md "Renaming and moving"; 2.8 and 2.9 of the plan): when a
@@ -26,6 +29,11 @@ import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
 //                                           however its writer escaped the name: what is asked before a file is parsed
 //   beyondRoots(root, roots)                what `beyond` the three take for a folder at `root` (3e): whether a path out of it
 //                                           (its leading ".."s kept) leads into one of the other registered folders `roots`
+//   relinkAcross(file, { format, was, now, moved, roots, read, write, only, html })
+//                                           a file's links written for a move across registered folders (052-across-links):
+//                                           every path worked out from absolute paths, a link into another folder a relative
+//                                           path from where the file stands ("../乙库/计划.md"); what cannot be written so
+//                                           counted (`left`), never written
 //
 // A relative link of a document that moves, to a path out of its folder that leads into another registered folder (`beyond`:
 // a page block to a document there, a link to its Markdown, 3e of the unify plan), is written for where it leads from the new
@@ -260,7 +268,10 @@ export function referencesTo(file, options = {}) {
 }
 
 // referencesTo's, and the place of the file's note of a vault's embeds' sides (`note`: { start, end } of `file`, or null).
-function referencesRead(file, { from, dialect = {}, docs = [], exists = () => false, beyond = null, named = null, html = false } = {}) {
+// `whole` (relinkAcross's): each wikilink and embed of the body with `whole` ({ start, end, source }: the whole of it, [[ to ]], as a
+// move across folders may write it as a Markdown link), and a wikilink to a heading of the file itself (`[[#标题]]`: no target) as
+// { kind, wiki, self: true, whole }.
+function referencesRead(file, { from, dialect = {}, docs = [], exists = () => false, beyond = null, named = null, html = false, whole = false } = {}) {
   const text = String(file ?? "");
   const got = referencesIn(text, dialect, { html });
   if (!got) return { found: [], note: null };
@@ -281,7 +292,9 @@ function referencesRead(file, { from, dialect = {}, docs = [], exists = () => fa
     }
     if (reference.kind === "wikilink" || reference.kind === "embed") {
       const read = wikiReference(source, reference, { from, docs, exists, named, inner });
-      if (read) found.push({ ...read, start: read.start + shift, end: read.end + shift });
+      const all = whole ? { start: reference.start + shift, end: reference.start + shift + source.length, source } : null;
+      if (read) found.push({ ...read, start: read.start + shift, end: read.end + shift, ...(all ? { whole: all } : {}) });
+      else if (all && reference.kind === "wikilink" && selfHeading(source)) found.push({ kind: "wikilink", wiki: true, self: true, start: all.start, end: all.end, written: "", whole: all });
       continue;
     }
     const place = reference.kind === "definition" ? definitionDestination(source) : inlineDestination(source);
@@ -385,6 +398,13 @@ function plainPath(relative) {
   }
   return parts.join("/");
 }
+// A wikilink's inside as its parts (wikiParts: target, heading, alias), a table's `\|` read as the bar it is.
+const wikiInside = (source) => wikiParts(source.slice(source.startsWith("!") ? 3 : 2, source.length - 2).replace(/\\\|/g, "|"));
+// Whether a wikilink leads to a heading of its own file (`[[#标题]]`: no target, a heading).
+const selfHeading = (source) => {
+  const parts = wikiInside(source);
+  return !parts.target && Boolean(parts.heading);
+};
 // Whether `found` is the document `candidate` names, .md added or not (wikiTarget's exact match from the document's folder).
 const sameKey = (found, candidate) => {
   if (candidate === null) return false;
@@ -409,25 +429,53 @@ const sameKey = (found, candidate) => {
  * (every text by that rule), or the places of the texts that may follow ([{ start, end }] of `file`): the other way of a move (its
  * 撤销, the file written since by someone else: folder-batch.mjs linksBack) gives where the texts the move changed stand now, so
  * that it puts those back and never changes one the reader wrote that happens to be the new name or path.
+ * `across` (relinkAcross's, a move across registered folders): what each reference becomes, decided by it ({ reference, target }
+ * written by this folder's rules, `to` and `docsAfter` the folder it stands in after the move; { written, to } an address of its
+ * own; { whole, after } the whole wikilink written anew; null left), its `html` the attributes' (relinkHtml's `across`), its
+ * `dialect` the one the file is written by after the move (a link's text that follows, in a vault).
  */
-export function relinkMarkdown(file, { from, to = from, moved = () => null, dialect = {}, docsBefore = [], docsAfter = null, exists = () => false, beyond = null, named = null, html = false, labels = null, platform = process.platform } = {}) {
+export function relinkMarkdown(file, { from, to = from, moved = () => null, dialect = {}, docsBefore = [], docsAfter = null, exists = () => false, beyond = null, named = null, html = false, labels = null, platform = process.platform, across = null } = {}) {
   const text = String(file ?? "");
   const after = docsAfter ?? docsBefore.map((doc) => ({ ...doc, path: moved(doc.path) ?? doc.path }));
   const changes = [];
   const kept = [];
   const fronts = new Map(); // a front matter's context -> its links' changes, checked together below
   const embeds = new Map(); // an embed's target as written -> its change, of those written again (the note's lines follow them)
-  const read = referencesRead(text, { from, dialect, docs: docsBefore, exists, beyond: to === from ? null : beyond, named, html });
+  const pictures = new Map(); // a Markdown picture's address as written -> its change, of those written again (a crop's line follows)
+  const read = referencesRead(text, { from, dialect, docs: docsBefore, exists, beyond: across ? across.beyond : to === from ? null : beyond, named, html, whole: Boolean(across) });
   for (const reference of read.found) {
     if (reference.kind === "html") {
-      for (const change of relinkHtml(reference.source, { from, to, moved }).changes) changes.push({ ...change, start: change.start + reference.start, end: change.end + reference.start });
+      for (const change of relinkHtml(reference.source, { from, to, moved, across: across?.html ?? null }).changes) {
+        const placed = { ...change, start: change.start + reference.start, end: change.end + reference.start };
+        changes.push(placed);
+        // (A picture written as HTML, a figure of its caption or an <img> of its width: a crop's line follows its src as read.)
+        const read = decodeEntities(change.before).trim();
+        if (!pictures.has(read)) pictures.set(read, { ...placed, after: decodeEntities(change.after).trim() });
+      }
       continue;
     }
-    // A path out of the folder never moves with it.
-    const target = reference.outside ? reference.target : moved(reference.target) ?? reference.target;
-    // Nothing moved that it depends on: the file stays where it is and so does what it names.
-    if (to === from && target === reference.target) continue;
-    const written = reference.wiki ? wikiWritten(reference, { to, target, docs: after, platform }) : linkWritten(reference, { to, target, platform });
+    let target;
+    let written;
+    if (across) {
+      const decided = across.reference(reference);
+      if (!decided) continue;
+      // A wikilink that reaches no more as one (another folder, a folder that reads none): the whole of it written as a Markdown link.
+      if (decided.whole) {
+        if (decided.after !== decided.whole.source) changes.push({ start: decided.whole.start, end: decided.whole.end, before: decided.whole.source, after: decided.after, target: reference.target ?? "", to: decided.to, wiki: true });
+        continue;
+      }
+      if (decided.written !== undefined) ({ written, to: target } = decided);
+      else {
+        target = decided.target;
+        written = decided.reference.wiki ? wikiWritten(decided.reference, { to, target, docs: after, platform }) : linkWritten(decided.reference, { to, target, platform });
+      }
+    } else {
+      // A path out of the folder never moves with it.
+      target = reference.outside ? reference.target : moved(reference.target) ?? reference.target;
+      // Nothing moved that it depends on: the file stays where it is and so does what it names.
+      if (to === from && target === reference.target) continue;
+      written = reference.wiki ? wikiWritten(reference, { to, target, docs: after, platform }) : linkWritten(reference, { to, target, platform });
+    }
     if (written === null || written === reference.written) continue;
     const change = { start: reference.start, end: reference.end, before: reference.written, after: written, target: reference.target, to: target };
     if (reference.front) {
@@ -439,10 +487,11 @@ export function relinkMarkdown(file, { from, to = from, moved = () => null, dial
       continue;
     }
     const follows = labels === null || labels.some((each) => each.start === reference.label?.start && each.end === reference.label?.end);
-    const label = dialect.obsidian && reference.label && follows ? labelWritten(reference, written, target) : null;
+    const label = (across?.dialect ?? dialect).obsidian && reference.label && follows ? labelWritten(reference, written, target) : null;
     if (label !== null) changes.push({ start: reference.label.start, end: reference.label.end, before: reference.label.written, after: label, target: reference.target, to: target, label: true });
     changes.push(change);
     if (reference.wiki && reference.kind === "embed" && !embeds.has(reference.written)) embeds.set(reference.written, change);
+    if (reference.kind === "image" && !pictures.has(reference.written)) pictures.set(reference.written, change);
   }
   // A vault's note of its embeds' sides (S8 of the Obsidian alignment, table-looks.mjs: `{"picture":1,"src":"a.png","side":"right"}`)
   // names each embed by its target as written: a line whose embed's target is written again names the new one, in the same
@@ -458,6 +507,32 @@ export function relinkMarkdown(file, { from, to = from, moved = () => null, dial
           break;
         }
       }
+      at += line.length;
+    }
+  }
+  // A note's line of a cropped picture (052-md-image, table-looks.mjs: `{"image":3,"src":"assets/c.png","original":"assets/p.png",
+  // "crop":"…"}`) names its picture by its address as written and the picture it was cropped from by the address the page gave it:
+  // the first follows its picture's change, the second is written for where it leads after the move as an <img>'s src is
+  // (relinkHtml), in the same write (a change of its own, `note: true`), so that the picture keeps its crop and 裁剪图片 its original.
+  // (A move of the original alone is none of this file's references: its line is left so; docs/folders.md "Captions and crops".)
+  if (read.note) {
+    let at = read.note.start;
+    for (const line of text.slice(read.note.start, read.note.end).split(/(?<=\n)/)) {
+      const body = line.replace(/\r?\n$/, "");
+      let led = null; // the change the line follows (its picture's, else its original's): its target and where it leads now
+      const src = (address) => {
+        const change = pictures.get(address);
+        if (change) led = change;
+        return change?.after ?? address;
+      };
+      const original = (address) => {
+        const made = relinkHtml(`<img src="${escapeAttribute(address)}">`, { from, to, moved, beyond, across: across?.html ?? null });
+        const value = made.changes.length ? /^<img src="([^"]*)">$/.exec(made.text)?.[1] : undefined;
+        if (value !== undefined) led ??= made.changes[0];
+        return value === undefined ? address : decodeEntities(value);
+      };
+      const written = cropLineMoved(body, { src, original });
+      if (written !== null && led) changes.push({ start: at, end: at + body.length, before: body, after: written, target: led.target, to: led.to, note: true });
       at += line.length;
     }
   }
@@ -805,8 +880,11 @@ const HTML_REFERENCES = { a: ["href"], img: ["src"], source: ["src"], video: ["s
  * change is one attribute's value, quoted as it was: nothing else of the file changes (6.7). `beyond(loose)`: whether a path out
  * of the folder (from its root, its leading ".."s kept: beyondRoots) leads into another registered folder, a reference to which
  * is written for the document's new place too; none (the default) leaves every reference out of the folder as written.
+ * `across(path, { css })` (relinkAcross's, a move across registered folders): what a reference becomes, by its path as read
+ * (%-escapes and entities undone): { next (its new path's parts), target, to }, { href, target, to } (an address written whole:
+ * a file: URL of another drive), or null (left as written); `moved` and `beyond` not asked then.
  */
-export function relinkHtml(file, { from, to = from, moved = () => null, beyond = null } = {}) {
+export function relinkHtml(file, { from, to = from, moved = () => null, beyond = null, across = null } = {}) {
   const changes = [];
   const fromDir = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
   const toDir = to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
@@ -828,10 +906,20 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
       }
     };
     const decoded = rawParts.map(read).join("/");
-    let target = joinPlain(fromDir, decoded);
+    let target = across ? null : joinPlain(fromDir, decoded);
     let goes;
     let next;
-    if (target === null) {
+    if (across) {
+      const decided = across(decoded, { css });
+      if (!decided) return;
+      if (decided.href !== undefined) {
+        // Written whole (another drive's file: URL), its query and fragment as they were; what an attribute's text may not hold an entity.
+        const after = `${lead}${css ? decided.href.replace(/["'()\s\\]/g, (c) => `\\${c}`) : decided.href.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")}${rest}`;
+        if (after !== raw) changes.push({ start, end: start + raw.length, before: raw, after, target: decided.target, to: decided.to });
+        return;
+      }
+      ({ target, to: goes, next } = decided);
+    } else if (target === null) {
       // Out of the folder: written for the document's new place when it leads into another registered folder (`beyond`).
       target = beyond && to !== from ? joinLoose(fromDir, decoded) : null;
       if (target === null || !beyond(target)) return;
@@ -982,4 +1070,169 @@ export function beyondRoots(root, roots, { platform = process.platform } = {}) {
     const file = key(api.join(root, ...loose.split("/")));
     return others.some((each) => file.startsWith(each.endsWith(api.sep) ? each : `${each}${api.sep}`));
   };
+}
+
+// ---------- a move across registered folders (052-across-links; docs/folders.md "Moved into another folder") ----------
+
+// What a link leads to that is a page (a document: Markdown, HTML): what a move across folders writes for the new place. Anything
+// else (a picture, a file) is copied along with what moves (moveAcross), never written across folders (Gallery shows no picture out
+// of its document's folder).
+const PAGE_FILE = /\.(?:md|markdown|html?)$/i;
+// A heading's words as a Markdown link's fragment (as Obsidian writes one: a space %20; what Markdown reads otherwise escaped).
+const fragmentWritten = (heading) => (heading ? `#${heading.replace(/[ ()<>\\\t]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)}` : "");
+
+/**
+ * File `file` (`format` "markdown" or "gallery-html"; a plain page read as a Gallery document's attributes, never written) whose
+ * links a move across registered folders changes (052-across-links): the file at `was` ({ root, path }: its folder's root, absolute,
+ * and its path there) going to `now` (another folder's, or `was` for one that stays), `moved(absolute)` where a file is after the
+ * move (null: it stays), `roots` the registered folders' roots (the two among them). Every path is worked out from absolute ones
+ * (`platform`'s path: win32 or posix): what a reference leads to as `read` reads it ({ dialect, docs, exists, named }: the folder of
+ * `was` before the move, referencesTo's), where that is after the move, and the path to it from where the file is then:
+ *   - one in the folder the file stands in after the move: written by that folder's rules (`write`: { dialect, docs } of it after
+ *     the move; linkWritten, wikiWritten: a path from the root stays one, `./` and a bare name kept, its escapes as written);
+ *   - a page of another registered folder: a relative path from the file's folder ("../乙库/计划.md#结论"), written as the old
+ *     address was (<…>, %-escaped), its query and fragment kept; a wikilink, which reaches no other folder, written as a Markdown
+ *     link ([[计划#结论|看这里]] → [看这里](../乙库/计划.md#结论), its words as Obsidian shows them); a Gallery document's file:
+ *     URL where no relative path reaches it (another drive: references.mjs referenceHref);
+ *   - a file that leaves for a folder that reads no wikilink (`write.dialect.wikilinks` false): each of its wikilinks a Markdown
+ *     link, `[[#标题]]` too, and its embeds of a picture Markdown pictures (`![[图.png]]` → `![图.png](assets/图.png)`);
+ *   - left as written, and counted (`left`): `props` a link of the front matter that would lead into another folder (and those
+ *     relinkMarkdown keeps), `embeds` an embed of a note (`![[笔记]]`) that would, `pictures` a picture or a file of what moved that
+ *     a file which stays names (Gallery shows none out of the folder), `drives` a page of another drive a Markdown file names;
+ *   - a reference out of every registered folder, and one of a file that stays to what does not move: as written.
+ * `only`: "pages" (the links to pages alone), "files" (the rest alone: what a batch writes as each item goes, its pages once all
+ * have), null both. `found(absolute)`: whether a file that does not move is there (one that is not: its link left as written, as
+ * it leads nowhere already, or to a file of that name where it goes). `html`: the attributes of a Markdown file's pieces of HTML too (what moves: its <img>s go along).
+ * Returns relinkMarkdown's { text, changes, kept } with `left` (its kinds that are not 0), `wikis` (the wikilinks written as
+ * Markdown links) and `away` (how many pages that stay in another folder it is written to lead to).
+ */
+export function relinkAcross(file, { format = "markdown", was, now = was, moved = () => null, roots = [], read = {}, write = read, only = null, html = false, found = () => true, platform = process.platform } = {}) {
+  const api = platform === "win32" ? path.win32 : path.posix;
+  const fold = platform === "win32" || platform === "darwin";
+  const key = (place) => {
+    const normal = api.resolve(place).normalize("NFC");
+    return fold ? normal.toLowerCase() : normal;
+  };
+  const within = (root, place) => {
+    const relative = api.relative(root, place);
+    return relative === "" || (relative !== ".." && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative));
+  };
+  const fileOf = (place) => api.join(place.root, ...String(place.path).split("/").filter(Boolean));
+  const wasDir = api.dirname(fileOf(was));
+  const nowDir = api.dirname(fileOf(now));
+  const stays = key(fileOf(was)) === key(fileOf(now));
+  const everyRoot = [was.root, now.root, ...roots].filter(Boolean);
+  const registered = (place) => everyRoot.some((root) => within(root, place));
+  const posixOf = (relative) => relative.split(api.sep).join("/");
+  const left = { props: 0, embeds: 0, pictures: 0, drives: 0 };
+  let wikis = 0;
+  const away = new Set(); // the pages that stay in another folder a link of it is written to (their keys)
+  const writing = write.dialect ?? {};
+  const wikiHere = Boolean(writing.wikilinks);
+  const innerHere = typeof writing.inner === "string" ? writing.inner : "";
+
+  // What a reference to `place` (absolute, read from where the file was) is after the move: null when nothing of it is written (the
+  // file and it both stay; it leads out of every registered folder; not of `only`), else { dest, same } (`same`: in the folder the
+  // file stands in after the move).
+  const whither = (place, page) => {
+    const goes = moved(place);
+    if (stays && goes === null) return null;
+    if (goes === null && !found(place)) return null; // it leads nowhere already (or to what is there under that name after the move)
+    const dest = goes ?? place;
+    if (!registered(dest)) return null;
+    if ((only === "pages" && !page) || (only === "files" && page)) return null;
+    return { dest, same: within(now.root, dest), stays: goes === null };
+  };
+  // An attribute's reference (relinkHtml's `across`; a Gallery document's, a Markdown file's piece of HTML).
+  const htmlAcross = (decoded, { css = false } = {}) => {
+    const parts = decoded.split("/").filter(Boolean);
+    if (!parts.length) return null;
+    const place = api.resolve(wasDir, ...parts);
+    const page = PAGE_FILE.test(place);
+    const at = whither(place, page);
+    if (!at) return null;
+    if (!page && !at.same) {
+      if (stays) left.pictures++;
+      return null;
+    }
+    if (key(api.resolve(nowDir, ...parts)) === key(at.dest)) return null; // still leads there
+    const relative = api.relative(nowDir, at.dest);
+    if (!relative || api.isAbsolute(relative)) {
+      if (format !== "markdown" && page && !css) return { href: referenceHref(nowDir, at.dest, { pathApi: api }), target: decoded, to: at.dest };
+      if (page) left.drives++;
+      return null;
+    }
+    if (page && at.stays && !at.same) away.add(key(at.dest));
+    return { next: relative.split(api.sep), target: decoded, to: posixOf(relative) };
+  };
+  // A wikilink or an embed written as a Markdown link or picture to `relative` (a path from the file's folder; "" itself).
+  const linkOf = (reference, relative) => {
+    const embed = reference.kind === "embed";
+    const parts = wikiInside(reference.whole.source);
+    if (!embed) wikis++;
+    // A picture's words: none (`![](assets/图.png)`, as the plan writes it), or what it says that is no width (`![[图.png|200]]`'s 200
+    // is a width Markdown has no place for).
+    const alias = typeof parts.alias === "string" ? parts.alias.trim() : "";
+    const words = embed ? (alias && !/^\d+(?:x\d+)?$/.test(alias) ? alias : "") : wikiLabel(parts);
+    return { whole: reference.whole, after: `${embed ? "!" : ""}[${labelEscaped(words)}](${pathWritten(relative, { angle: false, encoded: false })}${embed ? "" : fragmentWritten(parts.heading)})`, to: relative };
+  };
+  // A reference read in the old folder, written by the rules of the one the file stands in after the move.
+  const adjusted = (reference) => {
+    const { outside: _, inner: __, ...rest } = reference;
+    const mode = reference.outside ? "relative" : reference.mode === "vault" && !writing.obsidian ? "relative" : reference.mode;
+    return { ...rest, ...(mode !== undefined ? { mode } : {}), ...(innerHere ? { inner: innerHere } : {}) };
+  };
+  const markdownAcross = (reference) => {
+    if (reference.self) return !stays && !wikiHere && only !== "files" ? linkOf(reference, "") : null;
+    const place = api.join(was.root, ...String(reference.target).split("/").filter(Boolean));
+    const page = reference.wiki ? Boolean(reference.doc) : PAGE_FILE.test(reference.target);
+    const at = whither(place, page);
+    if (!at) return null;
+    const there = at.same ? posixOf(api.relative(now.root, at.dest)) : null;
+    const fromHere = () => posixOf(api.relative(nowDir, at.dest));
+    if (reference.front) {
+      if (at.same && wikiHere) return { reference: adjusted(reference), target: there };
+      left.props++;
+      return null;
+    }
+    if (!page) {
+      if (!at.same) {
+        if (stays) left.pictures++;
+        return null;
+      }
+      return reference.wiki && !wikiHere ? linkOf(reference, fromHere()) : { reference: adjusted(reference), target: there };
+    }
+    if (reference.kind === "embed") {
+      if (at.same && wikiHere) return { reference: adjusted(reference), target: there };
+      left.embeds++;
+      return null;
+    }
+    if (at.same) return reference.wiki && !wikiHere ? linkOf(reference, fromHere()) : { reference: adjusted(reference), target: there };
+    const relative = api.relative(nowDir, at.dest);
+    if (!relative || api.isAbsolute(relative)) {
+      left.drives++;
+      return null;
+    }
+    const posix = posixOf(relative);
+    if (at.stays) away.add(key(at.dest));
+    if (reference.wiki) return linkOf(reference, posix);
+    if (reference.mode === "relative" || reference.mode === "dot") {
+      const again = api.resolve(nowDir, ...escapesRead(addressParts(unescaped(reference.written)).path).split("/").filter(Boolean));
+      if (key(again) === key(at.dest)) return null; // still leads there
+    }
+    let address = reference.mode === "dot" && !posix.startsWith("../") ? `./${posix}` : posix;
+    if (reference.folder && !address.endsWith("/")) address += "/";
+    return { written: pathWritten(address, { angle: reference.angle, encoded: reference.encoded }) + reference.tail, to: posix };
+  };
+  const counted = () => Object.fromEntries(Object.entries(left).filter(([, count]) => count > 0));
+  if (format === "markdown") {
+    const out = relinkMarkdown(file, {
+      from: was.path, to: now.path, dialect: read.dialect ?? {}, docsBefore: read.docs ?? [], docsAfter: write.docs ?? read.docs ?? [], exists: read.exists ?? (() => false), named: read.named ?? null, html, platform,
+      across: { reference: markdownAcross, html: htmlAcross, dialect: writing, beyond: beyondRoots(was.root, everyRoot, { platform }) },
+    });
+    left.props += out.kept.length;
+    return { ...out, left: counted(), wikis, away: away.size };
+  }
+  const out = relinkHtml(String(file ?? ""), { from: was.path, to: now.path, across: htmlAcross });
+  return { ...out, kept: [], left: counted(), wikis, away: away.size };
 }

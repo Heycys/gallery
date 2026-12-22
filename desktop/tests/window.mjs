@@ -169,7 +169,7 @@ const menuFile = path.join(base, "menu");
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
-  GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_DESKTOP_TEST: "1", GALLERY_DESKTOP_TEST_QUIT: quitFile, GALLERY_DESKTOP_TEST_KEYS: keysFile, GALLERY_DESKTOP_TEST_MENU: menuFile, GALLERY_UPDATE_FEED: feed,
 };
 for (const name of ["ELECTRON_RUN_AS_NODE", "GALLERY_DESKTOP_SHOW", "GALLERY_DESKTOP_QUIT_AFTER_LOAD"]) delete env[name];
@@ -734,8 +734,8 @@ try {
     };
   });
   check(seen.require === "undefined" && seen.process === "undefined", `3. the page sees no require (${seen.require}) and no process (${seen.process})`);
-  check(seen.bridge === "object" && seen.apiVersion === 2 && seen.version === metadata.version && seen.platform === process.platform, `3. window.galleryDesktop is an object: apiVersion ${seen.apiVersion}, version ${seen.version}, platform ${seen.platform}`);
-  check(JSON.stringify(seen.keys) === JSON.stringify(["apiVersion", "arch", "checkUpdates", "confirmClose", "fileTypes", "installUpdate", "onCommand", "onOpenAddress", "onPrepareClose", "openDefaultApps", "openExternal", "pathForFile", "platform", "printPdf", "restartServer", "saveTabs", "setTitleBar", "skillCommand", "takeTabs", "titleBar", "version"]), `3. it holds ${seen.keys.join(", ")}`);
+  check(seen.bridge === "object" && seen.apiVersion === 4 && seen.version === metadata.version && seen.platform === process.platform, `3. window.galleryDesktop is an object: apiVersion ${seen.apiVersion}, version ${seen.version}, platform ${seen.platform}`);
+  check(JSON.stringify(seen.keys) === JSON.stringify(["apiVersion", "arch", "checkUpdates", "closeWindow", "confirmClose", "fileTypes", "installUpdate", "onCommand", "onOpenAddress", "onPrepareClose", "openDefaultApps", "openExternal", "openWindow", "openedFiles", "pathForFile", "platform", "prepareFileDrag", "printPdf", "restartServer", "saveTabs", "setOpenedFiles", "setTitleBar", "skillCommand", "startFileDrag", "takeTabs", "titleBar", "toMainWindow", "version", "windowKind"]), `3. it holds ${seen.keys.join(", ")}`);
   check(seen.titleBar === (process.platform === "linux" ? "native" : "overlay"), `3. its titleBar is "${seen.titleBar}"`);
   check(seen.arch === process.arch, `3. arch ${seen.arch}`);
   check(seen.frozen, "3. the page cannot change it (contextBridge's copy is frozen)");
@@ -745,12 +745,14 @@ try {
   check(seen.later?.ok === true && seen.later.state === "off", `3. checkUpdates() in the background: "${seen.later?.state}" (GALLERY_NO_UPDATE_CHECK is set)`);
   check(seen.now?.ok === true && seen.now.state === "newer" && seen.now.latest === "9.9.9" && seen.now.version === metadata.version && seen.now.distribution === "desktop" && String(seen.now.download).startsWith(feed) && feedAsked.includes("/repos/Heycys/gallery/releases/latest"),
     `3. checkUpdates({ now: true }) asked the test's feed (${feedAsked.length} request(s)): ${seen.now?.state} ${seen.now?.latest}, the app's version ${seen.now?.version}, ${seen.now?.installer}`);
-  // 设置 › 默认打开方式… (FA5; docs/desktop.md "Opening files from the system"): the app run from source is none that was registered; an installed one
-  // on Windows says what RegisteredApplications says (this machine's: it is only read), and opens the settings page in words only while testing.
+  // 设置 › 文件关联 (FA5, 0.5.2's 4.2; docs/desktop.md "Opening files from the system"): the app run from source is none that was registered; an
+  // installed one on Windows says what RegisteredApplications says (this machine's: it is only read), and opens the settings page in words only
+  // while testing. The default apps are asked on Windows (Windows PowerShell, AssocQueryString: read only) and macOS (osascript), none elsewhere.
   const types = seen.types;
   check(types?.platform === process.platform && Array.isArray(types.types) && types.types.length === 13 && types.types[0].ext === ".md" && types.types[0].name === "Markdown document" && seen.typesZh?.types?.[0]?.name === "Markdown 文档", `3. fileTypes("en") lists the 13 types named in the language asked (the first: ${JSON.stringify(types?.types?.[0])}, in Chinese ${seen.typesZh?.types?.[0]?.name})`);
   if (kind === "packaged") check(!windows || (typeof types.registered === "boolean" || types.registered === null) && types.canOpenSettings === (types.registered !== false), `3. installed on Windows: registered ${types?.registered} (this machine's RegisteredApplications, only read), canOpenSettings ${types?.canOpenSettings}`);
   else check(types?.registered === (process.platform === "linux" ? null : false) && types.canOpenSettings === false, `3. run from source: not registered (registered ${types?.registered}), no page to open`);
+  check(windows ? types?.defaults?.ok === true && Object.keys(types.defaults.exts).length === 13 : process.platform === "darwin" ? Boolean(types?.defaults) : types?.defaults === null, `3. fileTypes says what opens each type now (${JSON.stringify(types?.defaults?.exts?.[".md"] ?? types?.defaults)})`);
   const wanted = kind === "packaged" && windows && types?.canOpenSettings === true;
   check(seen.defaults === wanted && (wanted ? /assoc: default apps ms-settings:defaultapps\?registeredAppUser=HeycysGallery \(testing: not opened\)/.test(logText()) : /assoc: default apps: nothing to open/.test(logText())), `3. openDefaultApps() is ${seen.defaults}, as the log says: ${wanted ? "the settings page, in words only while testing" : "nothing to open"}`);
   check(seen.clipboard === "granted" && seen.geolocation === "denied" && seen.notification === "denied", `3. the clipboard is the workbench's (${seen.clipboard}); location (${seen.geolocation}) and notifications (${seen.notification}) are refused`);

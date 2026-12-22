@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "./files.mjs";
 import { FORMATS } from "./format-rows.mjs";
+import { formatsOf } from "./custom-formats.mjs";
 import { withLock } from "./file-lock.mjs";
 import { assetsDirectory, dataDirectory, folderDataDirectory } from "./gallery-paths.mjs";
 import { randomBase32Id } from "./ids.mjs";
@@ -462,6 +463,11 @@ export const DEFAULT_SETTINGS = Object.freeze({ version: 1, exclude: [], gitigno
  * registry's rows (./format-rows.mjs); the card's switches are held to it by tests/unit/folder-formats.mjs.
  */
 export const HIDEABLE_FORMATS = Object.freeze(FORMATS.filter((row) => row.hideable && row.register === "scan").map((row) => row.id));
+/**
+ * The ids of `asked` a folder may hide with its own formats `formats`: of HIDEABLE_FORMATS, then of `formats`, each in its order (what
+ * settings.json's `hidden` keeps, read or written).
+ */
+export const hiddenOf = (asked, formats = []) => [...HIDEABLE_FORMATS, ...formats.map((each) => each.id)].filter((each) => asked.includes(each));
 /** How far a folder's plain HTML pages are trusted (settings.json `trust`, stage P5 reads it): scripts run, the network is not reached; or it is. */
 export const TRUST = Object.freeze(["restricted", "trusted"]);
 
@@ -469,7 +475,9 @@ export const TRUST = Object.freeze(["restricted", "trusted"]);
  * Folder `id`'s settings: its settings.json over DEFAULT_SETTINGS (exclude: relative paths, .gitignore's syntax; gitignore:
  * whether .gitignore files count; attachments: where pasted pictures go, as Obsidian writes its own; remoteImages: whether
  * pictures of the web show, true unless false; trust: trustOf's, "restricted" unless "trusted"; dialect;
- * hidden: the formats its column does not list, of HIDEABLE_FORMATS, in their order, none by default: MF-1; subpages: whether a page
+ * formats: the folder's own formats ([{ id, name, extensions }]: ./custom-formats.mjs formatsOf, none where it says none:
+ * 0.5.2, 添加新格式); hidden: the formats its column does not list, of HIDEABLE_FORMATS and then of its own, in their order, none by
+ * default: MF-1; subpages: whether a page
  * and the folder beside it of its name are a page and its subpages, true unless false, docs/folders.md "Subpages"; a `newFormat` an earlier
  * build kept, the kind 新建's ＋ made last, is no longer read: the ＋ asks the kind each time, MF-17).
  */
@@ -484,10 +492,12 @@ export function folderSettingsIn(state) {
     stored = JSON.parse(readFileSync(path.join(state, SETTINGS_FILE), "utf8"));
   } catch {}
   const exclude = Array.isArray(stored?.exclude) ? stored.exclude.filter((each) => typeof each === "string" && each.trim()).slice(0, 200) : [];
+  const formats = formatsOf(stored?.formats);
   return {
     version: 1, exclude, gitignore: stored?.gitignore !== false, ...(typeof stored?.attachments === "string" && stored.attachments.trim() ? { attachments: stored.attachments.trim() } : {}),
     remoteImages: stored?.remoteImages !== false, trust: trustOf(stored?.trust), dialect: dialectOf(stored?.dialect),
-    hidden: Array.isArray(stored?.hidden) ? HIDEABLE_FORMATS.filter((each) => stored.hidden.includes(each)) : [],
+    formats,
+    hidden: Array.isArray(stored?.hidden) ? hiddenOf(stored.hidden, formats) : [],
     subpages: stored?.subpages !== false,
   };
 }

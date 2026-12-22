@@ -38,8 +38,7 @@ import { askNetConsent } from '../preferences/netConsent';
 import { watchCards } from './cards';
 import { watchBand } from './band';
 import { LinkFrames } from '../link/LinkView';
-import { UnlistedNote } from './UnlistedNote';
-import { LooseNote } from './LooseNote';
+import { DocNotice } from './DocNotice';
 import './report.css';
 import './split.css';
 import { t } from '../../../../shared/i18n/index.mjs';
@@ -103,10 +102,10 @@ const desktopKeys = (): Record<string, () => void> => ({
   ...(desktopWindow() && splitStore.get().other ? { 'Mod+1': () => { focusSide('left'); }, 'Mod+2': () => { focusSide('right'); } } : {}),
 });
 /**
- * 告诉页面转哪些快捷键（keys 命令）：工作台的、分屏和桌面版的，和桌面版的 tabs（页面里按着 Ctrl、⌘ 或中键点的链接请工作台开这个窗口的新标签；
- * 浏览器版不说，页面照旧自己开浏览器的标签页：那是浏览器的习惯，用户 2026-12-17 第 46 条）
+ * 告诉页面转哪些快捷键（keys 命令）：工作台的、分屏和桌面版的，和 tabs（页面里按着 Ctrl、⌘ 或中键点的链接请工作台开这个窗口的新标签，按着 Alt 的开到右侧；
+ * 0.5.2 双链起浏览器版也说：桌面版和浏览器版一样开应用内的标签）
  */
-const keysToTell = () => ({ keys: [...Object.keys(KEYS), ...Object.keys(desktopKeys())], ...(desktopWindow() ? { tabs: true } : {}) });
+const keysToTell = () => ({ keys: [...Object.keys(KEYS), ...Object.keys(desktopKeys())], tabs: true });
 /** 页面转来的这个键不改焦点栏（聚焦左侧、右侧：哪一栏发来的都一样，它们自己选栏） */
 const FOCUS_KEYS = new Set(['Mod+1', 'Mod+2']);
 
@@ -264,8 +263,9 @@ function ReportPanes({ current, split }: { current: Current | null; split: Split
 /**
  * 一栏（.report-pane[data-pane]，竖排）：照它的目标显示，和分屏之前的报告区一样，位置固定（换过来时不重建，显示着的页回答了 prepare-close 才移除）：
  * 最上面是这一栏的顶栏（用户 2026-12-18 第 88 条：“左右分屏的时候就是把顶栏也左右分屏了，也就是两个独立的顶栏”；单栏时也画在这里，样子和以前一样：
- * features/topbar/Topbar.tsx、barPane.ts），然后是首页顶上的迁移小卡片，不在侧栏里的说明、信息页（FileInfo）或找不到的标签（TabMissing），
- * 页面的报告区（ReportFrame），网页（LinkFrames）。hidden：折叠时看不见的另一栏（inert，不进无障碍树；它的顶栏不显示：split.css）
+ * features/topbar/Topbar.tsx、barPane.ts），然后是首页顶上的迁移小卡片，信息页（FileInfo）或找不到的标签（TabMissing），
+ * 页面的报告区（ReportFrame），网页（LinkFrames）。文档的两种说明（侧栏不列它、单独打开时旁边的文件被挡住）不占行：第一次显示时在这一栏底部短暂说一次
+ * （DocNotice.tsx，0.5.2 起；原来是顶栏下面常驻的一行），之后在顶栏「···」底部查得到。hidden：折叠时看不见的另一栏（inert，不进无障碍树；它的顶栏不显示：split.css）
  */
 function PaneView({ pane, target, focused, style, hidden }: { pane: PaneId; target: Current | null; focused: boolean; style?: CSSProperties; hidden: boolean }) {
   const ws = useStore(workspaceStore);
@@ -287,14 +287,13 @@ function PaneView({ pane, target, focused, style, hidden }: { pane: PaneId; targ
   // 「全部文件」里的一个文件：文件视图（图片、PDF、音视频；别的是信息页 FileInfo），看得见时 active（媒体查看 P3，features/preview/FileView.tsx）；
   // 视图把工具放到它这一栏的顶栏上（用户 2026-12-16：只有一行顶栏；2026-12-18 第 88 条起每栏一条顶栏）
   const note = info ? <FileView key={target!.slug} slug={target!.slug} active={!hidden} pane={pane} />
-    : gone ? <TabMissing key={`${target!.kind}:${target!.slug}`} target={target!} />
-    : doc ? <UnlistedNote slug={doc.slug} /> : null;
+    : gone ? <TabMissing key={`${target!.kind}:${target!.slug}`} target={target!} /> : null;
   return (
     <div className={cls('report-pane', focused && 'focused')} data-pane={pane} style={style} inert={hidden || undefined} aria-hidden={hidden || undefined}>
       <Topbar pane={pane} />
       {home ? <HomeMigration /> : null}
       {note}
-      {doc ? <LooseNote slug={doc.slug} /> : null}
+      {doc ? <DocNotice slug={doc.slug} pane={pane} hidden={hidden} /> : null}
       <ReportFrame pane={pane} slug={key} title={title} />
       <LinkFrames current={web} />
     </div>
@@ -748,8 +747,8 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     ...(draft ? { pageSlug: isPageKey(slug) ? '@' + draft.slug : draft.slug } : {}),
     onReady: command => {
       hearReader(frame); // 载入完之前读者就按下了的（load 还没来）
-      // 主题、转回来的快捷键都告诉了，批注读好、标记画好了，才换上（自定义页没有批注）。keys 里的 tabs：桌面版的窗口（浏览器版页面照旧自己开浏览器标签页），
-      // 页面里按着 Ctrl、⌘ 或中键点的链接就请工作台开新标签（open 的 tab），不自己开浏览器窗口（TB3，state/tabOpen.ts）
+      // 主题、转回来的快捷键都告诉了，批注读好、标记画好了，才换上（自定义页没有批注）。keys 里的 tabs（桌面版、浏览器版都说）：
+      // 页面里按着 Ctrl、⌘ 或中键点的链接就请工作台开新标签（open 的 tab），按着 Alt 的开到右侧（open 的 side），不自己开浏览器窗口（TB3，state/tabOpen.ts）
       const told = Promise.all([command('theme', { theme: theme() }), command('keys', keysToTell()), ...(isPageKey(slug) ? [] : [command('annotate')])]);
       const pending = next;
       if (pending?.frame === frame) void told.then(() => painted(frame)).then(() => swapWhenLeft(pending));
@@ -771,10 +770,10 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     },
     onNoticeRoom: room => roomOf(frame, room),
     onReload: live => reload(frame, live),
-    // 文件夹里的文档的页面里的链接说的是它自己文件夹里的文档（或写明了另一个文件夹）；tab 的（Ctrl、⌘、中键）在新标签里开
+    // 文件夹里的文档的页面里的链接说的是它自己文件夹里的文档（或写明了另一个文件夹）；tab 的（Ctrl、⌘、中键）在新标签里开，side 的（Alt）开到右侧
     onOpen: (place, tab) => {
       focusHere(); // 在这一栏里点的链接：在这一栏（焦点栏）里打开
-      const intent = tab && desktopWindow() ? 'new' as const : 'replace' as const;
+      const intent = tab ? 'new' as const : (place as { side?: unknown }).side === true ? 'side' as const : 'replace' as const;
       void (draft ? openDraftPlace(isPageKey(slug) ? slug.slice(1) : slug, place, intent) : openPage(place, intent));
     },
     onJump: (block, place) => stepWithin(slug, block, place),

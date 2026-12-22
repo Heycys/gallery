@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup } from './rowGroup';
-import { Icon, PageIcon } from '../../components/Icon';
+import { FileIcon, Icon } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { useStore } from '../../lib/store';
@@ -326,7 +326,7 @@ function ItemRow({ collection, item, depth, expanded, current }: { collection: C
     const pictureSrc = (picture: string) => (gallery ? `${projectBase(doc.folder!)}${folderPictureUrl(doc.file, picture)}` : `${projectBase(doc.folder!)}/__gallery/folder/icon?value=${encodeURIComponent(picture)}`);
     icon = missing
       ? <Icon name="fileMissing" />
-      : value?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(value)} alt="" draggable={false} /> : <PageIcon icon={value ?? undefined} fallback={FORMAT_ICONS[doc.format ?? ''] ?? 'page'} />;
+      : value?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(value)} alt="" draggable={false} /> : <FileIcon icon={value ?? undefined} fallback={FORMAT_ICONS[doc.format ?? ''] ?? 'page'} file={{ name: doc.name }} />;
     titleView = renaming
       ? <RenameInput title={doc.name} label={t('文件名')} selection={[0, stem.length]} onSave={value => void renameFolderEntry(doc.folder!, { doc: doc.file }, value, doc.name).then(() => loadCollections())} />
       : <div className="row-title" data-tip={source ? t('来自 {0}', source) : undefined} data-sub={doc.name} data-tip-delay={600}>{stem}{extension && <span className="row-ext">{extension}</span>}</div>;

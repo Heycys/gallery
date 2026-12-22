@@ -1,20 +1,27 @@
 import { escapeAttribute, escapeText, escapeTyped } from "../../shared/escape.mjs";
+import { MARKDOWN_REFS } from "../../shared/document-refs.mjs";
 import { alignCodeBlock, alignInlineCode, alignText, lineStart, skipPrefix } from "./align.mjs";
 import { anchorsOf, headingText } from "./anchors.mjs";
 import { frontMatterModel } from "./front-matter.mjs";
 import { isGroup, isTitle, noProperties, pageJson, shortOf, summaryOf } from "../../shared/front-matter.mjs";
 import { shadowIds } from "./ids.mjs";
 import { hashText } from "./parse.mjs";
-import { closingsOf, safeHref, safeSrc, sanitizeHtml, voidTag } from "./sanitize.mjs";
+import { closingName, closingsOf, openingTag, safeHref, safeSrc, sanitizeHtml, voidTag } from "./sanitize.mjs";
 import { linkLabel } from "./inline.mjs";
+import { inkClass, inkOfTag, inkPart } from "./ink.mjs";
 import { footnotesOf } from "./notes.mjs";
 import { CALLOUT, CALLOUT_FOLDED, CALLOUT_HEAD as CALLOUT_ROW, CALLOUT_LABEL, CALLOUT_META, TASK, TASK_STATUS, calloutName, readHighlightLine } from "../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../shared/emoji/icon-value.mjs";
-import { htmlPicture } from "./pictures.mjs";
-import { cellOf, frameAttributes, headCounts, headOf, looksFor, readNote, readPictureSides, sideFor } from "./table-looks.mjs";
+import { CALLOUT_KIND, readCalloutLine } from "../../shared/components/callout.mjs";
+import { htmlPicture, imgAttributes } from "./pictures.mjs";
+import { cropFor, frameAttributes, headCounts, headOf, looksFor, readNote, readPictureCrops, readPictureSides, sideFor, tableLayout } from "./table-looks.mjs";
 import { PICTURE_RATIO, embedParts, markdownAlt, sizeStyle } from "../../shared/markdown-picture.mjs";
 import { commentSpans, inSpans, tagsOf } from "./obsidian-marks.mjs";
 import { customBox } from "./obsidian-tasks.mjs";
+import { openingFence, readFenceInfo } from "../../shared/code-fence.mjs";
+import { wrapped } from "./wraps.mjs";
+import { bookmarkTakes, cardMarkup, cardNote, embedTakes, fileTakes, mentionMarkup, mentionTakes } from "./cards.mjs";
+import { noTarget, wikiLabel, wikiParts } from "../../shared/wikilinks.mjs";
 
 // The view of a Markdown file: a whole page in the kit's shape,
 // made from the syntax tree here (never the parser's HTML), which the editor's engines read as they read a document's
@@ -85,7 +92,7 @@ const nameOf = (file) => String(file ?? "").replace(/^.*[\\/]/, "").replace(/\.(
 // A wikilink or an embed in a text node's value: ! for an embed, then [[target#heading|alias]] on one line.
 const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 const PICTURE_FILE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
-// A quote's first line that makes it GitHub's alert (alone on its line, any case) or Obsidian's callout: something in
+// A quote's first line that makes it GitHub's alert (alone on its line, any case: Gallery's callout of that type) or Obsidian's callout: something in
 // its brackets (spaces alone too: the empty type; `[!]` is none, nor one with a `[` in them: `[![x] y`), a fold sign, then
 // the line's end or a space before its title (`[!tip]Title` is a plain quote), as Obsidian reads one (1.13.7's reading view;
 // the `[` as 1.14.4's).
@@ -104,19 +111,9 @@ const calloutType = (inside, at) => {
   const typeAt = word ? [at + lead, at + lead + word.length] : [at, at + typed.length];
   return { type: word.toLowerCase().replace(/\s+/g, "-"), word, typeAt, meta: bar < 0 ? null : inside.slice(bar + 1) };
 };
-/** A wikilink's inside read: { target (its path, no heading), heading, alias }. */
-export function wikiParts(inner) {
-  const bar = inner.indexOf("|");
-  const link = (bar < 0 ? inner : inner.slice(0, bar)).trim();
-  const alias = bar < 0 ? "" : inner.slice(bar + 1).trim();
-  const hash = link.indexOf("#");
-  return { target: (hash < 0 ? link : link.slice(0, hash)).trim(), heading: hash < 0 ? "" : link.slice(hash + 1).trim(), alias };
-}
-// What a wikilink shows: its alias, else its target as written (an extension too) and each heading after a " > ", as Obsidian's
-// reading view shows one (1.13.7's: [[A#B]] "A > B", [[A#B#C]] "A > B > C", [[A#^id]] "A > ^id", [[#B]] "B", [[A.md]] "A.md").
-const wikiLabel = ({ target, heading, alias }) => alias || [target, ...heading.split("#").map((part) => part.trim())].filter(Boolean).join(" > ");
-// A wikilink's inside that is none: nothing but spaces before its first `|` ([[ ]], [[ |x]]: words, as Obsidian reads them).
-const noTarget = (inside) => inside.split("|")[0].trim() === "";
+// A wikilink's inside read (wikiParts: { target, heading, alias }), what it shows (wikiLabel) and one that is none (noTarget):
+// src/shared/wikilinks.mjs, the rule the writer writes one the page made by too (words.mjs newAtom).
+export { wikiParts };
 // A footnote's reference whose footnote is nowhere (`[^nope]`, its label no definition's: the parser leaves it words), as a
 // reference's label is written (no space, no bracket; a backslash none of it either).
 const FOOTNOTE_CALL = /\[\^([^\s[\]\\]+)\]/g;
@@ -209,12 +206,19 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // (hidden as any comment between blocks is); each table it names by its place and header row takes its looks.
   let looks = null;
   let pictureSides = null; // the embeds' sides it says (S8), the last note that says any
+  let pictureCrops = null; // the pictures' crops it says (052-md-image), the last note that says any
   for (const node of tree.children) {
     if (node.type !== "html" || !node.value.startsWith("<!--")) continue;
     looks = readNote(node.value) ?? looks;
     pictureSides = readPictureSides(node.value) ?? pictureSides;
+    pictureCrops = readPictureCrops(node.value) ?? pictureCrops;
   }
   const tables = []; // each table of the page in its order: { head } (put.mjs names it so in the note it writes)
+  const images = []; // each picture block of the page in its order: { src } (put.mjs names it so in the note it writes)
+  // Each run of paragraphs and headings of one alignment and indent the file wraps in `<div align>` (052-md-align: aligned()), in
+  // the page's order: { open, close (its two HTML blocks' ranges), align, indent, members (its blocks' ordinals) }; put.mjs writes by it.
+  const aligns = [];
+  let runLook = ""; // the classes of such a run's blocks while they are drawn (paragraph(), heading())
   const alike = looks ? headCounts(md, tree) : null; // how many tables have each header row (a line whose place moved: looksFor)
 
   const source = (node) => md.slice(node.position.start.offset, node.position.end.offset);
@@ -350,7 +354,10 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // punctuation, 4 of the plan). <strong> <b> bold, <em> <i> italic, <del> <s> <strike> struck through, <u> <ins>
   // underlined (a plain thin line, as GitHub draws it, not the page's red one), <sup> <sub>, <mark> a yellow highlight,
   // <kbd> <code> holding words alone inline code. None of these is in a Markdown page's format bar (2.4): one there
-  // keeps its words and can be taken away, none is made. { tag, attributes, label (its style's name, as inline.mjs
+  // keeps its words and can be taken away, none is made; but since 052-md-marks an underline (<u>, the page's Ctrl+U) and the
+  // colors of words: a <span style> of exactly one of Gallery's nine colors' light values (ink.mjs inkOfTag), its class the kit's
+  // (doc-text-<name>, doc-highlight-<name>: the dark theme's in the dark), its label "ink-<name>" or "mark-<name>" ("mark" a
+  // yellow one, as a <mark>'s); any other span an atom as before. { tag, attributes, label (its style's name, as inline.mjs
   // names it), plain (it holds words alone) }, or null.
   const UNDERLINE = ' class="doc-underline-plain doc-underline-thin"';
   const HTML_FORMATS = {
@@ -359,6 +366,8 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     sup: ["sup"], sub: ["sub"], mark: ["span", ' class="doc-highlight-yellow"', "mark"], kbd: ["code", "", "code", true], code: ["code", "", "code", true],
   };
   const htmlFormat = (html) => {
+    const ink = inkOfTag(html);
+    if (ink) return { tag: "span", attributes: ` class="${inkClass(ink)}"`, label: inkPart(ink.family, ink.name), plain: false };
     const found = /^<([a-z]+)\s*>$/i.exec(String(html).trim());
     const known = found ? HTML_FORMATS[found[1].toLowerCase()] : null;
     return known ? { tag: known[0], attributes: known[1] ?? "", label: known[2] ?? known[0], plain: Boolean(known[3]) } : null;
@@ -426,8 +435,30 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
         index = close;
         continue;
       }
+      // A page block (052-md-links: `[页面](其他.md)<!-- gallery:mention -->`, cards.mjs): the link and its comment one atom of the
+      // page's (core.mjs newMention's markup, its icon empty), its source both.
+      const mention = mentionAt(children, index, to, context);
+      if (mention) {
+        const [start, end] = [node.position.start.offset, children[index + 1].position.end.offset];
+        mark(start, context.style);
+        stats.atoms.mention = (stats.atoms.mention ?? 0) + 1;
+        emit(mentionMarkup(node.url, mention));
+        item("mention", [start, end]);
+        mark(end, context.style);
+        index++;
+        continue;
+      }
       phrasing(node, context);
     }
+  };
+  // The title of the page block the link at `index` of `children` and the comment right after it make (cards.mjs: an inline link
+  // of words to an address a page block takes, `<!-- gallery:mention -->` touching its end), or null for none.
+  const mentionAt = (children, index, to, context) => {
+    const [link, note] = [children[index], children[index + 1]];
+    if (index + 1 >= to || link.type !== "link" || note?.type !== "html" || !link.position || !note.position || context.inLink) return null;
+    if (link.position.end.offset !== note.position.start.offset || cardNote(note.value) !== "mention" || !mentionTakes(link.url)) return null;
+    const title = textOf(link).replace(/\s+/g, " ").trim();
+    return title && title.length <= 300 ? title : null;
   };
   // Where words could go in at an element's edge: before it (its source's start) and after it (its end), at the
   // number of characters of the block's text so far, in the formats around it (`style`, as inline.mjs names them).
@@ -618,9 +649,16 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
         break;
       case "image":
       case "imageReference": {
-        // A picture amid words: the picture (a relative one through the folder's media route, as the page shows it).
+        // A picture amid words: the picture (a relative one through the folder's media route, as the page shows it). In a
+        // table's cell a picture of the cell's (cellPictureOf: 052-md-table-cells), else a read-only atom of it.
         const url = addressOf(node);
         const look = pictureLook(node);
+        const own = cellPictureOf(node, context);
+        if (own) {
+          emit(own);
+          item("cell-picture", range);
+          break;
+        }
         atom("image", source(node), (url !== undefined && picture(url, look.alt, false, null, look.size)) || null, "", range);
         break;
       }
@@ -635,7 +673,14 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
           item("html-break", range);
           break;
         }
-        // One void element (<img …>): its safe preview; any other tag alone its source.
+        // One void element (<img …>): its safe preview; any other tag alone its source. In a table's cell, an <img> of a cell's
+        // picture's attributes alone a picture of the cell's (cellPictureOf: 052-md-table-cells).
+        const own = cellPictureOf(node, context);
+        if (own) {
+          emit(own);
+          item("cell-picture", range);
+          break;
+        }
         const preview = voidTag(node.value) ? sanitizeHtml(node.value, { inline: true, links: false }) : null;
         atom("html", source(node), preview?.html ? preview.html : null, "", range);
         break;
@@ -680,13 +725,14 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     // its src, alt, title and width alone) is an image block as `![alt](src)` is, its width a share of the reading width
     // and its side the image's (md-blocks, 2026-12-13); in a container too (the block's value, its prefixes taken off), so
     // the same bytes are the same block wherever they stand.
+    // A figure (052-md-image) is one with its caption, the image block's (its words the file's, plain).
     const pictured = node.type === "html" ? htmlPicture(node.value) : null;
     if (pictured) {
       const side = pictured.side === "center" ? "" : ` doc-image--${pictured.side}`;
       const sized = pictured.share === null ? "" : ` style="--doc-span: ${pictured.share}"`;
-      const img = picture(pictured.src, pictured.alt, false, pictured.title);
+      const img = cropped(picture(pictured.src, pictured.alt, false, pictured.title), pictured.src);
       const linked = pictured.href !== null ? `<a href="${escapeAttribute(pictured.href)}"${pictured.linkTitle !== null ? ` title="${escapeAttribute(pictured.linkTitle)}"` : ""}>${img}</a>` : img;
-      emit(`${unit("figure", ` class="doc-image${side}"${sized}`, node, containers)}>${linked}<figcaption></figcaption></figure>`);
+      emit(`${unit("figure", ` class="doc-image${side}"${sized}`, node, containers)}>${linked}<figcaption>${pictured.caption ? escapeText(pictured.caption) : ""}</figcaption></figure>`);
       return;
     }
     stats.raw[node.type] = (stats.raw[node.type] ?? 0) + 1;
@@ -736,28 +782,101 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     walk(tree);
     return embedTargets;
   };
+  // The pictures' crops (052-md-image: the note's, table-looks.mjs readPictureCrops): each picture block in the page's order
+  // (`images`, 1 the first: an embed, a Markdown picture, one written as HTML), by its place and its address as written; how
+  // many picture blocks have each address (a line whose place moved: cropFor), counted at the first that asks. A crop the note
+  // gives one is said on its <img> as the page's cropped picture says it (data-original, data-crop: 裁剪图片 starts from it).
+  let imagesCounted = null;
+  const sourcesCounted = () => {
+    if (imagesCounted) return imagesCounted;
+    imagesCounted = new Map();
+    const count = (src) => {
+      if (typeof src === "string" && safeSrc(src)) imagesCounted.set(src, (imagesCounted.get(src) ?? 0) + 1);
+    };
+    const walk = (node) => {
+      if (node.type === "paragraph") {
+        const found = embedOf(node);
+        if (found) count(found.target);
+        else {
+          const shown = pictureOf(node);
+          if (shown) count(addressOf(shown.image));
+        }
+        return;
+      }
+      if (node.type === "html") {
+        count(htmlPicture(node.value)?.src);
+        return;
+      }
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(tree);
+    return imagesCounted;
+  };
+  function cropped(img, src) {
+    images.push({ src });
+    if (img === null || !pictureCrops) return img;
+    const kept = cropFor(pictureCrops, images.length, src, sourcesCounted().get(src) ?? 0);
+    if (!kept || !safeSrc(kept.original)) return img;
+    return `${img.slice(0, -1)} data-original="${escapeAttribute(kept.original)}" data-crop="${kept.crop}">`;
+  }
+  // A file, a bookmark or an embed (052-md-links, cards.mjs): a paragraph of an inline link and `<!-- gallery:file -->` (bookmark,
+  // embed) touching its end, nothing else; the card the components write of it, its address one the block takes (an embed's
+  // the embed block's sandbox with it), or null for none (the paragraph stays one: its link, its comment a hidden atom).
+  const cardOf = (paragraph) => {
+    const kids = paragraph.children;
+    if (kids.length !== 2) return null;
+    const [link, note] = kids;
+    if (link.type !== "link" || note.type !== "html" || !link.position || !note.position || link.position.end.offset !== note.position.start.offset) return null;
+    const kind = cardNote(note.value);
+    const words = textOf(link).replace(/\s+/g, " ").trim();
+    if (kind === "file") return fileTakes(link.url, words) ? { kind, href: link.url, name: words } : null;
+    if (kind === "bookmark") {
+      const description = link.title === null || link.title === undefined ? null : link.title.replace(/\s+/g, " ").trim();
+      return bookmarkTakes(link.url, words, description || null) ? { kind, href: link.url, title: words, description: description || null } : null;
+    }
+    if (kind === "embed") return embedTakes(link.url) ? { kind, src: link.url } : null;
+    return null;
+  };
+  // Whether a paragraph's picture (pictureOf's) is drawn as a picture block: its address one the page shows, a link's too.
+  const shownPicture = (pictured, src, href) => Boolean(pictured && src !== undefined && safeSrc(src) && (!pictured.link || (href !== undefined && safeAddress(href))));
+  // Whether a paragraph is drawn as words (a p): none of a card, an embed or a picture (paragraph() below).
+  const wordsAlone = (node) => {
+    if (cardOf(node)) return false;
+    const embedded = embedOf(node);
+    if (embedded && safeSrc(embedded.target)) return false;
+    const pictured = pictureOf(node);
+    return !shownPicture(pictured, pictured && addressOf(pictured.image), pictured?.link && addressOf(pictured.link));
+  };
   const paragraph = (node, containers) => {
+    const card = cardOf(node);
+    if (card) {
+      stats.atoms.card = (stats.atoms.card ?? 0) + 1;
+      const opened = unit("figure", "", node, containers);
+      // (The unit's start tag the figure's, its class first: cardMarkup writes the figure.)
+      emit(cardMarkup(card, opened.replace(/^<figure/, "")));
+      return;
+    }
     const embedded = embedOf(node);
     if (embedded && safeSrc(embedded.target)) {
       embeds++;
       const side = pictureSides ? sideFor(pictureSides, embeds, embedded.target, targetsCounted().get(embedded.target) ?? 0) : null;
       const sized = sizeStyle(embedded.size);
-      emit(`${unit("figure", ` class="doc-image${side ? ` doc-image--${side}` : ""}"${sized ? ` style="${sized}"` : ""}`, node, containers)}>${picture(embedded.target, embedded.alt, true)}<figcaption></figcaption></figure>`);
+      emit(`${unit("figure", ` class="doc-image${side ? ` doc-image--${side}` : ""}"${sized ? ` style="${sized}"` : ""}`, node, containers)}>${cropped(picture(embedded.target, embedded.alt, true), embedded.target)}<figcaption></figcaption></figure>`);
       return;
     }
     const pictured = pictureOf(node);
     const src = pictured && addressOf(pictured.image);
     const href = pictured?.link && addressOf(pictured.link);
-    if (pictured && src !== undefined && safeSrc(src) && (!pictured.link || (href !== undefined && safeAddress(href)))) {
+    if (shownPicture(pictured, src, href)) {
       const look = pictureLook(pictured.image);
-      const img = picture(src, look.alt, false, titleOf(pictured.image));
+      const img = cropped(picture(src, look.alt, false, titleOf(pictured.image)), src);
       const linkTitle = pictured.link ? titleOf(pictured.link) : null;
       const sized = sizeStyle(look.size);
       emit(`${unit("figure", ` class="doc-image"${sized ? ` style="${sized}"` : ""}`, node, containers)}>${href !== undefined && pictured.link ? `<a href="${escapeAttribute(href)}"${linkTitle !== null ? ` title="${escapeAttribute(linkTitle)}"` : ""}>${img}</a>` : img}<figcaption></figcaption></figure>`);
       return;
     }
     const ordinal = units.length;
-    emit(`${unit("p", "", node, containers)}>`);
+    emit(`${unit("p", runLook ? ` class="${runLook}"` : "", node, containers)}>`);
     startBlock("text", ordinal, node);
     inline(node.children, { containers, table: false, style: "" });
     endBlock();
@@ -767,7 +886,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   const heading = (node, containers) => {
     const ordinal = units.length;
     headingUnits.set(node, ordinal);
-    emit(`${unit(`h${node.depth}`, "", node, containers)}>`);
+    emit(`${unit(`h${node.depth}`, runLook ? ` class="${runLook}"` : "", node, containers)}>`);
     startBlock("text", ordinal, node);
     inline(node.children, { containers, table: false, style: "" });
     endBlock();
@@ -829,24 +948,41 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       startBlock("text", ordinal, text);
       if (text) inline(text.children, { containers: inside, table: false, style: "" });
       endBlock();
-      for (const child of text ? rest : item.children) flow(child, inside);
+      for (const child of wrapped(md, text ? rest : item.children)) flow(child, inside);
       parents.pop();
       emit("</li>");
     }
     parents.pop();
     emit(node.ordered ? "\n</ol>" : "\n</ul>");
   };
+  // A code block: its fence's info string read as Gallery reads it (src/shared/code-fence.mjs, 0.5.2's notes 6.4): its language
+  // the first word (none where that word is an attribute: ``` title="notes.txt"), its title title="…" (its words mapped to the
+  // characters between its quotes, edited there), hidden by showtitle=false and by a fence of no title (doc-code--notitle: drawn
+  // as a block of no title from the first paint, the kit's code.css, never a title row drawn and then hidden), its long lines
+  // scrolled by wrap=false (doc-code--nowrap). Its title (.doc-code-title, empty where it has none) is always there, as a Gallery
+  // document's: 显示标题 switches a class, one undo step, and put.mjs writes the info string's attributes.
   const code = (node, containers) => {
     const start = node.position.start.offset;
     let fence = start;
     while (md[fence] === " ") fence++;
     const fenced = md[fence] === "`" || md[fence] === "~";
-    const lang = node.lang ? ` data-language="${escapeAttribute(node.lang)}"` : "";
+    const opening = fenced ? openingFence(md, start) : null;
+    const info = readFenceInfo(opening?.info ?? "");
+    const lang = info.language && node.lang ? ` data-language="${escapeAttribute(node.lang)}"` : "";
+    const shown = info.title !== null && info.showTitle;
+    const looks = `${shown ? "" : " doc-code--notitle"}${info.wrap ? "" : " doc-code--nowrap"}`;
     const ordinal = units.length;
-    // No title: a fence has no place for one (the user's feedback of 2026-12-06: an empty title row drawn first, then
-    // hidden by the page's editor, the block's size jumping as the page opened). The kit draws a code block written
-    // without one with no header, its code from its top edge (code.css).
-    emit(`${unit("div", ` class="doc-code"${lang}`, node, containers)}><pre><code>`);
+    emit(`${unit("div", ` class="doc-code${looks}"${lang}`, node, containers)}><div class="doc-code-title">`);
+    const title = info.title ?? "";
+    const titleAt = opening && info.ranges.title ? opening.infoStart + info.ranges.title.value[0] : (opening ? opening.infoEnd : start);
+    startBlock("codeTitle", ordinal, { position: { start: { offset: titleAt }, end: { offset: titleAt + title.length } } });
+    if (title) {
+      emit(escapeText(title));
+      const from = Array.from({ length: title.length }, (_, index) => titleAt + index); // a character of the view one of the source
+      chars(title, { from, to: from.map((at) => at + 1) }, "codeTitle", titleAt);
+    }
+    endBlock();
+    emit("</div><pre><code>");
     startBlock("code", ordinal, node);
     const value = lines(node.value);
     emit(escapeText(value));
@@ -872,6 +1008,150 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     endBlock();
     emit("</div>");
   };
+  // ---------- a cell's lists and pictures (052-md-table-cells) ----------
+  // A list in a table's cell (单元格里的列表, the page's: editor/page/table/lists.mjs) as GitHub and Obsidian draw one there: the
+  // file's inline HTML <ul> (<ol>), its items <li>…</li> of inline words, blank between them, closed by its </ul>, no attribute
+  // on any of its tags, no list in an item, at the cell's top level (in no element of the file's that opens before it and closes
+  // after it): the cell's list, its items' words the cell's words (a format, a link, a line break, a picture, an atom of the
+  // file's among them), edited where they stand (words.mjs: a word changed in an item is written in its text alone, as any
+  // other words are, 4.3 of the plan). Each of its tags an item of the block's (`cell-list`, atomAt): its source the tag and
+  // the blanks beside it (an item's words start past the blanks after its <li> and end before those before its </li>, written
+  // in its tags' sources), written back as it was where it stays (words.mjs), a new one as the page writes it. Any other shape
+  // (an attribute, a nested list, words between items, a list in a format, one left open) is the file's own HTML, an atom of
+  // its safe preview as before.
+  const LIST_OPEN = /^<(ul|ol)\s*>$/i;
+  const ITEM_OPEN = /^<li\s*>$/i;
+  const LIST_TAGS = new Set(["ul", "ol", "li"]);
+  const blankText = (node) => node?.type === "text" && !node.value.trim();
+  const tagOf = (node) => (node?.type === "html" ? openingTag(node.value) ?? closingName(node.value) : null);
+  // The list that starts at children[index] ({ tag, open: [start, end], items: [{ open, nodes, close }], close: [start, end],
+  // end: the index of its </ul> }), or null. `enclosed[i]`: children[i] stands in an element of the file's that opens before it.
+  const cellList = (children, closes, enclosed, index) => {
+    const node = children[index];
+    const found = node.type === "html" && node.position ? LIST_OPEN.exec(node.value) : null;
+    if (!found || enclosed[index]) return null;
+    const tag = found[1].toLowerCase();
+    const end = closes[index];
+    if (end <= index || !children[end].position || closingName(children[end].value) !== tag || !/^<\/(?:ul|ol)\s*>$/i.test(children[end].value)) return null;
+    const items = [];
+    for (let at = index + 1; at < end;) {
+      if (blankText(children[at])) {
+        at++;
+        continue;
+      }
+      const li = children[at];
+      const close = closes[at];
+      if (li.type !== "html" || !li.position || !ITEM_OPEN.test(li.value) || close <= at || close >= end || !/^<\/li\s*>$/i.test(children[close].value)) return null;
+      const nodes = children.slice(at + 1, close);
+      // (No list's tag in an item, nothing of it unplaced, no element of the file's in it that closes past its </li>.)
+      for (let inner = at + 1; inner < close; inner++) {
+        if (!children[inner].position || LIST_TAGS.has(tagOf(children[inner])) || closes[inner] >= close) return null;
+      }
+      items.push({ open: li, nodes, close: children[close] });
+      at = close + 1;
+    }
+    return items.length ? { tag, open: node, items, close: children[end], end } : null;
+  };
+  // A text node's words with the blanks at its start (`side` -1) or its end (1) taken off where the file writes them as such
+  // (no character reference): { node (a copy of it, or itself), cut (how many) }.
+  const trimmed = (node, side) => {
+    if (node?.type !== "text" || !node.position) return { node, cut: 0 };
+    const value = node.value;
+    const blank = side < 0 ? /^[ \t]+/.exec(value)?.[0] ?? "" : /[ \t]+$/.exec(value)?.[0] ?? "";
+    const [start, end] = [node.position.start.offset, node.position.end.offset];
+    const written = side < 0 ? md.slice(start, start + blank.length) : md.slice(end - blank.length, end);
+    if (!blank || written !== blank) return { node, cut: 0 };
+    const position = side < 0 ? { start: { offset: start + blank.length }, end: { offset: end } } : { start: { offset: start }, end: { offset: end - blank.length } };
+    const kept = side < 0 ? value.slice(blank.length) : value.slice(0, value.length - blank.length);
+    return { node: kept ? { ...node, value: kept, position } : null, cut: blank.length };
+  };
+  // A cell's words: its lists (cellList) where they stand, the rest as inline() reads it.
+  const cellWords = (children, context) => {
+    const run = runOf(children);
+    let lists = null;
+    for (let index = 0; index < children.length; index++) {
+      if (children[index].type !== "html" || !LIST_OPEN.test(children[index].value)) continue;
+      if (!lists) {
+        // What an element of the file's opens around: a count of the pairs open at each node.
+        const depth = new Int32Array(children.length + 1);
+        run.closes.forEach((close, open) => {
+          if (close > open) {
+            depth[open + 1]++;
+            depth[close]--;
+          }
+        });
+        for (let at = 1; at <= children.length; at++) depth[at] += depth[at - 1];
+        lists = { enclosed: depth };
+      }
+      const list = cellList(children, run.closes, lists.enclosed, index);
+      if (!list) continue;
+      (lists.found ??= []).push(list);
+      index = list.end;
+    }
+    if (!lists?.found) return inlineRun(run, 0, children.length, context);
+    let from = 0;
+    for (const list of lists.found) {
+      const at = children.indexOf(list.open, from);
+      inlineRun(run, from, at, context);
+      cellListOut(list, context);
+      from = list.end + 1;
+    }
+    inlineRun(run, from, children.length, context);
+  };
+  const cellListOut = (list, context) => {
+    const { style } = context;
+    const startOf = (node) => node.position.start.offset;
+    const endOf = (node) => node.position.end.offset;
+    mark(startOf(list.open), style);
+    emit(`<${list.tag}>`);
+    item("cell-list", [startOf(list.open), startOf(list.items[0].open)]);
+    list.items.forEach((each, index) => {
+      const next = list.items[index + 1]?.open ?? list.close;
+      const nodes = [...each.nodes];
+      const head = trimmed(nodes[0], -1);
+      if (head.cut) nodes.splice(0, 1, ...(head.node ? [head.node] : []));
+      const tail = trimmed(nodes.at(-1), 1);
+      if (tail.cut) nodes.splice(nodes.length - 1, 1, ...(tail.node ? [tail.node] : []));
+      const wordsStart = nodes.length ? startOf(nodes[0]) : endOf(each.open) + head.cut;
+      const wordsEnd = nodes.length ? endOf(nodes.at(-1)) : wordsStart;
+      emit("<li>");
+      item("cell-list", [startOf(each.open), wordsStart]);
+      inline(nodes, context);
+      emit("</li>");
+      item("cell-list", [wordsEnd, startOf(next)]);
+    });
+    emit(`</${list.tag}>`);
+    item("cell-list", [startOf(list.close), endOf(list.close)]);
+    mark(endOf(list.close), style);
+  };
+  // A picture in a table's cell (单元格里的图片, the page's: editor/page/table/pictures.mjs) as GitHub and Obsidian draw one there:
+  // `![alt](src)` (an inline picture of no title; in a vault one of a width alone after its `|`, `![alt\|200](src)`, Obsidian's
+  // size) or an <img> of its src, alt and width (1 to 9999) alone, in no link, its src a picture a Markdown document's cell may
+  // name (shared/document-refs.mjs MARKDOWN_REFS: a path from the .md's folder; a web address stays an atom, as before): the
+  // cell's picture, <img src alt [width]> as the page writes one, an item of the block's (`cell-picture`, atomAt) its source,
+  // written back as it was where it stays (words.mjs). Null for any other (an atom, as before).
+  const CELL_WIDTH = /^[1-9]\d{0,3}$/;
+  const cellPictureOf = (node, context) => {
+    if (!context.table || context.inLink || !node.position) return null;
+    let src = null;
+    let alt = "";
+    let width = null;
+    if (node.type === "image") {
+      if (node.title !== null && node.title !== undefined) return null;
+      const look = pictureLook(node);
+      if (look.size && (look.size.height || !CELL_WIDTH.test(String(look.size.width)))) return null;
+      if (callouts && String(node.alt ?? "").split("|").length > 2) return null;
+      [src, alt, width] = [node.url, look.alt ?? "", look.size ? String(look.size.width) : null];
+    } else if (node.type === "html" && voidTag(node.value) === "img") {
+      const attrs = imgAttributes(node.value);
+      if (!attrs || attrs.some((entry) => !["src", "alt", "width"].includes(entry.name)) || new Set(attrs.map((entry) => entry.name)).size !== attrs.length) return null;
+      const value = (name) => attrs.find((entry) => entry.name === name)?.value;
+      [src, alt, width] = [value("src") ?? null, value("alt") ?? "", value("width") ?? null];
+      if (width !== null && !CELL_WIDTH.test(width)) return null;
+    } else return null;
+    if (typeof src !== "string" || !safeSrc(src) || !MARKDOWN_REFS.cellPicture(src)) return null;
+    return `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}"${width !== null ? ` width="${width}"` : ""}>`;
+  };
   const table = (node, containers) => {
     const columns = node.align?.length ?? node.children[0]?.children.length ?? 0;
     const align = (index) => (node.align?.[index] ? `doc-align-${node.align[index]}` : null);
@@ -881,22 +1161,27 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     const head = headOf(md, node.children[0], columns);
     tables.push({ head });
     const own = looksFor(looks, tables.length, head, alike?.get(JSON.stringify(head)) ?? 0);
-    emit(`${unit("div", frameAttributes(own), node, containers)}><table class="doc-table"><thead><tr>`);
+    // Its merged cells and its header row as the note says them (table-looks.mjs tableLayout): a slot a merged cell covers
+    // no cell of the view's (an empty cell of the file's), its first row a body row where the header row is off.
+    const layout = tableLayout(own, node.children.length, columns, (r, index) => (node.children[r]?.children[index]?.children?.length ?? 0) > 0, align);
+    emit(`${unit("div", frameAttributes(own), node, containers)}><table class="doc-table">${layout.headerRow ? "<thead>" : "<tbody>"}<tr>`);
     const cell = (r, row, index) => {
       const at = row?.children[index];
-      const { tag, attributes } = cellOf(own, r, index, align(index));
+      const shown = layout.cell(r, index);
+      if (!shown) return;
+      const { tag, attributes } = shown;
       emit(`<${tag}${attributes}>`);
       if (at) {
         startBlock("text", ordinal, at);
         block.cell = true;
-        inline(at.children, { containers, table: true, style: "" });
+        cellWords(at.children, { containers, table: true, style: "" });
         endBlock();
       }
       emit(`</${tag}>`);
     };
     const [first, ...rows] = node.children;
     for (let index = 0; index < columns; index++) cell(0, first, index);
-    emit("</tr></thead><tbody>");
+    emit(layout.headerRow ? "</tr></thead><tbody>" : "</tr>");
     rows.forEach((row, r) => {
       emit("<tr>");
       for (let index = 0; index < columns; index++) cell(r + 1, row, index);
@@ -944,12 +1229,15 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // What a quote's first line makes of it (2.4.1 of the plan): GitHub's alert (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
   // `[!WARNING]`, `[!CAUTION]`, any case, alone on the first line of a quote at the top level that holds more after it:
   // as github.com reads it, where one in a list or another quote, one with words after its mark and one with nothing
-  // after it are plain quotes), or, in an Obsidian vault (the dialect's `obsidian`), Obsidian's callout (`[!type]`, `+`
+  // after it are plain quotes) and `[!callout]` (at any depth, with nothing after it too, words after it its first block's:
+  // 0.5.2's notes 6.2, as `[!highlight]` is read), Gallery's callout (提示块) of that type or of none (kind "alert", type
+  // null for none); or, in an Obsidian vault (the dialect's `obsidian`), Obsidian's callout (`[!type]`, `+`
   // or `-` after it to fold, its title the rest of the line; at any depth, with nothing after it too). Returns { kind
-  // ("alert" | "callout"), type (lower case), written (the type's word as the file writes it), typeAt ([start, end) of
+  // ("alert" | "callout" | "highlight"), type (lower case), written (the type's word as the file writes it), typeAt ([start, end) of
   // that word), meta (a callout's metadata after a `|`, as written, or null), fold, marker ([start, end) of `[!TYPE]`
   // and its fold sign), title ({ nodes, start, end }: a callout's), first (the rest of the first paragraph as a paragraph
-  // of its own, or null), rest (the quote's other blocks) }, or null: a plain quote.
+  // of its own, or null), rest (the quote's other blocks), wordsAt (where the words on the mark's line start, a
+  // highlight block's and a callout of no type's: null for none) }, or null: a plain quote.
   // A callout's first line is no line of its blocks (Obsidian 1.14.4): a `---` or `===` right under it, which Markdown
   // reads as the underline of a heading of that line (`> [!note] T` / `> ---`, a setext heading in the quote), is the
   // first line of its blocks, read as the first line of a document is: `---` a rule, a lone `-` an empty item of a list,
@@ -1033,16 +1321,36 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       }
       return { kind: "highlight", type: "highlight", written: lit.word, typeAt: at(lit.typeAt), meta: lit.meta, metaAt: at(lit.metaAt), color: lit.color, icon: lit.icon, iconAt: at(lit.iconAt), wordsAt: lit.wordsAt === null ? null : start + lit.wordsAt, fold: "", marker: [start, start + lit.close], title: null, first: opening, rest };
     }
+    // Gallery's callout of no type (0.5.2's notes 6.2): `[!callout]` on the first line of a quote at any depth, with nothing
+    // after it too, words after it on that line its first block's (`onMark`, as a highlight block's).
+    const boxed = readCalloutLine(line);
+    if (boxed) {
+      const own = lines(split.head[0].value);
+      let opening;
+      if (boxed.wordsAt === null) {
+        if (split.head.length !== 1 || own.trimEnd() !== line.trimEnd()) return null;
+        opening = tailParagraph();
+      } else {
+        const text = first.children[0];
+        if (own.length < boxed.wordsAt || !lines(text.value).startsWith(line.slice(0, boxed.wordsAt))) return null;
+        const words = text.value.slice(boxed.wordsAt);
+        const from = start + boxed.wordsAt;
+        opening = { type: "paragraph", children: [...(words ? [{ type: "text", value: words, position: { start: { offset: from }, end: text.position.end } }] : []), ...first.children.slice(1)], position: { start: { offset: from }, end: first.position.end }, onMark: true };
+      }
+      return { kind: "alert", type: null, written: boxed.word, typeAt: [start + boxed.typeAt[0], start + boxed.typeAt[1]], meta: null, fold: "", marker: [start, start + boxed.close], title: null, first: opening, rest, wordsAt: boxed.wordsAt === null ? null : start + boxed.wordsAt };
+    }
     const found = ALERT_LINE.exec(line);
     if (!found || containers.length || split.head.length !== 1 || lines(split.head[0].value).trimEnd() !== line.trimEnd()) return null;
+    // Nothing after it: an empty callout of that type (0.5.2: github.com shows such a quote its words; Gallery reads it as the
+    // callout it was, one emptied on the page written so and read back, as `[!callout]` and `[!highlight]` alone are).
     const head = tailParagraph();
-    if (!head && rest.every(hidden)) return null;
-    return { kind: "alert", type: found[1].toLowerCase(), written: found[1], typeAt: [start + 2, start + 2 + found[1].length], meta: null, fold: "", marker: [start, start + line.trimEnd().length], title: null, first: head, rest };
+    return { kind: "alert", type: found[1].toLowerCase(), written: found[1], typeAt: [start + 2, start + 2 + found[1].length], meta: null, fold: "", marker: [start, start + line.trimEnd().length], title: null, first: head, rest, wordsAt: null };
   };
   // A quote: a box of blocks (any the page holds: paragraphs, lists, code, headings, formulas, tables, rules, quotes),
-  // each line of it under the quote's `>` (written back with the mark the file uses: "> " or ">"). A GitHub alert is
-  // a quote marked with its type (data-md-alert: the kit draws its line, icon and name as github.com does), its first
-  // line kept as written; an Obsidian callout is a quote too, marked with its type (data-md-callout, data-md-fold its
+  // each line of it under the quote's `>` (written back with the mark the file uses: "> " or ">"). A GitHub alert and
+  // `[!callout]` are Gallery's callout (提示块, 0.5.2): div.doc-callout, of the alert's type (data-callout: the kit draws its
+  // line, icon and name as github.com does) or of none (its fill and line), its blocks in it, its first line kept as
+  // written (the unit's marker, written, typeAt; wordsAt where words follow `[!callout]` on it); an Obsidian callout is a quote too, marked with its type (data-md-callout, data-md-fold its
   // sign: folded by `-`, data-md-folded on it, open by `+`, none: it does not fold), its title row the first thing in
   // it (div.doc-md-callout-title, no block: its label's words the callout's own text, the page edits them as the
   // callout's title) and its blocks straight in it after that row, the kit drawing it as Obsidian does (its fold
@@ -1064,7 +1372,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       inline(head.title.nodes, { containers: inside, table: false, style: "" });
       endBlock();
       emit("</span></div>");
-      for (const child of kids) {
+      for (const child of wrapped(md, kids)) {
         emit("\n");
         flow(child, inside);
       }
@@ -1081,7 +1389,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
         emit("\n");
         emit(`${unit("div", ' class="doc-icon"', { type: "icon", position: { start: { offset: head.iconAt[0] }, end: { offset: head.iconAt[1] } } }, inside)}>${escapeText(head.icon)}</div>`);
       }
-      for (const child of kids) {
+      for (const child of wrapped(md, kids)) {
         emit("\n");
         flow(child, inside);
       }
@@ -1089,10 +1397,22 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       emit("\n</div>");
       return;
     }
-    emit(`${unit("blockquote", head ? ` data-md-alert="${head.type}"` : "", node, containers)}>`);
-    Object.assign(units[ordinal], { inside, ...(head ? { marker: head.marker, written: head.written, typeAt: head.typeAt } : {}) });
+    if (head?.kind === "alert") {
+      emit(`${unit("div", ` class="doc-callout"${head.type ? ` ${CALLOUT_KIND}="${head.type}"` : ""}`, node, containers)}>`);
+      Object.assign(units[ordinal], { inside, marker: head.marker, written: head.written, typeAt: head.typeAt, wordsAt: head.wordsAt });
+      parents.push(ordinal);
+      for (const child of wrapped(md, kids)) {
+        emit("\n");
+        flow(child, inside);
+      }
+      parents.pop();
+      emit("\n</div>");
+      return;
+    }
+    emit(`${unit("blockquote", "", node, containers)}>`);
+    Object.assign(units[ordinal], { inside });
     parents.push(ordinal);
-    for (const child of kids) {
+    for (const child of wrapped(md, kids)) {
       emit("\n");
       flow(child, inside);
     }
@@ -1118,12 +1438,73 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       emit("\n");
       paragraph({ type: "paragraph", children: [], position: { start: { offset: at }, end: { offset: at } } }, inside);
     }
-    for (const child of kids) {
+    for (const child of wrapped(md, kids)) {
       emit("\n");
       flow(child, inside);
     }
     parents.pop();
     emit("\n</div>");
+  };
+  // A container of Markdown wrapped in HTML (wraps.mjs: 0.5.2's notes 6.5): `<details><summary>标题</summary>`, a blank line, its
+  // blocks, a blank line, `</details>`, a disclosure (折叠列表, details.doc-details) as a Gallery document's, open where the file's
+  // `<details open>` is (where the reader starts: whether the reader has it open is the reader's, page/view-state.mjs). Its title the
+  // summary's words (a text block of plain words, each character mapped to where it is in the file: an entity's characters to all of
+  // it; none where it has no summary, its words then a summary put in: put.mjs), its blocks in its content region, each under the
+  // prefixes the container stands in (it adds none of its own: its blocks are of the box around it as Markdown reads them, a GitHub
+  // alert among them at the top level too). Its unit spans its two HTML blocks and all between (deleted whole, moved whole); `wrap`
+  // on it what put.mjs writes by: its opening's and closing's ranges, its summary's, where a summary goes, its `open`.
+  const fold = (node, containers) => {
+    const ordinal = units.length;
+    const { head } = node;
+    emit(`${unit("details", ` class="doc-details"${head.open ? " open" : ""}`, node, containers)}><summary><span class="doc-details-summary-label">`);
+    const range = (each) => [each.position.start.offset, each.position.end.offset];
+    Object.assign(units[ordinal], { inside: containers, wrap: { tag: node.tag, open: range(node.open), close: range(node.close), summary: head.summary ? [head.summary.start, head.summary.end] : null, at: head.at, opened: head.open } });
+    parents.push(ordinal);
+    const words = head.summary;
+    startBlock("detailsTitle", ordinal, { position: { start: { offset: words ? words.start : head.at }, end: { offset: words ? words.end : head.at } } });
+    if (words?.text) {
+      emit(escapeText(words.text));
+      chars(words.text, { from: words.from, to: words.to }, "detailsTitle", words.start);
+    }
+    endBlock();
+    emit('</span></summary><div class="doc-details-content">');
+    for (const child of wrapped(md, node.children)) {
+      emit("\n");
+      flow(child, containers);
+    }
+    parents.pop();
+    emit(node.children.length ? "\n</div></details>" : "</div></details>");
+  };
+  // A run of paragraphs and headings wrapped in `<div align="center">` (or `right`, `style="margin-left: 2em"` its indent, both;
+  // wraps.mjs alignOf), a blank line, its blocks, a blank line, `</div>` (0.5.2's notes 6.5, 052-md-align): no container of the
+  // page's, its blocks side by side in the box it stands in as any, each with the run's look (doc-align-center, doc-indent-1: a
+  // paragraph's and a heading's, components/align.mjs), so that the page aligns and indents them as a Gallery document's. Its
+  // alignment and indent are its blocks' (put.mjs writes the runs of the page's blocks of one look side by side: one block of
+  // another look splits the run). One holding anything else (a list, a picture, a comment; nothing) is none: its two HTML blocks
+  // read-only blocks of their own, what is between them the page's blocks as ever.
+  const aligned = (node, containers) => {
+    const kids = node.children;
+    if (kids.length === 0 || !kids.every((kid) => kid.type === "heading" || (kid.type === "paragraph" && wordsAlone(kid)))) {
+      raw(node.open, containers);
+      for (const child of wrapped(md, kids)) {
+        emit("\n");
+        flow(child, containers);
+      }
+      emit("\n");
+      raw(node.close, containers);
+      return;
+    }
+    const { head } = node;
+    const members = [];
+    runLook = [head.align === "left" ? "" : `doc-align-${head.align}`, head.indent ? `doc-indent-${head.indent}` : ""].filter(Boolean).join(" ");
+    kids.forEach((kid, index) => {
+      if (index) emit("\n");
+      members.push(units.length);
+      flow(kid, containers);
+    });
+    runLook = "";
+    const range = (each) => [each.position.start.offset, each.position.end.offset];
+    aligns.push({ open: range(node.open), close: range(node.close), align: head.align, indent: head.indent, members });
   };
   // The footnotes' area (section.doc-md-footnotes) at the page's end: the definitions at the top level of the file, in
   // their numbers' order (notes.mjs), each where the file writes it (put.mjs writes each in place: the area's order is
@@ -1165,6 +1546,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       case "math": return formula(node, containers);
       case "table": return table(node, containers);
       case "footnoteDefinition": return containers.length ? footnote(node, containers) : undefined; // at the top level: the area's (area())
+      case "wrap": return node.tag === "div" ? aligned(node, containers) : fold(node, containers);
       default: return raw(node, containers);
     }
   };
@@ -1205,7 +1587,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   emit("</h1>");
   if (front) emit(frontMatter.bar);
   emit("</header>\n");
-  for (const node of body) {
+  for (const node of wrapped(md, body)) {
     const before = length;
     flow(node, []);
     if (length > before) emit("\n");
@@ -1248,6 +1630,8 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     options: { doc, name, lang, dialect: { wikilinks, breaks, obsidian: callouts }, ...(vaultPage === callouts ? {} : { page: vaultPage }) },
     notes: notes.area.map((node) => node.identifier), // the area's definitions in its order (put.mjs lines the engine's up with it)
     tables, // each table's header row as the file writes it, in the page's order (put.mjs names the tables of its note by it)
+    images, // each picture block's address as the file writes it, in the page's order (put.mjs names the pictures of its note by it)
+    aligns, // each run of blocks the file wraps in `<div align>` (052-md-align), in the page's order (put.mjs writes by it)
   };
   // The parse it was made of (not enumerable: never sent, compared or copied with it), so that put.mjs, given this view of
   // the very text it writes into, reads that text's tree from here and does not parse it again, and a view of the same

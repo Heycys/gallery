@@ -304,7 +304,7 @@ export async function folderDragUndo(t, { openHome, waitFor, workbenchPost, dial
 // another folder: one question for the links (有 1 篇文档引用了它们…), 一并更新, the three moved there in their order, their own links and
 // the one linking to them written, the choice left, the toast 已把 3 项移至 归档/ with 撤销, which puts every file back byte for byte and the
 // order as it was. A row not chosen dragged while choosing moves alone, the choice kept. Two chosen dropped on another folder's column:
-// across, the links that break asked once (仍然移动), the toast saying it cannot be undone. In 全部文件 a file no document is drags with the
+// across, the other documents linking to them asked about once as a move inside one folder is (只移动文件 / 一并更新, 0.5.2), the toast saying it cannot be undone. In 全部文件 a file no document is drags with the
 // choice (its row has no drag of its own) and moves with it; chosen alone, over another column it says 不能移到这里 (没登记的文件只能在同一栏里
 // 移动) and nothing moves. GALLERY_TEST_SHOTS=<folder>: the ghost and its badge held into a folder, between two rows, across and refused,
 // light and dark.
@@ -449,7 +449,7 @@ export async function folderDragMany(t, { openHome, waitFor, workbenchPost, dial
   t.check(still.mode && JSON.stringify(still.paths) === JSON.stringify(["a.md", "c.md"]), "the choice kept", JSON.stringify(still));
   await t.sleep(5600);
 
-  // Across: the two chosen dropped on another folder's row (its root): the links that break asked once, moved, no 撤销.
+  // Across: the two chosen dropped on another folder's row (its root): asked once about the documents linking to them (b.md, which sits in 归档 now), 一并更新, moved, no 撤销.
   const away = await makeFolder(t, { openHome, workbenchPost }, "去处", { "已有.md": "# 已有\n" });
   await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }]);
   await t.page.waitForSelector(docRow(away, "已有.md"), { timeout: 15000 });
@@ -460,9 +460,11 @@ export async function folderDragMany(t, { openHome, waitFor, workbenchPost, dial
   t.check(across.ghost === "2 项" && across.badge === "移动文件" && across.where === null, "over another folder's column: 移动文件, nothing under the ghost", JSON.stringify(across));
   t.check(JSON.stringify(across.blue) === JSON.stringify([`head:${away.id}`]), "that column's head in blue", JSON.stringify(across));
   t.check(await waitFor(t, async () => Boolean(await dialogTitle(t)), 8000), "asked");
-  t.check((await dialogTitle(t))?.startsWith("移到「去处」以后，有 "), "the links that break asked once", await dialogTitle(t));
-  await clickDialog(t, "仍然移动");
-  t.check(await waitFor(t, async () => (await exists(path.join(away.root, "a.md"))) && (await exists(path.join(away.root, "c.md"))), 10000), "仍然移动: both in the other folder");
+  t.check((await dialogTitle(t)) === "有 1 篇文档引用了它们，要一并更新链接吗？", "asked once about the document linking to them, as a move inside one folder asks", await dialogTitle(t));
+  await clickDialog(t, "一并更新");
+  t.check(await waitFor(t, async () => (await exists(path.join(away.root, "a.md"))) && (await exists(path.join(away.root, "c.md"))), 10000), "一并更新: both in the other folder");
+  const linked = `# B\n\n见 [C](${path.relative(path.join(folder.root, "归档"), path.join(away.root, "c.md")).split(path.sep).join("/")})。\n`;
+  t.check(await waitFor(t, async () => (await fs.readFile(path.join(folder.root, "归档", "b.md"), "utf8")) === linked, 8000), "b.md's link to c.md now a relative path to the other folder", await fs.readFile(path.join(folder.root, "归档", "b.md"), "utf8"));
   t.check(await waitFor(t, async () => !(await exists(path.join(folder.root, "a.md"))) && !(await exists(path.join(folder.root, "c.md"))), 8000), "out of the first");
   t.check(await waitFor(t, async () => (await toastNow(t))?.text?.startsWith("已把 2 项移至 去处/") ?? false, 10000), "the toast", JSON.stringify(await toastNow(t)));
   t.check((await t.page.evaluate(() => document.querySelector(".toast.show .toast-detail")?.textContent ?? "")).includes("移到另一个文件夹的不能撤销"), "no 撤销 across, said");

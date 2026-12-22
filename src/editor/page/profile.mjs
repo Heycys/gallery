@@ -16,8 +16,8 @@ let family = "github";
 
 /**
  * The page's profile from its edit map's `profile` and `dialect` (editor.mjs, once, as the page starts, before any tool
- * is made): a Markdown page of an Obsidian vault offers Obsidian's callout where another offers GitHub's alert. The
- * dialect is the folder's, a Gallery document's map says it too (its quotes' types: quoteFamily).
+ * is made): a Markdown page of an Obsidian vault offers Obsidian's callout where another offers Gallery's. The dialect is
+ * the folder's, a Gallery document's map says it too (quoteFamily: how a callout is copied as Markdown).
  */
 export function setProfile(name, dialect = null) {
   current = profileOf(name, dialect);
@@ -27,9 +27,9 @@ export function setProfile(name, dialect = null) {
 }
 
 /**
- * Whose types a quote's block menu lists (its 类型: components/quote/page.mjs), on a Markdown page and a Gallery document
- * alike: "obsidian" in an Obsidian vault (the folder's dialect, the edit map's), Obsidian's callouts; else "github", GitHub's
- * alerts. A quote that is one of the other family's already lists its own family's (the quote's own mark says which).
+ * Whose callouts the page's Markdown writes (a copy as Markdown: clipboard/own/export.mjs `vault`), on a Markdown page and a
+ * Gallery document alike: "obsidian" in an Obsidian vault (the folder's dialect, the edit map's), Obsidian's (`[!warning]`);
+ * else "github", GitHub's (`[!WARNING]`).
  */
 export const quoteFamily = () => family;
 

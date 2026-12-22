@@ -1,6 +1,7 @@
 import { MEDIA_BLOCKS, MEDIA_CLASS } from "../../../shared/components/index.mjs";
 import { barElement } from "../placeholder-bar.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // What the four media blocks (图片, 文件, 网页书签, 嵌入) are made of, once: the figure of a new one,
 // its caption, the file it shows. Pure DOM, so a block's index.mjs (which the server loads too) uses
@@ -8,9 +9,11 @@ import { t } from "../../../shared/i18n/index.mjs";
 
 /**
  * The text block a media block's caption is (data-ge-kind): plain inline text that may be empty, never
- * removed. The part of every media block there is, so it is no one block's: registry.mjs PAGE says it.
+ * removed. The part of every media block there is, so it is no one block's: registry.mjs PAGE says it. Plain words where the
+ * page's profile has no marks in one (a Markdown page's, its figure's <figcaption>: captionMarks, 052-md-image), as a caption
+ * of the file's is made so by core.mjs prepareBlock (the server's edit map knows no profile).
  */
-export const MEDIA_HOSTS = { mediaCaption: { name: t("说明@caption"), caps: () => ["empty", "links"], parts: MEDIA_BLOCKS.map((id) => [id, "caption"]) } };
+export const MEDIA_HOSTS = { mediaCaption: { name: t("说明@caption"), caps: () => (allows("captionMarks") ? ["empty", "links"] : ["empty", "plain"]), plainWithout: "captionMarks", parts: MEDIA_BLOCKS.map((id) => [id, "caption"]) } };
 
 /** A media block's caption (a <figcaption>, written whether it has words or not). */
 /** What a media block's figure says of itself, read-only (a definition's `readOnly`): nothing, it has its own tools. */

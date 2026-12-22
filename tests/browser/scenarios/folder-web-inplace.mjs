@@ -1640,9 +1640,22 @@ export async function folderWebTitleSplit(t, helpers) {
   t.check(Boolean(shown[1]), "opened the second web page beside it");
   if (!shown[1]) return;
   const pane = (i) => `.report-pane[data-pane="${i ? "b" : "a"}"]`;
-  const crumbs = () => page.$$eval(".report-pane .topbar .crumb[data-current] .t", (nodes) => nodes.map((node) => node.textContent));
-  const titlesMatch = async () => JSON.stringify(await crumbs()) === JSON.stringify(names);
-  t.check(await waitFor(t, titlesMatch, 6000), "each title in its own bar", JSON.stringify(await crumbs()));
+  // Each pane's bar is the strip of its own tabs (0.5.2: one tab too, with its ×; no crumbs), its one tab its file's name, never the
+  // other pane's; the <title> is the window's while its pane has the focus (the words of a web page's tab are its file's name, as with
+  // tabs in one pane: folderWebTitle).
+  const bars = () => page.evaluate(() => ({
+    tabs: ["a", "b"].map((id) => [...document.querySelectorAll(`.report-pane[data-pane="${id}"] > header.topbar .doc-tab`)]
+      .map((tab) => `${tab.classList.contains("active") ? "*" : ""}${tab.querySelector(".doc-tab-name")?.textContent ?? ""}`)),
+    crumbs: document.querySelectorAll(".report-pane .topbar .crumb[data-current]").length,
+    focused: document.querySelector(".report-pane.focused")?.dataset.pane ?? null,
+    title: document.title,
+  }));
+  const titlesMatch = async () => {
+    const now = await bars();
+    const focus = ["a", "b"].indexOf(now.focused);
+    return JSON.stringify(now.tabs) === JSON.stringify([["*plan.html"], ["*status.html"]]) && now.crumbs === 0 && focus >= 0 && now.title === `${names[focus]} · Gallery`;
+  };
+  t.check(await waitFor(t, titlesMatch, 6000), "each pane's own tab in its own bar, the focus pane's title the window's", JSON.stringify(await bars()));
   const choose = async (i, label) => {
     const where = i ? "right" : "left";
     t.check(Boolean(await page.$(pane(1 - i) + ".focused")), `before ${label} the other pane has focus`);
@@ -1663,7 +1676,7 @@ export async function folderWebTitleSplit(t, helpers) {
     await page.keyboard.type(" 2027");
     names[i] += " 2027";
     await page.keyboard.press("Enter");
-    t.check(await waitFor(t, async () => (await titlesMatch()) && (await readFile(files[i])) === html(i), 8000), "its <title> written, each bar shows its own words", JSON.stringify(await crumbs()));
+    t.check(await waitFor(t, async () => (await titlesMatch()) && (await readFile(files[i])) === html(i), 8000), "its <title> written (the window's title its words), each bar still its own tab", JSON.stringify(await bars()));
     t.check((await readFile(files[1 - i])) === html(1 - i) && shown.every(({ inner }) => !inner.isDetached()), "the other file intact and both pages still there");
   }
   for (const i of [0, 1]) {
@@ -1673,7 +1686,7 @@ export async function folderWebTitleSplit(t, helpers) {
     t.check(next && next.inner !== shown[i].inner && (await next.inner.title()) === names[i], "the page has run again with its new title");
     if (!next) return;
     shown[i] = next;
-    t.check(!shown[1 - i].inner.isDetached() && await titlesMatch(), "the other frame stayed, both bars still correct", JSON.stringify(await crumbs()));
+    t.check(!shown[1 - i].inner.isDetached() && await titlesMatch(), "the other frame stayed, both bars still correct", JSON.stringify(await bars()));
   }
 }
 

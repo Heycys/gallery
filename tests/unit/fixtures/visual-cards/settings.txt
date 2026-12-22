@@ -1,0 +1,28 @@
+<card gap={0} padding={0}>
+  <row align="center" gap={3} padding={{x: 4, y: 3}}>
+    <icon name="bell" size="lg" color="info"/>
+    <box flex={1}>
+      <text weight="medium">到期提醒</text>
+      <caption>还书前两天发一封邮件</caption>
+    </box>
+    <badge color="success">已开启</badge>
+  </row>
+  <divider/>
+  <row align="center" gap={3} padding={{x: 4, y: 3}}>
+    <icon name="moon" size="lg" color="secondary"/>
+    <box flex={1}>
+      <text weight="medium">夜间免打扰</text>
+      <caption>22:00 到 7:00 不推送</caption>
+    </box>
+    <badge>未设置</badge>
+  </row>
+  <divider/>
+  <row align="center" gap={3} padding={{x: 4, y: 3}}>
+    <icon name="no-such-picture" size="lg"/>
+    <box flex={1}>
+      <text weight="medium">每周推荐</text>
+      <caption>根据借阅记录挑三本</caption>
+    </box>
+    <badge color="discovery" variant="outline">试用中</badge>
+  </row>
+</card>

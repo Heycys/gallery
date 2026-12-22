@@ -1,0 +1,184 @@
+/* 可视化块 (code.js visual.js, 0.5.2): a code block of data-language="gallery" whose code the kit draws, in a frame after its
+   pre (div.doc-visual[data-doc-visual], generated), a line after that (.doc-visual-note) where there is something to say. Its
+   look is chosen by what it holds (.doc-code:has(> .doc-visual), never a class on the block):
+     drawing    its drawing alone: no panel, no title row, no code, no line numbers; its toolbar (</>, copy, the editor's "…")
+                over its top right corner while the pointer is over it, as a code block of no title has it;
+     source     its </> pressed (data-ge-view-visual="source" on the page that edits, data-doc-visual-source elsewhere:
+                src/shared/code-view.mjs): its code as a code block's above (title row, language, copy, wrap, its panel), its
+                drawing 8px under the panel, the line under that;
+     too large  (data-doc-visual-limited: nothing drawn) a code block, the line above it saying why, no </>.
+   The frame holds what it draws in: its layout, its painting and its stacking (contain, isolation), its overflow scrolled across
+   and cut down, so nothing it draws reaches the page around it or over it, position: fixed among it (which the cleaning takes
+   out besides: src/shared/visual/). What it draws reads the page's words and colours (the kit's tokens, light-dark(), as the
+   block's own styles may: --doc-text, --doc-border…), its own styles (scoped to it: safe.mjs) winning over the kit's defaults
+   here, which are of no weight (:where). A root figure.doc-figure of its code (its class the cleaning's doc-visual-figure, its
+   caption's doc-visual-caption) is framed as a card block is (figure.css): its title on top, its caption under. */
+
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) {
+  display: block;
+  border-radius: 0;
+  background: none;
+}
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > :is(pre, .doc-code-title, .doc-code-fold, .doc-code-range) { display: none; }
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
+/* (:root and the toolbar: over the page editor's language button, a menu where the page edits: editor/components/code/page.mjs.) */
+:root .doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-code-tools > .doc-code-toolbar > :is(.doc-code-language, .doc-code-separator, .doc-code-wrap) { display: none; }
+/* Its toolbar is a bar over what it draws, folded or not (a folded code block's has none: code.css). */
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) .doc-code-toolbar { background: var(--doc-surface); box-shadow: var(--doc-code-toolbar-shadow); }
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual-note:not([data-doc-visual-limited]) { display: none; }
+
+/* Its source shown: the code block's panel behind its title row and code alone (the block's own fill, its colour's too, taken
+   off it), the drawing under the panel. */
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) { background: none; }
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source])::before {
+  content: "";
+  grid-area: 1 / 1 / 3 / -1;
+  align-self: stretch;
+  border-radius: 10px;
+  background: var(--doc-code-background);
+}
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual { grid-area: 3 / 1 / 4 / -1; margin-top: 8px; }
+.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual-note { grid-area: 4 / 1 / 5 / -1; }
+
+/* Too large to draw: a code block, its line in a row of its own above it (a row before the grid's first: the panel's fill on
+   the block stays where the title row and the code are), no </>. Where it has no title row its toolbar stands below the line. */
+.doc-code:has(> .doc-visual[data-doc-visual-limited]) > .doc-visual { display: none; }
+.doc-code:has(> .doc-visual[data-doc-visual-limited]) .doc-code-source { display: none; }
+.doc-code:has(> .doc-visual[data-doc-visual-limited]) { background: none; }
+.doc-code:has(> .doc-visual[data-doc-visual-limited])::before {
+  content: "";
+  grid-area: 1 / 1 / 3 / -1;
+  align-self: stretch;
+  border-radius: 10px;
+  background: var(--doc-code-background);
+}
+.doc-code > .doc-visual-note[data-doc-visual-limited] { grid-column: 1 / -1; grid-row: span 1 / 1; padding: 0 0 6px; }
+.doc-code:is(.doc-code--notitle, :not(:has(> .doc-code-title))):has(> .doc-visual[data-doc-visual-limited]) > .doc-code-tools { top: 32px; }
+
+/* The frame. */
+.doc-visual {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto hidden;
+  contain: layout paint;
+  isolation: isolate;
+  color: var(--doc-text);
+  font-family: var(--doc-font);
+  font-size: var(--doc-body-font-size);
+  line-height: var(--doc-body-line-height);
+  white-space: normal;
+  cursor: auto;
+  scrollbar-width: thin;
+}
+/* Empty: a grey line in its place. */
+.doc-visual[data-doc-visual-empty]::before {
+  content: var(--doc-word-visual-empty);
+  display: block;
+  padding: 6px 0;
+  color: var(--doc-code-line-number);
+  font-size: var(--doc-small-font-size);
+  line-height: var(--doc-small-line-height);
+}
+/* What it draws: its first and last part no margin at its edges (their own styles may give one). */
+:where(.doc-visual) > :where(:nth-child(1 of :not(style))) { margin-top: 0; }
+:where(.doc-visual) > :where(:nth-last-child(1 of :not(style))) { margin-bottom: 0; }
+:where(.doc-visual) :where(svg) { max-width: 100%; }
+/* A picture it does not show, the cleaning's stand-in (span.doc-visual-image[role=img], its alt words in it, its width and height
+   kept: src/shared/visual/safe.mjs): --off one of the web while the folder shows none (its address under the pointer), --alt one
+   with no address here (a path where the page has no resolver, an export's). A grey box of a picture's mark crossed out and its
+   words, as the page's own stand-ins (the editor's folder-pictures.mjs); 图片 for one of no words. */
+:where(.doc-visual) :where(.doc-visual-image) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--doc-muted) 14%, transparent);
+  color: var(--doc-muted);
+  font-size: var(--doc-small-font-size);
+  font-weight: 400;
+  line-height: var(--doc-small-line-height);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+:where(.doc-visual) :where(.doc-visual-image)::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1' y='2' width='14' height='11' rx='2'/%3E%3Cpath d='m2.5 11.5 3.5-4 2.5 2.5 2-2 3 3.5M1 1l14 14'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:where(.doc-visual) :where(.doc-visual-image:empty)::after { content: var(--doc-word-visual-picture); }
+
+/* A root figure.doc-figure: framed as a card block (figure.css), its title first, its caption last. */
+:where(.doc-visual) > :where(.doc-visual-figure) {
+  --doc-surface: var(--doc-figure-ground);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 14px 18px 12px;
+  border: 1px solid var(--doc-border);
+  border-radius: 12px;
+  background: var(--doc-surface);
+}
+/* Its compact and plain forms (the cleaning keeps doc-figure--compact and --plain as doc-visual-figure--…): narrower and
+   centred; no frame (figure.css's). */
+:where(.doc-visual) > :where(.doc-visual-figure--compact) { width: min(100%, var(--doc-compact-figure-max-width)); margin-inline: auto; }
+:where(.doc-visual) > :where(.doc-visual-figure--plain) { padding: 0; border: 0; border-radius: 0; background: transparent; }
+:where(.doc-visual-figure) > :where(h2, h3) { order: -1; margin: 0 0 10px; font-weight: 700; }
+:where(.doc-visual-figure) > :where(h2) { font-size: var(--doc-h2-font-size); line-height: var(--doc-h2-line-height); letter-spacing: -.015em; }
+:where(.doc-visual-figure) > :where(h3) { font-size: var(--doc-card-title-font-size); line-height: var(--doc-card-title-line-height); letter-spacing: 0; }
+:where(.doc-visual-figure) > :where(figcaption, .doc-visual-caption) {
+  order: 1;
+  margin: 6px 0 0;
+  color: var(--doc-muted);
+  font-size: var(--doc-small-font-size);
+  line-height: var(--doc-small-line-height);
+}
+:where(.doc-visual-figure) > :where(:not(h2, h3, figcaption, .doc-visual-caption, style)) { margin-block: 0; }
+
+/* The line: what it does not show (its phrases under the pointer, the kit's tooltip), or that it is too large to draw; in the
+   grey of a code block's own words beside its title (an excerpt's range: code.css). */
+.doc-visual-note {
+  padding-top: 6px;
+  color: var(--doc-code-line-number);
+  font-family: var(--doc-font);
+  font-size: var(--doc-small-font-size);
+  line-height: var(--doc-small-line-height);
+}
+
+/* Its </>: one of the toolbar's buttons (code.css's copy and wrap): no frame, a fill under the pointer, pressed while its source
+   shows. */
+.doc-code-source {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--doc-code-chrome);
+  background: transparent;
+  cursor: pointer;
+}
+.doc-code-source svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.doc-code-source:hover, .doc-code-source[aria-pressed="true"] { background: var(--doc-hover); }
+.doc-code-source:active { background: var(--doc-code-pressed); }
+
+/* On paper its drawing whole: no scrolling across (what is wider than the page is cut, as on screen). */
+@media print {
+  .doc-visual { overflow: hidden; }
+}

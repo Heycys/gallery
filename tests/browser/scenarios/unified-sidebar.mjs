@@ -11,9 +11,11 @@ import { registerOldWorkspaces, writeOldWorkspace } from "../../fixtures/migrati
 //   folder's column dragged above the other while that old workspace is not migrated written (and kept after a reload); a folder's assets/ not listed; a folder's
 //   column menu without 新建栏 or 添加其他 Gallery 项目…; a Gallery document's row menu in four groups (重命名 first,
 //   创建副本 before 在右侧打开 and 移到回收区 alone, no 演示视图: the top bar's 更多 has it), a Markdown file's the same; 创建副本 writes 「<name> 副本」 beside it and opens
-//   it (its row selected); the top bar's 更多 › 演示视图 shows the page as a reader sees it (the folder's runtime's ?present: no editor), a Markdown file's 更多 none; a reload opens the same document again, the
+//   it (its row selected); the top bar's 更多 › 演示视图 shows the page as a reader sees it (the folder's runtime's ?present: no editor), a Markdown file's 更多 has it too
+//   (Gallery and Markdown share the top bar's groups); a reload opens the same document again, the
 //   sidebar's stored state of the old layout (a document's slug, fav:<slug>, ~ws-…/<slug>) dropped without a word, an address of
-//   the old layout falling back home without a word (a folder's address still said missing); both folders removed: the line
+//   an old workspace (#~ws-…/…) falling back home without a word (a folder's address still said missing, and so is a title's words
+//   and eight-character page id of none: that is a folder document's short address); both folders removed: the line
 //   saying there is none, the old workspace's section still there.
 
 const exists = (file) => fs.stat(file).then(() => true, () => false);
@@ -208,7 +210,7 @@ export async function unifiedSidebarPlaces(t, { waitFor }) {
     await t.page.click(at("笔记.md"));
     await t.sleep(1500);
     await t.page.click(".tb-right .icon-btn[aria-haspopup=menu]");
-    t.check(!(await menuLabels(t)).includes("演示视图"), "更多 of a Markdown file: none");
+    t.check((await menuLabels(t)).includes("演示视图"), "更多 of a Markdown file: 演示视图 too");
     // ---------- a reload: the same document again; the old layout's stored state dropped ----------
     await t.page.click(at("报告 副本.html"));
     t.check(Boolean(await docFrame(t, waitFor, "报告")), "the copy opened again");
@@ -224,12 +226,17 @@ export async function unifiedSidebarPlaces(t, { waitFor }) {
     }, 5000), "the old layout's keys dropped, the folder's and the collection's kept", await t.page.evaluate((key) => localStorage.getItem(key), TREE));
     t.check(await t.page.evaluate((folder) => Boolean(document.querySelector(`.section[data-folder="${folder}"] .row.folder-doc[data-path="子/细节.md"]`)), folder), "the folder's subfolder still open");
     t.check(!(await toasts(t)).length, "nothing said", await toasts(t));
-    // ---------- an address of the old layout: home, nothing said; a folder's that is gone: said ----------
-    await openWorkbench(t, "#季度经营报告-abcd1234");
+    // ---------- an old workspace's address: home, nothing said; a folder's that is gone: said ----------
+    await openWorkbench(t, "#~ws-abc123/季度经营报告-abcd1234");
     await t.sleep(1500);
-    t.check(!(await toasts(t)).includes("没有找到"), "an old document's address: nothing said", await toasts(t));
+    t.check(!(await toasts(t)).includes("没有找到"), "an old workspace's address: nothing said", await toasts(t));
     await openWorkbench(t, `#~${folder}/f-gone0000000000000000000000`);
     t.check(await waitFor(t, async () => (await toasts(t)).includes("没有找到这个页面"), 5000), "a folder's document that is not there: said", await toasts(t));
+    // A title's words and an eight-character page id are a folder document's short address (navigation.ts isFolderAddress):
+    // one that names no document is said too, on a fresh load (a bookmark, a tab left open), the toast above gone with the page.
+    await t.page.goto("about:blank");
+    await openWorkbench(t, "#季度经营报告-abcd1234");
+    t.check(await waitFor(t, async () => (await toasts(t)).includes("没有找到这个页面"), 8000), "a short address of no document: said", await toasts(t));
     // ---------- both folders removed: the line saying so, the old workspace's section still there ----------
     for (const column of look.columns) t.check((await post(t, "folder-remove", { id: column.folder })).status === 200, `${column.label} removed`);
     await openWorkbench(t);

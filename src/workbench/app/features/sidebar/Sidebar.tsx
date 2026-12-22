@@ -1,5 +1,5 @@
 import { ExtensionSlot } from '../extensions/runtime';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Icon } from '../../components/Icon';
 import { choose } from '../../components/Dialog';
 import { toast } from '../../components/Toast';
@@ -9,7 +9,8 @@ import { pushLayer } from '../../lib/layers';
 import { useStore } from '../../lib/store';
 import { cls, IS_MAC, MOD } from '../../lib/util';
 import {
-  cancelPeekTimer, leavePeekTrigger, scheduleHide, setExpanded, setMobileOpen, setSidebarWidth, showPeek, sidebarStore,
+  cancelPeekTimer, filesDroppedOnSidebar, filesLeftSidebar, filesOverSidebar, leavePeekTrigger, scheduleHide, setExpanded, setMobileOpen, setSidebarWidth,
+  showPeek, sidebarStore,
 } from '../../state/sidebar';
 import { THEMES, cycleTheme, nextTheme, themeOf, themeStore } from '../../state/theme';
 import { sessionStore } from '../../session/sessionStore';
@@ -46,6 +47,14 @@ function edgeWidth(frame: HTMLIFrameElement | null | undefined): number {
   const handle = free + EDGE.breath; // 手柄左边离窗口左边
   return Math.round(Math.max(EDGE.least, Math.min(EDGE.wide, Math.max(free - EDGE.clear, Math.min(EDGE.narrow, handle)))));
 }
+
+/** 拖着的是系统的文件（浏览器自己的拖放；侧栏里拖一行是指针事件，不走这里） */
+const carriesFiles = (e: ReactDragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+/** 拖动的事件落在收起时的左边缘那一条（edge）上，还是浮出的侧栏上；都不是 null */
+const zoneOf = (target: EventTarget | null) => {
+  const el = target instanceof Element ? target : null;
+  return el?.closest('#sbEdge') ? 'edge' : el?.closest('#sidebar') ? 'sidebar' : null;
+};
 
 /**
  * 侧栏外壳。结构：
@@ -154,8 +163,26 @@ export function Sidebar() {
     sb.mobile && sb.mobileOpen && 'mobile-open',
   );
 
+  // 侧栏收着时从系统拖着文件进来（0.5.2，docs/workbench.md「Files dropped into the sidebar」）：拖着文件碰到窗口左边缘那一条，侧栏浮出来，
+  // 和光标停在那里一样快；在边缘和侧栏上它不收回（拖放期间页面收不到鼠标事件，:hover 不更新，hover 的那一套不管用，state/sidebar.ts filesOverSidebar）；
+  // 出了侧栏、放下、取消以后照平常收回。落点本身（放进哪个文件夹）还是 useTreeFileDrop.ts 的。侧栏钉着、手机宽度、拖的不是文件时，什么都不变
+  const onFilesOver = (e: ReactDragEvent) => {
+    if (!floating || !carriesFiles(e)) return;
+    const zone = zoneOf(e.target);
+    if (zone) filesOverSidebar(zone === 'edge');
+  };
+  const onFilesLeave = (e: ReactDragEvent) => {
+    // 不查 dataTransfer：取消（Esc）时发的 dragleave，有的浏览器里它是空的；没在撑着的时候 filesLeftSidebar 什么都不做
+    if (!floating || !zoneOf(e.target)) return;
+    // 在边缘和侧栏之间、侧栏里的元素之间挪，不算出去（拿不到 relatedTarget 的浏览器：下一次 dragover 又撑住，300ms 的收回等不到）
+    if (!zoneOf(e.relatedTarget)) filesLeftSidebar();
+  };
+  const onFilesDrop = (e: ReactDragEvent) => {
+    if (floating && carriesFiles(e) && zoneOf(e.target)) filesDroppedOnSidebar();
+  };
+
   return (
-    <aside className={cls('sb-container', collapsed && 'collapsed')}>
+    <aside className={cls('sb-container', collapsed && 'collapsed')} onDragEnter={onFilesOver} onDragOver={onFilesOver} onDragLeave={onFilesLeave} onDrop={onFilesDrop}>
       <div className={cls('sb-backdrop', sb.mobile && sb.mobileOpen && 'show')} onClick={() => setMobileOpen(false)} />
       {/* 收起时贴着窗口左边缘的感应条 */}
       {!webPage && <div className="sb-edge" id="sbEdge" style={{ width: edge }} onMouseEnter={() => showPeek()} onMouseLeave={leavePeekTrigger} />}

@@ -1,15 +1,19 @@
 "use strict";
-// Gallery's windows: made alike (the safe web preferences, the preload, hidden while testing), where the last one was (window.json),
-// and the page shown when the server does not answer. docs/desktop.md "Windows".
+// Gallery's windows: made alike (the safe web preferences, the preload, hidden while testing), where the last one was (window.json;
+// the small window's, window-mini.json: windows.cjs), and the page shown when the server does not answer. docs/desktop.md "Windows".
 const fs = require("node:fs");
 const path = require("node:path");
 const { BrowserWindow, nativeTheme, screen } = require("electron");
-const { frameOptions, placeWindow, titleBarOf } = require("./rules.cjs");
+const { FIRST, frameOptions, placeWindow, titleBarOf } = require("./rules.cjs");
+const { kindOf } = require("./windows.cjs");
 
 const PRELOAD = path.join(__dirname, "..", "preload.cjs");
 
-/** The web preferences of every Gallery window, the first and those a page opens: no Node, isolated, sandboxed, no <webview>. */
-function webPreferences({ version, test = false, platform = process.platform }) {
+/**
+ * The web preferences of every Gallery window, the first and those a page opens: no Node, isolated, sandboxed, no <webview>. `kind`:
+ * "main", or "mini" for the small window (windows.cjs), which the preload gives the page as galleryDesktop.windowKind.
+ */
+function webPreferences({ version, test = false, platform = process.platform, kind = "main" }) {
   return {
     // A window kept hidden while testing would be throttled as a background tab; one a person sees never is.
     ...(test ? { backgroundThrottling: false } : {}),
@@ -27,8 +31,9 @@ function webPreferences({ version, test = false, platform = process.platform }) 
     // page that keeps opening them (safeDialogs); while testing none opens at all (the app's own dialogs are close.cjs's and index.cjs's).
     safeDialogs: true,
     ...(test ? { disableDialogs: true } : {}),
-    // The preload reads both (it can read nothing else): the app's version, and whether the page draws the window's title bar.
-    additionalArguments: [`--gallery-desktop-version=${version}`, `--gallery-title-bar=${titleBarOf(platform)}`],
+    // The preload reads these (it can read nothing else): the app's version, whether the page draws the window's title bar, and the
+    // window's kind (made here by the main process: the page cannot change it).
+    additionalArguments: [`--gallery-desktop-version=${version}`, `--gallery-title-bar=${titleBarOf(platform)}`, `--gallery-window=${kindOf(kind)}`],
   };
 }
 
@@ -37,9 +42,11 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#191919" : "#ffffff
 
 /**
  * window.json: where the window was (its normal bounds, maximized, full screen), written as it moves and as it closes, read when
- * one opens. Its place is checked against the screens there are now (rules.cjs placeWindow).
+ * one opens. Its place is checked against the screens there are now (rules.cjs placeWindow). `first`: the size when nothing was
+ * saved, centred on `home()`'s work area (by default the primary screen's): the small window's (window-mini.json) is 880 by 760 on
+ * the screen the pointer is on (windows.cjs MINI_FIRST).
  */
-function createWindowState(file, log) {
+function createWindowState(file, log, { first = FIRST, home = () => screen.getPrimaryDisplay().workArea } = {}) {
   const read = () => {
     try {
       return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -58,7 +65,7 @@ function createWindowState(file, log) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `${JSON.stringify(saved, null, 2)}\n`);
     } catch (error) {
-      log(`window: window.json not written: ${error.message}`);
+      log(`window: ${path.basename(file)} not written: ${error.message}`);
     }
   };
   /**
@@ -67,13 +74,13 @@ function createWindowState(file, log) {
    */
   const place = (offset = 0, { fresh = false } = {}) => {
     const displays = screen.getAllDisplays().map((display) => display.workArea);
-    const placed = placeWindow(fresh ? null : read(), displays, screen.getPrimaryDisplay().workArea);
+    const placed = placeWindow(fresh ? null : read(), displays, home(), first);
     return offset ? { ...placed, x: placed.x + offset, y: placed.y + offset, maximized: false, fullScreen: false } : placed;
   };
   /** Where a window kept in session.json opens now (`saved`: its place there, window.json's shape), checked against the screens as place() checks window.json. */
   const placeAt = (saved) => {
     const displays = screen.getAllDisplays().map((display) => display.workArea);
-    return placeWindow(saved, displays, screen.getPrimaryDisplay().workArea);
+    return placeWindow(saved, displays, home(), first);
   };
   /** Keeps `window`'s place in window.json: as it moves, resizes, (un)maximizes, and as it closes; `placed` where it was opened. */
   const follow = (window, placed = null) => {
@@ -90,9 +97,9 @@ function createWindowState(file, log) {
 
 /**
  * A Gallery window: `test` keeps it hidden and never focused (GALLERY_DESKTOP_SHOW=1 shows it, inactive); otherwise it shows once
- * painted. `placed`: from createWindowState's place.
+ * painted. `placed`: from createWindowState's place. `kind`: "main" or "mini" (the small window: windows.cjs).
  */
-function makeWindow({ placed, version, test, show, log, platform = process.platform }) {
+function makeWindow({ placed, version, test, show, log, platform = process.platform, kind = "main" }) {
   const window = new BrowserWindow({
     x: placed.x, y: placed.y, width: placed.width, height: placed.height,
     minWidth: 480, minHeight: 360,
@@ -101,7 +108,7 @@ function makeWindow({ placed, version, test, show, log, platform = process.platf
     backgroundColor: background(),
     // No title bar of the system's on Windows and macOS: the workbench's top bar is it (rules.cjs frameOptions; docs/desktop.md "The title bar").
     ...frameOptions(platform, nativeTheme.shouldUseDarkColors),
-    webPreferences: webPreferences({ version, test, platform }),
+    webPreferences: webPreferences({ version, test, platform, kind }),
   });
   try {
     settle(window, placed);

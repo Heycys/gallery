@@ -118,7 +118,7 @@ assert.equal(await fs.readFile(path.join(clash, "assets", picture), "utf8"), "an
   const { document } = new JSDOM(html).window;
   assert.ok(document.querySelector('span.doc-md-atom[data-md-kind="footnote"]') && document.querySelector("section.doc-md-footnotes .doc-md-footnote"), "a footnote is a footnote (its area at the end)");
   assert.ok(!/<h2>注释<\/h2>/.test(html) && !document.querySelector("section.doc-section"), "no section of notes");
-  assert.ok(document.querySelector('blockquote[data-md-alert="tip"]') && document.querySelector("li[data-md-task][data-checked]"), "an alert keeps its type, a task its mark");
+  assert.ok(document.querySelector('div.doc-callout[data-callout="tip"]') && document.querySelector("li[data-md-task][data-checked]"), "an alert the callout of its type (0.5.2), a task its mark");
   assert.ok(document.querySelector("main").textContent.includes("😄"), "a GitHub shortcode its emoji");
   assert.deepEqual([...document.querySelectorAll("img")].map((img) => img.getAttribute("src")).sort(), [`assets/${copied}`, `assets/${copied}`, "https://example.com/a.png"].sort(), "a picture found is the document's own, one of the web stays as written");
   assert.equal(document.querySelectorAll("figure.doc-image:empty").length, 1, "one not found an empty picture block (import-pictures: the placeholder to fill in, no broken picture)");
@@ -366,7 +366,7 @@ try {
   // them: as 添加文件夹 refuses them); a plain folder taken.
   const { assetsDirectory, dataDirectory } = await import("../../src/shared/gallery-paths.mjs");
   const bin = path.resolve("src", "cli", "bin.mjs");
-  const importTo = (target) => spawnSync(process.execPath, [bin, "import", markdown, "--to", target, "--no-preview"], { env: { ...process.env, GALLERY_NO_BROWSER: "1" }, encoding: "utf8" });
+  const importTo = (target) => spawnSync(process.execPath, [bin, "import", markdown, "--to", target, "--no-preview"], { env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, encoding: "utf8" });
   await fs.mkdir(path.join(assetsDirectory(), "pages"), { recursive: true });
   for (const target of [assetsDirectory(), path.join(assetsDirectory(), "pages"), dataDirectory(), path.join(assetsDirectory(), "pages", "x.html")]) {
     const done = importTo(target);

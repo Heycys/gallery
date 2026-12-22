@@ -8,11 +8,11 @@
 //   sample on the right, the focus with 目标页; the right 28%: the right half, 目标页 on the right. The middle of the Gallery document, anywhere over it: no box, the page's own line across the page between two
 //   blocks (drag/ `outside`, the line a block dragged there shows: on a paragraph's words by its halves, over the title before the first
 //   block, below the last after it, never the old caret in the words), and let go there a new paragraph holding the page block, the
-//   caret after it. A Markdown document shown: its left half and its right half the two zones (the box goes straight to the other half as
-//   the pointer crosses the middle, nothing slides), Esc: nothing. The top bar with one tab: the box over it (no border either), let
-//   go: a second tab and the strip. Split: over a pane of
-//   Markdown the box is that pane, let go: the page opens there (a new tab) and the other pane stays; over the Gallery pane's middle
-//   its own line, its edges the box of that pane. A folder's row: no box. Out over the report area and back over the sidebar: the
+//   caret after it. A Markdown document shown: its edges the two halves (the box goes straight to the other side, nothing slides), its
+//   middle its page's own line as a Gallery document's (0.5.2), Esc: nothing. The top bar with one tab: the box over it (no border
+//   either), let go: a second tab and the strip. Split: over a Markdown pane's middle its own line, over its edge the box is that pane,
+//   let go there: the page opens there (a new tab) and the other pane stays; over the Gallery pane's middle its own line, its edges the
+//   box of that pane. A folder's row: no box. Out over the report area and back over the sidebar: the
 //   sidebar's line again, the box gone. The page shown itself over its own document: no box, the line anywhere (as before). Where the
 //   page takes no paragraph (a Sheet's tab row) it says so and the middle is its halves, the line back past it. The box's edges on
 //   whole device pixels at 1.25, 1.5 and 2.
@@ -21,8 +21,14 @@
 //   and the left edge it covered is a zone; with the desktop app's frame (macOS: the lights over the top bar's left end, Windows: the
 //   buttons over its right end) the top's box keeps clear of both. Split, the right pane's box 4 px in from that pane on whole device
 //   pixels at 2, and the single pane's right half drawn where the split then lays its right pane out.
+// - treeDragIntoMarkdown (0.5.2, as a Gallery document: until then the middle of a Markdown document the sidebar knew as one was its
+//   halves, and the same drag put a page block in while its format was not known yet): 笔记.md shown, its row's format markdown, its
+//   left 28% the left half still; its middle no box, the page's own line between its two paragraphs; let go, the file holds the page
+//   block between them as its "@" writes one, [目标页](<the path to 目标页's file>)<!-- gallery:mention -->, no split; one undo takes
+//   it out of the file. An Obsidian vault's note (a folder with .obsidian/ added): another note of it dragged in, written so too,
+//   [其他笔记](其他笔记.md)<!-- gallery:mention -->.
 // - treeDragSplitShots: pictures alone (GALLERY_TEST_SHOTS=<folder>), light and dark at 2 device pixels a pixel (the user's screen
-//   is 2560×1600 at 2): the left edge, the right edge and the middle of a Gallery document, a Markdown document's two halves, the top
+//   is 2560×1600 at 2): the left edge, the right edge and the middle of a Gallery document, a Markdown document's edges and middle, the top
 //   bar with one tab and with two, a split window's pane, a narrow window; the middle below the words and over the title, the sheet's
 //   tab row; the sidebar shut and its floating sidebar left behind, and the top with the desktop app's frame (macOS). Where nothing is
 //   drawn (the main before this), the picture of what is there.
@@ -339,20 +345,22 @@ export async function treeDragSplit(t, helpers) {
   await release(t, { cancel: true });
   t.check(!(await state(t)).other, "Esc: nothing opened");
 
-  // ---- a Markdown document: its two halves ----
+  // ---- a Markdown document: its edges the two halves, its middle its page's own line (0.5.2, as a Gallery document's) ----
   t.check(await showMarkdown(t, waitFor), "笔记.md shown");
   await t.sleep(600);
   g = await geometry(t);
-  await hold(t, target, { x: g.area.left + g.area.width * 0.4, y: mid() });
-  t.check(covers(await dropBox(t), halves(g.area).left), "Markdown, at 40%: the left half", say(await dropBox(t)));
-  await t.page.mouse.move(g.area.left + g.area.width * 0.6, mid(), { steps: 4 });
+  await hold(t, target, { x: g.area.left + g.area.width * 0.1, y: mid() });
+  t.check(covers(await dropBox(t), halves(g.area).left), "Markdown, its left 28%: the left half", say(await dropBox(t)));
+  await t.page.mouse.move(g.area.left + g.area.width * 0.9, mid(), { steps: 4 });
   await t.sleep(250);
-  t.check(covers(await dropBox(t), halves(g.area).right), "at 60%: the right half", say(await dropBox(t)));
+  t.check(covers(await dropBox(t), halves(g.area).right), "its right 28%: the right half", say(await dropBox(t)));
+  await t.page.mouse.move(g.area.left + g.area.width * 0.5, g.area.bottom - 40, { steps: 4 });
+  t.check(await waitFor(t, async () => !(await dropBox(t)) && across(await lineIn(t, "a")), 3000), "its middle: no box, its page's own line", say({ box: await dropBox(t), line: await lineIn(t, "a") }));
   await release(t, { cancel: true });
   t.check(!(await dropBox(t)) && !(await state(t)).other, "Esc: no box, no split");
-  await hold(t, target, { x: g.area.left + g.area.width * 0.4, y: mid() });
+  await hold(t, target, { x: g.area.left + g.area.width * 0.1, y: mid() });
   await release(t);
-  t.check(await waitFor(t, async () => { const sides = await shownBySide(t); return sides.length === 2 && sides[0]?.page === ids.target; }, 10000), "let go at 40%: 目标页 on the left, 笔记 on the right", say(await shownBySide(t)));
+  t.check(await waitFor(t, async () => { const sides = await shownBySide(t); return sides.length === 2 && sides[0]?.page === ids.target; }, 10000), "let go on its left edge: 目标页 on the left, 笔记 on the right", say(await shownBySide(t)));
 
   // ---- split: 目标页 (Gallery, left, the focus) and 笔记 (right): the pane under the pointer ----
   await t.sleep(800);
@@ -361,7 +369,10 @@ export async function treeDragSplit(t, helpers) {
   t.check(g.panes.length === 2, "two panes", say(g.panes));
   const sample = await folderDocRow(t, "sample");
   await hold(t, sample, { x: right.left + right.width * 0.5, y: mid() });
-  t.check(covers(await dropBox(t), right), "over the Markdown pane: the box is that pane", say({ shown: await dropBox(t), right }));
+  t.check(await waitFor(t, async () => !(await dropBox(t)) && across(await lineIn(t, right.pane)), 3000), "over the Markdown pane's middle: no box, its own line", say({ shown: await dropBox(t), line: await lineIn(t, right.pane) }));
+  await t.page.mouse.move(right.left + right.width * 0.9, mid(), { steps: 4 });
+  await t.sleep(250);
+  t.check(covers(await dropBox(t), right), "over the Markdown pane's edge: the box is that pane", say({ shown: await dropBox(t), right }));
   await t.page.mouse.move(left.left + left.width * 0.1, mid(), { steps: 6 });
   await t.sleep(250);
   t.check(covers(await dropBox(t), left), "the Gallery pane's left edge: the box is that pane", say({ shown: await dropBox(t), left }));
@@ -369,10 +380,10 @@ export async function treeDragSplit(t, helpers) {
   await t.sleep(250);
   // the Gallery pane's middle: its own page's drop (the box gone, its line across, nothing drawn here by the workbench)
   t.check(!(await dropBox(t)) && across(await lineIn(t, left.pane)), "the Gallery pane's middle: no box, its own line", say({ box: await dropBox(t), line: await lineIn(t, left.pane) }));
-  await t.page.mouse.move(right.left + right.width * 0.7, mid(), { steps: 6 });
+  await t.page.mouse.move(right.left + right.width * 0.9, mid(), { steps: 6 });
   await t.sleep(250);
   await release(t);
-  t.check(await waitFor(t, async () => { const sides = await shownBySide(t); return sides.length === 2 && sides[0]?.page === ids.target && sides[1]?.page === ids.sample; }, 10000), "let go on the Markdown pane: the sample there, 目标页 still on the left", say(await shownBySide(t)));
+  t.check(await waitFor(t, async () => { const sides = await shownBySide(t); return sides.length === 2 && sides[0]?.page === ids.target && sides[1]?.page === ids.sample; }, 10000), "let go on the Markdown pane's edge: the sample there, 目标页 still on the left", say(await shownBySide(t)));
   now = await state(t);
   t.check(now.tabs.includes(entries.md) && now.tabs.includes(entries.sample) && now.tabs.includes(entries.target), "笔记 kept as a tab, the sample a new one", say(now));
 
@@ -426,6 +437,91 @@ export async function treeDragSplit(t, helpers) {
   await t.page.setViewport({ width: 1400, height: 820, deviceScaleFactor: 1 });
 }
 
+// ---------- into a Markdown document (0.5.2) ----------
+
+// The paragraph of the Markdown page in pane `pane` holding `text`: its box in the frame's coordinates.
+const paragraphIn = (t, pane, text) => t.page.evaluate((pane, text) => {
+  const doc = document.querySelector(`.report-view[data-pane="${pane}"] > iframe.report-frame:not([data-pending])`)?.contentDocument;
+  const node = [...(doc?.querySelectorAll("main p") ?? [])].find((each) => each.textContent.includes(text) && each.getClientRects().length);
+  if (!node) return null;
+  const r = node.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+}, pane, text);
+// The page block a Markdown file holds (its "@"'s: [title](address)<!-- gallery:mention -->) right between `before` and `after`, its
+// address as written (decoded), or null.
+const mentionBetween = (file, before, after, title) => {
+  const escape = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = new RegExp(`${escape(before)}\\r?\\n\\r?\\n\\[${escape(title)}\\]\\(<?([^)>]+)>?\\)<!-- gallery:mention -->\\r?\\n\\r?\\n${escape(after)}`).exec(file);
+  return found ? decodeURIComponent(found[1]) : null;
+};
+
+export async function treeDragIntoMarkdown(t, helpers) {
+  const { waitFor, openHome, workbenchPost } = helpers;
+  const { target } = await studio(t, helpers);
+  t.check(await showMarkdown(t, waitFor), "笔记.md shown");
+  await t.sleep(600);
+  const known = await t.page.evaluate((row) => document.querySelector(row)?.dataset.format ?? null, MD_ROW);
+  t.check(known === "markdown", "the sidebar knows it is Markdown (no moment of a format not known)", String(known));
+  const g = await geometry(t);
+  const mdFile = path.join(t.studio, MD);
+  const before = await fs.readFile(mdFile, "utf8");
+  // Its left 28%: the left half still.
+  await hold(t, target, { x: g.area.left + g.area.width * 0.1, y: g.area.top + g.area.height / 2 });
+  t.check(covers(await dropBox(t), halves(g.area).left), "its left 28%: the left half, as before", say(await dropBox(t)));
+  await release(t, { cancel: true });
+  // Its middle, on the first paragraph's lower half: no box, the page's own line between the two paragraphs.
+  const first = await paragraphIn(t, "a", "一段 Markdown 文字");
+  const second = await paragraphIn(t, "a", "第二段 Markdown 文字");
+  const point = await outOf(t, "a", { x: (first.left + first.right) / 2, y: first.bottom - 4 });
+  t.check(point.x > g.area.left + g.area.width * 0.28 && point.x < g.area.right - g.area.width * 0.28, "the point in the middle of the area", say({ point, area: g.area }));
+  await hold(t, target, point);
+  const line = await lineIn(t, "a");
+  t.check(!(await dropBox(t)) && across(line), "its middle: no box, a line across the page", say({ line, box: await dropBox(t) }));
+  t.check(Boolean(line) && line.top >= first.bottom - 4 && line.bottom <= second.top + 4, "between its two paragraphs", say({ line, first, second }));
+  await release(t);
+  // Written as its "@" writes a page block: the link and <!-- gallery:mention -->, its address the path to 目标页's file.
+  let file = before;
+  t.check(await waitFor(t, async () => { file = await fs.readFile(mdFile, "utf8"); return mentionBetween(file, "一段 Markdown 文字。", "第二段 Markdown 文字。", "目标页") !== null; }, 10000), "let go: the file holds the page block between the paragraphs", file);
+  const href = mentionBetween(file, "一段 Markdown 文字。", "第二段 Markdown 文字。", "目标页");
+  t.check(href !== null && path.resolve(t.studio, href) === path.resolve(t.path("target")), "its address the path to 目标页's file", say({ href, target: t.path("target") }));
+  t.check(file === before.replace("一段 Markdown 文字。\n\n", `一段 Markdown 文字。\n\n${/\[目标页\]\([^\n]*<!-- gallery:mention -->/.exec(file)?.[0]}\n\n`), "nothing else of the file changed", file);
+  t.check(!(await state(t)).other && (await state(t)).tabs.length === 1, "no split, no tab", say(await state(t)));
+  const chip = await t.page.evaluate(() => {
+    const doc = document.querySelector("iframe.report-frame:not([data-pending])").contentDocument;
+    const node = doc.querySelector("main p > a.doc-link-mention");
+    return node ? { words: node.textContent, alone: node.parentElement.textContent === node.textContent, focus: doc.hasFocus() } : null;
+  });
+  t.check(Boolean(chip) && chip.words.includes("目标页") && chip.alone && chip.focus, "the page shows it alone in its paragraph, focused", say(chip));
+  await t.combo("Control", "z");
+  t.check(await waitFor(t, async () => (await fs.readFile(mdFile, "utf8")) === before, 10000), "one undo takes it out of the file", await fs.readFile(mdFile, "utf8"));
+
+  // An Obsidian vault's note: another note of the vault dragged in, written so too.
+  const vault = { root: path.join(t.root, "drop-vault"), id: null };
+  await fs.mkdir(path.join(vault.root, ".obsidian"), { recursive: true });
+  await fs.writeFile(path.join(vault.root, ".obsidian", "app.json"), "{}");
+  await fs.writeFile(path.join(vault.root, "日记.md"), "# 日记\n\n今天的事。\n\n明天的事。\n");
+  await fs.writeFile(path.join(vault.root, "其他笔记.md"), "# 其他笔记\n\n别的。\n");
+  const added = await workbenchPost(t, "folder-add", { path: vault.root, after: "docs" });
+  t.check(added.status === 200 && Boolean(added.body?.id), "the vault added", say(added));
+  vault.id = added.body?.id ?? null;
+  await openHome(t);
+  const section = `.section[data-folder="${vault.id}"]`;
+  const diary = `${section} .row.folder-doc[data-path="日记.md"]`;
+  const other = `${section} .row.folder-doc[data-path="其他笔记.md"]`;
+  await t.page.waitForSelector(other, { timeout: 15000 });
+  await t.page.evaluate((row) => document.querySelector(row).click(), diary);
+  t.check(await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector("iframe.report-frame:not([data-pending])")?.contentDocument?.querySelector("main")?.textContent.includes("今天的事"))), 15000), "日记.md shown");
+  await t.sleep(800);
+  const diaryFile = path.join(vault.root, "日记.md");
+  const diaryBefore = await fs.readFile(diaryFile, "utf8");
+  const today = await paragraphIn(t, "a", "今天的事");
+  await hold(t, other, await outOf(t, "a", { x: (today.left + today.right) / 2, y: today.bottom - 4 }));
+  t.check(!(await dropBox(t)) && across(await lineIn(t, "a")), "a vault's note: its middle the page's own line", say({ line: await lineIn(t, "a"), box: await dropBox(t) }));
+  await release(t);
+  let diaryNow = diaryBefore;
+  t.check(await waitFor(t, async () => { diaryNow = await fs.readFile(diaryFile, "utf8"); return mentionBetween(diaryNow, "今天的事。", "明天的事。", "其他笔记") === "其他笔记.md"; }, 10000), "the vault's note: [其他笔记](其他笔记.md)<!-- gallery:mention --> between its paragraphs", diaryNow);
+}
+
 // ---------- pictures ----------
 
 async function snap(t, name) {
@@ -474,17 +570,18 @@ export async function treeDragSplitShots(t, helpers) {
   if (await showMarkdown(t, waitFor)) {
     await t.sleep(700);
     g = await geometry(t);
-    await at("markdown-left-half", { x: g.area.left + g.area.width * 0.4, y: mid() });
-    await at("markdown-right-half", { x: g.area.left + g.area.width * 0.6, y: mid() });
-    // split by letting go at 40%: 目标页 left, 笔记 right; then the sample over the Markdown pane
-    await hold(t, target, { x: g.area.left + g.area.width * 0.4, y: mid() });
+    await at("markdown-left-half", { x: g.area.left + g.area.width * 0.12, y: mid() });
+    await at("markdown-right-half", { x: g.area.left + g.area.width * 0.88, y: mid() });
+    await at("markdown-middle-insert", { x: g.area.left + g.area.width * 0.5, y: g.area.bottom - 60 });
+    // split by letting go on its left edge: 目标页 left, 笔记 right; then the sample over the Markdown pane's edge
+    await hold(t, target, { x: g.area.left + g.area.width * 0.12, y: mid() });
     await release(t);
     await waitFor(t, async () => Boolean((await state(t)).other), 8000);
     await t.sleep(1200);
     g = await geometry(t);
     if (g.panes.length === 2) {
       const sample = await folderDocRow(t, "sample");
-      await hold(t, sample, { x: g.panes[1].left + g.panes[1].width * 0.5, y: mid() });
+      await hold(t, sample, { x: g.panes[1].left + g.panes[1].width * 0.9, y: mid() });
       await snap(t, "split-pane-right");
       await t.page.mouse.move(g.panes[0].left + g.panes[0].width * 0.08, mid(), { steps: 6 });
       await t.sleep(250);

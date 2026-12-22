@@ -1,0 +1,29 @@
+<card>
+  <row align="center">
+    <title>烘焙坊订单</title>
+    <spacer/>
+    <caption>#A-0417</caption>
+  </row>
+  {#each [{"name": "全麦吐司", "qty": 2, "price": "¥36"}, {"name": "肉桂卷 <限定>", "qty": 3, "price": "¥45"}, {name: '海盐可颂 & 黄油', qty: 4, price: "¥52"}] as item, n}
+  <row>
+    <text>{item.name} × {item.qty}</text>
+    <spacer/>
+    <text weight="medium">{item.price}</text>
+  </row>
+  {/each}
+  <divider/>
+  <row gap={2}>
+    <box flex={1} gap={1} padding={3} radius="md" background="surface-secondary">
+      <caption>件数</caption>
+      <title size="lg">9</title>
+    </box>
+    <box flex={1} gap={1} padding={3} radius="md" background="surface-secondary">
+      <caption>优惠</caption>
+      <title size="lg">¥12</title>
+    </box>
+    <box flex={1} gap={1} padding={3} radius="md" background="surface-secondary">
+      <caption>实付</caption>
+      <title size="lg" color="success">¥121</title>
+    </box>
+  </row>
+</card>

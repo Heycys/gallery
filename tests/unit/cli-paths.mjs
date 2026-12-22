@@ -23,7 +23,7 @@ const home = path.join(root, "home");
 const folder = path.join(root, "project");
 const loose = path.join(root, "loose");
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
+const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
 const gallery = async (args, { cwd = root, extra = {} } = {}) => {
   const all = { ...process.env, ...env, ...extra };
   delete all.GALLERY_WORKSPACE;
@@ -85,6 +85,32 @@ try {
       held.closeAllConnections?.();
       await new Promise((resolve) => held.close(resolve));
     }
+  }
+
+  // A file opened by itself named by its address (0.5.2: ~fp-<its file id>/<its file id>, the ref an extension's resolve gives it):
+  // its path, alone or in a whole address; refused where the two ids differ (no folder of that id), its record is in the trash or its
+  // file is gone. (This process's registry: its data folder, not the commands' below.)
+  {
+    const { evidenceAt, sharedFileRegistry } = await import("../../src/server/file-registry.mjs");
+    const registry = sharedFileRegistry();
+    const registered = async (target) => registry.register({ folderId: null, relativePath: target, evidence: await evidenceAt(target), format: "markdown" });
+    const one = path.join(loose, "单独.md");
+    const kept = await registered(one);
+    assert.equal((await fileNamed(`~fp-${kept.fileId}/${kept.fileId}`))?.file, one, "its path");
+    assert.equal((await fileNamed(`http://127.0.0.1:8080/#~fp-${kept.fileId}/${kept.fileId}`))?.file, one, "in a whole address");
+    assert.equal((await fileNamed(`~fp-${kept.fileId}/${kept.fileId}`))?.docId, kept.fileId, "its record's");
+    assert.match((await fileNamed(`~fp-${kept.fileId}/${"q".repeat(26)}`))?.refused ?? "", /本机没有添加编号是 fp-/, "two ids that differ: a folder's address, no such folder");
+    const gonePath = path.join(loose, "走了.md");
+    await write(gonePath, "# 走了\n");
+    const gone = await registered(gonePath);
+    await fs.rm(gonePath);
+    assert.match((await fileNamed(`~fp-${gone.fileId}/${gone.fileId}`))?.refused ?? "", /没有这个文件/, "its file gone");
+    const binned = path.join(loose, "回收.md");
+    await write(binned, "# 回收\n");
+    const trashed = await registered(binned);
+    await registry.mark(trashed.fileId, "missing", { trashed: "entry-1" });
+    assert.match((await fileNamed(`~fp-${trashed.fileId}/${trashed.fileId}`))?.refused ?? "", /已经不在了/, "in the trash");
+    await fs.rm(binned);
   }
 
   // ---------- offline: read and check of each format, no folder registered yet ----------
@@ -385,7 +411,7 @@ try {
   assert.match(result.stdout, /新建了 Markdown 文件/);
   result = await gallery(["new", path.join(loose, "另一个.md")]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
-  assert.match(result.stdout, /单独打开的文件/, "a Markdown file in no folder: opened by itself");
+  assert.match(result.stdout, /单独打开这一个文件（侧栏的「临时文件」）/, "a Markdown file in no folder: opened by itself (the sidebar's 临时文件)");
   result = await gallery(["open", path.join(folder, "数据.csv")]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /CSV 表格/, "gallery open of a CSV");
@@ -414,7 +440,7 @@ try {
   result = await gallery(["set", written, "--title", "改过的标题"]);
   assert.equal(result.code, 0, `${watched.format}: ${result.stderr}${result.stdout}`);
   assert.match(await fs.readFile(written, "utf8"), /<h1 class="doc-title">改过的标题<\/h1>/, "set through the server's route, the file a Gallery document");
-  console.log("Checked the commands on paths (3d): read and check of a Gallery document, Markdown, CSV, JSONL and a plain page (each by its format: no blocks, no outline; a CSV row of another width a fix, a JSONL line of no JSON a failure; files of several formats in one check), a file in no folder, a file of a folder just written taken in alone, gallery list <folder> with each file's kind, the look of a Gallery document's cards kept in its state folder, gallery status <file> against a real server.");
+  console.log("Checked the commands on paths (3d): read and check of a Gallery document, Markdown, CSV, JSONL and a plain page (each by its format: no blocks, no outline; a CSV row of another width a fix, a JSONL line of no JSON a failure; files of several formats in one check), a file in no folder (and named by its address ~fp-<file id>/<file id>: its path; refused in the trash or gone), a file of a folder just written taken in alone, gallery list <folder> with each file's kind, the look of a Gallery document's cards kept in its state folder, gallery status <file> against a real server.");
 } finally {
   for (const pid of started) {
     try {

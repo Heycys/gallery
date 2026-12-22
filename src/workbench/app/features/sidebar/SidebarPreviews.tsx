@@ -1,6 +1,6 @@
 import { useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup } from './rowGroup';
-import { Icon } from '../../components/Icon';
+import { FileIcon, Icon } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { cls } from '../../lib/util';
@@ -73,7 +73,7 @@ export function PreviewGrantRow({ grant, current }: { grant: PreviewGrant; curre
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >
-        <span className="row-icon" aria-hidden="true"><span className="pg-icon"><Icon name={grant.there ? iconOfFile(grant.name) : 'fileMissing'} /></span></span>
+        <span className="row-icon" aria-hidden="true"><span className="pg-icon">{grant.there ? <FileIcon fallback={iconOfFile(grant.name)} file={{ name: grant.name }} /> : <Icon name="fileMissing" />}</span></span>
         <div className="row-title" data-tip={grant.file}>{stem}{extension && <span className="row-ext">{extension}</span>}</div>
         <div className="row-actions">
           <button className="row-act" data-tip={t('复制路径、从侧边栏移除…')} aria-label={t('更多操作')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMore}><Icon name="more" /></button>

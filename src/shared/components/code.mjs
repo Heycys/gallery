@@ -3,11 +3,18 @@
 // code.js: a basic block, its title and its code edited as plain text. The kit draws its header's
 // fold arrow before the title and its language, copy and wrap buttons after it (generated); folded
 // (doc-code--folded) it shows its header alone. Its long lines wrap; doc-code--nowrap scrolls
-// them instead. Its language is its own (data-language) or the one it looks like (自动识别: its title's
-// file extension, else its code). Its lines are numbered from 1, or from data-line-start (an excerpt
+// them instead. doc-code--notitle hides its title row (its title kept: 显示标题 off, 0.5.2), its
+// code then always shown. Its language is its own (data-language) or the one it looks like
+// (自动识别: its title's file extension, else its code). Its lines are numbered from 1, or from data-line-start (an excerpt
 // numbered as in its file: src/shared/code-lines.mjs), whose range of lines the kit shows beside its
 // title (第 120–139 行, generated). A line that starts a structure has an arrow
 // left of its number that folds it, the lines inside hidden (data-folded-lines).
+// A visual block (可视化块, 0.5.2) is a code block of data-language="gallery" whose code is empty or starts with `<`: its
+// code is HTML, CSS and SVG, which the kit draws (src/render/kit/visual.js), cleaned (src/shared/visual/safe.mjs), in a
+// div.doc-visual after its pre (generated, data-doc-dev: no editor or export takes it, no other component starts in it), a
+// line under it (.doc-visual-note, generated) saying what it does not show or that it is too large to draw. It shows its
+// drawing alone; its </> (.doc-code-source, in its toolbar) shows its code above the drawing, the reader's alone
+// (data-ge-view-visual on the page that edits, src/shared/code-view.mjs; data-doc-visual-source elsewhere, the kit's).
 export default {
   id: "code",
   category: "block",
@@ -28,9 +35,13 @@ export default {
     "data-wrap": "on a pre written without its block: false keeps its long lines each on one line, scrolled (a directory tree, a log), which the intake writes as the block's doc-code--nowrap; true wraps them, as the block does anyway",
     "data-folded-lines": "the lines whose structure it shows folded (their places in the block, from 1 whatever data-line-start numbers them, spaces between): a brace's content, a Python body, an element…; on a pre written without its block, the intake moves it onto the block",
   },
-  classes: ["doc-code", "doc-code-title", "doc-code--folded", "doc-code--nowrap"],
+  classes: ["doc-code", "doc-code-title", "doc-code--folded", "doc-code--nowrap", "doc-code--notitle"],
   runtime: {
-    generated: [".doc-code-fold", ".doc-code-range", ".doc-code-tools"],
-    internal: ["doc-code-lines", "doc-code-line*", "doc-code-content", "doc-code-toolbar", "doc-code-language", "doc-code-separator", "doc-code-copy*", "doc-code-wrap*", "data-line-number"],
+    generated: [".doc-code-fold", ".doc-code-range", ".doc-code-tools", ".doc-visual", ".doc-visual-note"],
+    // A visual block's source shown on a page that does not edit it (the kit's </>, src/shared/code-view.mjs VISUAL_SOURCE).
+    attrs: { ".doc-code": ["data-doc-visual-source"] },
+    // doc-code-more: the editor's "…" in its toolbar (0.5.2); doc-code-source: a visual block's </>; doc-visual*: what its
+    // drawing's frame and its line carry (data-doc-visual its number on the page, the scope its styles are prefixed with).
+    internal: ["doc-code-lines", "doc-code-line*", "doc-code-content", "doc-code-toolbar", "doc-code-language", "doc-code-separator", "doc-code-copy*", "doc-code-wrap*", "doc-code-more", "doc-code-source", "data-line-number", "doc-visual*", "data-doc-visual", "data-doc-visual-empty", "data-doc-visual-limited"],
   },
 };

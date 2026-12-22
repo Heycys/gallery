@@ -15,7 +15,7 @@ import { folderDocRow, studioPath } from "./studio-places.mjs";
 // not list (src/…) found only with 全部文件 on, then opened by its path (an information page or the text page, a row of its own);
 // Ctrl+K lists files first (a small 文件 heading), then the documents found by their words (文档); the key forwarded from the pages
 // (a Gallery document, a Markdown file, a CSV, a text file) with the focus in their frame; no Ctrl+P in a browser; and each format's
-// 更多 holding 复制路径, 复制相对路径 and 在文件夹中显示 (the Gallery document's 复制底稿路径 is its full path), 复制相对路径 copying the
+// 更多 holding 复制路径, 复制相对路径 and 在文件夹中显示 (a Markdown file's and a Gallery document's 复制底稿路径 is its full path), 复制相对路径 copying the
 // path in the folder. A workbook (.xlsx) found by its name, its row the sheet's icon (the extension apart, the CSV's icon another).
 // GALLERY_TEST_SHOTS=<folder>: pictures of the panel (light and dark, 1280×800, 2x).
 
@@ -353,7 +353,7 @@ export async function quickOpen(t, { openHome, waitFor, workbenchPost }) {
     await waitFor(t, () => t.page.evaluate(() => window.__copied !== null), 8000);
     return t.page.evaluate(() => window.__copied);
   };
-  const formats = [["Markdown", "README.md", "复制路径"], ["CSV", "data/budget.csv", "复制路径"], ["JSONL", "data/events.jsonl", "复制路径"], ["web page", "web/landing.html", "复制路径"], ["text", "journal/todo.txt", "复制路径"]];
+  const formats = [["Markdown", "README.md", "复制底稿路径"], ["CSV", "data/budget.csv", "复制路径"], ["JSONL", "data/events.jsonl", "复制路径"], ["web page", "web/landing.html", "复制路径"], ["text", "journal/todo.txt", "复制路径"]];
   if (studioRow) formats.push(["Gallery document", studioRow, "复制底稿路径"]);
   for (const [label, relative, full] of formats) {
     t.check(await openByName(relative.split("/").pop().replace(/\.[^.]+$/, ""), relative), `${label} opened for its 更多`);

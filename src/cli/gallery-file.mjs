@@ -149,7 +149,7 @@ export async function pathOfWord(word) {
 
 /** What a hint line says of a file opened by itself: how to add its folder. */
 export const looseLines = (file) => [
-  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独打开这一个文件（侧栏的「单独打开的文件」），它能读写的只有它自己和旁边的 assets/，引用文件夹里别的文件（../figures/x.png、./data.csv）会被挡住。`,
+  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独打开这一个文件（侧栏的「临时文件」），它能读写的只有它自己和旁边的 assets/，引用文件夹里别的文件（../figures/x.png、./data.csv）会被挡住。`,
   `  要把整个文件夹放进侧栏：gallery folder add ${path.dirname(file)}（或者这条命令加 --add-folder）。`,
 ];
 
@@ -176,7 +176,8 @@ async function opened(named, port, token, { create = null } = {}) {
     if (!found.ok) return { refused: found.message ?? found.reason };
     return { id: named.folder.id, doc: found.doc, created: false };
   }
-  const loose = await ask(port, token, "/__gallery/workspace/loose", { path: named.file, ...(create ? { create: true, title: create.title } : {}) });
+  // `recent`: gallery open and gallery new are the user opening the file, which the sidebar's 临时文件 lists first (src/shared/recent-files.mjs).
+  const loose = await ask(port, token, "/__gallery/workspace/loose", { path: named.file, recent: true, ...(create ? { create: true, title: create.title } : {}) });
   if (!loose.ok) return { refused: loose.message ?? loose.reason };
   // A folder registered since (another command, the workbench): its runtime's.
   if (loose.folder) return opened({ ...named, folder: { id: loose.folder, root: null, relative: loose.relative } }, port, token, { create });
@@ -502,7 +503,7 @@ const PREVIEW_AS = {
 };
 /** What a hint line says of a picture, a PDF, a sound or a video looked at by itself (a preview grant): that one file alone. */
 export const grantLines = (file) => [
-  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独查看这一个文件（侧栏的「单独打开的文件」），不读它旁边的别的文件。`,
+  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独查看这一个文件（侧栏的「临时文件」），不读它旁边的别的文件。`,
   `  要把整个文件夹放进侧栏：gallery folder add ${path.dirname(file)}（或者这条命令加 --add-folder）。`,
 ];
 

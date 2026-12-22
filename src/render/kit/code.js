@@ -2,11 +2,13 @@ import { createHighlighterCoreSync, createCssVariablesTheme } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import { FOLD_ARROW } from '../../shared/code-folds.mjs';
 import { LINE_START, lineStart } from '../../shared/code-lines.mjs';
+import { VIEW_FOLD, VIEW_LINES, VIEW_WRAP, codeFoldedNow, codeLinesNow, codeTitled, codeWrapsNow, setCodeView } from '../../shared/code-view.mjs';
 import { ZWSP } from '../../shared/inline-spacing.mjs';
-import { LANGUAGES, languageId } from '../../shared/code-languages.mjs';
+import { LANGUAGES, languageId, visualLanguage } from '../../shared/code-languages.mjs';
 import { NAMES_CODE, autoLanguage as languageLooked, grammarOf as grammarName, grammarsFor, optionsLanguage } from '../../shared/code-grammars.mjs';
 import { foldRegions, foldedLines, foldedValue, hiddenLines } from './code-folds.js';
 import { validateDiff } from './diff-options.js';
+import { createVisuals } from './visual.js';
 import { sayCode as say } from './words.js';
 
 // Shiki with its CSS-variables theme, with grammars for offline use: Shiki's, each on a line of its own
@@ -140,7 +142,11 @@ function DiffStats(target, {additions = 0, deletions = 0} = {}) {
 // language label opens a menu of languages there (src/editor/components/code/page.mjs). A line that
 // starts a structure (a brace's content, a Python body, an element…, code-folds.js) has an arrow
 // left of its number, which folds it: the lines inside hidden, "…" after it (data-folded-lines, the
-// numbers of the lines folded; the editor switches it as an edit too). An excerpt of a file
+// numbers of the lines folded); a block whose title row is hidden (doc-code--notitle, 显示标题 off) or that has none folds
+// neither, its code always shown. On the page that edits, each of these is the reader's (0.5.2): the
+// editor keeps it on attributes of its own over the file's, never in the file (src/shared/code-view.mjs),
+// and the kit reads a block's state through them; a click of the kit's on a block of such state
+// changes that state, as the editor's does. An excerpt of a file
 // (data-line-start) shows its range of lines beside its title, 第 120–139 行, worked out from its first
 // line's number and how many lines it has, so that no title has to say it (and none says it wrong):
 // the title is the block's own text, which the kit never writes in; the range follows the lines as
@@ -198,10 +204,12 @@ function grammarsUsed(root) {
   }
   return grammarsFor(languages);
 }
-/** What a language is called in the header (plain text in the page's language: words.js). */
+/** What a language is called in the header (plain text, a visual block, a ChatGPT card kept as it came in the page's language: words.js). */
 function languageName(language) {
   const id = languageId(language);
   if (!id || id === 'text') return say('plain-text');
+  if (visualLanguage(id)) return say('visual-block');
+  if (id === 'gallery-card') return say('gallery-card');
   return NAMES[id] ?? id.toUpperCase();
 }
 // A code block's code as text: what copying takes (no line numbers, nothing of the editor's).
@@ -212,6 +220,9 @@ function codeText(block) {
   copy.querySelectorAll('[data-doc-dev]').forEach((node) => node.remove());
   return copy.textContent.replaceAll(ZWSP, '').replace(/\n$/, '');
 }
+
+// The page's visual blocks (可视化块, 0.5.2: visual.js): drawn as the kit mounts them and as a block is drawn again.
+const visuals = createVisuals({codeText});
 
 // Text copied the old way, where the page has no clipboard to write to (navigator.clipboard is there only
 // on a secure page): a hidden field holding it, selected and copied, then gone; the focus back where it was.
@@ -258,21 +269,24 @@ function decorate(block) {
   if (!fold) {
     fold = button('doc-code-fold', say('fold-code'), ICONS.fold);
     fold.addEventListener('click', () => {
-      block.classList.toggle(FOLDED);
-      fold.setAttribute('aria-expanded', String(!block.classList.contains(FOLDED)));
+      if (!codeTitled(block)) return; // no title row shown (doc-code--notitle): its code always shows
+      if (block.hasAttribute(VIEW_FOLD)) setCodeView(block, {fold:!codeFoldedNow(block)});
+      else block.classList.toggle(FOLDED);
+      fold.setAttribute('aria-expanded', String(!codeFoldedNow(block)));
     });
     block.prepend(fold);
     // A line's arrow folds or unfolds its structure; the "…" after a folded one unfolds it.
     if (!diff) block.addEventListener('click', (event) => {
       const target = event.target.closest?.('.doc-code-line-fold, .doc-code-line-more');
       const row = target?.closest('.doc-code-line');
-      if (!row || !block.contains(row)) return;
+      if (!row || !block.contains(row) || !codeTitled(block)) return;
       const line = [...row.parentElement.children].indexOf(row);
-      const folded = foldedLines(block.getAttribute(FOLDED_LINES));
+      const folded = foldedLines(codeLinesNow(block));
       if (folded.has(line)) folded.delete(line);
       else if (target.matches('.doc-code-line-fold')) folded.add(line);
       const value = foldedValue(folded);
-      if (value) block.setAttribute(FOLDED_LINES, value);
+      if (block.hasAttribute(VIEW_LINES)) setCodeView(block, {lines:value});
+      else if (value) block.setAttribute(FOLDED_LINES, value);
       else block.removeAttribute(FOLDED_LINES);
       foldLines(block);
     });
@@ -310,7 +324,8 @@ function decorate(block) {
     if (!diff) {
       const wrap = button('doc-code-wrap', '', ICONS.wrap);
       wrap.addEventListener('click', () => {
-        block.classList.toggle(NOWRAP);
+        if (block.hasAttribute(VIEW_WRAP)) setCodeView(block, {wrap:!codeWrapsNow(block)});
+        else block.classList.toggle(NOWRAP);
         decorate(block);
       });
       bar.append(wrap);
@@ -320,7 +335,7 @@ function decorate(block) {
   }
   if (!diff) showRange(block);
   // The arrow says whether the code shows (to a screen reader), as a line's arrow does.
-  const open = String(!block.classList.contains(FOLDED));
+  const open = String(!codeFoldedNow(block));
   if (fold.getAttribute('aria-expanded') !== open) fold.setAttribute('aria-expanded', open);
   if (!diff) {
     const label = tools.querySelector('.doc-code-language');
@@ -328,12 +343,15 @@ function decorate(block) {
     if (label.textContent !== name) label.textContent = name;
     // The wrap button says what it does: the lines wrap unless the block scrolls them.
     const wrap = tools.querySelector('.doc-code-wrap');
-    const wraps = !block.classList.contains(NOWRAP);
+    const wraps = codeWrapsNow(block);
     const says = say(wraps ? 'no-wrap' : 'wrap');
     if (wrap.getAttribute('aria-label') !== says) {
       wrap.setAttribute('aria-label', says);
       wrap.setAttribute('aria-pressed', String(wraps));
     }
+    // A visual block's </> says what it does now; a block of another language now draws nothing (visual.js).
+    if (block.querySelector(':scope > .doc-visual') && !visualLanguage(block.dataset.language)) visuals.forget(block);
+    else visuals.button(block);
   }
   return block;
 }
@@ -458,6 +476,7 @@ function color(code) {
 }
 function colorAll() {
   for (const code of [...waiting]) color(code);
+  visuals.drawAll(); // and every visual block still waiting for its drawing (visual.js)
 }
 globalThis.addEventListener?.('beforeprint', colorAll);
 
@@ -473,8 +492,9 @@ function foldLines(block) {
   const rows = [...lines.children].filter((row) => row.classList.contains('doc-code-line'));
   const text = rows.map((row) => row.querySelector(':scope > .doc-code-content')?.textContent ?? '').join('\n');
   const language = languageId(languageOf(block, text));
-  const regions = foldRegions(text, language);
-  const folded = new Set([...foldedLines(block.getAttribute(FOLDED_LINES))].filter((line) => regions.has(line)));
+  // A block of no title row shown folds none of its lines' structures (0.5.2, notes 6.4: 显示标题时 alone).
+  const regions = codeTitled(block) ? foldRegions(text, language) : new Map();
+  const folded = new Set([...foldedLines(codeLinesNow(block))].filter((line) => regions.has(line)));
   const hidden = hiddenLines(regions, folded);
   rows.forEach((row, line) => {
     let arrow = row.querySelector(':scope > .doc-code-line-fold');
@@ -504,9 +524,21 @@ function foldLines(block) {
 // The editor's code blocks are drawn with drawLines and decorated, drawn again (draw) when their language
 // changes, their lines folded again (fold) when their folded lines do; its language menu lists the
 // languages, and its open code folds as the kit's (src/editor/components/code/page.mjs).
+// A visual block (visual.js) is drawn with them; the editor draws one again with the code it has (visual(block, text)) as it is
+// typed in, and gives the page's way to its pictures of a path (visualImages).
 globalThis.DocCode = Object.freeze({
-  drawLines, decorate, draw:(block) => highlight(block), fold:foldLines, languageOf, autoLanguage, languageName, languages:LANGUAGES,
-  // Every code block the page drew in plain text colored now (colorLater).
+  drawLines, decorate, fold:foldLines, languageOf, autoLanguage, languageName, languages:LANGUAGES,
+  draw(block) {
+    highlight(block);
+    visuals.draw(block);
+  },
+  // A visual block drawn now from its code (`source`, else its pre's): { dropped, limited }, or null for a block that is none (what it drew taken away).
+  visual:(block, source) => visuals.draw(block, source),
+  // Whether a block is a visual block (its code: `source`, else its pre's).
+  isVisual:(block, source) => visuals.isVisual(block, source),
+  // The page's way to a visual block's picture of a path: resolve(src) its address, or null (its alt); null for the kit's own.
+  visualImages:(resolve) => visuals.images(resolve),
+  // Every code block the page drew in plain text colored now (colorLater), every visual block drawn.
   colorAll,
   // The grammars a page's code is colored with (grammarsUsed): what the reader's export of the view carries.
   grammarsUsed,
@@ -547,5 +579,5 @@ function startDiff(block) {
 // editor makes later are its own. It draws declared diffs as code blocks are, and those put back
 // later (an undo). An export of the view takes what it drew off again (the components' generated nodes).
 if (!globalThis.DocKit) throw new Error('DocCode requires /kit/runtime.js to be loaded first.');
-globalThis.DocKit.component({id:'code', added:false, mount(block) { decorate(block); highlight(block, {later:true}); return null; }});
+globalThis.DocKit.component({id:'code', added:false, mount(block) { decorate(block); highlight(block, {later:true}); visuals.later(block); return null; }});
 globalThis.DocKit.component({id:'diff', owns:true, mount:startDiff});

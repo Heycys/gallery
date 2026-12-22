@@ -20,7 +20,7 @@ import { SourceChip, useHanding } from './SourceFace';
 import {
   clearSuppressPeek, isPeekSuppressed, leavePeekTrigger, setExpanded, setMobileOpen, showPeek, sidebarStore,
 } from '../../state/sidebar';
-import { copyMigrationAsk, copyPageContent, copyPageRich, copyTextReference, savedFirst, createCustomPage, externalEditorTip, openInExternalEditor, renameCustomPage, toggleFavorite } from '../../workspace/commands';
+import { addLooseFolder, copyMigrationAsk, copyPageContent, copyPageRich, copyTextReference, savedFirst, createCustomPage, externalEditorTip, openInExternalEditor, renameCustomPage, toggleFavorite } from '../../workspace/commands';
 import { openExport } from '../transfer/TransferDialogs';
 import { renameNewPage } from '../sidebar/SidebarHead';
 import { pageOf, pageTitle, reportTitle, workspaceStore } from '../../workspace/store';
@@ -33,16 +33,24 @@ import { openIsolatedPreview } from '../isolated/IsolatedPreview';
 import { openPresentation } from '../present/Presentation';
 import { RenameInput, renamingNow, startRename, stopRename, useRenaming } from '../sidebar/RenameInput';
 import { AnnotateButton } from '../annotate/AnnotateButton';
+import { BacklinksButton } from '../backlinks/BacklinksButton';
 import { LookCard, fullWidthEntry, holdsWideDatabases, holdsWideTables, wideDatabasesEntry, wideTablesEntry } from './LookMenu';
 import { DataFacts, DataTools, dataFolderOf, foldedToolEntries, predictedBar, rememberBar, rememberedBar } from './DataBar';
 import { DocFacts } from './DocFacts';
+import { jsonLevelsEntry } from './JsonLevels';
 import { revealFolderEntry } from '../../state/folders';
 import { convertEntry } from '../sidebar/convertMenu';
 import { fileOfEntry } from '../../../../shared/project-id.mjs';
 import { TabBar, useTabbed } from './TabBar';
 import { moreEntries, pathEntries, type MoreGroups } from './pathEntries';
+import { FileStateLine, fileStateOf } from '../report/DocNotice';
+import { openFolderSettings } from '../sidebar/FolderSettings';
+import { allFilesOf, treeStore } from '../../state/tree';
+import type { MenuEntry } from '../../components/Menu';
 import { sideFaceEntries } from './sideFaces';
 import { desktopFrame, useFrameRoom } from '../../desktopFrame';
+import { miniWindow } from '../../windowKind';
+import { backToMain } from '../../state/windowHandoff';
 import { FileTopbar } from '../preview/FileBar';
 import { BarPane, barPlace } from './barPane';
 import './topbar.css';
@@ -287,14 +295,14 @@ function useFullRoom(session: SessionState, collapsed: boolean, tabbed: boolean,
 }
 
 /**
- * 顶栏：侧栏收起时的展开按钮、面包屑（打开着的文档和它的上级）、会话状态，右边是批注、收藏和「更多操作」。
+ * 顶栏：侧栏收起时的展开按钮、面包屑（打开着的文档和它的上级）、会话状态，右边是「N 个引用」（有人引用时，features/backlinks/）、批注、收藏和「更多操作」。
  * 打开的是自定义页时左边只有它的标题（点它回到顶部），右边只有 ···（页的菜单，pageMenuEntries，和侧栏里那一行的一样），它的第一项是「添加自定义块」（页面连上、有画布、能回答 add-card 时）：
  * 收藏、字体与布局、目录、批注、导出、复制页面内容、演示视图都是文档才有的。
  * 打开的是扩展提供的有网址的条目时没有顶栏（网页占满内容区）。打开的是文件夹里的文档时：它的名字（点它回到顶部）、保存状态、批注、收藏和「更多操作」。
  * 开着两个以上标签时（state/tabs.ts，docs/workbench.md「Document tabs」；桌面版、浏览器版一样），这几种样子左边的面包屑和保存状态都换成标签条（TabBar.tsx），
  * 右边的按钮照各自原样；整页打开的多维表格这时也照常有这一行（不然没地方切回别的标签）。
  * 分屏时每栏一条（用户 2026-12-18 第 88 条，./barPane.ts）：pane 是它那一栏（ReportView.tsx PaneView 画在那一栏的最上面），读那一栏显示的、那一栏的会话、
- * 那一栏自己的标签（那一栏有两个以上标签时才有标签条，只有一个时就是单栏的样子）；展开按钮在左边那一条的最左（start），窗口按钮让在右边那一条的最右（end）。
+ * 那一栏自己的标签（两栏并排时每一栏都有标签条，只有一个标签也有 ×：0.5.2，排查记录 5.3；第 88 条原来只有一个标签时是单栏的样子，没有 ×）；展开按钮在左边那一条的最左（start），窗口按钮让在右边那一条的最右（end）。
  * 不给 pane（ReportView 在还没有文档时自己画的那一条）是焦点栏的，两头都是
  */
 /** 没有页面给的视图和工具时（源码视图的页面还没连上；Markdown 文档视图）的顶栏那一段 */
@@ -463,9 +471,24 @@ function PaneTopbar({ given }: { given?: PaneId }) {
       <Icon name="sidebar" />
     </button>
   );
-  // 顶栏左边的控件：侧栏收起时的展开按钮（桌面版的窗口里也只有它：返回、前进的按钮 2026-12-16 拿掉了，用菜单、快捷键和鼠标侧键，desktopNav.ts）。
-  // 分屏时只在左边那一条（start）：右栏的顶栏最左边就是它的面包屑或标签条
-  const leftControls = start ? menuButton : null;
+  // 桌面版的小窗口（windowKind.ts，0.5.2 窗口方案 2.3）没有侧栏：展开按钮的位置（同一个大小、同一处，macOS 上在红绿灯右边，tb-menu 的样子）
+  // 换成返回箭头，规格的原话：“小窗口原侧栏按钮的位置改为返回箭头。点击后在完整 Gallery 主窗口打开或定位当前文件，保留刚才的编辑内容。
+  // 其余快速浏览标签仍留在小窗口”（state/windowHandoff.ts backToMain：活动标签移到主窗口，最后一个移走了就关掉小窗口）
+  const mini = miniWindow();
+  const backButton = (
+    <button
+      id="tbBack"
+      className="icon-btn tb-menu tb-back"
+      aria-label={t('在主窗口中打开')}
+      data-tip={t('在主窗口中打开')}
+      onClick={() => void backToMain()}
+    >
+      <Icon name="arrowLeft" />
+    </button>
+  );
+  // 顶栏左边的控件：侧栏收起时的展开按钮（桌面版的窗口里也只有它：返回、前进的按钮 2026-12-16 拿掉了，用菜单、快捷键和鼠标侧键，desktopNav.ts），
+  // 小窗口里是返回箭头。分屏时只在左边那一条（start）：右栏的顶栏最左边就是它的面包屑或标签条
+  const leftControls = start ? (mini ? backButton : menuButton) : null;
   // 每栏一条顶栏时它在哪一头（desktop-frame.css：tb-start 让开 macOS 的红绿灯，tb-end 让开 Windows 的窗口按钮）
   const place = cls(start && 'tb-start', end && 'tb-end');
 
@@ -534,7 +557,7 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   // 「全部文件」里的一个文件（图片、PDF、音视频的文件视图，别的文件的信息页）：一行顶栏，面包屑或标签条、焦点栏的视图的工具、···（FileBar.tsx；用户 2026-12-16）
   if (nav.current?.kind === 'file' && !tabGone(nav.current, ws)) return <FileTopbar slug={nav.current.slug} left={leftControls} tabbed={tabbed} sideBySide={sideBySide} pane={given} place={place} />;
   // 扩展的网页：单栏时没有顶栏（上面）；分屏时这一栏照样有一条（只有展开按钮、标签条），两条顶栏一样高
-  if (entryKey && provided) return desktopFrame || tabbed || sideBySide ? <header className={cls('topbar tb-web', place, tabbed && 'tb-tabbed', sideBySide && 'tb-split')}><div className="tb-left">{leftControls}{tabbed && <TabBar pane={given} />}</div></header> : null;
+  if (entryKey && provided) return desktopFrame || mini || tabbed || sideBySide ? <header className={cls('topbar tb-web', place, tabbed && 'tb-tabbed', sideBySide && 'tb-split')}><div className="tb-left">{leftControls}{tabbed && <TabBar pane={given} />}</div></header> : null;
   if (!current || !report || report.kind !== 'folder') return <header className={cls('topbar', place, tabbed && 'tb-tabbed', sideBySide && 'tb-split')}><div className="tb-left">{leftControls}{tabbed && <TabBar pane={given} />}</div></header>;
 
   // 文件夹里的文档（docs/folders.md）：顶栏是它的名字（点它回到顶部）、收藏（3f：添加的文件夹里的文档都能收藏，旧版文档、单独打开的文件没有）和一个「更多」：
@@ -697,6 +720,8 @@ function PaneTopbar({ given }: { given?: PaneId }) {
           {!dataFolder && report.format !== 'web-html' && chip && <DataTools bar={NO_BAR} label={t('视图')} extra={chip} />}
         </>}
         {(sourceLocked || (!face && readOnly && !(workbook && !tabbed))) && <span className="tb-readonly" data-tip={face || fell ? sourceTip : readOnlyTip}><Icon name="eye" />{t('只读')}</span>}
+        {/* 「N 个引用」（0.5.2 双链）：添加的文件夹里的文档（能收藏的那些：单独打开的文件、旧版工作区的文档没有），所有格式 */}
+        {starred && <BacklinksButton of={{ folder: report.workspace!, slug: current }} />}
         <AnnotateButton />
         <ExtensionSlot name="topbar-end" active={focused} />
         {starred && <button className={cls('icon-btn', fav && 'on')} data-tip={fav ? t('取消收藏') : t('收藏')} aria-label={t('收藏')} aria-pressed={fav} onClick={() => toggleFavorite(current)}>
@@ -718,7 +743,16 @@ function PaneTopbar({ given }: { given?: PaneId }) {
               gallery: documentView && !face && !fell,
               what: report.format === 'gallery-legacy' ? t('这个文件夹在电脑上的位置') : undefined,
             }) : null;
-            const openMore = (groups: MoreGroups) => openMenu(e.currentTarget, moreEntries(paths, groups, folded), { placement: 'bottom-end', ownerKey: moreKey });
+            // 这篇的说明（0.5.2，features/report/DocNotice.tsx：原来是顶栏下面常驻的一行）：单独打开的文件「添加所在的文件夹」（被挡没被挡都有，提示是那个文件夹），
+            // 侧栏因为「显示的格式」不列它时「文件夹设置…」，都跟在「在文件夹中显示」后面；为什么（旁边的文件没显示、侧栏不列它的原因）在最底下，文件信息的下面
+            const button = e.currentTarget;
+            const state = fileStateOf(report, ws, Boolean(report.workspace && allFilesOf(treeStore.get(), report.workspace)));
+            const place: MenuEntry[] = [
+              ...(state.looseRoot ? [{ icon: 'folderInput' as const, label: t('添加所在的文件夹'), tip: state.looseRoot, onSelect: () => void addLooseFolder(state.looseRoot!) }] : []),
+              ...(state.settings ? [{ icon: 'settings' as const, label: t('文件夹设置…'), tip: t('附件位置、排除的路径、远程图片、允许联网'), onSelect: () => openFolderSettings(button, state.settings!, 'unlisted-folder-settings') }] : []),
+            ];
+            const stateFoot: MenuEntry[] = state.said ? [{ kind: 'foot', content: <FileStateLine said={state.said} /> }] : [];
+            const openMore = (groups: MoreGroups) => openMenu(button, moreEntries(paths, { ...groups, open: [...place, ...(groups.open ?? [])], facts: [...(groups.facts ?? []), ...stateFoot] }, folded), { placement: 'bottom-end', ownerKey: moreKey });
             const history = { icon: 'history' as const, label: t('历史版本'), tip: t('这份文档以前的样子，可以恢复到其中一版'), onSelect: () => openHistory(current) };
             // 隔离预览：文档自己的脚本在 Gallery 的页面上不运行（docs/render.md「The trusted page」），这里整篇在沙盒里只读显示、脚本照常运行。
             // 只在有用的时候出现（用户 2026-12-13：“我都直接打开了，为什么还要点隔离预览……只有在特定场景才有”）：文档里有 Gallery 不运行的脚本、行内事件或 javascript: 链接
@@ -754,7 +788,10 @@ function PaneTopbar({ given }: { given?: PaneId }) {
               return;
             }
             if (plainText) {
-              openMore({ copy: copyContent, reference, view: textEdits ? [history] : [], open: external, transfer: [...(live && jsonText === false ? [toSource()] : []), ...transfer], facts });
+              // JSON 显示着树（0.5.2）：「复制路径」正下方「展开层级 ›」（JsonLevels.tsx），页面说着树的层级（bar.levels）时才有
+              const levels = own && jsonText === false && ownBar?.levels && can('json-level', session)
+                ? [jsonLevelsEntry(paneSession, given ? bindPane(given).command : command)] : [];
+              openMore({ copy: copyContent, afterPath: levels, reference, view: textEdits ? [history] : [], open: external, transfer: [...(live && jsonText === false ? [toSource()] : []), ...transfer], facts });
               return;
             }
             if (report.format === 'gallery-legacy') {

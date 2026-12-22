@@ -8,6 +8,7 @@ import { closeTab, cycleTab } from './state/navigation';
 import { splitStore } from './state/split';
 import { closeSide, focusSide, swapSides, unsplit } from './state/splitNav';
 import { tabsStore } from './state/tabs';
+import { miniWindow } from './windowKind';
 
 /**
  * 桌面版的窗口里（docs/desktop.md「The page's interface」「Closing, quitting, shutting down」；计划 D3）：工作台接上外壳的两样东西，
@@ -17,7 +18,7 @@ import { tabsStore } from './state/tabs';
  *   都写进文件了外壳直接关，没有的外壳先问读者「仍然关闭」还是「取消」；
  * - onCommand：外壳菜单的三项只在工作台听着时才亮：
  *   「新建文档」（Ctrl/⌘+N）照侧栏头部的「新建」（文档种类的菜单，没有文件夹时「添加文件夹…」），
- *   「添加文件夹…」照「添加文件夹…」的卡片（沙盒里没有文件夹，不听），
+ *   「添加文件夹…」照「添加文件夹…」的卡片（沙盒里没有文件夹，不听；小窗口里没有侧栏，也不听：windowKind.ts），
  *   「检查更新…」打开设置里那张检查更新的卡片（Updates.tsx）。
  *   菜单从侧栏头部的「新建」按钮那里打开（侧栏收着时它探出来，和点那个按钮一样）；
  *   「视图」里的「返回」「前进」（Alt+← / Alt+→，macOS ⌘[ / ⌘]）走活动标签的一步（desktopNav.ts goStep；界面上没有这两个按钮，用户 2026-12-16），能去时才听，菜单项跟着亮、灰；
@@ -43,8 +44,11 @@ const shell = (): Shell | null => {
   return api && typeof api === 'object' ? api : null;
 };
 
-/** 菜单打开的东西从哪里出来：侧栏头部的「新建」按钮（一直在，侧栏收着时 openPopover 让侧栏探出来） */
-const anchor = () => document.querySelector<HTMLElement>('#sidebar .sb-new') ?? document.body;
+/**
+ * 菜单打开的东西从哪里出来：侧栏头部的「新建」按钮（一直在，侧栏收着时 openPopover 让侧栏探出来）；
+ * 小窗口里没有侧栏（windowKind.ts）：顶栏左头的返回箭头（Topbar.tsx，侧栏按钮原来的位置）
+ */
+const anchor = () => document.querySelector<HTMLElement>(miniWindow() ? '#tbBack' : '#sidebar .sb-new') ?? document.body;
 
 /** 接上外壳（App 启动时）；返回断开的函数 */
 export function followDesktop(): () => void {
@@ -73,11 +77,11 @@ export function followDesktop(): () => void {
     newOrAddFolder(anchor());
   }));
   stops.push(listen('check-updates', () => openUpdates()));
-  // 「添加文件夹…」：有文件夹这回事时才听（沙盒里没有）
+  // 「添加文件夹…」：有文件夹这回事时才听（沙盒里没有）；小窗口里不听（没有侧栏，菜单项灰着）
   let stopFolder: (() => void) | null = null;
   const followFolders = () => {
     const ws = workspaceStore.get();
-    const on = ws.foldersOn && !ws.sandbox;
+    const on = ws.foldersOn && !ws.sandbox && !miniWindow();
     if (on && !stopFolder) stopFolder = listen('add-folder', () => openFolderForm(anchor(), null));
     else if (!on && stopFolder) { stopFolder(); stopFolder = null; }
   };

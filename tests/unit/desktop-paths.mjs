@@ -47,6 +47,7 @@ const files = paths.appFiles(path.join(temporary, "data"));
 assert.deepEqual(files, {
   userData: path.join(temporary, "data", "desktop"),
   window: path.join(temporary, "data", "desktop", "window.json"),
+  miniWindow: path.join(temporary, "data", "desktop", "window-mini.json"),
   state: path.join(temporary, "data", "desktop", "desktop.json"),
   session: path.join(temporary, "data", "desktop", "session.json"),
   launcher: path.join(temporary, "data", "desktop", "gallery-launch.js"),
@@ -468,5 +469,46 @@ now += 1000;
 refused("refused again");
 assert.deepEqual(lines, ["refused 0", "refused 1", "refused 2", "security: 7 more refusals not logged", "refused again"], "a refusal asked again and again: a few lines and a count");
 rmSync(path.join(temporary, "logs"), { recursive: true, force: true });
+
+// The address a page may give the app to show in a window (0.5.2: galleryDesktop.openWindow, toMainWindow; rules.cjs workbenchAddress):
+// the workbench's own on the server, nothing else.
+{
+  const origin = "http://127.0.0.1:12660";
+  const ok = (address, label) => {
+    const answer = rules.workbenchAddress(address, origin);
+    assert.equal(answer.ok, true, `${label}: ${answer.why}`);
+    return answer.address;
+  };
+  const refused = (address, why, label = address) => {
+    const answer = rules.workbenchAddress(address, origin);
+    assert.equal(answer.ok, false, `${label}: refused`);
+    assert.match(answer.why, why, `${label}: ${answer.why}`);
+  };
+  assert.equal(ok(`${origin}/`, "the workbench"), `${origin}/`);
+  assert.equal(ok(`${origin}/#周报-abcdefgh`, "a document's #…"), `${origin}/#%E5%91%A8%E6%8A%A5-abcdefgh`, "written as the URL parser writes it");
+  assert.equal(ok(`${origin}/?handoff=ABCDEFGHIJKLMNOP#~fp-${"a".repeat(26)}/${"b".repeat(26)}`, "a tab handed over"), `${origin}/?handoff=ABCDEFGHIJKLMNOP#~fp-${"a".repeat(26)}/${"b".repeat(26)}`);
+  assert.equal(ok(`${origin}`, "no path: /"), `${origin}/`);
+  refused("http://127.0.0.1:12661/", /not the server's/, "another port");
+  refused("http://localhost:12660/", /not the server's/, "another name for it");
+  refused("https://github.com/Heycys/gallery", /not the server's/, "another site");
+  refused("file:///C:/Windows/win.ini", /not the server's/, "a file");
+  refused("javascript:alert(1)", /not the server's/, "javascript:");
+  refused("data:text/html,x", /not the server's/, "data:");
+  refused("about:blank", /not the server's/, "about:blank");
+  refused(`${origin}/__gallery/edit/file/x/report.html`, /not the workbench's path/, "a document's own file");
+  refused(`${origin}/__gallery/workspace/info`, /not the workbench's path/, "a route of the server's");
+  refused(`${origin}/index.html`, /not the workbench's path/, "another page of the server's");
+  refused(`${origin}//`, /not the workbench's path/, "//");
+  refused(`http://user:pass@127.0.0.1:12660/`, /user or password/, "a user and password");
+  refused(`${origin}/#a\nb`, /control characters/, "a newline");
+  refused(`${origin}/#a\u0000b`, /control characters/, "a NUL");
+  refused(`\t${origin}/`, /control characters/, "a tab before it");
+  refused(`${origin}/#${"x".repeat(rules.MOST_ADDRESS)}`, /longer than 8192/, "longer than 8192 characters");
+  assert.equal(rules.MOST_ADDRESS, 8192);
+  assert.equal(ok(`${origin}/#${"x".repeat(rules.MOST_ADDRESS - origin.length - 2)}`, "8192 characters").length, rules.MOST_ADDRESS);
+  refused("not an address", /not an address/);
+  for (const value of [null, undefined, 42, {}, ""]) refused(value, /no address/, `no address: ${JSON.stringify(value)}`);
+  for (const server of [null, "", undefined]) assert.equal(rules.workbenchAddress(`${origin}/`, server).ok, false, `no server (${server}): nothing`);
+}
 
 console.log("desktop-paths: ok");

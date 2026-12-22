@@ -42,19 +42,20 @@ export const indentable = (kind) => allows("indent") && indents(TOGGLES[kind]);
  * The block menu's 对齐与缩进 › for `units` (one block, or several selected), when they all take one
  * (kindOf(unit): its unit kind), or none: the three alignments (the one they share checked), then 增加缩进
  * and 减少缩进 (each a level for every one of them, disabled where none can go further), one undo step
- * each (look: the editor's change of classes). Where they do not all take an indent (a table's frame
+ * each (look: the editor's change of classes) that selects `select` again (the blocks the menu is of: a
+ * quote's, whose paragraphs `units` are; by default `units`). Where they do not all take an indent (a table's frame
  * has none) the row is 对齐 › with the three alignments alone.
  */
-export function alignRows(units, { kindOf, look }) {
+export function alignRows(units, { kindOf, look, select = units }) {
   if (units.length === 0 || !units.every((unit) => alignable(kindOf(unit)))) return [];
   const shared = units.every((unit) => alignOf(unit) === alignOf(units[0])) ? alignOf(units[0]) : null;
   const withIndent = units.every((unit) => indentable(kindOf(unit)));
   const levels = units.map(indentOf);
-  const indent = (step) => look(units, units.map((unit) => indentLook(Math.max(0, Math.min(INDENT_MOST, indentOf(unit) + step)))), units);
+  const indent = (step) => look(units, units.map((unit) => indentLook(Math.max(0, Math.min(INDENT_MOST, indentOf(unit) + step)))), select);
   return [{
     label: withIndent ? t("对齐与缩进") : t("对齐"), icon: ALIGN_ICONS.row,
     submenu: () => [
-      ...["left", "center", "right"].map((name) => ({ label: LABELS[name], icon: ALIGN_ICONS[name], current: shared === name, run: () => look(units, alignLook(name), units) })),
+      ...["left", "center", "right"].map((name) => ({ label: LABELS[name], icon: ALIGN_ICONS[name], current: shared === name, run: () => look(units, alignLook(name), select) })),
       ...(withIndent ? [
         { separator: true },
         { label: t("增加缩进"), icon: ALIGN_ICONS.indent, disabled: levels.every((level) => level >= INDENT_MOST), run: () => indent(1) },

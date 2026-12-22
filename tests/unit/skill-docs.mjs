@@ -22,6 +22,8 @@ import { GALLERYS_MARK, USERS_MARK } from "../../src/cli/page-check.mjs";
 import { looseLines } from "../../src/cli/gallery-file.mjs";
 import { ALIASES, COMMANDS, USAGE } from "../../src/cli/usage.mjs";
 import { jsonIn } from "../../src/shared/json-layout.mjs";
+import { visualReport } from "../../src/shared/visual/report.mjs";
+import { isVisualSource, visualInto } from "../../src/shared/visual/safe.mjs";
 import { rowSet, tableOf } from "../../src/render/kit/runtime/rows.js";
 import { BLOCK_TYPES, COMPONENTS, GLANCE } from "../../src/editor/components/registry.mjs";
 import { t } from "../../src/shared/i18n/index.mjs";
@@ -358,27 +360,31 @@ assert.ok(!/EACCES|sudo|Set-ExecutionPolicy|nodejs\.org/.test(skill), "the insta
 // 0.5.0: a document is a file in any folder; the commands of Gallery 0.4's workspaces are gone from the skill
 // but for the one sentence saying so and the migration of 0.4's workspaces.
 assert.ok(bootstrap.text.includes("Every command names a document by its file's path or an address the user gives: no workspace, slug, `--workspace` or `gallery init` (Gallery 0.4's)."), "SKILL.md's first section says commands take a file's path or an address, not 0.4's workspace and slug");
+// and extensions.md's "Moving an extension from Gallery 0.4" (0.5.2), whose table says what each command an old extension ran became.
+function withoutOldWays(text) {
+  return text.replace("no workspace, slug, `--workspace` or `gallery init` (Gallery 0.4's)", "").replace(/^## Moving an extension from Gallery 0\.4\n[\s\S]*?(?=^## )/m, "");
+}
 for (const file of ["SKILL.md", ...fs.readdirSync(placeOf("references")).map((name) => `references/${name}`)]) {
-  const text = read(file).replace("no workspace, slug, `--workspace` or `gallery init` (Gallery 0.4's)", "");
+  const text = withoutOldWays(read(file));
   assert.ok(!/gallery (init|trash|move|copy|link|column|workspaces)\b|--workspace\b|GALLERY_WORKSPACE/.test(text), `${file} names none of the commands 0.5.0 removed`);
 }
 assert.ok(!/prefer it even when|even when not named/i.test(skill), "the skill is used when the user names it");
 // The numbers the skill's rewrite of 2026-11-11 set: SKILL.md within 15 KB, five steps in its workflow, at most ten
-// "never", and the reading before a new document within 40 KB (41.5 KB now: below): SKILL.md and writing-html.md, the rest
+// "never", and the reading before a new document within 40 KB (41.7 KB now: below): SKILL.md and writing-html.md, the rest
 // read when a block or a chart needs it (the example, charts-and-figures.md, the other references). 15.5 KB since
 // 2026-12-06: the short section "Markdown in a local folder" the user asked for,
 // its details in references/local-folders.md; nothing else grew.
 // The rewrite for 0.5.0 (files in folders, 2026-12-09) stayed within it. The reading before a new document is 41.5 KB since
 // 2026-12-14 (T5 "Markdown into Gallery without loss", L6b): writing-html.md's footnote line (L2a, which filled the 40 KB) and
 // about 1.1 KB for a document's properties, a to-do among plain items and a quote's type, what a Markdown file converted into a
-// Gallery document holds; SKILL.md did not grow.
+// Gallery document holds; SKILL.md did not grow. 41.7 KB since 2026-12-20 (052-view-state, after the typed callout and the reading-state sentence both landed): the sentence that says what a reader folds, opens or resizes never reaches the file.
 const bytesOf = (file) => Buffer.byteLength(read(file));
 assert.ok(bytesOf("SKILL.md") <= 15_500, `SKILL.md is ${bytesOf("SKILL.md")} bytes: within 15.5 KB, the Agent's reading before every task`);
 assert.ok((skill.match(/never/gi) ?? []).length <= 10, `SKILL.md has ${(skill.match(/never/gi) ?? []).length} "never": at most 10, the rules that need judgment; what a tool checks or fixes is its check's to say`);
 {
   const steps = sectionOf(skill, "## Workflow").text.split("\n").filter((line) => /^\d+\. /.test(line));
   assert.deepEqual(steps.map((line) => /^\d+\. \*\*([^*]+)\*\*/.exec(line)?.[1]), ["Read the rules:", "Create it, send the address.", "Write the file.", "Check.", "Hand over"], "the workflow is five steps");
-  assert.ok(bytesOf("SKILL.md") + bytesOf("references/writing-html.md") <= 41_500, `the reading before a new document: SKILL.md ${bytesOf("SKILL.md")} + writing-html.md ${bytesOf("references/writing-html.md")} bytes, within 41.5 KB`);
+  assert.ok(bytesOf("SKILL.md") + bytesOf("references/writing-html.md") <= 41_700, `the reading before a new document: SKILL.md ${bytesOf("SKILL.md")} + writing-html.md ${bytesOf("references/writing-html.md")} bytes, within 41.7 KB`);
   assert.ok(skill.includes("(it shows every block once; do not read it through)"), "the example report is opened for the markup of one block, not read through");
 }
 // The rule on what an Agent may add: a document's own content in doc.html, and a feature the user asks for, small
@@ -792,7 +798,7 @@ try {
     assert.ok(sections.includes(parts[0].rule), `row ${parts[0].row} of "Blocks at a glance": no section "${parts[0].rule}" in references/writing-html.md`);
     assert.equal(new Set(parts.map((part) => part.rule)).size, 1, `the parts of row ${parts[0].row} of "Blocks at a glance" name one section`);
   }
-  const NO_ROW = ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "githubAlert", "obsidianCallout"]; // the headings' one row is their component's own part (heading5 and heading6 a Markdown page's alone); a Markdown page's 提示块 is its file's syntax, never a document's HTML
+  const NO_ROW = ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "obsidianCallout", "visual"]; // the headings' one row is their component's own part (heading5 and heading6 a Markdown page's alone); a Markdown page's 提示块 is its file's syntax, never a document's HTML; a 可视化块 is a code block's (references/local-folders.md teaches its fence: a document writes its figure or whole block as it is)
   const NO_CLASS_SAID = ["dialog", "math"]; // natural HTML, which the row says as an Agent writes it: `<dialog id="x">`, `<p>\[…\]</p>`
   const NO_TAG_SAID = ["math"];
   for (const [type, spec] of Object.entries(BLOCK_TYPES)) {
@@ -814,9 +820,9 @@ try {
 // lines, and each option the span gives one its usage names: a command an Agent copies runs.
 {
   for (const file of ["SKILL.md", ...walk("references")]) {
-    // The sentence of SKILL.md naming Gallery 0.4's `gallery init` as gone (above) names no command to run: init is none of
-    // gallery's (usage.mjs's COMMANDS).
-    for (const [, span] of read(file).replace("no workspace, slug, `--workspace` or `gallery init` (Gallery 0.4's)", "").matchAll(/`(gallery [^`]+)`/g)) {
+    // The sentence of SKILL.md naming Gallery 0.4's `gallery init` as gone, and the table of extensions.md saying what 0.4's commands
+    // became (above), name no command to run: init and workspaces are none of gallery's (usage.mjs's COMMANDS).
+    for (const [, span] of withoutOldWays(read(file)).matchAll(/`(gallery [^`]+)`/g)) {
       const [, word, rest = ""] = /^gallery (\S+)(?: (.*))?$/.exec(span) ?? [];
       if (!word || !/^[a-z]+$/.test(word)) continue; // gallery *, gallery <command>
       const command = ALIASES[word] ?? word;
@@ -841,7 +847,7 @@ try {
   const newCommand = read("src/cli/gallery-file.mjs");
   assert.ok(newCommand.includes("（本地文件夹 ${named.folder.root}）") && looseLines("x.html")[0].startsWith("提示：x.html 不在已经添加的文件夹里"), "gallery new says（本地文件夹 …） of a file in a folder, and a 提示 line of one in none");
   const created = skill.slice(skill.indexOf("2. **Create it, send the address.**"), skill.indexOf("3. **Write the file.**"));
-  assert.ok(created.includes("Only a `提示：` line naming `gallery folder add <dir>` says the file is in no sidebar folder (单独打开的文件)") && created.includes("`（本地文件夹 …）` after its path: in one."), "step 2 says a file is outside the sidebar only by the 提示 line, and in it by the（本地文件夹 …）");
+  assert.ok(created.includes("Only a `提示：` line naming `gallery folder add <dir>` says the file is in no sidebar folder (listed under 临时文件)") && created.includes("`（本地文件夹 …）` after its path: in one."), "step 2 says a file is outside the sidebar only by the 提示 line, and in it by the（本地文件夹 …）");
   assert.ok(revising.includes("each `text` the user's request on the `quote` it is anchored to, above 写作偏好 (references/local-folders.md)"), "a 批注 is the user's request, above 写作偏好");
   assert.ok(step4.includes("(a `.json` or `.yaml` too: it reads the syntax, so no parser of your own)"), "the other formats are checked by gallery check, which reads JSON and YAML: said in step 4, where the Agent checks (G10's third run)");
   const folders = read("references/local-folders.md");
@@ -880,6 +886,31 @@ try {
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }
+}
+
+// local-folders.md's visual block (0.5.2; docs/render.md "A visual block's sanitizer"): each ```gallery fence it writes as an example is
+// drawn whole, by the sanitizer on the server (what gallery check says: visualReport) and by the page's (visualInto on a jsdom
+// frame) alike, nothing left out and within the bounds, so an Agent that copies it writes nothing the page drops; the skill teaches
+// no `gallery-card` fence nor ChatGPT's card tags (a card a reader pastes is the user's: gallery check says it is, in a note).
+{
+  const folders = read("references/local-folders.md");
+  const visual = folders.slice(folders.indexOf("- A visual block is "), folders.indexOf("- The user's open page takes your write in"));
+  assert.ok(visual.length > 1500 && visual.length < 3200, `local-folders.md's visual block is about 2,000 characters (${visual.length})`);
+  const fences = [...visual.matchAll(/^( *)```gallery\n([\s\S]*?)\n\1```$/gm)].map(([, indent, body]) => body.split("\n").map((line) => line.slice(indent.length)).join("\n"));
+  assert.ok(fences.length >= 1, "local-folders.md's visual block has its example");
+  const { window } = new JSDOM("<!doctype html><body></body>");
+  for (const [at, source] of fences.entries()) {
+    assert.ok(isVisualSource(source) && source.trimStart().startsWith("<"), `example ${at + 1} starts with <`);
+    assert.deepEqual(visualReport(source), { dropped: [], limited: null }, `example ${at + 1}: gallery check says nothing of it`);
+    const frame = window.document.createElement("div");
+    frame.setAttribute("data-doc-visual", String(at));
+    window.document.body.append(frame);
+    assert.deepEqual(visualInto(frame, source, { prefix: `gv${at}-` }), { dropped: [], limited: null }, `example ${at + 1}: the page draws it whole`);
+    assert.ok(frame.querySelector("style") && frame.querySelector(".stat"), `example ${at + 1} is drawn`);
+  }
+  for (const said of ["`var(--doc-text)`", "`position: fixed`", "`gallery check` names each", "`</>`", "256 KB, 5,000 elements or 64 levels", "its one export is a Word file"]) assert.ok(folders.includes(said), `local-folders.md says ${said}`);
+  assert.ok(!folders.includes("gallery-card") && !read("SKILL.md").includes("gallery-card") && !folders.includes("<card"), "the skill teaches no gallery-card fence nor ChatGPT's card tags");
+  assert.ok(!folders.includes("no export"), "a Markdown file's export is said as it is, not as none");
 }
 
 // The Agent's documents are each read whole by one Read (the tool's cap is 25,000 tokens, about 60,000

@@ -47,7 +47,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               without. What is hidden goes from "/", 在下方新建 and the handle's grid and nothing else
 //               (page/offered.mjs); its blocks, its Markdown shortcut and "Blocks at a glance" stay.
 //   units       the unit kinds it defines (blocks the reader selects, moves and deletes):
-//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, last?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, colorsBy?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, emptyWaits?, writtenEmpty?, fromWords?, replacedByFile?, selectable?, picture?, looked?, attributes?, read } }
+//               { [kind]: { name, icon?, match, chapter?, fixed?, block?, handle?, below?, last?, boxed?, beside?, inRow?, sharesHeight?, entersAfter?, resizable?, readerHeight?, copy?, clipboard?, sizes?, toggles?, colors?, colorDefaults?, colorsBy?, uncolored?, looksHeld?, removedEmpty?, turnsEmpty?, leadsChapter?, canHaveChildren?, emptyIsNothing?, emptyYields?, emptyWaits?, writtenEmpty?, fromWords?, replacedByFile?, selectable?, picture?, looked?, attributes?, read } }
 //               read: how gallery read writes a block of it (src/transfer/read-view.mjs, every kind has
 //               one: tests/unit/read.mjs): { name (what the view calls it), rows(node, view) (the default
 //               view's rows: read-rows.mjs), label?(node) (its name as it shows: 开头概括, 编号列表), title?(node,
@@ -81,7 +81,8 @@ import { t } from "../../shared/i18n/index.mjs";
 //               change no height outside it, and what stands beside the page follows such a block's size
 //               (annotate/); entersAfter: that Enter alone (a Sheet area); resizable: the elements of
 //               it whose edges resize (a selector: resize/ knows how each is dragged, and takes one of
-//               this kind that matches); features: the profile's features (src/shared/profiles.mjs) its
+//               this kind that matches); readerHeight: its height dragged the reader's (reading state:
+//               { now, set, hidden }, a code block's), not a size of its file's; features: the profile's features (src/shared/profiles.mjs) its
 //               alignment (`align`) and its sizes (`sizes`) are asked by, where they are its own and not every
 //               block's (a table's frame: tableAlign, tableSize); copy:
 //               "itself", copied as itself (as a card is) although no card; clipboard: how an element of
@@ -98,7 +99,12 @@ import { t } from "../../shared/i18n/index.mjs";
 //               颜色 › marks for it in place of 默认, a pick of it taking the class away; `colorsBy`: on a page whose profile has no
 //               colors (src/shared/profiles.mjs `color`), the families it takes all the same where the profile has the
 //               feature named, { [feature]: families }: a highlight block's background on a Markdown page,
-//               { highlightColor: ["background"] }); attributes: attributes it may set on
+//               { highlightColor: ["background"] }; `uncolored(element)`: one that takes none as it is now, its 颜色
+//               gone from its block menu: a callout of a type, drawn in its type's color); looksHeld: a block of blocks that takes
+//               no color, alignment or indent of its own, its block menu's 颜色 › and 对齐与缩进 › being those of the blocks it
+//               holds, a pick going to each of them (a whole list's items, a flowchart's nodes, a quote's paragraphs, a list in it
+//               its items: as 转换为 turns them, page/convert.mjs), on a page of block colors (its profile's `blockColor`: a
+//               Gallery document's; a Markdown page's menus stay as they are); attributes: attributes it may set on
 //               the page, each with the test of its values. icon: what its handle shows, for a
 //               kind no block type stands for (a type's own icon is its `types` entry's). removedEmpty:
 //               Backspace on the one empty block in it deletes it whole (a code block, a highlight block,
@@ -129,7 +135,8 @@ import { t } from "../../shared/i18n/index.mjs";
 //               picture: its block menu offers 下载为图片 (a PNG of the block as the page shows it:
 //               page/block-picture.mjs), which every whole block offers by its category; `name(element)`, where
 //               given, the words the picture's file is named by after the document's title (a figure's title,
-//               else its caption), "" for none (the block's name then).
+//               else its caption), "" for none (the block's name then); `of(element)`, where given, which of its
+//               blocks have one (a code block's 可视化块 alone: `pictured`).
 //               looked: false, a card or a whole block that gallery check never opens in a browser (an icon,
 //               whose value and place its quick checks hold whole: its picture draws nothing laid out); every
 //               other kind of those two categories it does, when added or changed (LOOKED).
@@ -189,7 +196,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               own. Every component's rules are tried in `rank` order, with the page's (PAGE below),
 //               and the first match wins: a rule ranked below the page's 80 goes before any control's,
 //               and is the one that can claim a button as its own.
-//   hosts       the kinds of text block it defines (data-ge-kind): { [kind]: { name, caps, tex?, wrapped?, parts?, opensBefore?, textFilters?, formula?, closed?, inner?, pictures?, lines?, blankSays?, placeholder?, untitled?, opensBody?, keepsSpaces? } }, caps
+//   hosts       the kinds of text block it defines (data-ge-kind): { [kind]: { name, caps, tex?, wrapped?, parts?, opensBefore?, textFilters?, formula?, closed?, inner?, pictures?, lines?, blankSays?, placeholder?, untitled?, opensBody?, keepsSpaces?, plainWithout? } }, caps
 //               ({ bound, blockLevel }) giving what such a text block can do (source/); opensBefore:
 //               Enter at its very start, with words in it, puts an empty paragraph before its block
 //               where it does not split, as one that splits does (typing/); textFilters: false, what
@@ -216,7 +223,10 @@ import { t } from "../../shared/i18n/index.mjs";
 //               follows the caret a new paragraph right below it (the page's title: typing/ enterBody);
 //               keepsSpaces: every space of its text is a word, its edges and runs as written (a code
 //               block's code, a formula's TeX, an HTML block's words), so the commits compare the file's
-//               words with the page's as they are, never as a format holds words (commitEdits `alike`)
+//               words with the page's as they are, never as a format holds words (commitEdits `alike`);
+//               plainWithout: a feature of the page's profile (src/shared/profiles.mjs FEATURES) without which it is plain
+//               words (`plain`, no links: an image's caption on a Markdown page, captionMarks; a disclosure's title, detailsTitleMarks),
+//               core.mjs prepareBlock making it so (the server's edit map knows no profile)
 //   placeholders  what an empty text block says while the caret is in it: { [part]: text }, part
 //               being a part of its shared description (src/shared/components/) whose element it is
 //               (placeholderOf); a heading's own is its type's `placeholder`, and a type's `placeholder:
@@ -283,10 +293,17 @@ import { t } from "../../shared/i18n/index.mjs";
 //               an Obsidian callout, which a quote's 类型 makes); turnsAs: the type a block of it shows as in
 //               转换为 (an Obsidian callout, a quote of its type: 引用块, its own in the grid); nests: false, none inside another of its
 //               kind; joins: false, a block turned into it never joins the one beside it; leadIcon: the
-//               icon a new one opens with; fromSelection: { label, icon, keys?, rank }, its row of the format bar's
+//               icon a new one opens with where the reader set none of their own (page/new-blocks.mjs: a highlight block's 💡, the reader's icon and color first); fromSelection: { label, icon, keys?, rank }, its row of the format bar's
 //               更多 (`keys`: its shortcut, as shortcut() reads one; `rank`: its place among such rows, the lower first), which makes a block of it from the selected
 //               text (its page object's `fromSelection`; offered where its page object's selectionTakes(host, range)
 //               says so, else where the text takes links and the page is a document's).
+//   reading     its blocks whose reading state the page keeps in this browser (page/view-state.mjs, 0.5.2: a
+//               code block's folds, wrapping and height, a disclosure's open, a callout's fold), a list of
+//               { match, says(element), file(element), own(element), apply(element, state), note?(element),
+//               attributes?, toggles? }: match a selector; says what its key is made of where it has no
+//               block id; file what its file says of each part; own the reader's where it is not the
+//               file's, or null; apply what is kept drawn; note its file's state marked as it first
+//               shows; attributes those a change of it is seen by; toggles seen by its toggle event
 //   entry       a chip in the text that opens something of it (a link to a detail card): { at, removed },
 //               at a selector, removed what the page says when Backspace or Delete beside it took it
 //               away whole (typing/code-edges.mjs), edged as inline code is
@@ -735,6 +752,11 @@ export const ownerOf = (element) => oneBlockOf(element) ?? HOST_COMPONENT[elemen
 /** The chips in a text that open something of a component and go whole by Backspace or Delete (`entry`), with what the page says then. */
 export const ENTRIES = COMPONENTS.map((component) => component.entry).filter(Boolean);
 
+// The blocks whose reading state the page keeps in this browser (0.5.2, page/view-state.mjs; docs/editor.md "Reading state"): each
+// component's `reading`, { match, says, file, own, apply, note?, attributes?, toggles? } (a code block's folds, wrapping and height,
+// a disclosure's open, an Obsidian callout's fold).
+export const READING = COMPONENTS.flatMap((component) => component.reading ?? []);
+
 /** Whether a block right after this element goes under it by Tab (`canHaveChildren`). */
 export const canHaveChildren = (element) => Boolean(UNITS[element.getAttribute("data-ge-unit-kind")]?.canHaveChildren);
 
@@ -939,9 +961,12 @@ export const isSelectable = (kind) => UNITS[kind]?.selectable !== false;
 
 /**
  * The unit kinds whose block menu offers 下载为图片: every whole block (整体块: a database, a block of the
- * report's own, a custom block), by its category, and those that say `picture` (a figure).
+ * report's own, a custom block), by its category, and those that say `picture` (a figure; a code block, of its 可视化块 alone).
  */
 export const PICTURED = new Set(Object.keys(UNITS).filter((kind) => UNIT_CATEGORY[kind] === "whole" || Boolean(UNITS[kind].picture)));
+
+/** Whether the block menu of `element`, a unit of `kind`, offers 下载为图片: its kind's (PICTURED), but for its blocks `picture.of` says have none. */
+export const pictured = (kind, element) => PICTURED.has(kind) && (typeof UNITS[kind]?.picture?.of !== "function" || Boolean(UNITS[kind].picture.of(element)));
 
 /**
  * The unit kinds gallery check opens in a browser when a block of one is added or changed since its last look
@@ -982,6 +1007,9 @@ export const ENTERS_AFTER = new Set([...BESIDE, ...flagged("entersAfter")]);
 
 /** The unit kinds whose edges resize (`resizable`: resize/). */
 export const RESIZABLE = flagged("resizable");
+
+/** The unit kinds whose height dragged is the reader's, not a size of the file's (`readerHeight`: { now, set, hidden }; resize/). */
+export const READER_HEIGHTS = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.readerHeight).map(([kind, unit]) => [kind, unit.readerHeight]));
 
 /** The elements those edges may belong to: their `resizable` selectors, as one. */
 export const RESIZABLE_AT = Object.values(UNITS).map((unit) => unit.resizable).filter(Boolean).join(", ");
@@ -1045,6 +1073,10 @@ export const COLOR_FAMILIES = Object.fromEntries(Object.entries(UNITS).filter(([
 export const COLOR_DEFAULTS = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.colorDefaults).map(([kind, unit]) => [kind, unit.colorDefaults]));
 /** The families of colors a unit kind takes on a page of no colors where its profile has a feature, by kind, then feature: those that say `colorsBy`. */
 export const COLORS_BY = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.colorsBy).map(([kind, unit]) => [kind, unit.colorsBy]));
+/** Whether a block of a kind that takes colors takes none as it is now (`uncolored(element)`: a callout of a type, drawn in its type's color). */
+export const uncolored = (kind, element) => Boolean(UNITS[kind]?.uncolored?.(element));
+/** The unit kinds whose colors, alignment and indent in the block menu are those of the blocks they hold: those that say `looksHeld` (a whole list, a flowchart, a quote). */
+export const LOOKS_HELD = new Set(Object.entries(UNITS).filter(([, unit]) => unit.looksHeld).map(([kind]) => kind));
 
 /** Classes a block may switch on the page, by unit kind: its own, then its colors' (the server allows the same). */
 export const TOGGLES = Object.fromEntries(Object.entries(UNITS).map(([kind, unit]) => [kind, [...(unit.toggles ?? []), ...(COLOR_FAMILIES[kind] ?? []).flatMap((family) => COLOR_CLASSES[family])]]).filter(([, names]) => names.length > 0));

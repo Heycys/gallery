@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { language, t } from '../../../../shared/i18n/index.mjs';
 import { Icon } from '../../components/Icon';
 import { toast } from '../../components/Toast';
 import { netHostsOf } from '../../../../shared/net-policy.mjs';
 import { askNetConsent } from './netConsent';
+import { IconThemes } from './IconThemes';
+import { NewCallout, NewCode, NewHighlight, RememberNewBlocks } from './NewBlockSettings';
 import { cls } from '../../lib/util';
 import * as api from '../../workspace/api';
 import type { BlockSetting, BothLanguages, ComponentSettings as Settings, PackageSetting, PackSetting } from '../../workspace/types';
@@ -43,6 +45,10 @@ import './preferences.css';
  * Gallery 自带的文档块，图表、看板、指标和默认关着的卡片、表格图表卡片，也算在这里，「Gallery 风格」只剩首页卡片：一个块算在哪个包里由服务器
  * 说（packages 的 pack，shared/components/installed.mjs 的 packOf），这里照着分；还没有块时也在，「0 个块」），和别的包一样有开关。钩子：.comp-packs、.comp-pack[data-pack]（.comp-pack-open 是点进去的那部分）、.comp-pack-add、.comp-import、
  * .comp-pack-view[data-pack]、.comp-back。
+ *
+ * 新建块的默认值（0.5.2 的 6.3，NewBlockSettings.tsx）：内置块那一组开头一行「自动记忆新建偏好」（.comp-remember，不是 .comp-row），
+ * 提示块、高亮块、代码块三行（.comp-row.comp-block.comp-more）像自定义块一样点一行展开（.comp-line > .comp-head，图标在按钮里），
+ * 展开后是新建时用的类型、背景和图标、显示不显示标题；右边的开关照旧是「在文档菜单里显示」。
  */
 
 // 清单写的两种语言：用界面的语言
@@ -245,7 +251,7 @@ function PackView({ pack, packages, icon, frozen, flip, allowNet, flipPack, back
         : t('这个块包装上后改过（{0}）：再装一次新版本时，改过的部分保持不变。', pack.changed.join(t('、')))}</div>}
       {packages.length > 0
         ? <>
-          <div className="comp-lead">{t('每个块右边的开关管 “/”和添加自定义块里提不提供它；点一行看它的说明和别的开关。')}</div>
+          <div className="comp-lead">{t('每个块右边的开关控制它是否出现在 “/” 和添加自定义块里，点开一行可以看说明和其他开关。')}</div>
           {packages.map((item) => <PackageRow key={item.id} item={item} icon={icon} frozen={frozen} flip={flip} allowNet={allowNet} />)}
         </>
         : <div className="comp-empty">{empty}</div>}
@@ -253,9 +259,32 @@ function PackView({ pack, packages, icon, frozen, flip, allowNet, flipPack, back
   );
 }
 
+// 点开后有新建默认值的内置块（NewBlockSettings.tsx）
+const NEW_BLOCK_DETAILS: Record<string, (item: BlockSetting) => ReactNode> = {
+  callout: (item) => <NewCallout plain={item.icon ?? null} />,
+  highlight: () => <NewHighlight />,
+  code: () => <NewCode />,
+};
+
 function BlockRow({ item, frozen, flip }: { item: BlockSetting; frozen: boolean; flip: (change: { id: string; hidden: boolean }) => void }) {
+  const [open, setOpen] = useState(false);
   const name = inUiLanguage(item.name);
   const tip = frozen ? t('改好 settings.json 之后才能改这里') : item.hideable ? undefined : t('这个块总在文档菜单里');
+  const details = NEW_BLOCK_DETAILS[item.id];
+  if (details) return (
+    <div className="comp-row comp-block comp-more" data-id={item.id} data-open={open ? '' : undefined}>
+      <div className="comp-line">
+        <button type="button" className="comp-head" aria-expanded={open} aria-description={t('新建时的样子')} onClick={() => setOpen(!open)}>
+          {/* 服务器自己的常量（编辑器的图标），不是用户内容 */}
+          {item.icon && <span className="comp-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: item.icon }} />}
+          <span className="comp-name">{name}</span>
+          <span className="comp-chev" aria-hidden="true"><Icon name="chevron" /></span>
+        </button>
+        <Toggle label={t('{0}：{1}', MENU, name)} on={!item.hidden} locked={!item.hideable || frozen} tip={tip} onChange={(on) => flip({ id: item.id, hidden: !on })} />
+      </div>
+      {open && <div className="comp-detail"><div className="comp-opts">{details(item)}</div></div>}
+    </div>
+  );
   return (
     <div className="comp-row comp-block" data-id={item.id}>
       {/* 服务器自己的常量（编辑器的图标），不是用户内容 */}
@@ -364,7 +393,7 @@ export function ComponentSettings() {
             ) : <>
               <h3 className="comp-group" data-setting="custom" tabIndex={-1}>{t('自定义块')}</h3>
               {settings.packs.length > 0
-                ? <div className="comp-lead">{t('自定义块按块包放：每个块包右边的开关管它的块在 “/”和添加自定义块里提不提供；点一个块包看它的块。')}</div>
+                ? <div className="comp-lead">{t('每个块包右边的开关控制它的块是否出现在 “/” 和添加自定义块里，点开块包可以看到它的块。')}</div>
                 : <div className="comp-empty">{t('Gallery 还没有自定义块：让 Agent 做一个，或导入一个块包，它们放在 ~/.gallery 的 components 文件夹里。')}</div>}
               <div className="comp-packs">
                 {settings.packs.map((one) => <PackCard key={one.id} pack={one} icon={settings.packageIcon} frozen={Boolean(settings.problem)} open={openPack} flipPack={flipPack} />)}
@@ -375,8 +404,10 @@ export function ComponentSettings() {
               </div>
               {importing && <ImportForm done={installed} />}
               <h3 className="comp-group" data-setting="builtin" tabIndex={-1}>{t('内置块')}</h3>
-              <div className="comp-lead">{t('每个块右边的开关是「在文档菜单里显示」：关掉的块不再出现在 “/”、在下方新建和手柄的网格里，已有的块照常。')}</div>
+              <RememberNewBlocks />
+              <div className="comp-lead">{t('每个块右边的开关控制它是否出现在 “/” 等菜单里，已有的块不受影响；可展开的块能设新建样式。')}</div>
               {settings.blocks.map((item) => <BlockRow key={item.id} item={item} frozen={Boolean(settings.problem)} flip={flip} />)}
+              <IconThemes />
             </>}
           </>
         )}

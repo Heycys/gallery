@@ -25,7 +25,7 @@ Each block by the name Gallery's menu gives it (the user's word for it), what yo
 | 多维表格 | `div.doc-database` › `<script type="application/json">` (its columns and views), then `<table>` (a row per record, `th[data-column]`) | | Databases |
 | 图片 | `<figure><img src="assets/…"><figcaption>`, or a lone `<img>` | `figure.doc-image` | Pictures |
 | 小字 | `<p class="doc-note">`, `span.doc-tab` at its right | | Kit blocks |
-| 提示块, 高亮块 | `div.doc-callout` holding `<p>`; `<aside>` | `aside.doc-panel` (one made in the preview a `div.doc-panel`, the same block) | Kit blocks |
+| 提示块, 高亮块 | `div.doc-callout` holding `<p>` (`data-callout`: note, tip, important, warning, caution); `<aside>` | `aside.doc-panel` (one made in the preview a `div.doc-panel`, the same block) | Kit blocks |
 | 步骤流程图 | `ol.doc-flow`, a step `<li><p><strong>…</strong></p>…</li>` | | Kit blocks |
 | 选项卡 | `<section data-doc-sheets="name">` holding a `<section>` per tab, starting with its heading, the tab's name | `section.doc-sheet-shell`: its row of tabs, a `div[data-doc-sheet]` per tab | Kit blocks |
 | 分栏 | `div.doc-columns` | | Kit blocks |
@@ -64,13 +64,13 @@ The kit draws list markers itself; a list with a class of its own keeps the brow
 
 A to-do among ordinary items is `<li data-md-task>` (`data-checked` once ticked: `<ul><li data-md-task data-checked>做完了</li><li>普通一项</li></ul>`); a list of nothing but to-dos is the 待办事项 above.
 
-A quote may have GitHub's type, `<blockquote data-md-alert="warning"><p>…</p></blockquote>` (`note`, `tip`, `important`, `warning`, `caution`), drawn with its icon and name; the reader changes it in the block menu's 类型. Leave an Obsidian callout (`<blockquote data-md-callout="tip">`, its title row first in it) as it is. Text set apart in Gallery's own way is a callout or a highlight panel ([Kit blocks](#kit-blocks)).
+A quote is only quoted words: it has no type. Leave an Obsidian callout (`<blockquote data-md-callout="tip">`, its title row first in it) as it is. Text set apart in Gallery's own way is a callout or a highlight panel ([Kit blocks](#kit-blocks)).
 
 In a line, `strong`, `em`, `u` (a red underline), `s`, `code`, `a`, `sub`, `sup` and `br` stay; `<mark>` becomes a yellow highlight, `<small>` gray text, `<kbd>` `<code>`, `<del>` `<s>`, `<ins>` `<u>`, `<q>` “quotes”, and a `<span style>` of a color, background, bold, italic or line the kit's nearest colors and formats (a `span` styled otherwise stays as written). An `<abbr>`'s `title` or a `<time>`'s `datetime` is dropped and named in the output: write it in the text.
 
 A formula is `\(…\)` in a sentence, or `\[…\]` as a paragraph of its own (a formula block); never `$…$`, and a `<` or `>` in it written `\lt`, `\gt`.
 
-A code block's title (`data-title`, or a `<figcaption>` beside it in a `<figure>`) names the file or what the code is for. On its `<pre>`, `data-line-start="38"` numbers its lines from 38, their range shown beside the title (leave it out of the title); `data-line-numbers="false"` drops the numbers; `data-folded-lines="3"` folds line 3's structure; `data-wrap="false"` keeps long lines whole, scrolling sideways (a directory tree, a log). The block's frame shows 40 lines and scrolls for the rest; `style="--doc-code-height: none"` on its `<pre>` shows every line.
+A code block's title (`data-title`, or a `<figcaption>` beside it in a `<figure>`) names the file or what the code is for. Keep a block's `doc-code--notitle`: the user hid its title row. On its `<pre>`, `data-line-start="38"` numbers its lines from 38, their range shown beside the title (leave it out of the title); `data-line-numbers="false"` drops the numbers; `data-folded-lines="3"` folds line 3's structure; `data-wrap="false"` keeps long lines whole, scrolling sideways (a directory tree, a log). The block's frame shows 40 lines and scrolls for the rest; `style="--doc-code-height: none"` on its `<pre>` shows every line. What you write of folds, wrapping and height (and `<details open>` on a 折叠列表) is where a reader starts: what they fold, open or resize stays in their browser and never reaches the file.
 
 ## Tables
 
@@ -102,7 +102,7 @@ The blocks HTML has no element for, written with the kit's classes as the exampl
 
 **Small text** (`p.doc-note`): a smaller line of text, a table's scope or unit line right above it for one. `span.doc-tab` puts the rest of the line at its right end.
 
-**Callout** (`div.doc-callout`): text set apart from the paragraphs; its words in a `<p>` in it, and a list or a code block after that where it needs one (`<div class="doc-callout"><p>…</p></div>`). **Highlight panel** (`<aside>`): blocks set apart on a light fill, an icon first if any.
+**Callout** (`div.doc-callout`): text set apart from the paragraphs; its words in a `<p>` in it, and a list or a code block after that where it needs one (`<div class="doc-callout"><p>…</p></div>`). Of no type it has Gallery's fill; `data-callout` gives it GitHub's type, `note`, `tip`, `important`, `warning` or `caution` (`<div class="doc-callout" data-callout="warning">`), drawn as GitHub draws an alert, its icon and name, no fill and no color class (a Markdown file writes it `> [!WARNING]`, one of no type `> [!callout]`); the reader changes it in the block menu's 类型. Not `blockquote data-md-alert`, which Gallery reads as this. **Highlight panel** (`<aside>`): blocks set apart on a light fill, an icon first if any.
 
 **A block's color** (颜色): a class on the block, not a `style`, of the colors gray, brown, orange, yellow, green, blue, purple, pink and red. A paragraph, a heading, a list item, a flowchart step or a file (on its `<figure>`) takes its words' color (`doc-text-<color>`), a fill (`doc-highlight-<color>`) or both; a disclosure, a code block (on its `<pre>`), a callout or a highlight panel a fill only; a table cell one of the two. Words in a line take theirs from `<mark>` or a `<span style>`.
 
@@ -144,5 +144,5 @@ The card draws the frame and the surface once: draw no second outer box inside i
 
 ## Keep what you did not write
 
-- Keep every class, `style` and `data-*` attribute you did not write: they hold the user's edits (sizes, colors, folds, crops, column widths, a flowchart's directions and widths) and each block's identity, its `data-block-id` ([SKILL.md](../SKILL.md#revising-a-document)).
+- Keep every class, `style` and `data-*` attribute you did not write: they hold the user's edits (sizes, colors, crops, column widths, a flowchart's directions and widths) and each block's identity, its `data-block-id` ([SKILL.md](../SKILL.md#revising-a-document)).
 - A whole block's or a figure's own tags, classes and styles stay as written; the user edits its words, not those inside an inline element of its own (a badge).

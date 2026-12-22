@@ -15,6 +15,7 @@ import { storedHead } from "../shared/sidebar-head.mjs";
 import { changeFavorites, readFavorites } from "../shared/favorites.mjs";
 import { openInEditor, openableFile } from "./external-editor.mjs";
 import { previewGrantFacts } from "../shared/preview-store.mjs";
+import { recentFacts } from "../shared/recent-files.mjs";
 import { reveal } from "./reveal.mjs";
 import { linkValue, ownAddress } from "../shared/web-links.mjs";
 import { layoutOf, slugPattern } from "../shared/places.mjs";
@@ -63,6 +64,8 @@ function folderDocumentFile(id, fileId) {
 const pageLang = pageLangOf;
 // The most a POST pack-install carries: a pack's zip of 24 MB in base64 (a larger one is installed by its path).
 const PACK_BODY = 32 * 1024 * 1024;
+// The most a POST icon-theme-install carries: a .vsix of 64 MB in base64 (src/server/icon-themes.mjs's limit of a package).
+const THEME_BODY = 90 * 1024 * 1024;
 
 /**
  * edits: the request checks (src/server/request-check.mjs: token, check, respond). library: the registered folders' documents by
@@ -76,14 +79,15 @@ const PACK_BODY = 32 * 1024 * 1024;
  * projects (src/server/projects.mjs access: folderSearch). presence: what the workbench tabs reported of what they have open
  * (./presence.mjs); one of its own when none is given. POST presence takes a tab's report, GET status gives them (gallery status).
  * folders: what the server does for 添加本地文件夹… ({ preview(root), pick({ title, start }), defaultFolder(), favorites? }:
- * src/server/folder-scan.mjs, folder-picker.mjs, default-folder.mjs, favorite-files.mjs).
+ * src/server/folder-scan.mjs, folder-picker.mjs, default-folder.mjs, favorite-files.mjs). iconThemes: 设置 › 组件列表 › 文件图标
+ * (src/server/icon-themes.mjs createIconThemes: list, current, page, use, remove, install); none, Gallery 原生 alone.
  * The custom pages, the extensions and the head are named by Gallery's own root (./../shared/gallery-paths.mjs internalWorkspace,
  * a path never made, whose places are the global ones: shared/places.mjs layoutOf).
  */
 // `trash`: the server's per-item limit and system bin (src/server/trash-policy.mjs fitsGallery and releaseTrashEntry,
 // src/server/system-trash.mjs systemTrash), handed in as the folders' hooks are: the workbench imports no server module
 // (tests/unit/boundaries.mjs). Without them a page always stays in Gallery's trash, and its entry is never deleted here.
-export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null }) {
+export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null, iconThemes = null }) {
   const root = internalWorkspace();
   // The custom pages thrown away: the data folder's trash/ (shared/places.mjs layoutOf's pageTrash).
   const pageTrashDirectory = () => layoutOf(root).pageTrash;
@@ -336,8 +340,8 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
     // and the folders'), the columns the extensions provide ([{ id, title, icon?, entries (a tree of { id, title, icon?, url?,
     // children? }), count, error? (said(): why the file does not read, with no entries) }]: shared/extensions.mjs), whether this
     // is a sandbox, 收藏, and the local folders (docs/folders.md: whether they are on, shared/folders.mjs foldersEnabled, and what
-    // each registered one's column says, { name, root, there }; the files opened by themselves, listed under 单独打开的文件; the
-    // default folder: unifiedFacts; none in the sandbox).
+    // each registered one's column says, { name, root, there }; the files opened by themselves, listed under 临时文件; the
+    // default folder: unifiedFacts; none in the sandbox), and the file icon theme in use ({ id, stamp }: GET icon-theme reads it).
     async outline() {
       const { outline: { version, groups } } = await outlineNow();
       const [pages, trash, provided] = await Promise.all([listPages(root), listedTrash(), listExtensions(root)]);
@@ -347,10 +351,15 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       // Sidebar rows are lazy. Include collisions even if the second file is hidden or its folder is slow.
       const addresses = local.on && library?.pageAddresses?.(Object.keys(local.list));
       if (addresses) local.pageConflicts = addresses.conflicts;
-      // The preview grants (the media plan's P7: a picture, a PDF, a sound, a video opened by its path in no folder), listed under
-      // 单独打开的文件 after the loose documents (shared/preview-store.mjs previewGrantFacts).
-      if (local.on) local.previews = previewGrantFacts();
-      return [200, { ok: true, outline: { version, groups }, pages, head, trash, extensions, sandbox: server.sandbox, favorites: await storedFavorites(), folders: local }];
+      // The preview grants (the media plan's P7: a picture, a PDF, a sound, a video opened by its path in no folder), and the
+      // sidebar's 临时文件, which lists the loose documents and the grants the user opened, the most recent first ({ limit, hidden, ids }:
+      // shared/recent-files.mjs recentFacts; the others are still the workbench's to open in a tab, never listed).
+      if (local.on) {
+        local.previews = previewGrantFacts();
+        local.recent = recentFacts();
+      }
+      const iconTheme = iconThemes?.current() ?? { id: "gallery", stamp: "" };
+      return [200, { ok: true, outline: { version, groups }, pages, head, trash, extensions, sandbox: server.sandbox, favorites: await storedFavorites(), folders: local, iconTheme: { id: iconTheme.id, stamp: iconTheme.stamp } }];
     },
     trash: async () => [200, { ok: true, entries: await listedTrash() }],
     // Whether the workbench shows the welcome tour as it opens (docs/workbench.md "The welcome tour"; shared/welcome.mjs): { show,
@@ -370,6 +379,11 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
     },
     // 设置 › 组件列表: the packages and the built-in blocks, each with its switches.
     components: async (query) => [200, { ok: true, ...components.read({ pack: query.get("pack") }) }],
+    // 设置 › 组件列表 › 文件图标 (gallery icon-theme list): the themes (Gallery 原生 first), the one in use (shared/icon-themes.mjs
+    // iconThemeList).
+    "icon-themes": async () => [200, { ok: true, ...(iconThemes?.list() ?? { themes: [{ id: "gallery", label: "Gallery 原生", builtin: true }], current: "gallery", stamp: "" }) }],
+    // A theme as the sidebar and the tabs draw it (?id=: shared/icon-themes.mjs pageTheme), null for Gallery 原生 or one not there.
+    "icon-theme": async (query) => [200, { ok: true, theme: iconThemes?.page(query.get("id") ?? "") ?? null }],
     // 复制底稿路径 of a custom page (?slug=&kind=page: the page's ⋯ menu): where its page.html is on this computer, as the system
     // writes a path (backslashes on Windows), the file an Agent edits.
     async source(query) {
@@ -383,22 +397,26 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
     // does first, then the most hits; each with how many times its text holds them and its first hits as snippets (docs/folders.md
     // "Search": each folder's index, read in the background from the first search on, a moment given it here). `doc` is what the
     // workbench lists them by (it has read no level of the folder maybe), `pending` how many documents are still to read (the
-    // workbench asks again while some are), `scanning` that a folder's first full read is still on its way (C1: 结果不完整).
+    // workbench asks again while some are), `scanning` that a folder's first full read is still on its way (C1: 结果不完整), `partial`
+    // that a folder's reads did not reach all of it (①: its documents there found by none; the panel says so, never asks again for it).
     async search(query) {
       const words = tidyQuery(query.get("q") ?? "");
       if (!words) return [200, { ok: true, results: [] }];
       const local = !server.sandbox && foldersEnabled() && projects.folderSearch ? await projects.folderSearch(words, { wait: 400 }) : { results: [], pending: 0 };
       const found = local.results.map((result) => ({ slug: `~${result.folder}/${result.doc.id}`, title: result.titled, count: result.count, hits: result.hits, doc: { ...result.doc, title: result.title, folder: result.folder } }));
       found.sort((a, b) => Number(b.title) - Number(a.title) || b.count - a.count);
-      return [200, { ok: true, results: found.slice(0, 50), ...(local.pending ? { pending: local.pending } : {}), ...(local.scanning ? { scanning: true } : {}) }];
+      return [200, { ok: true, results: found.slice(0, 50), ...(local.pending ? { pending: local.pending } : {}), ...(local.scanning ? { scanning: true } : {}), ...(local.partial ? { partial: true } : {}) }];
     },
     // 快速打开 (?q=&all=<folder ids>, A8; docs/folders.md "Quick open"): the local folders' files whose name or path holds the words
     // (each word, case alike: a file's name before its path), best first, at most 50 (?limit= fewer), each with the folder it is in:
     // `doc` its row where it has a record (what the workbench opens it by), else its `path` and `format` (the workbench opens it by
-    // its path). Only names are read: no index is waited for, so `pending` says a folder's registry was not open yet (the workbench
-    // asks again) and `cut` that a walk of the disk stopped at its limit. `all` names the folders whose 全部文件 are on there: their files with no
-    // record are listed too; with no words only those are warmed. `previews=1`: every other folder's pictures, PDFs, sounds and videos too
-    // (by their names, each with its `preview` kind: docs/folders.md "Previews"), warmed likewise.
+    // its path). Only names are read: no index is waited for, so `pending` says a folder's registry was not open yet, its first read or
+    // the walk of its names still on its way, or a folder did not answer in time (the workbench asks again), `cut` that a walk of the
+    // disk stopped at its limit, `more` that more answered than are listed and `partial` (①) as the search's; `roots` (2.1 of the 0.5.2
+    // file tree) each folder asked and how far ({ id, name, state: "waiting", "running", "partial", "complete", coverage? }: projects.mjs
+    // folderNames). `all` names the folders whose 全部文件 are on there: their files with no record are listed too; with no words only
+    // those are warmed. `previews=1`: every other folder's pictures, PDFs, sounds and videos too (by their names, each with its `preview`
+    // kind: docs/folders.md "Previews"), warmed likewise.
     async names(query) {
       const words = tidyQuery(query.get("q") ?? "");
       const all = new Set((query.get("all") ?? "").split(",").filter(Boolean));
@@ -407,7 +425,7 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       const local = !server.sandbox && foldersEnabled() && projects.folderNames ? await projects.folderNames(words, { all, previews, limit }) : { results: [], pending: false, cut: false };
       const found = local.results.map((result) => (result.doc ? { ...result, slug: `~${result.folder}/${result.doc.id}` } : result));
       found.sort((a, b) => b.score - a.score || a.name.length - b.name.length);
-      return [200, { ok: true, results: found.slice(0, limit), ...(local.pending ? { pending: true } : {}), ...(local.cut ? { cut: true } : {}) }];
+      return [200, { ok: true, results: found.slice(0, limit), ...(local.pending ? { pending: true } : {}), ...(local.cut ? { cut: true } : {}), ...(local.more || found.length > limit ? { more: true } : {}), ...(local.partial ? { partial: true } : {}), ...(local.roots?.length ? { roots: local.roots } : {}) }];
     },
   };
 
@@ -482,6 +500,20 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
         return [200, { ok: true, ...(await components.write(pack !== undefined ? { pack, enabled } : { id, hidden, shown, disabled, unlisted, net })) }];
       } catch (error) {
         return failure(409, "components", error);
+      }
+    },
+
+    // 设置 › 组件列表 › 文件图标's switches (gallery icon-theme use, off, remove): { use: <id> } (Gallery 原生: "gallery") the theme
+    // in use, or { remove: <id> } an imported one taken away (Gallery 原生 in its place where it was in use); the list as it is after.
+    async "icon-themes"({ use, remove }) {
+      if (!iconThemes) return failure(404, "unknown");
+      try {
+        const listed = typeof remove === "string" ? await iconThemes.remove(remove) : await iconThemes.use(typeof use === "string" ? use : "");
+        changed();
+        return [200, { ok: true, ...listed }];
+      } catch (error) {
+        if (!error.code) throw error;
+        return failure(409, error.code, error);
       }
     },
 
@@ -768,6 +800,24 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
           return failure(409, error.code, error);
         }
       }, { limit: PACK_BODY })(request, response);
+    }
+    // POST icon-theme-install (设置 › 组件列表 › 文件图标's 导入, gallery icon-theme import: src/server/icon-themes.mjs): { path } of a
+    // .vsix, a zip or an extension's folder on this computer, or { zip, name } a .vsix's bytes in base64 (选择 .vsix 文件…), { use }
+    // to use it at once; a larger body than a change's, checked and queued as any change, a refusal said with why (409).
+    if (request.method === "POST" && name === "icon-theme-install") {
+      return edits.respond(async (checkedRequest) => {
+        const checked = await edits.check(checkedRequest, THEME_BODY);
+        if (checked.error) return checked.error;
+        if (!iconThemes?.install) return failure(404, "unknown");
+        try {
+          const installed = await iconThemes.install(checked.body ?? {});
+          changed();
+          return [200, { ok: true, ...installed }];
+        } catch (error) {
+          if (!error.code) throw error;
+          return failure(409, error.code, error);
+        }
+      }, { limit: THEME_BODY })(request, response);
     }
     // POST todo (workspace.setTodo: the page's ./editor/page/todo-writes.mjs, a card's row of a folder's document by its file id:
     // 3e): checked as any change, { slug, items: [{ ref, done }] }, written by its folder's engine as one commit of the reader's

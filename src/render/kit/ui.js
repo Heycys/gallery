@@ -432,6 +432,12 @@ import { sayDisplay as say } from "./words.js";
     // Development-only preview tooling (the in-place text editor) never travels with an export.
     clone.querySelectorAll("[data-doc-dev]").forEach((node) => node.remove());
     [clone, ...clone.querySelectorAll("*")].forEach((node) => {
+      // The editor's properties of reading state (--ge-*: a code block's height the reader dragged, src/shared/code-view.mjs).
+      const style = node.getAttribute("style");
+      if (style?.includes("--ge-")) {
+        [...node.style].filter((name) => name.startsWith("--ge-")).forEach((name) => node.style.removeProperty(name));
+        if (!node.getAttribute("style")?.trim()) node.removeAttribute("style");
+      }
       // The editor marks (data-ge-*; data-rs-* before 2026-10-28, which a file may keep).
       const marks = [...node.attributes].filter(({ name }) => /^data-(?:ge|rs)-/.test(name));
       if (marks.length === 0) return;

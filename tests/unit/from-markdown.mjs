@@ -117,7 +117,7 @@ Equation: $$E=mc^2$$ and on.
     "      </tbody>",
     "    </table>",
     "  </div>",
-    '  <div class="doc-code" data-language="python"><div class="doc-code-title"></div><pre><code>print(1)</code></pre></div>',
+    '  <div class="doc-code doc-code--notitle" data-language="python"><div class="doc-code-title"></div><pre><code>print(1)</code></pre></div>',
     String.raw`  <p>\[</p>`,
     "  <p>After.</p>",
     String.raw`  <div class="doc-math-block">\[\begin{align}`,
@@ -237,10 +237,20 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     '<div class="doc-code" data-language="javascript"><div class="doc-code-title">src/x.js</div><pre><code>const a = 1;</code></pre></div>',
     '<div class="doc-code" data-language="python"><div class="doc-code-title">tools/a.py</div><pre><code>print(1)</code></pre></div>',
     "<p><strong>src/y.py</strong></p>",
-    '<div class="doc-code" data-language="python"><div class="doc-code-title"></div><pre><code>print(2)</code></pre></div>',
-    '<div class="doc-code" data-language="toml"><div class="doc-code-title"></div><pre><code>name = "x"</code></pre></div>',
-  ].join("\n"), "the fence's language, its title from its info string (the one convention: a bold line above it stays a paragraph)");
+    '<div class="doc-code doc-code--notitle" data-language="python"><div class="doc-code-title"></div><pre><code>print(2)</code></pre></div>',
+    '<div class="doc-code doc-code--notitle" data-language="toml"><div class="doc-code-title"></div><pre><code>name = "x"</code></pre></div>',
+  ].join("\n"), "the fence's language, its title from its info string (the one convention: a bold line above it stays a paragraph); a fence of no title one whose title row is hidden (0.5.2's notes 6.4)");
   assert.deepEqual(page.notes, []);
+  // What Gallery's copy writes of a titled block of no language (``` title="…": no language, the first word an attribute) and of a
+  // title holding a backtick (a fence of tildes), read back as the Markdown page reads them (the review of 2026-12-20).
+  const own = await convert('``` title="notes.txt"\n纯文字\n```\n\n~~~js title="a`b"\nx\n~~~\n');
+  assert.equal(own.main, [
+    '<div class="doc-code"><div class="doc-code-title">notes.txt</div><pre><code>纯文字</code></pre></div>',
+    '<div class="doc-code" data-language="javascript"><div class="doc-code-title">a`b</div><pre><code>x</code></pre></div>',
+  ].join("\n"), "a title with no language, and one of a backtick in a fence of tildes");
+  const pasted = (text) => fromMarkdown(text).map((block) => ({ type: block.type, ...block.props }));
+  assert.deepEqual(pasted('``` title="notes.txt"\n纯文字\n```'), [{ type: "code", title: "notes.txt" }], "pasted: a title with no language");
+  assert.deepEqual(pasted('~~~js title="a`b"\nx\n~~~'), [{ type: "code", language: "JavaScript", title: "a`b" }], "pasted: a backtick in a fence of tildes");
 }
 
 // ---------- headings and sections ----------
@@ -294,8 +304,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     "  <p>引用的第一行继续的一行</p>",
     "  <p>第二段</p>",
     "</blockquote>",
-    '<div class="doc-panel">',
-    '  <div class="doc-icon">⚠️</div>',
+    '<div class="doc-callout" data-callout="warning">',
     "  <p>小心这个。</p>",
     "</div>",
     '<details class="doc-details">',
@@ -305,7 +314,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     "  </div>",
     "</details>",
     "<p>第一行中文接着第二行，English words here.<br>硬换行之后<br>再一行。</p>",
-  ].join("\n"), "a quote's lazy line; GitHub's alert a highlight; <details> a disclosure; lines joined (no space between Chinese), hard breaks");
+  ].join("\n"), "a quote's lazy line; GitHub's alert the callout of its type (0.5.2); <details> a disclosure; lines joined (no space between Chinese), hard breaks");
   // A quote holds paragraphs alone: a list, code or a heading in one stands in place out of it (no
   // empty quote before it), the paragraphs after it a quote again, said; its heading starts no section.
   const held = await convert("> - 第一点\n> - 第二点\n>\n> 引用的结语\n\n> 开头\n>\n> ```sh\n> ls\n> ```\n>\n> ## 引用里的标题\n\n## 正文\n\n文字\n");
@@ -320,7 +329,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     "<blockquote>",
     "  <p>开头</p>",
     "</blockquote>",
-    '<div class="doc-code" data-language="bash"><div class="doc-code-title"></div><pre><code>ls</code></pre></div>',
+    '<div class="doc-code doc-code--notitle" data-language="bash"><div class="doc-code-title"></div><pre><code>ls</code></pre></div>',
     "<h2>引用里的标题</h2>",
     '<section class="doc-section">',
     "  <h2>正文</h2>",
@@ -401,7 +410,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     '<ol start="3">',
     "  <li>第三",
     "    <p>段落在项里。</p>",
-    '    <div class="doc-code" data-language="bash"><div class="doc-code-title"></div><pre><code>ls</code></pre></div>',
+    '    <div class="doc-code doc-code--notitle" data-language="bash"><div class="doc-code-title"></div><pre><code>ls</code></pre></div>',
     "  </li>",
     "  <li>第四",
     "    <ul>",
@@ -409,7 +418,7 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     "    </ul>",
     "  </li>",
     "</ol>",
-    '<div class="doc-code" data-language="bash"><div class="doc-code-title"></div><pre><code>pwd</code></pre></div>',
+    '<div class="doc-code doc-code--notitle" data-language="bash"><div class="doc-code-title"></div><pre><code>pwd</code></pre></div>',
     '<ol start="5">',
     "  <li>第五</li>",
     "</ol>",
@@ -472,10 +481,10 @@ Mail <me@example.com>, www.example.org and https://example.com/a.
     "  <li>b</li>",
     "  <li>c</li>",
     "</ol>",
-    '<div class="doc-code" data-language="mermaid"><div class="doc-code-title"></div><pre><code>graph TD',
+    '<div class="doc-code doc-code--notitle" data-language="mermaid"><div class="doc-code-title"></div><pre><code>graph TD',
     "  A --&gt; B",
     "  A --&gt; C</code></pre></div>",
-    '<div class="doc-code" data-language="mermaid"><div class="doc-code-title"></div><pre><code>flowchart LR',
+    '<div class="doc-code doc-code--notitle" data-language="mermaid"><div class="doc-code-title"></div><pre><code>flowchart LR',
     "  A --&gt;|是| B</code></pre></div>",
   ].join("\n"), "an HTML block kept as written; <script>, a comment and a lone <br> left out; a mermaid chain of steps a flow, any other mermaid its code");
   assert.deepEqual(page.notes.map(({ line, kind }) => [line, kind]), [[5, "html"], [24, "mermaid"], [30, "mermaid"]]);

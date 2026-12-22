@@ -5,6 +5,7 @@
    Order matters only where rules of the same weight reach the same element, so a file goes after
    the ones it must win over:
      code, math   before highlight: a panel's first and last blocks lose their outer margin
+     visual       after code: a visual block takes a code block's panel, title row and code off as it draws
      highlight    before flow: small text (.doc-note) in a panel keeps its own margins
      highlight    before columns, figure, table, callout and details: a component in a panel
                   keeps its own margins (a column's, a disclosure's and a detail card's edges
@@ -24,6 +25,7 @@
 @import "./math.css";
 @import "./mention.css";
 @import "./code.css";
+@import "./visual.css";
 @import "./highlight.css";
 @import "./flow.css";
 @import "./todo.css";

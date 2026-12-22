@@ -10,6 +10,7 @@ import { halfWritten } from "./source/whole.mjs";
 import { mappedView } from "./source/in-place/map.mjs";
 import { inPlacePut } from "./source/in-place/put.mjs";
 import { isNewDocument } from "./source/changes.mjs";
+import { MARKDOWN_REFS, withRefs } from "../shared/document-refs.mjs";
 
 // The seam between the edit service and what its documents are written in (stage P2a-1 of the local-folders work, 3.5;
 // docs/editor.md "Formats"): the service commits on a document's
@@ -81,8 +82,9 @@ export function rewroteOf(file, changes, splices) {
  * (retitledProperties) }): the property table's changes written there alone (`properties`, the edit service's handleProperties,
  * as a Markdown file's front matter's), the bar its pages draw again (`bar`), a review's baseline taking the reader's change
  * (`review.properties`), and the big title renamed by a commit or the workbench carried into its properties' title (`retitled`).
- * `dialectOf(slug)`: the folder's Markdown dialect as its page's edit map says it ({ obsidian }), which its quotes' 类型 lists
- * the types of (Obsidian's callouts in a vault, else GitHub's alerts: src/editor/page/profile.mjs quoteFamily).
+ * `dialectOf(slug)`: the folder's Markdown dialect as its page's edit map says it ({ obsidian }), whose callouts its copies
+ * as Markdown write (Obsidian's `[!warning]` in a vault, else GitHub's `[!WARNING]`, `[!callout]`: src/editor/page/profile.mjs
+ * quoteFamily; until 0.5.2 the types its quotes' 类型 listed too).
  */
 export function htmlFormat({ finish = (text) => text, header = true, stamp = null, accepts = null, interpretation = null, refsOf = null, carry = null, properties = null, dialectOf = null } = {}) {
   const shownTexts = new Map(); // source -> { text, changes }
@@ -706,9 +708,11 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
   };
   // `text` with each text block whose words are the engine's but for what the Markdown cannot keep as the engine made
   // them (`result`): the view's text, those blocks the engine's.
+  // (Its scans under a Markdown document's tests, MARKDOWN_REFS, as its commit's: also where it runs after a write's await, the
+  // property table's and resplice's, out of the service's steps; a cell of a picture of pics/ a block, as the page has it.)
   const shownOf = (view, result) => {
     if (view.text === result) return result;
-    const [mine, theirs] = [scan(view.text), scan(result)];
+    const [mine, theirs] = withRefs(MARKDOWN_REFS, () => [scan(view.text), scan(result)]);
     if (mine.blocks.length !== theirs.blocks.length) return view.text;
     const kinds = new Map((view.blocks ?? []).map((block) => [block.at, block.kind]));
     let text = "";
@@ -1052,6 +1056,12 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
     pictures: (src) => typeof src === "string" && src.length > 0 && src.length <= 2048 && !/[\u0000-\u001f\s"<>\\]/.test(src)
       && (/^https?:\/\/[^/]/i.test(src) || (!/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//"))),
     reviews: true, revert: true, handIn: false, components: false, notes: true, profile: "markdown", externalSeesIds: false,
+    /**
+     * What its references may name (./service.mjs refsOf, around each step): the old layout's tests, a picture in a table's cell
+     * any picture the .md names by a path from its folder (052-md-table-cells: ../shared/document-refs.mjs MARKDOWN_REFS), the
+     * same object for every document, its scans kept across requests as before.
+     */
+    refsOf: () => MARKDOWN_REFS,
     /**
      * Its 批注 (md-notes-server; docs/folders.md "Notes on a Markdown file"; the edit engine's createAnnotations takes it, ./service.mjs):
      * kept as a Gallery document's are, on the blocks of its view (their shadow ids, never in the .md), `kind` "markdown" in their

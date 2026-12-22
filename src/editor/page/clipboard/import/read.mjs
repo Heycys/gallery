@@ -1,11 +1,12 @@
 import { containsRichFormatting, htmlToBlocks, htmlToRichText, parseClipboardHTML } from "./html.mjs";
 import { filterWordContent, isWordContent } from "./office.mjs";
 import { mathifyRichText, mathifySpecs } from "./math.mjs";
-import { fromMarkdown } from "./markdown.mjs";
+import { cleanCitations, fromMarkdown, fromPastedMarkdown } from "./markdown.mjs";
 import { parseInlineMarkdown } from "./inline.mjs";
 import { vscodeLanguage } from "./languages.mjs";
 import { readYuque } from "./yuque.mjs";
 import { addressOf } from "../../links/address.mjs";
+import { badgeOf, cardRegions } from "../../../../shared/visual/cards.mjs";
 
 // What a paste from another program is: the clipboard read in this order, as block specs, one rich
 // text to go in at the caret, or plain text.
@@ -20,8 +21,11 @@ import { addressOf } from "../../links/address.mjs";
 //   - No HTML: several lines → Markdown (markdown.mjs); one line → inline Markdown (bold, links,
 //     addresses, formulas) when it has any, else plain text. A whole line that is a display formula
 //     (\[ … \]) → a formula block.
-// Also: an AI answer's cards (cards.mjs: ChatGPT's copy puts them as bare nested divs) highlight
-// blocks and columns; formulas AI answers copy (math.mjs, markdown.mjs, inline.mjs) and colors
+// Also: an AI answer's visual cards (0.5.2: ChatGPT's text/plain writes them as <card> tags, src/shared/visual/cards.mjs): text/
+// plain holding one is read as that text, whatever HTML is beside it (markdown.mjs fromPastedMarkdown: each card a visual block,
+// a code block of language gallery, or one of gallery-card holding it as written; a badge on its line colored bold words;
+// ChatGPT's citations taken out), and so is plain text with no HTML; an AI answer's cards of another copy (cards.mjs: ChatGPT's
+// copy puts them as bare nested divs) highlight blocks and columns; formulas AI answers copy (math.mjs, markdown.mjs, inline.mjs) and colors
 // (html.mjs `colors`: the nearest of the page's for Word, Google Docs and Notion, whose styles are
 // meant; else only the page's own); and first of all Yuque's (yuque.mjs): its document's nodes
 // (text/ne-inode, its HTML's <ne-clipboard>, text/lake) or its toolbar's Markdown.
@@ -107,9 +111,10 @@ function editorMarkdown({ text, language }, statuses) {
 }
 
 /**
- * Another program's content as { kind: "blocks", specs } | { kind: "rich", title } | { kind: "plain",
+ * Another program's content as { kind: "blocks", specs, failedCards? } | { kind: "rich", title } | { kind: "plain",
  * text } (read after the editor's own formats). `options.statuses`: its Markdown read with Obsidian's task statuses (a vault's page:
- * profile.mjs taskStatuses, markdown.mjs fromMarkdown).
+ * profile.mjs taskStatuses, markdown.mjs fromMarkdown). `failedCards`: how many of an AI answer's cards were kept as written
+ * (a gallery-card code block: the paste says so).
  */
 export function readExternal(data, options = {}) {
   // Yuque's (yuque.mjs): its document's structure, which its HTML says only in part, or its Markdown.
@@ -118,6 +123,12 @@ export function readExternal(data, options = {}) {
   const external = externalContent(data, options);
   const { text } = external;
   const convert = { colors: external.colors };
+  // An AI answer's cards in its text/plain (ChatGPT's): the whole of it read as that text, its HTML (cards of no structure
+  // of their own, the 2026-11-20 copies' bare divs) aside.
+  if (cardRegions(text).some((region) => region.kind === "card")) {
+    const answer = fromPastedMarkdown(text, { statuses: Boolean(options.statuses) });
+    if (answer.specs.length) return { kind: "blocks", specs: answer.specs, ...(answer.failed ? { failedCards: answer.failed } : {}) };
+  }
   const equation = EQUATION.exec(text)?.[1];
   if (equation?.trim()) return { kind: "blocks", specs: [{ type: "equation", title: [[equation]], props: {}, children: [] }] };
   const markdown = editorMarkdown(external, Boolean(options.statuses));
@@ -133,14 +144,18 @@ export function readExternal(data, options = {}) {
     return title.length ? { kind: "rich", title } : { kind: "plain", text };
   }
   if (multiline(text)) {
-    const specs = fromMarkdown(text, { statuses: Boolean(options.statuses) });
-    if (specs.length) return { kind: "blocks", specs };
+    const { specs, failed } = fromPastedMarkdown(text, { statuses: Boolean(options.statuses) });
+    if (specs.length) return { kind: "blocks", specs, ...(failed ? { failedCards: failed } : {}) };
   }
-  // One line: a whole display formula → a formula block; else inline Markdown (parseInlineMarkdown)
-  // when it makes anything, else plain text (an address alone stays text: the page may link it).
+  // One line: a whole display formula → a formula block; a badge alone (an AI answer's) its words bold in its color; else inline
+  // Markdown (parseInlineMarkdown, ChatGPT's citations taken out) when it makes anything, else plain text (an address alone stays
+  // text: the page may link it).
   const single = fromMarkdown(text);
   if (single.length === 1 && single[0].type === "equation") return { kind: "blocks", specs: single };
-  const title = parseInlineMarkdown(text);
+  const badge = badgeOf(text);
+  if (badge) return { kind: "rich", title: [[badge.words, [["b"], ["h", badge.color]]]] };
+  const line = cleanCitations(text);
+  const title = parseInlineMarkdown(line);
   if (title.some((piece) => piece[1]?.length) && !addressOf(text)) return { kind: "rich", title };
-  return { kind: "plain", text };
+  return { kind: "plain", text: line };
 }

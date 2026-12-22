@@ -5,6 +5,7 @@ import { captionOf } from "../media/parts.mjs";
 import { FILE_ICONS } from "./icons.mjs";
 import { fileParts, linkOf, newFile } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // 文件 on the page. A new file block (the
 // "/" menu's 文件, made from an empty block: convert.mjs; or a file pasted or dropped in that is no image) is a
@@ -78,7 +79,8 @@ export function create({ pages, fileUrl }) {
     return [
       { label: t("替换文件"), icon: ICONS.swap, run: () => setTimeout(() => pick(target)) },
       { label: t("下载"), icon: FILE_ICONS.download, run: () => download(target) },
-      { label: t("标题@caption"), icon: TOOL_ICONS.caption, run: () => setTimeout(() => media.caption(target)) },
+      // (No caption where the page's profile has none of a card's: a Markdown page's file block is its link alone, 052-md-links.)
+      ...(allows("cardParts") ? [{ label: t("标题@caption"), icon: TOOL_ICONS.caption, run: () => setTimeout(() => media.caption(target)) }] : []),
     ];
   }
 

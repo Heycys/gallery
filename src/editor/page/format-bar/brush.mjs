@@ -32,7 +32,8 @@ let effects = stored(KEY, {}, valid);
 // a text color, a background. Every other mark (bold, italic, strikethrough, code, a link, a formula) every page has.
 const FEATURE = { underline: "underline", underlineColor: "underline", underlineWeight: "underline", text: "color", highlight: "color" };
 
-// The highlights a page of no colors has (an Obsidian vault's Markdown: profile.mjs `highlight`, its ==…== of Obsidian's colours).
+// The highlights a page of highlights and no colors has (profile.mjs `highlight`: an Obsidian vault's Markdown before 052-md-marks, its
+// ==…== of Obsidian's colours).
 const VAULT_HIGHLIGHTS = ["red", "orange", "yellow", "green", "blue", "purple"];
 
 /**
@@ -78,7 +79,8 @@ export function currentEffects(has = hasMark) {
   return copy;
 }
 
-/** The brush as format changes ([[name, value]], marks.mjs formatRange), in a fixed order. */
+/** The brush as format changes ([[name, value]], marks.mjs formatRange), in a fixed order (an underline on a page of no underline
+ * looks, a Markdown page's, its plain one: formatRange). */
 export function effectChanges(of = effects) {
   const changes = [];
   for (const name of ["bold", "italic", "strike"]) if (of[name]) changes.push([name, true]);
@@ -96,6 +98,6 @@ export function describeEffects(of = currentEffects()) {
   if (of.strike) words.push(t("删除线"));
   if (of.text) words.push(colorName("text", of.text));
   if (of.highlight) words.push(colorName("highlight", of.highlight));
-  if (of.underline) words.push(lineName(of.underline));
+  if (of.underline) words.push(allows("underlineLooks") ? lineName(of.underline) : t("下划线"));
   return words.join(t("、"));
 }

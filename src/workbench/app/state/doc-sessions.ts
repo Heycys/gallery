@@ -95,6 +95,24 @@ export function swapWords(receipt: SaveReceipt, from: HandView, to: HandView): s
   return t('{0}里有字没写进文件，这个浏览器也没能留下它们（存储空间满了，或被禁用），先不在{1}编辑。等它们写进文件再试。', viewName(from), viewName(to));
 }
 
+/**
+ * 移到另一个窗口不移时（state/windowHandoff.ts moveToWindow：只有交接给 edit 才移）提示条说的话：where 是目标叫什么（新窗口、主窗口、新标签页），
+ * name 是标签的名字（「…」带着）。原因和 swapWords 一样分：grant 是 read 时，有字只留在这台电脑上（stored），或页面说不出它存到了哪一版；
+ * stay 照 shared/handover.mjs stayWhy（cards、late、waiting、page、lost）
+ */
+export function moveWords(receipt: SaveReceipt, grant: 'read' | 'stay', where: string, name: string): string {
+  if (grant === 'read') {
+    if (receipt.outcome === 'stored') return t('先不移到{0}：「{1}」还有改动只留在这台电脑上、没写进文件（连不上本地服务，或者文件一直在变）。等它们写进文件再试。', where, name);
+    return t('先不移到{0}：「{1}」的页面说不出它存到了哪一版，稍等一下再试。', where, name);
+  }
+  const why = stayWhy(receipt);
+  if (why === 'cards') return t('先不移到{0}：「{1}」里还有卡片上的改动没定，先在卡片上处理好再移。', where, name);
+  if (why === 'late') return t('先不移到{0}：「{1}」没有及时交出还在保存的改动，稍等一下再试。', where, name);
+  if (why === 'waiting') return t('先不移到{0}：「{1}」里有字还在等那一行读进来，稍等一下再试。', where, name);
+  if (why === 'page') return t('先不移到{0}：「{1}」里有字没能写进文件，还在页面上。先把它们存上或复制下来再移。', where, name);
+  return t('先不移到{0}：「{1}」里有字没写进文件，这个浏览器也没能留下它们（存储空间满了，或被禁用）。等它们写进文件再试。', where, name);
+}
+
 /** 交接的结果：handOver 的回执和问的时候离开的页面在不在编辑（shared/handover.mjs handGrant），只读时的原因 */
 export function handResult(receipt: SaveReceipt, { editing = true, shown = true }: { editing?: boolean; shown?: boolean } = {}) {
   const grant = handGrant(receipt, { editing, shown }) as 'edit' | 'read' | 'stay';

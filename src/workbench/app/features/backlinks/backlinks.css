@@ -1,0 +1,6 @@
+/* 「N 个引用」的来源列表（BacklinksButton.tsx BacklinkList，0.5.2 双链）：工作台的菜单，宽 320（同批注列表），按钮下方 8（Popover 自己留 4）。
+   一篇一行两行字（文件名、灰字所在路径），行首是文件图标；行多了在 384 高里滚动，「还有 N 篇」留在下面 */
+.menu.bl-list { width: 320px; margin-top: 4px; overflow: visible; }
+.bl-list .menu-scroll { max-height: 384px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollThumb) transparent; }
+.bl-list .menu-item { height: 44px; }
+.bl-list .mi-icon .theme-icon { width: 18px; height: 18px; }

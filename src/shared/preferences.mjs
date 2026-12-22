@@ -2,7 +2,7 @@ import { documentKey } from "./workspace-address.mjs";
 // The reader's preferences of Gallery's UI (the workbench's 设置): switches (and a width) kept in localStorage,
 // which the workbench and every report page share (one origin), so the page editor follows a change
 // at once (the storage event reaches every other page of the origin). Each has its default (off, but for
-// showChanges and its two below, and historyChanges) until changed.
+// showChanges and its two below, historyChanges, rememberNewBlocks and newCodeTitle) until changed.
 //   editFrame     显示编辑框: the dashed frame around the text being edited (editor/page/frame.mjs)
 //   quietNotices  减少通知: the notices of everyday operations (what was just done, how to go on) are not
 //                 shown, only what the reader must act on or would not know otherwise (editor/page/quiet.mjs)
@@ -25,6 +25,15 @@ import { documentKey } from "./workspace-address.mjs";
 //   formatBarOrder, formatBarOrderMarkdown  the buttons of the bar over selected words as the reader dragged them
 //                 (editor/page/format-bar/order.mjs: the bar's ids, then |, then those of its 更多), a Gallery document's and a
 //                 Markdown page's (their buttons are not the same), one for every document; "" (the default) the bar's own order
+//   rememberNewBlocks  自动记忆新建偏好 (设置 › 组件列表 › 内置块, 0.5.2's notes 6.3): on (the default), the reader's own picks
+//                 become the four below (editor/page/new-blocks.mjs): a callout's 类型 picked, any callout's; a highlight block's
+//                 color or icon changed while it is new and has no words yet. Off, nothing the reader does on a page changes them,
+//                 设置 still does
+//   newCallout    the type a new callout takes: "" none (Gallery's fill), one of GitHub's five, or one of an Obsidian vault's
+//                 types (picked there); where it is made it is turned into what that place has (src/shared/new-blocks.mjs)
+//   newHighlightColor, newHighlightIcon  a new highlight block's background ("" the default, else one of the nine) and its icon
+//                 ("💡" by default, "" none, an emoji or an icon of the 图标 tab; a picture of a document's folder is never kept)
+//   newCodeTitle  whether a new code block shows its title row (on: components/code/page.mjs newCode), 设置 alone changing it
 //
 // Whether the outline (目录, the top bar's 更多; editor/page/outline/) shows is no preference of the UI
 // but the report's, as what is folded in it is: switched on for one report, the others keep
@@ -40,7 +49,7 @@ import { KEYS, OLD_KEYS } from "./renamed-storage.mjs";
 
 const KEY = KEYS.preferences;
 /** The preferences, each with its default (a switch's false but 显示变更's, a width's 0). */
-export const PREFERENCES = { trashLimitMB: 100, editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false, imageBackdrop: "checker", formatBarOrder: "", formatBarOrderMarkdown: "" };
+export const PREFERENCES = { trashLimitMB: 100, editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false, imageBackdrop: "checker", formatBarOrder: "", formatBarOrderMarkdown: "", rememberNewBlocks: true, newCallout: "", newHighlightColor: "", newHighlightIcon: "💡", newCodeTitle: true };
 
 /** The key they are kept under (the page's head reads the outline's width and whether it is collapsed before it shows: editor/page/margin.mjs). */
 export const PREFERENCES_KEY = KEY;

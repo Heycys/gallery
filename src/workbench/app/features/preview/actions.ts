@@ -13,7 +13,7 @@ export async function openWithSystem(id: string, rel: string) {
   try {
     // 单独查看的一个文件（预览授权，媒体查看 P7）：它自己的路由，服务器先确认它还是授权时的那一个文件
     const answer = isPreviewGrantId(id) ? await api.grantAction(id, 'open-system') : await api.openExternalEditor({ folder: id, path: rel });
-    if (!answer.opened) toast(t('没能用默认程序打开：{0}', told(answer) ?? answer.why ?? ''), { duration: 6000, action: t('复制路径'), onAction: () => copyFolderPath(id, rel) });
+    if (!answer.opened) { const why = told(answer); toast(why ? t('没能用默认程序打开：{0}', why) : t('没能用默认程序打开'), { duration: 6000, action: t('复制路径'), onAction: () => copyFolderPath(id, rel) }); }
   } catch (error) {
     toast((error as Error).message || t('操作失败'), { duration: 6000 });
   }

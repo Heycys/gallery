@@ -37,6 +37,13 @@ electronFuses:
   onlyLoadAppFromAsar: true
   grantFileProtocolExtraPrivileges: false
 win:
+  # The document icons the installer's helper names in each type's DefaultIcon (resources/doc-icons/<name>.ico; made by
+  # desktop/scripts/make-doc-icons.mjs, as the .icns macOS's types name).
+  extraResources:
+    - from: build/doc-icons
+      to: doc-icons
+      filter:
+        - "*.ico"
   # The Node the installer carries is the OpenJS Foundation's, signed by it: not signed again (nor changed) with Gallery's own certificate.
   signExts:
     - "!node.exe"
@@ -60,46 +67,55 @@ mac:
   category: public.app-category.productivity
   # The files the system offers Gallery for (docs/desktop.md "Opening files from the system"): Info.plist's CFBundleDocumentTypes, an alternate
   # of each (rank Alternate: Finder's 打开方式 lists Gallery, no file's default program is changed by it; no UTI is declared: the
-  # extension alone is). Made of the format registry's open.associate by desktop/scripts/file-types.mjs --mac, held to it by
-  # tests/unit/desktop-assoc.mjs. No fileAssociations at the top or under win: electron-builder's NSIS would write each extension's default
+  # extension alone is), each with its document icon (build/doc-icons/<name>.icns, Finder's CFBundleTypeIconFile). Made of the
+  # format registry's open.associate by desktop/scripts/file-types.mjs --mac, held to it by tests/unit/desktop-assoc.mjs. No fileAssociations at the top or under win: electron-builder's NSIS would write each extension's default
   # program (and delete and write it again at every update); Windows's registration is Gallery's own, a candidate only (docs/desktop.md).
   fileAssociations:
     - ext: [md, markdown]
       name: Markdown document
       role: Editor
       rank: Alternate
+      icon: doc-icons/markdown
     - ext: [html, htm]
       name: HTML document
       role: Editor
       rank: Alternate
+      icon: doc-icons/html
     - ext: [csv]
       name: CSV table
       role: Editor
       rank: Alternate
+      icon: doc-icons/csv
     - ext: [tsv]
       name: TSV table
       role: Editor
       rank: Alternate
+      icon: doc-icons/tsv
     - ext: [jsonl, ndjson]
       name: JSON Lines data
       role: Editor
       rank: Alternate
+      icon: doc-icons/jsonl
     - ext: [txt]
       name: Text document
       role: Editor
       rank: Alternate
+      icon: doc-icons/txt
     - ext: [log]
       name: Log file
       role: Editor
       rank: Alternate
+      icon: doc-icons/log
     - ext: [json]
       name: JSON file
       role: Editor
       rank: Alternate
+      icon: doc-icons/json
     - ext: [yaml, yml]
       name: YAML file
       role: Editor
       rank: Alternate
+      icon: doc-icons/yaml
   # The hardened runtime, and what the Node the app carries (resources/node/bin/node) needs under it: it is signed with the app's
   # identity (binaries), with the same entitlements as the app's helpers (build/entitlements.mac.plist).
   hardenedRuntime: true

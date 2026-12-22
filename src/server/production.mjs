@@ -11,6 +11,7 @@ import { ensureDefaultFolder } from "./default-folder.mjs";
 import { installOfficialPacks } from "../shared/block-packs.mjs";
 import { followOnRead, followShipped } from "../shared/shipped-blocks.mjs";
 import { createProjects } from "./projects.mjs";
+import { installShippedIconThemes } from "./icon-themes.mjs";
 import { recoverAtStart } from "../migrations/index.mjs";
 import { serveStatic } from "./static.mjs";
 import { workbenchPolicy } from "./web-frame.mjs";
@@ -56,6 +57,8 @@ async function startServer({
   // Gallery's own packs installed (once each, then as this Gallery's: shared/block-packs.mjs), its blocks as
   // they were added brought up to this Gallery's, now and whenever the catalog reads them (shared/shipped-blocks.mjs).
   await installOfficialPacks(root, { log: (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`) });
+  // The file icon theme Gallery ships (Material Icon Theme), imported once into the asset folder, not used (./icon-themes.mjs).
+  await installShippedIconThemes({ log: (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`) });
   followOnRead(root, (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`));
   followShipped(root);
   // The default home page, once (src/editor/home-page.mjs), before the routes read the catalog. (What the page service keeps of its

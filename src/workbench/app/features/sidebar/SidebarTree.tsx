@@ -6,14 +6,14 @@ import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { currentEntry, navStore } from '../../state/navigation';
 import { updatesStore } from '../../state/updates';
-import { FAV, allFilesOf, setAllFiles, toggleSection, treeStore, type SectionKey } from '../../state/tree';
+import { FAV, TEMP, allFilesOf, sectionCollapsed, setAllFiles, toggleSection, treeStore, type SectionKey } from '../../state/tree';
 import { collapseFolderColumn, copyFolderPath, expandFolderColumn, folderColumnHasFolders, folderColumnOpen, removeFolderColumn, renameExtension, renameFolderColumn, revealFolderPath } from '../../workspace/commands';
 import { openFolderSettings } from './FolderSettings';
 import { columnPath, columnShown, columnTitle, workspaceStore } from '../../workspace/store';
 import type { Column } from '../../workspace/types';
 import { localFolderEntry, openFolderForm, unifiedNoFolders } from './FolderForm';
 import { FolderRows } from './SidebarFolder';
-import { LooseFiles } from './SidebarLoose';
+import { LooseFiles, tempRows, tempSectionEntries } from './SidebarLoose';
 import { folderNewEntries, openNewMenu } from './newMenu';
 import { ExtensionRows, extensionColumnMenuEntries } from './SidebarExtension';
 import { RenameInput, startRename, useRenaming } from './RenameInput';
@@ -24,7 +24,8 @@ import { OldColumnTag, OldLine, OldNote, oldPlaces, showsNote, type OldColumn } 
 import { migrationStore } from '../../state/migration';
 import { FavoriteFileRow, favoriteFileShown, useFavoriteFiles } from './SidebarFavorites';
 import { favoritesStore } from '../../state/favorites';
-import { isFolderEntry } from '../../../../shared/project-id.mjs';
+import { FOLDER_ENTRY, isFolderEntry } from '../../../../shared/project-id.mjs';
+import { revealRow } from '../../state/treeModel';
 import { t } from '../../../../shared/i18n/index.mjs';
 
 /**
@@ -33,9 +34,6 @@ import { t } from '../../../../shared/i18n/index.mjs';
  * 迁移的一节（OldSection）。新建在头部；回收区和写作偏好在底部的「设置」里；侧栏空白处的右键是 Gallery 的菜单（Sidebar.tsx 的 .sb-inner 上，blankMenu.tsx：添加文件夹…、导入为 Gallery 文档…、
  * 新建合集、全部折叠或全部展开，用户 2026-12-17）
  */
-/** 侧栏「单独打开的文件」那一组的键（折叠状态记在 state/tree.ts，和栏的一样） */
-const LOOSE_SECTION = 'loose-files';
-
 export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) => void }) {
   const ws = useStore(workspaceStore);
   const tree = useStore(treeStore);
@@ -62,9 +60,22 @@ export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) =>
   }, []);
   useFavoriteFiles();
   const favoriteFiles = useStore(favoritesStore, s => s.files);
+  // 「临时文件」（0.5.2）：最近打开的那几个，一个也没有、或整栏藏起来了时这一节不出现
+  const temp = ws.foldersOn && !ws.recent?.hidden ? tempRows(ws) : [];
 
-  // 打开文档时把它滚动到可见位置
+  // 打开文档时把它滚动到可见位置。本地文件夹一栏里的一篇按这一栏的行模型找（state/treeModel.ts revealRow）：导航刚展开了它上面的几层
+  // （revealNonce 变了：从搜索、地址、链接打开，新建的文件）时等它那一层读到再滚，至多 6 秒，换了文档就不等了；只是换了打开着的（点了侧栏的一行）只看现在的。
+  // 扩展的栏、「临时文件」里的行不在模型里，照旧在页面上找
+  const revealedAt = useRef(revealNonce);
   useEffect(() => {
+    const revealed = revealedAt.current !== revealNonce;
+    revealedAt.current = revealNonce;
+    const item = folderItemOf(current);
+    if (item) {
+      let stopped = false;
+      void revealRow(item.column, { key: `doc:${item.doc}` }, { wait: revealed ? REVEAL_WAIT : 0, stop: () => stopped });
+      return () => { stopped = true; };
+    }
     scrollRef.current?.querySelector(`.row[data-id="${CSS.escape(current ?? '')}"]:is([data-scope="ext"], [data-scope="folder"])`)?.scrollIntoView({ block: 'nearest' });
   }, [current, revealNonce]);
 
@@ -100,9 +111,8 @@ export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) =>
             // 文件夹的栏（docs/folders.md）：按磁盘上的文件夹列出，条目不在目录里（SidebarFolder.tsx）
             if (column.folder) {
               return (
-                <Section key={column.id} sectionKey={column.id} column={column} label={columnTitle(column, ws)} path={columnPath(column, ws)} collapsed={!!tree.collapsedSections[column.id]} updated={Object.keys(unseen).some(key => key.startsWith(`~${column.folder}/`) && key !== current)}
-                  tag={allFilesOf(tree, column.folder) ? <AllFilesTag id={column.folder} /> : undefined}>
-                  <FolderRows id={column.folder} info={ws.folders[column.folder]} expanded={tree.expanded} current={current} />
+                <Section key={column.id} sectionKey={column.id} column={column} label={columnTitle(column, ws)} path={columnPath(column, ws)} collapsed={!!tree.collapsedSections[column.id]} updated={Object.keys(unseen).some(key => key.startsWith(`~${column.folder}/`) && key !== current)}>
+                  <FolderRows id={column.folder} info={ws.folders[column.folder]} current={current} label={columnTitle(column, ws)} />
                 </Section>
               );
             }
@@ -123,10 +133,12 @@ export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) =>
               <button type="button" className="sb-add-folder" onClick={e => openFolderForm(e.currentTarget, null, 'sidebar-add-folder')}>{t('添加文件夹…')}</button>
             </div>
           )}
-          {/* 单独打开的文件（2b：gallery open/new 了一个不在任何添加的文件夹里的 .html）：有的时候才出现，在各栏的后面（SidebarFolder.tsx LooseRows）；
-              单独查看的图片、PDF、音视频（预览授权，媒体查看 P7，SidebarPreviews.tsx）合在一起排、超过 10 行折叠（SidebarLoose.tsx，loose-fold） */}
-          {ws.foldersOn && ((ws.loose?.length ?? 0) > 0 || (ws.previews?.length ?? 0) > 0) && (
-            <Section sectionKey={LOOSE_SECTION} label={t('单独打开的文件')} collapsed={!!tree.collapsedSections[LOOSE_SECTION]} updated={(ws.loose ?? []).some(id => Object.keys(unseen).some(key => key.startsWith(`~${id}/`) && key !== current))}>
+          {/* 临时文件（0.5.2，排查记录 3.3；0.5.2 以前叫「单独打开的文件」）：用户打开过的、不在任何添加的文件夹里的文档（2b，SidebarFolder.tsx LooseRows）和
+              单独查看的图片、PDF、音视频（预览授权，媒体查看 P7，SidebarPreviews.tsx），最近打开的在前、最多上限个（SidebarLoose.tsx，loose-fold）。
+              在各栏的后面、侧栏底部，默认收着只显示标题；标题的右键是隐藏临时文件、设置上限数量 */}
+          {temp.length > 0 && (
+            <Section sectionKey={TEMP} label={t('临时文件')} collapsed={sectionCollapsed(tree, TEMP)} menu={tempSectionEntries}
+              updated={temp.some(row => !row.grant && Object.keys(unseen).some(key => key.startsWith(`~${row.key}/`) && key !== current))}>
               <LooseFiles current={current} />
             </Section>
           )}
@@ -135,6 +147,19 @@ export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) =>
       <div className="drop-line" ref={lineRef} />
     </div>
   );
+}
+
+/** 打开着的这一篇等它那一行画出来最多多久（导航刚展开了它上面的几层时） */
+const REVEAL_WAIT = 6000;
+
+/** 打开着的是侧栏里一栏（添加的文件夹，不是「临时文件」里单独打开的）里的一篇文档：那一栏的文件夹 id 和它的文件 id；别的 null */
+function folderItemOf(current: string | null) {
+  const match = current ? FOLDER_ENTRY.exec(current) : null;
+  if (!match) return null;
+  const ws = workspaceStore.get();
+  const column = match[1];
+  if (ws.folders[column]?.loose || !ws.meta.groups.some(group => group.folder === column)) return null;
+  return { column, doc: match[2] };
 }
 
 /** 栏标题的右键和「···」共用菜单。侧栏按文件夹的监听事件自动更新。 */
@@ -151,21 +176,27 @@ function folderColumnMenuEntries(column: Column, anchorFor: () => HTMLElement, o
       on: { icon: 'collapseAll', label: t('全部折叠') }, off: { icon: 'expandAll', label: t('全部展开') },
       onChange: (open: boolean) => (open ? expandFolderColumn(id) : collapseFolderColumn(id)),
     } : null;
-  return [
-    { icon: 'rename', label: t('重命名'), tip: t('只改侧栏里这一栏的名字，文件夹本身不改名'), onSelect: () => startRename(column.id, 'column') },
-    { kind: 'sep' },
-    { icon: 'folderClosed', label: t('复制本地路径'), tip: ws.folders[id]?.root, onSelect: () => copyFolderPath(id, '', t('已复制本地路径')) },
-    ...(there ? [{ icon: 'folder' as const, label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, '') }] : []),
-    { kind: 'sep' },
-    // 新建和导入不在这里：栏标题上的 ＋ 弹出的菜单里（newMenu.tsx folderNewEntries，MF-17）
-    ...localFolderEntry(anchorFor, column.id, ownerKey),
-    { icon: 'minus', label: t('移除文件夹'), tip: t('只是不在侧栏里显示，文件夹里的文件都不动；再添加回来，历史版本和图标都还在'), onSelect: () => void removeFolderColumn(id) },
-    { kind: 'sep' },
-    ...(fold ? [fold, { kind: 'sep' as const }] : []),
-    // 这一栏列什么（A4）：开着是「全部文件」，关着是「文档」（默认）；和文件夹设置（隐藏哪些格式）放在一组
-    ...(there ? [{ kind: 'switch' as const, key: 'all-files', icon: 'folderClosed' as const, label: t('显示全部文件'), tip: t('按磁盘上的样子列出全部文件夹和文件，带扩展名，包括 .github、.claude 这样的文件夹'), value: () => allFilesOf(treeStore.get(), id), onChange: (on: boolean) => setAllFiles(id, on) }] : []),
-    { icon: 'settings', label: t('文件夹设置…'), tip: t('附件位置、排除的路径、远程图片、允许联网'), onSelect: () => openFolderSettings(anchorFor(), id, ownerKey) },
+  // 最后两组照用户 2026-12-21 的顺序：「添加文件夹…」「显示全部文件」，分隔线，「文件夹设置…」「移除文件夹」（和「移到回收区」一样的红色）。
+  // 前面几组的项和次序不动。一组空了（沙盒里没有添加文件夹、找不到文件夹时没有显示全部文件）不留多余的分隔线
+  const groups: MenuEntry[][] = [
+    [{ icon: 'rename', label: t('重命名'), tip: t('只改侧栏里这一栏的名字，文件夹本身不改名'), onSelect: () => startRename(column.id, 'column') }],
+    [
+      { icon: 'folderClosed', label: t('复制本地路径'), tip: ws.folders[id]?.root, onSelect: () => copyFolderPath(id, '', t('已复制本地路径')) },
+      ...(there ? [{ icon: 'folder' as const, label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, '') }] : []),
+    ],
+    fold ? [fold] : [],
+    [
+      // 新建和导入不在这里：栏标题上的 ＋ 弹出的菜单里（newMenu.tsx folderNewEntries，MF-17）
+      ...localFolderEntry(anchorFor, column.id, ownerKey),
+      // 这一栏列什么（A4）：开着是「全部文件」，关着是「文档」（默认）
+      ...(there ? [{ kind: 'switch' as const, key: 'all-files', icon: 'folderClosed' as const, label: t('显示全部文件'), tip: t('按磁盘上的样子列出全部文件夹和文件，带扩展名，包括 .github、.claude 这样的文件夹'), value: () => allFilesOf(treeStore.get(), id), onChange: (on: boolean) => setAllFiles(id, on) }] : []),
+    ],
+    [
+      { icon: 'settings', label: t('文件夹设置…'), tip: t('附件位置、排除的路径、远程图片、允许联网'), onSelect: () => openFolderSettings(anchorFor(), id, ownerKey) },
+      { icon: 'minus', label: t('移除文件夹'), tip: t('只是不在侧栏里显示，文件夹里的文件都不动；再添加回来，历史版本和图标都还在'), danger: true, onSelect: () => void removeFolderColumn(id) },
+    ],
   ];
+  return groups.filter(group => group.length).flatMap((group, at) => (at ? [{ kind: 'sep' as const }, ...group] : group));
 }
 
 /** 旧版内容那一节的键（折叠状态记在 state/tree.ts，和栏的一样）：按它的路径 */
@@ -188,11 +219,13 @@ function OldSection({ old, collapsed }: { old: OldColumn; collapsed: boolean }) 
  * 分组（收藏，或一栏）。标题整行只占位置（拖放的落点、拖放线的宽度按整行量），悬停灰底只包着名字和三角（.sec-toggle），点它折叠 / 展开。
  * 文件夹的栏标题悬停时右边先是 ＋（在文件夹的根目录新建），再是 ···（这一栏的菜单），和下面条目的两个按钮一样的顺序；扩展的栏只有 ···；
  * 右键也是它的菜单，开在鼠标处；拖动标题调整栏的顺序（useTreeDnd）。文件夹或扩展栏的名字上停约 1 秒提示文件夹或 sidebar.json 的路径（data-tip，data-tip-delay）。
- * 收藏、单独打开的文件、旧版内容那一节没有菜单。名字在一个盒子里（.sec-text），放不下时样式从末尾用 … 收住。
+ * 收藏、旧版内容那一节没有菜单；「临时文件」只有右键的菜单（menu：隐藏临时文件、设置上限数量，没有 ＋ ···）。名字在一个盒子里（.sec-text），放不下时样式从末尾用 … 收住。
  * 给样式的钩子：.sec-label（名字）、.sec-toggle[data-tip]（路径）。收着时里面有别人刚改了、还没看的页面（updated），标题右端有蓝点（state/updates.ts）
  */
-function Section({ sectionKey, column, label, path = null, collapsed, updated = false, tag, className, status, root, children }: {
+function Section({ sectionKey, column, label, path = null, collapsed, updated = false, tag, className, status, root, menu: own, children }: {
   sectionKey: SectionKey; column?: Column; label: string; path?: string | null; collapsed: boolean; updated?: boolean;
+  /** 不是栏的一节自己的右键菜单（「临时文件」的）：没有 ＋ ··· 按钮，只在标题上右键 */
+  menu?: () => MenuEntry[];
   /** 栏头名字右边的标记（旧版工作区的「旧版」「迁移中」……，4a-2）、整栏多一个 class 和 data-mig-status，旧版内容那一节的路径（data-old-root） */
   tag?: ReactNode; className?: string; status?: string; root?: string;
   children: ReactNode;
@@ -204,9 +237,9 @@ function Section({ sectionKey, column, label, path = null, collapsed, updated = 
   const anchorFor = (fallback: HTMLElement) => () => (headRef.current?.isConnected ? headRef.current : fallback);
   const extension = Boolean(column?.extension);
   const folder = Boolean(column?.folder);
-  // 菜单：扩展的栏、文件夹的栏才有（收藏、单独打开的文件、旧版内容那一节没有）
-  const menu = extension || folder;
-  const entries = (fallback: HTMLElement): MenuEntry[] => (column?.extension ? extensionColumnMenuEntries(column) : column?.folder ? folderColumnMenuEntries(column, anchorFor(fallback), ownerKey) : []);
+  // 菜单：扩展的栏、文件夹的栏才有，「临时文件」只有右键的（收藏、旧版内容那一节没有）
+  const menu = extension || folder || Boolean(own);
+  const entries = (fallback: HTMLElement): MenuEntry[] => (column?.extension ? extensionColumnMenuEntries(column) : column?.folder ? folderColumnMenuEntries(column, anchorFor(fallback), ownerKey) : own ? own() : []);
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     if ((e.target as Element).closest('input, .row-rename') || !menu) return;
     e.preventDefault();
@@ -259,12 +292,6 @@ function Section({ sectionKey, column, label, path = null, collapsed, updated = 
       {!collapsed && <div className="tree">{children}</div>}
     </div>
   );
-}
-
-/** 本地文件夹那一栏是「全部文件」时（A4）栏头名字后面的小字：点它换回「文档」 */
-function AllFilesTag({ id }: { id: string }) {
-  const tip = t('这一栏列着文件夹里的全部文件，点一下换回只列文档');
-  return <button type="button" className="sec-scope" data-tip={tip} aria-label={tip} onClick={e => { e.stopPropagation(); setAllFiles(id, false); }}>{t('全部文件')}</button>;
 }
 
 /** 本地文件夹那一栏标题上的 ＋：弹「新建」菜单，建在根目录（newMenu.tsx，MF-17：每次选种类，第一项是 Gallery 文档） */

@@ -5,12 +5,13 @@ import { DOCUMENTS_FOLDER, ORIGIN_FILE, cachePath, statePaths } from "../core/do
 import { isFileId } from "../core/ids.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
+import { mergeAgentRecords } from "./agents/store.mjs";
 import { mergeTables } from "./folder-table.mjs";
 
 // The DocumentStateStore (src/core/documents/state.mjs is its contract;
 // docs/folders.md "The registry and the state"): where what Gallery keeps of each file is, by its file id, in the data
 // folder: documents/<file id>/ for what cannot be made again (the reader's overrides in meta.json, history/, changes/,
-// receipts/, snapshots/, annotations.json, dropped-annotations/, qa/, rewrites/, ids/, table.json), cache/<name>/ for what is worked out
+// receipts/, snapshots/, annotations.json, dropped-annotations/, qa/, rewrites/, ids/, table.json, agent.json), cache/<name>/ for what is worked out
 // again (the folders' search indexes). Every folder's documents keep theirs here (before stage 1b a local folder's were
 // under folders/<id>/state/, ids/ and meta.json by a doc id); what an old workspace kept of its documents in its own layout
 // is read by the migration alone (src/migrations/), which brings it here.
@@ -29,8 +30,8 @@ const readJson = async (file) => JSON.parse(await fs.readFile(file, "utf8"));
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
 /**
- * The DocumentStateStore of data folder `data`: { data, for(fileId), folder(fileId), cache(name), has(fileId), archive(fileId),
- * origin(fileId, origin), originOf(fileId), originsSync(), merge(fromId, intoId) }.
+ * The DocumentStateStore of data folder `data`: { data, for(fileId), folder(fileId), cache(name), has(fileId, among), keptIds(),
+ * archive(fileId), origin(fileId, origin), originOf(fileId), originsSync(), merge(fromId, intoId) }.
  */
 export function createDocumentStates({ data = dataDirectory() } = {}) {
   const checked = (fileId) => {
@@ -39,8 +40,11 @@ export function createDocumentStates({ data = dataDirectory() } = {}) {
   };
   const folder = (fileId) => path.join(data, DOCUMENTS_FOLDER, checked(fileId));
   // Whether anything is kept of file `fileId` (its origin.json alone is no state: a record of no history is never kept by it).
-  const has = (fileId) => {
+  // `among`: what keptIds() read (a pass over a folder's records, the FileRegistry's syncOrigins): a file id not among them is
+  // nothing kept, the disk not looked at; one among them looked at as any.
+  const has = (fileId, among = null) => {
     if (!isFileId(fileId)) return false;
+    if (among instanceof Set && !among.has(fileId)) return false;
     const at = folder(fileId);
     if (!existsSync(at)) return false;
     try {
@@ -57,8 +61,24 @@ export function createDocumentStates({ data = dataDirectory() } = {}) {
     folder,
     /** The folder of cache `name` (src/core/documents/state.mjs CACHE_NAMES). */
     cache: (name) => cachePath(data, name),
-    /** Whether anything is kept of file `fileId` (origin.json alone is nothing). */
+    /** Whether anything is kept of file `fileId` (origin.json alone is nothing); `among`: keptIds()'s, looked up first. */
     has,
+    /**
+     * The names under documents/ now (read at once, asynchronously; lower case): every file id with a folder there, for has()
+     * to look up before the disk when it is asked of many records in turn (the FileRegistry's syncOrigins: 160,000 existsSync
+     * in a row were 3.3 s of a large folder's first read, 052-ft5-report). Until the first state is written, documents/ may
+     * not exist yet. Only take an empty snapshot if the data folder itself confirms the absence.
+     */
+    async keptIds() {
+      try {
+        return new Set((await fs.readdir(path.join(data, DOCUMENTS_FOLDER))).map((name) => name.toLowerCase()));
+      } catch (error) {
+        if (error.code !== "ENOENT") return null;
+        // A missing data folder, a dangling link or a directory created in the meantime still needs individual checks.
+        const names = await fs.readdir(data).catch(() => null);
+        return names && !names.some((name) => name.toLowerCase() === DOCUMENTS_FOLDER) ? new Set() : null;
+      }
+    },
     /**
      * What is kept of file `fileId` set aside (a file the registry forgot): documents/<file id>/ moved to
      * archive/<file id>-<time>/, never deleted. Resolves to where it went, or null for nothing kept.
@@ -119,7 +139,7 @@ export function createDocumentStates({ data = dataDirectory() } = {}) {
      * the user's 9.7, "同名冲突时保留两份、不丢"). Each file of documents/<from>/ goes to the same place under documents/<into>/:
      * moved there where nothing is; dropped where the same bytes are; where another file is, merged by its kind (MERGES:
      * annotations.json's notes both kept by their ids, history's summaries.json both kept, meta.json the into's choices kept
-     * and from's others added) or else kept beside as <name>.from-<8 of from's id><extension> (a review's baseline, a
+     * and from's others added, agent.json into's binding kept and the deliveries of both) or else kept beside as <name>.from-<8 of from's id><extension> (a review's baseline, a
      * receipt, a picture: both kept, from's under its own name). origin.json is into's. A Markdown file's shadow ids
      * (ids/versions.json) are both kept, version by version (by its hash: into's where both have one), so that the ids of the
      * file as it is now are there whichever record had them (the review's M3). The review (changes/: its state, the text seen,
@@ -223,4 +243,6 @@ const MERGES = {
   "meta.json": (mine, theirs) => (mine && theirs && typeof mine === "object" && typeof theirs === "object" && !Array.isArray(mine) && !Array.isArray(theirs) ? { ...theirs, ...mine } : null),
   // A data file's columns (./folder-table.mjs): into's kept, from's columns added where into has none of that column.
   "table.json": (mine, theirs) => mergeTables(mine, theirs),
+  // 发送给 Agent (./agents/store.mjs): into's binding (from's where into has none), the deliveries of both by their ids.
+  "agent.json": (mine, theirs) => mergeAgentRecords(mine, theirs),
 };

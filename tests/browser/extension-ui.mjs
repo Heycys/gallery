@@ -350,3 +350,97 @@ export async function extensionColumns(t, { openHome, waitFor }) {
     await new Promise(resolve => site.close(resolve));
   }
 }
+
+// An extension's reads of the documents (0.5.2; skills/gallery/references/extensions.md "Documents, notes and the selection"):
+// api.version 2 and route.document of the sample; api.documents.resolve() in onRoute (no absolute path, its version); a note put
+// on the page told to api.notes.onChange within seconds; api.selection.current() from the extension's button (the words selected
+// in the page, the block they are in) and from a setTimeout once the gesture has passed ("gesture"); api.documents.export of the
+// open document as Markdown (a blob), and with an old version ("version", the version now).
+export async function extensionDocuments(t, { openHome, waitFor }) {
+  const source = path.join(t.root, 'documents-source'); await fs.mkdir(source, { recursive: true });
+  await fs.writeFile(path.join(source, 'extension.json'), JSON.stringify({ id: 'doc-addon', name: '文档拓展', workbench: { script: 'workbench.js' } }));
+  await fs.writeFile(path.join(source, 'workbench.js'), `export function activate(api) {
+    const state = window.docAddon = { version: api.version, routes: [], resolved: null, notes: [], selections: [], late: null, watching: false };
+    api.onRoute(route => {
+      state.routes.push(route);
+      if (!route.document) return;
+      api.documents.resolve().then(answer => { state.resolved = answer; });
+      if (!state.watching) { state.watching = true; api.notes.onChange(route.document, answer => state.notes.push(answer)); }
+    });
+    const button = document.createElement('button'); button.id = 'doc-addon-select'; button.textContent = '选中的字';
+    button.addEventListener('click', () => {
+      api.selection.current().then(answer => state.selections.push(answer));
+      setTimeout(() => api.selection.current().then(answer => { state.late = answer; }), 6500);
+    });
+    api.slot('topbar-end').append(button);
+    state.resolveNow = (ref) => api.documents.resolve(ref);
+    state.exportNow = async (options) => {
+      const answer = await api.documents.export(undefined, options);
+      return answer.ok ? { ok: true, name: answer.name, size: answer.blob.size, head: (await answer.blob.slice(0, 2000).text()), version: answer.version } : answer;
+    };
+  }`);
+  t.gallery('extension', 'install', source, '--enable');
+  await openHome(t);
+  await t.page.waitForSelector('#doc-addon-select', { timeout: 15000 });
+  const ref = `~${t.project}/${t.fileId()}`;
+  t.check(await waitFor(t, () => t.page.evaluate(() => Boolean(window.docAddon?.resolved)), 10000), 'resolve() answered in onRoute');
+  const seen = await t.page.evaluate(() => ({ version: window.docAddon.version, route: window.docAddon.routes.at(-1), resolved: window.docAddon.resolved }));
+  t.check(seen.version === 2, 'api.version is 2', seen.version);
+  t.check(JSON.stringify(seen.route.document) === JSON.stringify({ ref, fileId: t.fileId(), folder: t.project, loose: false, format: 'gallery-html' }), 'route.document names the open document', JSON.stringify(seen.route.document));
+  const resolved = seen.resolved;
+  t.check(resolved.ok && resolved.ref === ref && resolved.fileId === t.fileId() && resolved.via === 'current' && /^[0-9a-f]{16}$/.test(resolved.version) && resolved.format === 'gallery-html' && resolved.path === 'sample/sample.html' && resolved.folder?.id === t.project && JSON.stringify(resolved.actions) === '["read","notes","export"]', 'resolve() of the route: its ref, path, version and actions', JSON.stringify(resolved));
+  // Once the page is up, open says it: saved, no conflict; the workbench's address resolves to the same document.
+  let again = null;
+  await waitFor(t, async () => { again = await t.page.evaluate(() => window.docAddon.resolveNow()); return again.open?.saved === true; }, 10000);
+  t.check(again?.open?.saved === true && again.open.conflict === false, 'resolve() while a pane shows it: open { saved, conflict }', JSON.stringify(again));
+  const byAddress = await t.page.evaluate(() => window.docAddon.resolveNow(location.href));
+  t.check(byAddress.ok && byAddress.fileId === t.fileId(), 'the workbench address resolves to it', JSON.stringify(byAddress));
+  t.check(!JSON.stringify(resolved).includes(t.root.replaceAll('\\', '\\\\')) && !JSON.stringify(resolved).includes(t.root), 'no absolute path in the answer', JSON.stringify(resolved));
+
+  // A note put on the page (its folder's 批注 route, as the page's own 批注 does): onChange told within seconds.
+  const frame = t.page.frames().find(each => each.url().includes('/generated/'));
+  const target = await frame.evaluate(() => {
+    const block = [...document.querySelectorAll('main p[data-block-id]')].find(node => node.textContent.trim().length > 6);
+    return { block: block.getAttribute('data-block-id'), text: block.textContent };
+  });
+  t.check(await waitFor(t, () => t.page.evaluate(() => window.docAddon.notes.length > 0), 10000), 'onChange told the notes now first', await t.page.evaluate(() => JSON.stringify(window.docAddon.notes)));
+  const quote = target.text.trim().slice(0, 4);
+  const put = await frame.evaluate(async (body) => {
+    const { token } = await (await fetch('/__gallery/workspace/info')).json();
+    const response = await fetch(new URL('../__gallery/edit/annotations', location.href), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gallery-Token': token }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.text() };
+  }, { slug: t.fileId(), put: { id: 'extnote1', text: '扩展看得到的批注', anchor: { kind: 'text', blocks: [target.block], quote, prefix: '', suffix: target.text.trim().slice(4, 8) } } });
+  t.check(put.status === 200, 'a note put on the page', JSON.stringify(put));
+  const told = await waitFor(t, () => t.page.evaluate(() => window.docAddon.notes.some(answer => answer.ok && answer.notes.some(note => note.id === 'extnote1' && note.status === 'open'))), 10000);
+  t.check(told, 'notes.onChange told of it within seconds', await t.page.evaluate(() => JSON.stringify(window.docAddon.notes.map(answer => answer.ok ? answer.notes.map(note => note.id) : answer.reason))));
+
+  // The selection: from the extension's button (a gesture), the words selected in the page; later, from a setTimeout, "gesture".
+  await frame.evaluate((block) => {
+    const node = document.querySelector(`[data-block-id="${block}"]`);
+    const range = document.createRange(); range.selectNodeContents(node);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+  }, target.block);
+  let selected = null;
+  for (let attempt = 0; attempt < 10 && !selected?.ok; attempt++) {
+    await t.sleep(600);
+    await t.page.click('#doc-addon-select');
+    await t.sleep(300);
+    selected = await t.page.evaluate(() => window.docAddon.selections.at(-1) ?? null);
+  }
+  const words = target.text.replace(/\s+/g, ' ').trim();
+  t.check(selected?.ok && selected.ref === ref && selected.blocks.includes(target.block) && selected.text.length > 0 && words.startsWith(selected.text.slice(0, 20)) && typeof selected.truncated === 'boolean', 'selection.current() from the button: the words selected and their block', JSON.stringify(selected));
+  // No input and no script of the test's for longer than the gesture lasts (5 s): the call in the setTimeout is refused.
+  await t.sleep(8000);
+  const late = await t.page.evaluate(() => window.docAddon.late);
+  t.check(late && late.ok === false && late.reason === 'gesture', 'selection.current() outside a gesture: refused (gesture)', JSON.stringify(late));
+
+  // Export: the open document as Markdown; with an old version, refused with the version now.
+  const made = await t.page.evaluate(() => window.docAddon.exportNow({ format: 'markdown' }));
+  t.check(made.ok && made.size > 0 && /\.(?:md|zip)$/.test(made.name) && /^[0-9a-f]{16}$/.test(made.version), 'documents.export as Markdown: a blob', JSON.stringify({ ...made, head: made.head?.slice(0, 80) }));
+  const stale = await t.page.evaluate(() => window.docAddon.exportNow({ format: 'markdown', version: '0000000000000000' }));
+  t.check(stale.ok === false && stale.reason === 'version' && stale.version === made.version, 'an old version: refused, the version now', JSON.stringify(stale));
+  const refused = await t.page.evaluate(() => window.docAddon.exportNow({ format: 'rtf' }));
+  t.check(refused.ok === false && refused.reason === 'format', 'a format it has not: refused', JSON.stringify(refused));
+  const errors = t.takeErrors();
+  t.check(errors.length === 0, 'no error reported', errors);
+}

@@ -4,6 +4,7 @@ import { TOOL_ICONS } from "../media/icons.mjs";
 import { captionOf, fileOf } from "../media/parts.mjs";
 import { BOOKMARK_ICON, cardOf, cardParts, newBookmark } from "./index.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { allows } from "../../page/profile.mjs";
 
 // 网页书签 on the page. A new bookmark
 // (the "/" menu's 网页书签, made from an empty block: convert.mjs) is a placeholder, a gray bar saying
@@ -75,7 +76,8 @@ export function create({ pages, assetUrl, unfurl, showAs }) {
     const card = target?.matches?.("figure.doc-bookmark") ? cardOf(target) : null;
     if (!card) return [];
     return [
-      { label: t("标题@caption"), icon: TOOL_ICONS.caption, run: () => setTimeout(() => media.caption(target)) },
+      // (No caption where the page's profile has none of a card's: a Markdown page's bookmark is its link alone, 052-md-links.)
+      ...(allows("cardParts") ? [{ label: t("标题@caption"), icon: TOOL_ICONS.caption, run: () => setTimeout(() => media.caption(target)) }] : []),
       { label: t("拷贝原始链接"), icon: BOOKMARK_ICON, run: () => copyLink(target) },
       { label: t("刷新预览"), icon: ICONS.reset, run: () => read(target, fileOf(card, "href")) },
       // 显示为 ›: the link in the text again, as one of its views (a card is one of them).

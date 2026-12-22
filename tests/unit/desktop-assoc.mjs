@@ -5,12 +5,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import YAML from "yaml";
 import { FORMATS, PREVIEWS, formatOf } from "../../src/shared/format-rows.mjs";
-import { TYPE_NAMES, associatedExtensions, fileTypes, macAssociations, progIdOf, readTypes, renderMac, renderTypes, TYPES_FILE } from "../../desktop/scripts/file-types.mjs";
+import { TYPE_ICONS, TYPE_NAMES, associatedExtensions, fileTypes, macAssociations, progIdOf, readTypes, renderMac, renderTypes, TYPES_FILE } from "../../desktop/scripts/file-types.mjs";
 
 // The files the system offers Gallery for (docs/desktop.md "Opening files from the system"): what the rows of the format registry say
 // of it (`open.associate`), and the three copies of that the desktop project cannot import them for, held to the rows and so to one
 // another: desktop/main/file-types.json (what the main process and the installer read), electron-builder.yml's mac.fileAssociations
-// (Info.plist's CFBundleDocumentTypes) and the program identifiers the installer adds to the system's registry (`HeycysGallery.<ext>`).
+// (Info.plist's CFBundleDocumentTypes) and the program identifiers the installer adds to the system's registry (`HeycysGallery.<ext>`),
+// each type with its document icon (desktop/build/doc-icons: the .icns Info.plist names, the .ico each identifier's DefaultIcon names).
 // That part only reads files, on any system. On Windows the installer's helper (gallery-installer.ps1 AssocAdd, AssocRemove) is then run, on
 // a key of the test's own under HKCU: the person's registrations are read, never written.
 
@@ -62,7 +63,13 @@ assert.deepEqual(types.map((type) => type.ext), extensions, "its extensions are 
 assert.ok(fs.existsSync(TYPES_FILE) && path.relative(root, TYPES_FILE).replaceAll("\\", "/") === "desktop/main/file-types.json", "in desktop/main, which the app carries in its asar");
 const progIds = new Set();
 for (const type of types) {
-  assert.deepEqual(Object.keys(type), ["ext", "progId", "names"], `${type.ext}: an extension, a program identifier, the names`);
+  assert.deepEqual(Object.keys(type), ["ext", "progId", "icon", "names"], `${type.ext}: an extension, a program identifier, its document icon, the names`);
+  assert.equal(type.icon, TYPE_ICONS[type.ext], `${type.ext}: the icon is the script's`);
+  assert.match(type.icon, /^[a-z0-9-]{1,32}$/, `${type.ext}: an icon's name the installer's helper takes`);
+  for (const kind of ["ico", "icns"]) {
+    const file = path.join(root, "desktop", "build", "doc-icons", `${type.icon}.${kind}`);
+    assert.ok(fs.existsSync(file) && fs.statSync(file).size > 1000, `${type.ext}: desktop/build/doc-icons/${type.icon}.${kind} is there (node desktop/scripts/make-doc-icons.mjs)`);
+  }
   assert.equal(type.progId, `HeycysGallery.${type.ext.slice(1)}`, `${type.ext}: HeycysGallery. and the extension without its dot, the identifier the person's choice is kept by: never renamed`);
   assert.equal(type.progId, progIdOf(type.ext));
   assert.match(type.progId, /^HeycysGallery\.[a-z0-9]+$/, `${type.ext}: an identifier of letters and digits (a registry key's name, a public name: the account's name only as the public tree allows it)`);
@@ -73,6 +80,23 @@ for (const type of types) {
   assert.deepEqual(type.names, TYPE_NAMES[type.ext], `${type.ext}: the name is the script's`);
 }
 assert.ok(Object.keys(TYPE_NAMES).every((extension) => extensions.includes(extension)), "no name of an extension that is not offered (the table is as long as the list)");
+assert.ok(Object.keys(TYPE_ICONS).every((extension) => extensions.includes(extension)), "no icon of an extension that is not offered");
+const icons = [...new Set(types.map((type) => type.icon))];
+assert.deepEqual([...icons].sort(), ["csv", "html", "json", "jsonl", "log", "markdown", "tsv", "txt", "yaml"], "nine document icons, one a format (the extensions of one format share it)");
+assert.deepEqual(fs.readdirSync(path.join(root, "desktop", "build", "doc-icons")).filter((name) => /\.(ico|icns)$/.test(name)).sort(), icons.flatMap((icon) => [`${icon}.icns`, `${icon}.ico`]).sort(), "and nothing else in desktop/build/doc-icons");
+// Each .ico: the sizes Explorer asks for, 16 to 256; each .icns: the sizes Finder asks for, 16 to 1024.
+for (const icon of icons) {
+  const ico = fs.readFileSync(path.join(root, "desktop", "build", "doc-icons", `${icon}.ico`));
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1], `${icon}.ico: an icon file`);
+  const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, at) => ico[6 + at * 16] || 256);
+  assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256], `${icon}.ico: 16 to 256`);
+  const icns = fs.readFileSync(path.join(root, "desktop", "build", "doc-icons", `${icon}.icns`));
+  assert.equal(icns.toString("ascii", 0, 4), "icns");
+  assert.equal(icns.readUInt32BE(4), icns.length, `${icon}.icns: whole`);
+  const chunks = [];
+  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) chunks.push(icns.toString("ascii", at, at + 4));
+  assert.deepEqual(chunks, ["icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"], `${icon}.icns: 16 to 1024, and the Retina sizes`);
+}
 
 // ---------- the script itself ----------
 assert.throws(() => fileTypes([{ id: "x", match: { extensions: [".zzz"] }, open: { associate: true } }]), /\.zzz.*no name in TYPE_NAMES/, "an extension offered with no name stops the script");
@@ -91,7 +115,9 @@ for (const each of builder.mac.fileAssociations) {
   assert.ok(typeof each.name === "string" && each.name, `${each.ext}: named`);
   assert.equal(each.role, "Editor", `${each.ext}: an editor (what the system's own lists offer)`);
   assert.equal(each.rank, "Alternate", `${each.ext}: only a candidate, never the program the system makes the default by itself`);
-  assert.deepEqual(Object.keys(each).sort(), ["ext", "name", "rank", "role"], `${each.ext}: no UTI, no icon, no mime type (the extension alone declares it)`);
+  assert.deepEqual(Object.keys(each).sort(), ["ext", "icon", "name", "rank", "role"], `${each.ext}: no UTI, no mime type (the extension alone declares it); its document icon`);
+  assert.equal(each.icon, `doc-icons/${TYPE_ICONS[dotted(each.ext[0])]}`, `${each.ext}: the icon of its format, build/doc-icons/<name>.icns (electron-builder adds .icns and looks in build/)`);
+  assert.ok(fs.existsSync(path.join(root, "desktop", "build", `${each.icon}.icns`)), `${each.ext}: desktop/build/${each.icon}.icns is there`);
 }
 const mac = builder.mac.fileAssociations.flatMap((each) => each.ext.map(dotted));
 assert.deepEqual([...mac].sort(), [...extensions].sort(), "the macOS declaration names exactly the extensions of the list");
@@ -102,6 +128,11 @@ for (const each of builder.mac.fileAssociations) {
   const names = new Set(each.ext.map((extension) => TYPE_NAMES[dotted(extension)].en));
   assert.deepEqual([...names], [each.name], `${each.ext}: the English name of its extensions`);
 }
+
+// What the installer carries beside the app for Windows: the .ico files of desktop/build/doc-icons, in resources\doc-icons (the
+// place the helper's DefaultIcon names). macOS's .icns are electron-builder's to copy into the app's Resources (mac.fileAssociations).
+assert.deepEqual(builder.win.extraResources, [{ from: "build/doc-icons", to: "doc-icons", filter: ["*.ico"] }], "win: the .ico files, in resources/doc-icons");
+assert.ok(!(builder.extraResources ?? []).some((each) => /doc-icons/.test(each.from ?? each)), "not at the top: a Mac does not carry the Windows icons");
 
 // ---------- the three agree ----------
 assert.deepEqual(new Set(types.map((type) => type.ext)), new Set(mac), "the file and the macOS declaration name the same extensions");
@@ -215,6 +246,15 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
     const exeA = path.join(scratch, "装 的 Gallery", "Gallery.exe");
     const exeB = path.join(scratch, "other place", "Gallery.exe");
     for (const exe of [exeA, exeB]) { fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ"); }
+    // B is installed as the installer installs it, the document icons in resources\doc-icons beside it; A has none (an older package):
+    // its types show the app's icon.
+    const iconsB = path.join(path.dirname(exeB), "resources", "doc-icons");
+    fs.mkdirSync(iconsB, { recursive: true });
+    for (const icon of new Set(types.map((type) => type.icon))) fs.copyFileSync(path.join(root, "desktop", "build", "doc-icons", `${icon}.ico`), path.join(iconsB, `${icon}.ico`));
+    const iconOf = (type, exe) => {
+      const file = path.join(path.dirname(exe), "resources", "doc-icons", `${type.icon}.ico`);
+      return type.icon && fs.existsSync(file) ? `"${file}",0` : `"${exe}",0`;
+    };
     const list = path.join(scratch, "file-types.json");
     fs.copyFileSync(TYPES_FILE, list);
     const writeList = (name, value) => { const file = path.join(scratch, name); fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)); return file; };
@@ -230,7 +270,7 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
         tree[`Classes\\${type.ext}`] = {};
         tree[`Classes\\${type.ext}\\OpenWithProgids`] = { [type.progId]: ["None", ""] };
         tree[`Classes\\${type.progId}`] = { "": ["String", name], FriendlyTypeName: ["String", name], AppUserModelID: ["String", "com.heycys.gallery"] };
-        tree[`Classes\\${type.progId}\\DefaultIcon`] = { "": ["String", `"${exe}",0`] };
+        tree[`Classes\\${type.progId}\\DefaultIcon`] = { "": ["String", iconOf(type, exe)] };
         tree[`Classes\\${type.progId}\\shell`] = {};
         tree[`Classes\\${type.progId}\\shell\\open`] = {};
         tree[`Classes\\${type.progId}\\shell\\open\\command`] = { "": ["String", `"${exe}" -- "%1"`] };
@@ -255,6 +295,7 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
       ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("upper.json", [{ ext: ".MD", progId: "HeycysGallery.MD", names: { zh: "x", en: "x" } }]) }, /not an extension/],
       ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("twice.json", [...types, types[0]]) }, /twice/],
       ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("names.json", types.map((type, at) => (at === 2 ? { ...type, names: { zh: "", en: "x" } } : type))) }, /no name/],
+      ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("icon.json", types.map((type, at) => (at === 3 ? { ...type, icon: "..\\..\\x" } : type))) }, /\.htm: not the name of a document icon/],
       ["AssocRemove", {}, /no executable given/],
     ];
     for (const [action, env, said] of refusals) {
@@ -268,6 +309,7 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
     let run = helperRun("AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: list, GALLERY_INSTALLER_LANG: "zh" });
     assert.equal(run.status, 0, run.said);
     assert.match(run.said, /^associations: Gallery offered for 13 types \(\.md \.markdown .*\.yml\), zh names/m);
+    assert.match(run.said, /^associations: \.md: no .*markdown\.ico, the app's icon instead$/m, "an install without the document icons: said, and the app's icon");
     assert.deepEqual(unitTree(), expected(types, "zh", exeA), "W1: under the root exactly the identifiers, OpenWithProgids' names, Capabilities and RegisteredApplications; no extension's default value, nothing else");
 
     // ---- W3: again (an update), over what others put there and a mark of the person's choice: nothing deleted and made again ----

@@ -14,8 +14,9 @@ import type { OpenIntent, TabTarget } from './tabs';
  *   侧栏的行、「首页」的右键里没有开新标签的那一项（用户 2026-12-16 第 15 条拿掉桌面版的，2026-12-17 第 54 条拿掉浏览器版的「在新标签页打开」），
  *   顶栏右上角的 ···（自定义页、扩展条目的）照旧有：桌面版「在新标签页中打开」（openInNewTab），浏览器版「在新标签页打开」（浏览器的新标签页，openInWindow）。
  * - 搜索里 Mod+Enter：和 Ctrl/⌘+点击一样（clickIntent）；Alt+Enter 在右侧。
- * - 文档里的链接按着 Ctrl、⌘ 点，或中键：桌面版里页面经会话的 open 消息（tab: true）请工作台开（ReportView 的 onOpen；工作台连上页面时用 keys 命令告诉它这里有标签，
- *   tabs）；浏览器版不告诉页面，页面照旧自己开浏览器标签页。
+ * - 文档里的链接按着 Ctrl、⌘ 点，或中键：页面经会话的 open 消息（tab: true）请工作台开这个窗口的新标签，按着 Alt 点的（side: true）开到右侧（ReportView 的 onOpen；
+ *   工作台连上页面时用 keys 命令告诉它这里有标签，tabs）。0.5.2 双链起桌面版和浏览器版一样，浏览器版也不再让页面自己开浏览器标签页；
+ *   网址和工作台开不了的文件照旧在浏览器标签页里开。
  * - 在右侧打开（分屏 SV5，docs/workbench.md「Split view, the entries」）：按着 Alt（没有 Ctrl、⌘）点击是「在右侧打开」（OpenIntent 'side'，navigation.ts goTo 交给 splitNav.ts openToSide），
  *   同一些行；右键菜单里的「在右侧打开」（openInSide）也是它，两边一样。
  * 浏览器版不注册 Ctrl/⌘+T、W、Tab、1–9、P（desktop.ts 只在桌面版；shortcuts.ts、ReportView 的 desktopKeys 看 desktopWindow），它们照旧是浏览器的

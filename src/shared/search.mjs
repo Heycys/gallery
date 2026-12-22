@@ -11,8 +11,24 @@ const SKIPPED = /<(script|style|template|noscript|svg)\b[\s\S]*?<\/\1>/gi;
 const FORMULA = /\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]/g;
 const BLOCK = /<\/?(p|li|ul|ol|h[1-6]|table|tr|td|th|caption|summary|details|figure|figcaption|pre|blockquote|div|section|article|aside|dl|dt|dd|hr|br)\b[^>]*>/gi;
 
-/** Runs of spaces as one, the ends trimmed: a query as it is matched. */
-export const tidyQuery = (text) => String(text).replace(/\s+/g, " ").trim().slice(0, 100);
+// A line of a document's text is kept whole (tidyLine), however long its block: until 0.5.2 one rule cut both a query and a line
+// at 100 characters, so words past the 100th of a paragraph were never found. A query alone is cut (tidyQuery), at QUERY_MOST:
+// more than a file's whole name (255 at most on every system) or a sentence pasted, so that what is typed is what is matched.
+// A hit's snippet is the few words around it (findIn), however long its line.
+export const QUERY_MOST = 1000;
+const HIGH = /[\ud800-\udbff]$/; // the first half of a character outside the BMP (an emoji, a rare 汉字) at the end
+const LOW = /^[\udc00-\udfff]/; // its second half first
+
+/** Runs of spaces as one, the ends trimmed, the whole of it: a line of a document's text as the search keeps and reads it. */
+export const tidyLine = (text) => String(text).replace(/\s+/g, " ").trim();
+
+/** Runs of spaces as one, the ends trimmed, QUERY_MOST UTF-16 units at most (never half a character): a query as it is matched. */
+export function tidyQuery(text) {
+  const tidy = tidyLine(text);
+  if (tidy.length <= QUERY_MOST) return tidy;
+  const cut = tidy.slice(0, QUERY_MOST);
+  return (HIGH.test(cut) ? cut.slice(0, -1) : cut).trimEnd();
+}
 
 /** The lines of report `html` (a whole report.html, or the inside of its main): its blocks' text. */
 export function reportLines(html) {
@@ -28,7 +44,7 @@ export function reportLines(html) {
     .replace(/&nbsp;/g, " ")
     .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
     .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)));
-  return unescapeText(text).replace(/\u200b/g, "").split("\n").map(tidyQuery).filter(Boolean);
+  return unescapeText(text).replace(/\u200b/g, "").split("\n").map(tidyLine).filter(Boolean);
 }
 
 /**
@@ -46,8 +62,11 @@ export function findIn(lines, query, { most = 3, ahead = 16, length = 90 } = {})
     for (let at = lower.indexOf(words); at >= 0; at = lower.indexOf(words, at + words.length)) {
       if (!shown && hits.length < most) {
         shown = true;
-        const from = at <= ahead ? 0 : at - ahead;
-        const to = Math.min(line.length, Math.max(from + length, at + words.length));
+        // (Its ends never in the middle of a character outside the BMP: an emoji kept whole or left out.)
+        let from = at <= ahead ? 0 : at - ahead;
+        if (from > 0 && LOW.test(line[from])) from -= 1;
+        let to = Math.min(line.length, Math.max(from + length, at + words.length));
+        if (to < line.length && LOW.test(line[to])) to += 1;
         const head = from > 0 ? "…" : "";
         hits.push({
           text: `${head}${line.slice(from, to)}${to < line.length ? "…" : ""}`,

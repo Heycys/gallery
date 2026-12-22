@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { hideToast, renameToast, toast, toastShown } from '../../components/Toast';
 import { folderKey } from '../../state/folders';
 import { allFilesOf, openSection, setExpandedKey, treeStore } from '../../state/tree';
+import { revealRow } from '../../state/treeModel';
 import { folderDrop, type FolderDropped } from '../../workspace/api';
 import { uploadFile } from '../../workspace/transfer';
 import { droppedTree } from '../../../../shared/dropped-files.mjs';
@@ -20,7 +21,9 @@ import { t, told } from '../../../../shared/i18n/index.mjs';
  *   每个文件先像「导入」一样上传（transfer.ts uploadFile），再一个拖进来的东西一次请求放进去。不问、不说“已添加”；超过 1 秒还没放完，底部安静地出
  *   进度（放完就收起）；放不进的（名字这台电脑不许、被文件夹的规则跳过、太多太大、读不出来）在底部说是哪些、为什么。
  * - 放完那一项在侧栏里亮出来：展开它所在的文件夹、滚到看得见、选中（行上 data-dropped，淡蓝底和多选的选中一样，键盘焦点在它上面），不打开；
- *   下一次在哪里按下（点进文档的框里也算）就不亮了。放进去的文件这一栏的「文档」不列（比如 .zip）时，底部说一句在「全部文件」里能看到。
+ *   下一次在哪里按下（点进文档的框里也算）就不亮了。放进去的文件这一栏的「文档」不列（比如 .zip）时，底部说一句点栏底的「其他文件」能看到。
+ * - 侧栏收着时，拖着文件碰到窗口左边缘那一条，侧栏浮出来（和光标停在那里一样快），在边缘和侧栏上不收回，出了侧栏、放下、取消以后收回
+ *   （Sidebar.tsx onFilesOver，state/sidebar.ts filesOverSidebar；0.5.2）。
  */
 
 /** 一个拖进来的东西最多多少项、多大（服务器的 DROP_MOST；一个文件上传最多 5 GB，一整个文件夹也按这个算） */
@@ -32,6 +35,8 @@ const OPEN_AFTER = 700;
 const PROGRESS_AFTER = 1000;
 /** 同时上传几个 */
 const UPLOADS_AT_ONCE = 4;
+/** 放完以后等它那一行出现最多多久 */
+const REVEAL_WAIT = 6000;
 
 /** 亮着的那一项不亮了（reveal 记下怎么收） */
 let unlitDropped = () => {};
@@ -199,22 +204,22 @@ async function putIn(spot: Spot, entries: (FileSystemEntry | null)[]) {
     if (refused.length > 3) shown.push(t('还有 {0} 项', refused.length - 3));
     toast(t('{0} 项没有放进来', refused.length), { tone: 'error', duration: 8000, detail: shown.join(t('；')) });
   } else if (last?.kind === 'file' && !last.docId && !allFilesOf(treeStore.get(), spot.folder)) {
-    toast(t('「{0}」放进来了：这一栏只列文档，切到「全部文件」能看到它', last.name), { duration: 6000 });
+    toast(t('「{0}」放进来了：这一栏只列文档，点栏底的「其他文件」能看到它', last.name), { duration: 6000 });
   }
 }
 
-/** 放进来的那一项在侧栏里亮出来：它所在的文件夹展开、滚到看得见、选中（不打开）；下一次按下就不亮了 */
+/**
+ * 放进来的那一项在侧栏里亮出来：这一栏打开、它所在的文件夹展开、等它那一层读到（这一栏的行模型里有了路径是它的那一行，state/treeModel.ts revealRow：
+ * 等 store 里的层，不轮询页面，至多 6 秒）、滚到看得见、选中（不打开）；下一次按下就不亮了。
+ * 也给它那一行的 key（文档 doc:<文件 id>，文件夹 dir:<路径>，「全部文件」里别的文件 file:<路径>）：那一层分页读着、它在还没读到的那一页里时（0.5.2 文件树 ⑤）
+ * revealRow 按 key 问服务器它在哪、读那一页
+ */
 async function reveal(spot: Spot, done: FolderDropped) {
-  openSection(spot.section);
-  const dir = parentOf(done.path);
-  const parts = dir ? dir.split('/') : [];
-  for (let at = 1; at <= parts.length; at++) setExpandedKey(folderKey(spot.folder, parts.slice(0, at).join('/')), true);
-  const selector = `.section[data-folder="${CSS.escape(spot.folder)}"] .row[data-path="${CSS.escape(done.path)}"]`;
-  let row: HTMLElement | null = null;
-  for (let waited = 0; waited < 6000 && !(row = document.querySelector<HTMLElement>(selector)); waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+  const all = allFilesOf(treeStore.get(), spot.folder);
+  const key = done.kind === 'dir' ? `dir:${done.path}` : done.docId ? `doc:${done.docId}` : all ? `file:${done.path}` : undefined;
+  const row = await revealRow(spot.folder, { path: done.path, ...(key ? { key } : {}) }, { expand: true, wait: REVEAL_WAIT });
   if (!row) return;
   unlitDropped();
-  row.scrollIntoView({ block: 'nearest' });
   row.setAttribute('data-dropped', '');
   row.focus({ preventScroll: true });
   const lit = row;

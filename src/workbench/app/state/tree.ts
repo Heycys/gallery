@@ -9,7 +9,7 @@ import { parseExtensionKey } from '../../../shared/extension-sidebar.mjs';
 interface TreeState {
   /** key = 文件夹里的一层（<fp- id>:<路径>）、合集里的一项（coll:…）、扩展的条目（~<扩展 id>/<条目 id>） */
   expanded: Record<string, true>;
-  /** key = "fav"（收藏），或一栏的 id */
+  /** key = "fav"（收藏），或一栏的 id；「临时文件」（TEMP）没有这一项时是收着的，存了 false 才展开（sectionCollapsed） */
   collapsedSections: Record<string, boolean>;
   /**
    * 本地文件夹那一栏列什么（A4，docs/folders.md「All files」）：key 是文件夹 id，"all" 是「全部文件」（磁盘上的全部文件夹和文件）；没有这一项是「文档」
@@ -44,8 +44,13 @@ export function setExpandedKey(key: string, open: boolean) {
 }
 export const toggleExpandedKey = (key: string) => setExpandedKey(key, !treeStore.get().expanded[key]);
 
+/** 侧栏「临时文件」那一节的键（0.5.2，排查记录 3.3：默认收着，只显示标题） */
+export const TEMP = 'temp-files';
+/** 一节收着没有：「临时文件」默认收着（存着 false 才是展开的），别的默认展开（存着 true 才是收着的） */
+export const sectionCollapsed = (state: Pick<TreeState, 'collapsedSections'>, key: SectionKey) => (key === TEMP ? state.collapsedSections[key] !== false : Boolean(state.collapsedSections[key]));
+
 export function toggleSection(key: SectionKey) {
-  treeStore.set(s => ({ ...s, collapsedSections: { ...s.collapsedSections, [key]: !s.collapsedSections[key] } }));
+  treeStore.set(s => ({ ...s, collapsedSections: { ...s.collapsedSections, [key]: !sectionCollapsed(s, key) } }));
 }
 /** 本地文件夹 id 那一栏是不是「全部文件」（A4） */
 export const allFilesOf = (state: TreeState, id: string) => state.scopes[id] === 'all';
@@ -60,7 +65,7 @@ export function setAllFiles(id: string, all: boolean) {
 }
 
 export function openSection(key: SectionKey) {
-  treeStore.set(s => (s.collapsedSections[key] ? { ...s, collapsedSections: { ...s.collapsedSections, [key]: false } } : s));
+  treeStore.set(s => (sectionCollapsed(s, key) ? { ...s, collapsedSections: { ...s.collapsedSections, [key]: false } } : s));
 }
 
 /**

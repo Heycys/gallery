@@ -31,6 +31,8 @@ The title is one line of plain text, usually the file name: write it when the re
 - Code past 40 lines scrolls inside its frame; `style="--doc-code-height: 320px"` caps the frame at another height, `none` shows every line, on the block or on its `pre` (a bare `pre` too, where the conversion keeps it). The reader's folds, wrapping, language and height are written as these classes and attributes: keep them when editing a document.
 - Nothing but the title and the `pre` goes in the block.
 
+A code block of language `gallery` (`data-language="gallery"`) whose code is HTML (empty, or starting with `<`) is a visual block (可视化块): the kit draws its code (HTML, CSS and SVG, cleaned: no script, no handler, no picture of the web where the folder shows none, its styles scoped to the block) and shows the drawing in place of the code, which `</>` in its toolbar shows. It is how a Markdown page holds a figure (` ```gallery `); in a Gallery document write a figure or a whole block of the page's own instead.
+
 ## Diffs
 
 Show a change as a diff: a `div.doc-diff` holding its title (the file name) and its options as JSON in a `<script type="application/json">`. The kit draws the lines below the header, which counts the lines added and removed. Each line has `type: "added" | "removed" | "unchanged"`, single-line `content`, and an optional positive `lineNumber`; `path` or `language` picks the highlighting, and `showLineNumbers`, `coloredLineNumbers` and `showAccentStrip` default to true. A diff shows the lines it is given; it does not compute differences between two files. `gallery check` checks the options against `skills/gallery/sdk/doc-code.d.ts` and the lines as the kit does.

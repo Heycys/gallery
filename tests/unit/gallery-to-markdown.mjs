@@ -10,6 +10,10 @@ import { fromMarkdown } from "../../src/editor/page/clipboard/import/markdown.mj
 import { convertInWorker } from "../../src/transfer/convert/documents.mjs";
 import { liveHtml, reportMarkdown, titleWritten } from "../../src/transfer/markdown.mjs";
 import { markdownText, openForReading, wholeReadings } from "../../src/transfer/read-view.mjs";
+import { view } from "../../src/formats/markdown/index.mjs";
+import { JSDOM } from "jsdom";
+import { micromark } from "micromark";
+import { gfm, gfmHtml } from "micromark-extension-gfm";
 
 // A Gallery document written as Markdown (docs/folders.md "Converting", docs/editor.md "Copying blocks"): each kind of block
 // of a Markdown file's (a footnote, a GitHub alert, an Obsidian callout, a disclosure, a task in a list, an h5 and an h6, a
@@ -158,7 +162,7 @@ description: 说明
 
 # 标题
 
-H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <abbr class="a" title="全称">缩写</abbr> 红
+H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <abbr class="a" title="全称">缩写</abbr> <span style="color: #cf5148">红</span>
 
 <!-- 块之间的注释 -->
 
@@ -178,18 +182,50 @@ H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <
 {"table":1,"head":["a"],"cells":{"0,0":"-doc-bold -doc-highlight-gray","1,0":"+doc-text-red"}}
 -->
 `, "the conversion's");
-  // Lost: the HTML with a handler (its words alone), the red; not the sub, the description, the underline, the highlight.
-  assert.deepEqual(keysOf(out.counts), { widget: 1, inked: 1 }, JSON.stringify(out.counts));
+  // Lost: the HTML with a handler (its words alone); not the sub, the description, the underline, the highlight, nor since
+  // 052-md-marks the red (<span style>, src/formats/markdown/ink.mjs).
+  assert.deepEqual(keysOf(out.counts), { widget: 1 }, JSON.stringify(out.counts));
+  // The colors of words (052-md-marks): a text color outside, a background inside, each a <span style> of the light value; a
+  // span of two text colors lost as before (one of another attribute of its own its HTML as written: the document's own).
+  const inked = await converted(page('<p><span class="doc-text-blue doc-highlight-gray">两样</span> <span class="doc-highlight-pink">粉</span> <span class="doc-text-red doc-text-blue">两种</span></p>'));
+  assert.equal(inked.text, '# 标题\n\n<span style="color: #387dc9"><span style="background-color: #e0dfdd">两样</span></span> <span style="background-color: #f8d7e6">粉</span> 两种\n', JSON.stringify(inked.text));
+  assert.deepEqual(keysOf(inked.counts), { inked: 1 }, JSON.stringify(inked.counts));
   assert.equal(liveHtml(new (await import("jsdom")).JSDOM('<div><a href=" javascript:x()">a</a></div>').window.document.querySelector("div")), true, "an address that runs");
   // In a vault: the yellow ==x==; its line breaks not strict, a <br> a line break of its own.
-  const vault = await converted(page('<p>一<br>二 <span class="doc-highlight-yellow">黄</span></p>'), { dialect: { obsidian: true, wikilinks: true, breaks: true } });
-  assert.equal(vault.text, "# 标题\n\n一\n二 ==黄==\n", JSON.stringify(vault.text));
+  // (A background of Obsidian's colours ==🔴…==, another a <span style>: 052-md-marks.)
+  const vault = await converted(page('<p>一<br>二 <span class="doc-highlight-yellow">黄</span> <span class="doc-highlight-red">红</span> <span class="doc-highlight-pink">粉</span></p>'), { dialect: { obsidian: true, wikilinks: true, breaks: true } });
+  assert.equal(vault.text, '# 标题\n\n一\n二 ==黄== ==🔴红== <span style="background-color: #f8d7e6">粉</span>\n', JSON.stringify(vault.text));
   assert.deepEqual(vault.counts, []);
   assert.equal((await converted(page("<p>一<br>二</p>"))).text, "# 标题\n\n一\\\n二\n");
   // A link to a place of the page that is no heading: written as it is, said lost; one to a heading not.
   const anchored = await converted(page('<p><a href="#h">标题处</a> <a href="#p">段落处</a></p><h2 data-block-id="h">小节</h2><p data-block-id="p">段</p>'));
   assert.equal(anchored.text, "# 标题\n\n[标题处](#小节) [段落处](#p)\n\n## 小节\n\n段\n");
   assert.deepEqual(keysOf(anchored.counts), { anchors: 1 });
+
+  // A table's merged cells and its header row switched off (052-md-table-merge): the conversion writes them in the note, the
+  // covered slots empty, none said lost; the export (for other programs) writes the slots alike and says the merge lost.
+  {
+    const mergedTable = page('<div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td colspan="2">a</td></tr><tr><td>1</td><td>2</td></tr></tbody></table></div>');
+    const done = await converted(mergedTable);
+    assert.equal(done.text, '# 标题\n\n| a |  |\n| --- | --- |\n| 1 | 2 |\n\n<!-- gallery\n{"table":1,"head":["a",""],"merged":{"0,0":[1,2]},"headerRow":false}\n-->\n', JSON.stringify(done.text));
+    assert.deepEqual(keysOf(done.counts), {}, JSON.stringify(done.counts));
+    assert.equal(await written(mergedTable), "# 标题\n\n| a |  |\n| --- | --- |\n| 1 | 2 |", "the export's");
+    // Read back as a Markdown page: merged, no header row.
+    const back = (await import("../../src/formats/markdown/index.mjs")).view(done.text, { doc: "abcd1234", name: "n.md" }).text;
+    assert.match(back, /<table class="doc-table"><tbody><tr><td colspan="2">a<\/td><\/tr><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody>/, back);
+    // A merged header cell of an alignment of its own (the branch's review): the delimiter row says each column's as the Markdown
+    // page does (the topmost cell of that column alone), so the header cell keeps its own and the column it covers the body's.
+    const { view } = await import("../../src/formats/markdown/index.mjs");
+    const aligned = (head, body) => `<div class="doc-table-wrap"><table class="doc-table"><thead><tr><th class="doc-bold doc-highlight-gray${head}" colspan="2">a</th><th class="doc-bold doc-highlight-gray">c</th></tr></thead><tbody><tr><td${body}>1</td><td${body}>2</td><td>3</td></tr></tbody></table></div>`;
+    for (const [head, body, delimiter] of [[" doc-align-center", ' class="doc-align-center"', "| :---: | :---: | --- |"], [" doc-align-right", "", "| --- | --- | --- |"]]) {
+      const source = aligned(head, body);
+      const done = await converted(page(source));
+      assert.equal(done.text.split("\n")[3], delimiter, done.text);
+      assert.deepEqual(keysOf(done.counts), {});
+      const table = /<table class="doc-table">[\s\S]*?<\/table>/.exec(view(done.text, { doc: "abcd1234", name: "n.md" }).text)[0];
+      assert.equal(table, /<table class="doc-table">[\s\S]*?<\/table>/.exec(source)[0], "read back as it was");
+    }
+  }
 
   // ---------- what a review of 2026-12-14 found, each written as it is to be ----------
   // A title of & and <: the front matter's title the big title's words, whatever form a caller gives the title in (gallery read
@@ -271,13 +307,21 @@ H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <
   // A heading in a quote: its level kept (> ## …), its anchor counted (a later heading of its words -1), in all four.
   assert.equal(await blocks('<p><a href="#h">去</a></p><blockquote><p>甲</p><h2>同名</h2></blockquote><h2 data-block-id="h">同名</h2>'), "[去](#同名-1)\n\n> 甲\n>\n> ## 同名\n\n## 同名");
   assert.deepEqual((await converted(page("<blockquote><p>甲</p><h2>引用里的标题</h2></blockquote>"))).counts, []);
-  // A picture's title: converted, ![alt](src "title"), in the text and in an image block with a caption; exported as before (D17).
+  // A picture's title: converted, ![alt](src "title"), in the text, and in an image block with a caption the figure's <img title>
+  // (its caption the figure's: 052-md-image, the user's 转换时图注可变成独立段落); exported as before (D17).
   {
     const titled = page('<p>图 <img src="assets/p.png" alt="图" title="图片标题"></p>\n<figure class="doc-image"><img src="assets/p.png" alt="说明" title="题 &quot;引&quot;"><figcaption>说明</figcaption></figure>');
     const out = await converted(titled);
-    assert.equal(out.text, '# 标题\n\n图 ![图](assets/p.png "图片标题")\n\n![说明](assets/p.png "题 \\"引\\"")\n\n说明\n');
+    assert.equal(out.text, '# 标题\n\n图 ![图](assets/p.png "图片标题")\n\n<figure>\n  <img src="assets/p.png" alt="说明" title="题 &quot;引&quot;">\n  <figcaption>说明</figcaption>\n</figure>\n');
     assert.deepEqual(out.counts, [], JSON.stringify(out.counts));
     assert.equal(await written(titled), "# 标题\n\n图 ![图](assets/p.png)\n\n![说明](assets/p.png)\n\n说明", "the export's");
+  }
+  // A picture with a caption at a side, of a width: the figure in <div align>, its width the <img>'s (052-md-image); a cropped
+  // one: the cropped picture, what it was cropped from and the box kept the note's line, nothing said lost.
+  {
+    const out = await converted(page('<figure class="doc-image doc-image--right" style="--doc-span: 0.5"><img src="assets/p.png" alt="A"><figcaption>说 <strong>明</strong> &amp; 图</figcaption></figure>\n<figure class="doc-image"><img src="assets/c.png" alt="" data-original="assets/p.png" data-crop="10 0 80 100"><figcaption></figcaption></figure>'));
+    assert.equal(out.text, '# 标题\n\n<div align="right">\n  <figure>\n    <img src="assets/p.png" alt="A" width="356">\n    <figcaption>说 明 &amp; 图</figcaption>\n  </figure>\n</div>\n\n![](assets/c.png)\n\n<!-- gallery\n{"image":2,"src":"assets/c.png","original":"assets/p.png","crop":"10 0 80 100"}\n-->\n');
+    assert.deepEqual(out.counts, [], JSON.stringify(out.counts));
   }
   // An inline element of HTML the page shows as its words (an abbr of a title alone, an anchor of a name, a cite): converted, as written.
   {
@@ -288,12 +332,90 @@ H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <
     // In a disclosure's title (written as the page holds it): its words, no mark of the conversion's left in it.
     assert.equal((await converted(page(details('按 <abbr title="全称">缩写</abbr>', "<p>里</p>")))).text, "# 标题\n\n<details><summary>按 缩写</summary>\n\n里\n\n</details>\n");
   }
+  // Paragraphs and headings of an alignment or an indent (052-md-align): converted, those of one look side by side in one run's
+  // <div align="…" style="margin-left: Nem">, an empty line, their Markdown, an empty line, </div> (a comment between two runs, in a
+  // list item 4 spaces in, in a quote each its own), nothing said lost but a color; read back by the Markdown page as they were;
+  // the export their words.
+  {
+    const body = '<p class="doc-align-center">居中</p>\n<h2 class="doc-align-center">居中标题</h2>\n<p class="doc-align-right doc-indent-2">右</p>\n<p>平</p>\n<p class="doc-indent-1"><strong>粗</strong> 和 <u>下划</u></p><!-- 注 --><p class="doc-indent-1">又</p>';
+    const out = await converted(page(body));
+    assert.equal(out.text, '# 标题\n\n<div align="center">\n\n居中\n\n## 居中标题\n\n</div>\n\n<div align="right" style="margin-left: 4em">\n\n右\n\n</div>\n\n平\n\n<div style="margin-left: 2em">\n\n**粗** 和 <u>下划</u>\n\n</div>\n\n<!-- 注 -->\n\n<div style="margin-left: 2em">\n\n又\n\n</div>\n');
+    assert.deepEqual(out.counts, [], JSON.stringify(out.counts));
+    const read = new JSDOM(view(out.text, { name: "笔记.md" }).text).window.document;
+    assert.deepEqual([...read.querySelectorAll("main > :not(header)")].map((each) => `${each.localName}.${each.className}`), ["p.doc-align-center", "h2.doc-align-center", "p.doc-align-right doc-indent-2", "p.", "p.doc-indent-1", "p.doc-indent-1"], "read back: the same looks");
+    assert.equal(await blocks(body), "居中\n\n## 居中标题\n\n右\n\n平\n\n**粗** 和 下划\n\n又", "the export's: their words");
+    const held = await converted(page('<ul><li>项<p class="doc-align-center">一</p><p class="doc-align-center">二</p></li></ul>\n<blockquote><p class="doc-align-center">引一</p><p class="doc-align-center">引二</p></blockquote>'));
+    assert.equal(held.text, '# 标题\n\n- 项\n\n    <div align="center">\n\n    一\n\n    二\n\n    </div>\n\n> <div align="center">\n>\n> 引一\n>\n> </div>\n>\n> <div align="center">\n>\n> 引二\n>\n> </div>\n');
+    assert.deepEqual(held.counts, []);
+    assert.deepEqual((await converted(page('<p class="doc-text-red doc-align-center">红</p>'))).counts, [["looks", 1]], "a color besides: lost");
+    const noted = await converted(page('<p>甲<span class="doc-md-atom" data-md-kind="footnote" data-md-fn="1"><sup>1</sup></span></p><section class="doc-md-footnotes"><div class="doc-md-footnote" data-md-footnote="1"><p class="doc-align-center">注</p><p class="doc-align-center">注二</p></div></section>'));
+    assert.equal(noted.text, '# 标题\n\n甲[^1]\n\n[^1]: 注\n\n    <div align="center">\n\n    注二\n\n    </div>\n', "a footnote's first paragraph on its [^1]: line, no run there; the next in one");
+    assert.deepEqual(noted.counts, [["looks", 1]], "the first one's alignment: lost");
+  }
   // A disclosure's <details> pasted from another program as plain text (no document's rules): a disclosure again, its title's
   // marks read, its blocks under it.
   {
     const specs = fromMarkdown(await blocks(details("折叠 <strong>标题</strong> &amp; 和", "<p>里面</p><ul><li>项</li></ul>")));
     assert.deepEqual(specs.map(({ type, title }) => [type, title]), [["toggle", [["折叠 "], ["标题", [["b"]]], [" & 和"]]]], JSON.stringify(specs));
     assert.deepEqual(specs[0].children.map(({ type, title }) => [type, title]), [["text", [["里面"]]], ["bulleted_list", [["项"]]]], JSON.stringify(specs[0].children));
+  }
+
+  // ---------- the first round trip of 0.5.2's notes (4.1 of the plan): exported, then opened as a Markdown page ----------
+  // The notes' 评测明细 (6.5), a callout of a type and one of none beside it: written as Markdown (the export's and 转换为's
+  // writer), read back by the Markdown page's view (render.mjs) as the blocks they were: the disclosure of that title, its table
+  // the page's own (no read-only HTML), its code titled, the conclusion outside it; the two callouts.
+  {
+    const table = '<div class="doc-table-wrap"><table class="doc-table"><thead><tr><th>模型</th><th>得分</th></tr></thead><tbody><tr><td>A</td><td>0.91</td></tr></tbody></table></div>';
+    const code = '<div class="doc-code" data-language="python"><div class="doc-code-title">demo.py</div><pre><code>print("eval")</code></pre></div>';
+    const body = `<h2>报告</h2>${details("评测明细", table + code)}<p>结论：A 更好。</p><div class="doc-callout" data-callout="warning"><p>注意分数</p></div><div class="doc-callout"><p>普通提示</p></div>`;
+    const md = await blocks(body);
+    assert.equal(md, '## 报告\n\n<details><summary>评测明细</summary>\n\n| 模型 | 得分 |\n| --- | --- |\n| A | 0.91 |\n\n```python title="demo.py"\nprint("eval")\n```\n\n</details>\n\n结论：A 更好。\n\n> [!WARNING]\n> 注意分数\n\n> [!callout]\n> 普通提示', md);
+    const shown = view(md, { doc: "abcd1234", name: "导出.md" }).text;
+    const main = new JSDOM(shown).window.document.querySelector("main");
+    const disclosure = main.querySelector(":scope > details.doc-details");
+    assert.ok(disclosure, "read back: a disclosure");
+    assert.equal(disclosure.querySelector(".doc-details-summary-label").textContent, "评测明细", "its title");
+    assert.ok(disclosure.querySelector(".doc-details-content > .doc-table-wrap > table"), "its table the page's own");
+    assert.equal(disclosure.querySelector(".doc-details-content > .doc-code > .doc-code-title")?.textContent, "demo.py", "its code titled");
+    assert.ok(!main.querySelector(".doc-md-raw"), "no read-only HTML");
+    assert.equal(main.querySelector(":scope > h2")?.textContent, "报告", "the heading at its level");
+    assert.equal(disclosure.nextElementSibling?.textContent, "结论：A 更好。", "the conclusion after it, outside");
+    assert.deepEqual([...main.querySelectorAll(":scope > .doc-callout")].map((node) => [node.getAttribute("data-callout"), node.textContent.trim()]), [["warning", "注意分数"], [null, "普通提示"]], "the two callouts");
+    // What any other reader of CommonMark and GFM draws of it (micromark, no extension of Gallery's): the table, the code with
+    // its language, the words.
+    const plain = micromark(md, { allowDangerousHtml: true, extensions: [gfm()], htmlExtensions: [gfmHtml()] });
+    assert.ok(plain.includes("<table>") && plain.includes('<code class="language-python">') && plain.includes("结论：A 更好。") && plain.includes("<details><summary>评测明细</summary>"), plain);
+  }
+
+  // ---------- visual blocks (0.5.2): the one code block of language gallery, in both documents ----------
+  // A Gallery document's code block of language gallery (what a ChatGPT card pasted into a Gallery document becomes, docs/editor.md
+  // "Visual cards of an AI answer", and what a Markdown page's ```gallery fence converts to: md-to-gallery.mjs) written as Markdown
+  // is that fence again, its text byte for byte (its title in the info string, a longer fence where the text holds a line of
+  // three backticks), nothing said lost; read back by the Markdown page it is a code block of that language, and any other reader
+  // draws a code block. A block of language gallery-card, the card as it was pasted, goes the same way.
+  {
+    const escape = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    const drawn = '<style>\n  .a { color: var(--doc-text); }\n</style>\n<div class="a">你好 &amp; 再见</div>\n\n<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+    const titled = '<figure class="doc-figure">\n  <h3>标题</h3>\n  <figcaption>说明</figcaption>\n</figure>';
+    const tricky = '<div>\n```\n</div>';
+    const card = "<card>\n  <text>一张没转换的卡片</text>\n</card>";
+    const block = (language, text, title = "") => `<div class="doc-code${title ? "" : " doc-code--notitle"}" data-language="${language}"><div class="doc-code-title">${title}</div><pre><code>${escape(text)}</code></pre></div>`;
+    const body = `<p>前</p>${block("gallery", drawn)}<p>中</p>${block("gallery", titled, "季度概览")}${block("GALLERY", "<b>x</b>")}${block("gallery", tricky)}${block("gallery-card", card)}<p>后</p>`;
+    const md = await blocks(body);
+    assert.equal(md, `前\n\n\`\`\`gallery\n${drawn}\n\`\`\`\n\n中\n\n\`\`\`gallery title="季度概览"\n${titled}\n\`\`\`\n\n\`\`\`GALLERY\n<b>x</b>\n\`\`\`\n\n\`\`\`\`gallery\n${tricky}\n\`\`\`\`\n\n\`\`\`gallery-card\n${card}\n\`\`\`\n\n后`, md);
+    // The conversion's writer too: nothing lost, the same fences.
+    const made = await converted(page(body));
+    assert.deepEqual(made.counts, [], JSON.stringify(made.counts));
+    assert.ok(made.text.includes(`\`\`\`gallery\n${drawn}\n\`\`\`\n`) && made.text.includes(`\`\`\`gallery title="季度概览"\n${titled}\n\`\`\`\n`) && made.text.includes(`\`\`\`\`gallery\n${tricky}\n\`\`\`\`\n`), made.text);
+    // Read back by the Markdown page: a code block of that language, its text what it was; another reader draws a code block.
+    const main = new JSDOM(view(md, { doc: "abcd1234", name: "导出.md" }).text).window.document.querySelector("main");
+    const codes = [...main.querySelectorAll(":scope > .doc-code")];
+    assert.deepEqual(codes.map((node) => node.getAttribute("data-language")), ["gallery", "gallery", "GALLERY", "gallery", "gallery-card"]);
+    assert.deepEqual(codes.map((node) => node.querySelector("pre code").textContent), [drawn, titled, "<b>x</b>", tricky, card], "each text byte for byte");
+    assert.equal(codes[1].querySelector(".doc-code-title").textContent, "季度概览");
+    assert.ok(!main.querySelector(".doc-md-raw"), "no read-only HTML");
+    const plain = micromark(md, { allowDangerousHtml: true, extensions: [gfm()], htmlExtensions: [gfmHtml()] });
+    assert.ok(plain.includes('<code class="language-gallery">') && plain.includes("&lt;style&gt;") && !plain.includes("<style>") && !plain.includes("<svg"), "any other reader draws a code block, none of it alive");
   }
 
   // ---------- read back ----------

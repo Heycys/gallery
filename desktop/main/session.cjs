@@ -7,6 +7,11 @@
 // active tab's #… (taken from the window's own address on the server, never from the page); the page asks for its other tabs
 // (takeTabs). A file that is not one (written by hand, cut short) is no session: the app starts as with none.
 //
+// The small window (0.5.2, windows.cjs; docs/desktop.md "The small window") is kept here too, its kind with it, so that a file handed
+// over goes to the window that holds it whatever its kind; but it is never written (a window for a quick look, not brought back at
+// the next start: its files are in 临时文件), and closing it forgets it. A main window closed while only small windows stay open is
+// kept (forgetOnClose): the small window's back arrow, the Dock's icon and a second start open it again with its tabs.
+//
 // Pure but for the file (no Electron): tests/unit/desktop-session.mjs runs it in Node.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -231,17 +236,36 @@ function parseSession(text) {
 }
 
 /**
+ * Whether a window that closed is taken out of the session (index.cjs followSession): `kind` its kind, `quitting` the app quitting or
+ * the system ending the session, `mainsLeft` how many other main windows are open. A small window always (it is never written); a
+ * main window only when it closed by itself and another main window is still open: the last main window closed, with only small
+ * windows left (or none), is kept, as every window of a quit is.
+ */
+function forgetOnClose(kind, { quitting = false, mainsLeft = 0 } = {}) {
+  if (kind === "mini") return true;
+  return !quitting && mainsLeft > 0;
+}
+
+/**
+ * The main windows the session keeps that are not open (`open`: a Set of the open windows' ids): [[id, entry]], in the session's order.
+ * Only the last main window closed while small windows stayed open is such (forgetOnClose), or every one on macOS once the last closed.
+ */
+function closedMains(windows, open) {
+  return (Array.isArray(windows) ? windows : []).filter(([id, entry]) => entry?.kind !== "mini" && !open.has(id));
+}
+
+/**
  * The session of the app: `file` (session.json), `log`.
  * - read(): the windows the file holds (normalized), [] when there is none or it is not one (said in the log);
- * - put(id, { tabs, hash, place }): what window `id` holds now (tabs: as a page sent them, normalized here: a page's that is not
- *   tabs is dropped, what was kept stays); written soon (save);
+ * - put(id, { tabs, hash, place, kind }): what window `id` holds now (tabs: as a page sent them, normalized here: a page's that is not
+ *   tabs is dropped, what was kept stays; kind "main" or "mini", kept in memory only, "main" until said); written soon (save);
  * - tabsOf(id): window `id`'s tabs as kept (the page asks for them as it starts: takeTabs);
  * - drop(id): window `id` closed by itself (not as the app quits): out of the session, written soon;
  * - save(): writes it within `delay` ms (one write for many changes); flush(): now (the app quits).
  * Windows are kept in the order they were first put (the first opened first, so the last opened is in front again).
  */
 function createSession({ file, log = () => {}, delay = 300 }) {
-  const kept = new Map(); // window id → { tabs, hash, place }
+  const kept = new Map(); // window id → { tabs, hash, place, kind }
   let timer = null;
   let dirty = false;
 
@@ -258,32 +282,36 @@ function createSession({ file, log = () => {}, delay = 300 }) {
     return windows;
   }
 
-  function put(id, { tabs, hash, place } = {}) {
-    const was = kept.get(id) ?? { tabs: null, hash: null, place: null };
+  function put(id, { tabs, hash, place, kind } = {}) {
+    const was = kept.get(id) ?? { tabs: null, hash: null, place: null, kind: "main" };
     const next = {
       tabs: tabs === undefined ? was.tabs : normalizeTabs(tabs) ?? was.tabs,
       hash: hash === undefined ? was.hash : hashFromFile(hash) ?? was.hash,
       place: place === undefined ? was.place : placeOf(place) ?? was.place,
+      kind: kind === undefined ? was.kind : kind === "mini" ? "mini" : "main",
     };
     kept.set(id, next);
-    save();
+    // A small window is never written: nothing of the file changes
+    if (next.kind !== "mini" || was.kind !== "mini") save();
   }
 
   const tabsOf = (id) => kept.get(id)?.tabs ?? null;
   const has = (id) => kept.has(id);
 
   function drop(id) {
+    const was = kept.get(id);
     if (!kept.delete(id)) return;
-    save();
+    if (was.kind !== "mini") save();
   }
 
   // What is written is what the next start reads (parseSession: at most MOST_WINDOWS windows, MOST_FILE bytes): JSON with no
   // indentation (indented, a place nested deep grew a space a line for each level: 2 KB of places 1000 levels deep wrote a megabyte,
   // and a file past MOST_FILE is no session, every window lost: the review of TB8), and the windows put last left out until it is
   // within MOST_FILE, as those past MOST_WINDOWS are (only places and #… full of what JSON writes long, in many windows, come near it).
+  // The main windows only, as v1 has them ({ tabs, hash, place }: an older app reads the file as ever); never a small window.
   let leftOut = 0;
   function text() {
-    const parts = [...kept.values()].filter((each) => each.tabs || each.hash).slice(0, MOST_WINDOWS).map((each) => JSON.stringify(each));
+    const parts = [...kept.values()].filter((each) => each.kind !== "mini" && (each.tabs || each.hash)).slice(0, MOST_WINDOWS).map(({ tabs, hash, place }) => JSON.stringify({ tabs, hash, place }));
     const whole = () => `{"v":${VERSION},"windows":[${parts.join(",")}]}\n`;
     let size = bytes(whole());
     let left = 0;
@@ -343,5 +371,5 @@ function windowsHolding(windows, fileId) {
   return [...found.filter((each) => each.active), ...found.filter((each) => !each.active)].map((each) => each.id);
 }
 
-module.exports = { createSession, normalizeTabs, parseSession, hashOf, placeOf, VERSION, MOST_TABS, MOST_WINDOWS, MOST_BYTES, MOST_HASH, MOST_FILE };
+module.exports = { createSession, normalizeTabs, parseSession, hashOf, placeOf, forgetOnClose, closedMains, VERSION, MOST_TABS, MOST_WINDOWS, MOST_BYTES, MOST_HASH, MOST_FILE };
 module.exports.windowsHolding = windowsHolding;

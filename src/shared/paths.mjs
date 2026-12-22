@@ -74,6 +74,11 @@ export const defaultPreferencesFile = inPackage(["assets", "writing-preferences.
 /** 写作偏好's examples (project-report.zh.md, project-report.en.md): what the dialog's first-open note offers to add (shared/preference-documents.mjs). */
 export const preferenceExamplesDirectory = inPackage(["assets", "preference-examples"], "src", "shared", "preference-examples");
 export const previewDirectory = inPackage(["assets", "preview"], "src", "preview");
+/**
+ * The file icon themes Gallery ships (a zip each of a VS Code extension's resources alone, its licence beside it), which a server's
+ * first start imports once into the asset folder (src/server/icon-themes.mjs installShippedIconThemes).
+ */
+export const shippedIconThemesDirectory = inPackage(["assets", "icon-themes"], "src", "shared", "shipped-icon-themes");
 /** TypeScript (src/render/typescript.mjs): the release's own minified copy, beside the libs it reads; null: the typescript package. */
 export const typescriptFile = release ? path.join(packageRoot, "vendor", "typescript", "typescript.js") : null;
 /** Where the type check finds d3's types (the type library d3, and the d3-* it names). */

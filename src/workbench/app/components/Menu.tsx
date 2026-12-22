@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { pushLayer } from '../lib/layers';
 import { growFrom, useFadesOut } from '../lib/menuMotion';
@@ -40,6 +40,12 @@ export type MenuEntry =
       /** 同一位置的另一种操作。只切换本次菜单的这一行，不执行命令。 */
       alternate?: { icon: IconName; label: string; tip?: string; onSelect: () => void };
       onSelect?: () => void;
+      /**
+       * 打开一篇文档的一行（「N 个引用」的来源列表，0.5.2 双链）：给了它，这一行点下去叫它、不叫 onSelect，带着按的键（OpenHow）：
+       * Ctrl/⌘+点击、中键、Mod+Enter 开新标签，Alt+点击、Alt+Enter 在右侧，和侧栏的行一样（state/tabOpen.ts clickIntent）。
+       * 单独一个字段，不给 onSelect 加参数：别的菜单的 onSelect 有直接放函数的（copyAnnotations、openRow），它们收到这个对象会当成自己的参数
+       */
+      onOpen?: (how: OpenHow) => void;
       /** 子菜单的内容（这一行右边显示 ›，见 MenuList）；submenuClass 加在子菜单的外壳上（例如 menu-wide） */
       submenu?: (back: () => void) => ReactNode;
       submenuClass?: string;
@@ -59,6 +65,9 @@ export type MenuEntry =
   | { kind: 'note'; key?: string; content: ReactNode }
   | { kind: 'empty'; label: string };
 
+/** 打开一行时按着的键（MenuEntry 的 onOpen）：middle 是中键 */
+export interface OpenHow { ctrlKey: boolean; metaKey: boolean; altKey: boolean; middle: boolean }
+
 export type MenuItemEntry = Extract<MenuEntry, { label: string; kind?: 'item' }>;
 type SwitchEntry = Extract<MenuEntry, { kind: 'switch' }>;
 type FlipEntry = Extract<MenuEntry, { kind: 'flip' }>;
@@ -66,12 +75,15 @@ type FlipEntry = Extract<MenuEntry, { kind: 'flip' }>;
 const renderIcon = (icon: MenuItemEntry['icon']) =>
   typeof icon === 'string' ? <Icon name={icon as IconName} /> : icon;
 
-export function MenuItem({ entry, active, open, onClick, onMore, onMouseMove, onMouseLeave, rowRef }: {
+export function MenuItem({ entry, active, open, onClick, onMore, onMouseMove, onMouseLeave, onMouseDown, onAuxClick, rowRef }: {
   entry: MenuItemEntry;
   active?: boolean;
   /** 它的子菜单开着 */
   open?: boolean;
-  onClick?: () => void;
+  onClick?: (e: ReactMouseEvent) => void;
+  /** 中键（只有打开文档的一行接：entry.onOpen） */
+  onMouseDown?: (e: ReactMouseEvent) => void;
+  onAuxClick?: (e: ReactMouseEvent) => void;
   /** 行尾的 ··· 按下（entry.more） */
   onMore?: () => void;
   onMouseMove?: () => void;
@@ -90,6 +102,8 @@ export function MenuItem({ entry, active, open, onClick, onMore, onMouseMove, on
       data-key={entry.key}
       data-tip={entry.tip}
       onClick={onClick}
+      onMouseDown={onMouseDown}
+      onAuxClick={onAuxClick}
       onMouseMove={onMouseMove}
       onMouseLeave={onMouseLeave}
     >
@@ -331,6 +345,18 @@ export function MenuList({ entries, onDone, scrolled = 0, first = false }: { ent
       if (!opensSub(entries[index])) setActiveId(id => (id === ids[index] ? null : id));
     },
   });
+  // 打开文档的一行（onOpen）：点、中键、带修饰键的 Enter 都走这里，菜单先关（stay 的不关）再开
+  const openerAt = (index: number) => {
+    const entry = entries[index];
+    return entry && (entry.kind === undefined || entry.kind === 'item') && entry.onOpen && !entry.disabled ? entry : null;
+  };
+  const opensAt = (index: number) => openerAt(index) !== null;
+  const openRow = (index: number, how: OpenHow) => {
+    const entry = openerAt(index);
+    if (!entry) return;
+    if (!entry.stay) onDone();
+    entry.onOpen!(how);
+  };
 
   // 菜单（PopoverHost 的 .menu）打开时拿焦点，记下打开前拿着它的元素。焦点在报告页里时（只有脚本的点击会这样打开菜单）
   // 留在那里：它的按键归报告页，也不在关上时还给 iframe（那会让工作台失去焦点、关掉随后打开的浮层）
@@ -378,11 +404,20 @@ export function MenuList({ entries, onDone, scrolled = 0, first = false }: { ent
   useEffect(() => {
     const focusable = entries.map((entry, index) => (isRow(entry) ? index : -1)).filter(index => index >= 0);
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !focusable.length) return;
+      const modded = e.ctrlKey || e.metaKey || e.altKey;
+      if (e.defaultPrevented || !focusable.length) return;
+      // 按着 Ctrl、⌘、Alt 的键只有一种归菜单：焦点行是打开文档的一行（onOpen）时的 Enter（Mod+Enter 新标签，Alt+Enter 在右侧）；别的照旧不管
+      if (modded && !(e.key === 'Enter' && opensAt(state.current.active))) return;
       const target = e.target as Element | null;
       const root = rows.current.find(Boolean)?.closest('.menu');
       if (!target || !(root?.contains(target) || subEl.current?.contains(target))) return; // 焦点不在菜单里（例如对话框）：不是给菜单的
       if (target.closest?.(TYPING)) return; // 在输入框里打字的键归输入框
+      if (modded) {
+        e.preventDefault();
+        e.stopPropagation();
+        openRow(state.current.active, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, middle: false });
+        return;
+      }
       // A nested list focuses its own menu container. Left returns to the parent row.
       // Embedded controls such as the font picker still own both horizontal arrows.
       if (subEl.current?.contains(target) && target.closest?.('[data-own-keys]') &&
@@ -420,14 +455,25 @@ export function MenuList({ entries, onDone, scrolled = 0, first = false }: { ent
 
   const shown = sub !== null ? entries[sub] : undefined;
   const subRow = subId !== null ? rowEls.current.get(subId) ?? rows.current[sub ?? -1] : undefined;
+  // 中键开新标签只给打开文档的一行（onOpen）：按下时挡住浏览器的自动滚动，松开的 auxclick 才开（同侧栏的行，state/tabOpen.ts middleOpens）
+  const middle = (i: number, entry: MenuItemEntry) => (entry.onOpen && !entry.disabled ? {
+    onMouseDown: (e: ReactMouseEvent) => { if (e.button === 1) e.preventDefault(); },
+    onAuxClick: (e: ReactMouseEvent) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openRow(i, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, middle: true });
+    },
+  } : {});
   const views = entries.map((entry, i) =>
     (entry.kind === undefined || entry.kind === 'item') && entry.alternate ? (
       <PairedItem key={ids[i]} entry={entry} onDone={onDone} {...rowProps(i)} />
     ) : entry.kind === undefined || entry.kind === 'item' ? (
-      <MenuItem key={ids[i]} entry={entry} open={sub === i} {...rowProps(i)} onMore={() => openSub(i)}
-        onClick={() => {
+      <MenuItem key={ids[i]} entry={entry} open={sub === i} {...rowProps(i)} {...middle(i, entry)} onMore={() => openSub(i)}
+        onClick={e => {
           if (entry.disabled) return;
-          if (entry.submenu && !entry.more) {
+          if (entry.onOpen) openRow(i, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, middle: false });
+          else if (entry.submenu && !entry.more) {
             openSub(i);
             // Clicking a search submenu allows typing. Hover alone keeps the parent focused.
             requestAnimationFrame(() => {

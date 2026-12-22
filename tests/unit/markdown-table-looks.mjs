@@ -59,7 +59,20 @@ for (const feature of ["tableWidths", "tableHeaderColumn", "tableCellLooks", "ta
   assert.ok(keptAside(MARKDOWN, feature), `kept aside: ${feature} (a new table starts without it)`);
   assert.ok(!keptAside(null, feature), `a Gallery document keeps nothing aside: ${feature}`);
 }
-for (const feature of ["tableMerge", "tableHeaderRow", "tableCellLists", "tableCellPictures", "color", "align", "sizes"]) assert.ok(!hasFeature(MARKDOWN, feature), `a Markdown page has no ${feature}`);
+// Its merged cells and its header row switched off (052-md-table-merge): a Markdown page's, never kept aside (a table pasted
+// with a merged cell keeps it, src/shared/degrade.mjs).
+for (const feature of ["tableMerge", "tableHeaderRow"]) {
+  assert.ok(hasFeature(MARKDOWN, feature) && hasFeature(profileOf("markdown", { obsidian: true }), feature), `a Markdown page has ${feature}`);
+  assert.ok(!keptAside(MARKDOWN, feature), `not kept aside: ${feature}`);
+}
+// A list and a picture in a cell (052-md-table-cells): a Markdown page's, written as GitHub and Obsidian draw them, never kept aside.
+for (const feature of ["tableCellLists", "tableCellPictures"]) {
+  assert.ok(hasFeature(MARKDOWN, feature) && hasFeature(profileOf("markdown", { obsidian: true }), feature), `a Markdown page has ${feature}`);
+  assert.ok(!keptAside(MARKDOWN, feature), `not kept aside: ${feature}`);
+}
+// (The colors of words it has since 052-md-marks, <span style>; a block's, blockColor, not. `align` a paragraph's and a heading's
+// since 052-md-align, <div align>; a table's frame asks `tableAlign` alone.)
+for (const feature of ["blockColor", "sizes"]) assert.ok(!hasFeature(MARKDOWN, feature), `a Markdown page has no ${feature}`);
 assert.ok(keptAside(profileOf("markdown", { obsidian: true }), "tableColor"), "an Obsidian vault's too");
 
 // ---------- a table of no looks: no note ----------
@@ -171,21 +184,110 @@ assert.ok(keptAside(profileOf("markdown", { obsidian: true }), "tableColor"), "a
   assert.ok(listed.file.endsWith('- item\n  more\n\n<!-- gallery\n{"table":1,"head":["a"],"cells":{"1,0":"+doc-bold"}}\n-->\n'), "after a list: at the top level, a blank line between");
 }
 
-// ---------- what no Markdown table holds: as GFM writes it, no note ----------
+// ---------- a list in a cell (052-md-table-cells): the cell's words, its looks the note's as any cell's ----------
 {
-  const merged = view(MD, options);
-  const text = onCell(1, 0, (tag) => tag.replace(/^<td/, '<td colspan="2"'))(merged.text).replace(/(<td colspan="2"[^>]*>1<\/td>)<td>2<\/td>/, "$1");
-  const out = put(MD, merged, onCell(1, 0, addClass("doc-highlight-blue"))(text));
-  assert.ok(out.refused || !noteOf(out.file ?? ""), "a merged cell: no note (written as GFM, or refused)");
-  const listed = view(MD, options);
-  const withList = put(MD, listed, onCell(1, 1, addClass("doc-text-red"))(listed.text).replace(">2</td>", "><ul><li>x</li></ul></td>"));
-  assert.ok(withList.refused || !noteOf(withList.file ?? ""), "a list in a cell: none of its looks");
+  const withList = written(MD, (t) => onCell(1, 1, addClass("doc-text-red"))(t).replace(">2</td>", "><ul><li>x</li></ul></td>"), "a list in a red cell");
+  assert.equal(withList.file, `${MD.replace("| 1 | 2 |", "| 1 | <ul><li>x</li></ul> |")}\n<!-- gallery\n{"table":1,"head":["a","b"],"cells":{"1,1":"+doc-text-red"}}\n-->\n`, "the list as GitHub draws one, the cell's color the note's");
+}
+
+// ---------- merged cells and the header row switched off (052-md-table-merge) ----------
+// A merged cell written as GFM has its slots (its words in the first, the others empty), the note saying where it begins and
+// how many rows and columns it covers; the header row switched off the note's alone, the file's first row as it was.
+{
+  const GRID = "# T\n\n| a | b | c |\n|:-:|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n\nafter\n";
+  const head = '"head":["a","b","c"]';
+  const across = (t) => t.replace('<td class="doc-align-center">1</td><td>2</td>', '<td class="doc-align-center" colspan="2">1<br>2</td>');
+  const down = (t) => t.replace('<td>3</td></tr><tr><td class="doc-align-center">4</td><td>5</td><td>6</td>', '<td rowspan="2">3<br>6</td></tr><tr><td class="doc-align-center">4</td><td>5</td>');
+  const headerOff = (t) => t.replace(/<thead><tr>([\s\S]*?)<\/tr><\/thead><tbody>/, (_, row) => `<tbody><tr>${row.replace(/<th class="doc-bold doc-highlight-gray ?([^"]*)">([\s\S]*?)<\/th>/g, (__, rest, words) => `<td${rest ? ` class="${rest}"` : ""}>${words}</td>`)}</tr>`);
+  const headerOn = (t) => t.replace(/<tbody><tr>([\s\S]*?)<\/tr>/, (_, row) => `<thead><tr>${row.replace(/<td( class="([^"]*)")?([^>]*)>([\s\S]*?)<\/td>/g, (__, ___, look, rest, words) => `<th class="doc-bold doc-highlight-gray${look ? ` ${look}` : ""}"${rest}>${words}</th>`)}</tr></thead><tbody>`);
+
+  // Merged across: its words joined (the page's mergeCells), the slot it covers an empty cell; every other line as it was.
+  const merged = written(GRID, across, "two cells merged across");
+  assert.equal(merged.file, `${GRID.replace("| 1 | 2 | 3 |", "| 1<br>2 |  | 3 |")}\n<!-- gallery\n{"table":1,${head},"merged":{"1,0":[1,2]}}\n-->\n`);
+  assert.match(cellTag(merged.view.text, 1, 0), /colspan="2"/, "read back merged");
+  assert.equal(cellTag(merged.view.text, 1, 1), "<td>", "the slot it covers no cell of the view's");
+  // Made separate again: the words stay in its first cell (the page's splitCell), the note goes, the line as it was.
+  const split = written(merged.file, (t) => t.replace('<td class="doc-align-center" colspan="2">1<br>2</td>', '<td class="doc-align-center">1<br>2</td><td></td>'), "made separate again");
+  assert.equal(split.file, GRID.replace("| 1 | 2 | 3 |", "| 1<br>2 |  | 3 |"), "no merge: no note");
+  // Merged down: the row below writes the slot it covers empty.
+  const downed = written(GRID, down, "two cells merged down");
+  assert.equal(downed.file, `${GRID.replace("| 1 | 2 | 3 |\n| 4 | 5 | 6 |", "| 1 | 2 | 3<br>6 |\n| 4 | 5 |  |")}\n<!-- gallery\n{"table":1,${head},"merged":{"1,2":[2,1]}}\n-->\n`);
+  assert.match(cellTag(downed.view.text, 1, 2), /rowspan="2"/);
+  // Both, and a look of the merged cell's own: one line.
+  const both = written(merged.file, (t) => onCell(1, 0, addClass("doc-highlight-blue"))(down(t)), "merged across and down, a merged cell colored");
+  assert.match(noteOf(both.file), /"cells":\{"1,0":"\+doc-highlight-blue"\},"merged":\{"1,0":\[1,2\],"1,2":\[2,1\]\}/);
+  assert.match(cellTag(both.view.text, 1, 0), /doc-highlight-blue[^>]*colspan="2"/);
+  // The header row's cells merged: its first row's words, the header row named by them.
+  const top = written(GRID, (t) => t.replace(/<th class="doc-bold doc-highlight-gray doc-align-center">a<\/th><th class="doc-bold doc-highlight-gray">b<\/th>/, '<th class="doc-bold doc-highlight-gray doc-align-center" colspan="2">a</th>'), "the header row's cells merged");
+  assert.equal(top.file, `${GRID.replace("| a | b | c |", "| a |  | c |")}\n<!-- gallery\n{"table":1,"head":["a","","c"],"merged":{"0,0":[1,2]}}\n-->\n`);
+  assert.match(cellTag(top.view.text, 0, 0), /^<th class="doc-bold doc-highlight-gray doc-align-center" colspan="2">$/);
+  // A column's width on a table of a merged cell: on the topmost cell of that column alone.
+  const wide = written(top.file, onCell(1, 1, (tag) => tag.replace(/^<td/, '<td style="--doc-column-width: 120px"')), "a width under a merged header cell");
+  assert.match(noteOf(wide.file), /"widths":\[null,"120px",null\]/);
+  assert.match(cellTag(wide.view.text, 1, 1), /--doc-column-width: 120px/);
+
+  // The header row switched off: the note alone, every line of the table as it was; switched on again, the file as it was.
+  const off = written(GRID, headerOff, "the header row switched off");
+  assert.equal(off.file, `${GRID}\n<!-- gallery\n{"table":1,${head},"headerRow":false}\n-->\n`);
+  assert.doesNotMatch(wrapOf(off.view.text), /<thead>|doc-highlight-gray/, "no header row: every row a body row");
+  assert.equal(cellTag(off.view.text, 0, 0), '<td class="doc-align-center">', "its first row's cells plain, the column's alignment kept");
+  assert.equal(written(off.file, headerOn, "the header row switched on again").file, GRID);
+  // Switched off, a cell of its first row merged down into the next.
+  const offDown = written(off.file, (t) => t.replace('<tr><td class="doc-align-center">a</td><td>b</td><td>c</td></tr><tr><td class="doc-align-center">1</td>', '<tr><td class="doc-align-center" rowspan="2">a<br>1</td><td>b</td><td>c</td></tr><tr>'), "a first row's cell merged down");
+  assert.equal(offDown.file, `${GRID.replace("| a | b | c |", "| a<br>1 | b | c |").replace("| 1 | 2 | 3 |", "|  | 2 | 3 |")}\n<!-- gallery\n{"table":1,"head":["a\\u003cbr\\u003e1","b","c"],"merged":{"0,0":[2,1]},"headerRow":false}\n-->\n`);
+  assert.match(cellTag(offDown.view.text, 0, 0), /rowspan="2"/);
+
+  // Another reader (micromark with GFM alone, as GitHub's): a whole grid, every word in it, the covered cells empty, the note a
+  // comment it shows nothing of (the plan's 2.4: 没合并的网格加空格子，字都在).
+  {
+    const { micromark } = await import("micromark");
+    const { gfm, gfmHtml } = await import("micromark-extension-gfm");
+    const html = micromark(both.file, { extensions: [gfm()], htmlExtensions: [gfmHtml()], allowDangerousHtml: true });
+    const cells = [...html.matchAll(/<(?:td|th)(?:\s[^>]*)?>([\s\S]*?)<\/(?:td|th)>/g)].map((found) => found[1]);
+    assert.deepEqual(cells, ["a", "b", "c", "1<br>2", "", "3<br>6", "4", "5", ""], html);
+    assert.ok(!/span=/.test(html) && /<!-- gallery[\s\S]*-->/.test(html), "no merge of its own, the note a comment");
+  }
+  // An edit elsewhere: the table's lines and its note as they were (the plan's 4.3).
+  for (const file of [merged.file, downed.file, off.file, offDown.file]) assert.equal(written(file, (t) => t.replace(">after<", ">after!<"), "another block edited").file, file.replace("\nafter\n", "\nafter!\n"));
+  // A word typed in a merged cell: in place, the note as it was.
+  assert.equal(written(merged.file, (t) => t.replace("1<br>2</td>", "1<br>2x</td>"), "words in a merged cell").file, merged.file.replace("| 1<br>2 |", "| 1<br>2x |"));
+
+  // What the file can no longer show merged: shown separate, the merge gone at the next write. Words an Agent wrote in a
+  // slot it covers (never hidden), a merge past the table's rows, across the header row and the body, over another.
+  const typed = merged.file.replace("| 1<br>2 |  | 3 |", "| 1<br>2 | y | 3 |");
+  assert.doesNotMatch(wrapOf(view(typed, options).text), /colspan/, "words in a slot it covers: no merge");
+  assert.match(wrapOf(view(typed, options).text), /<td>y<\/td>/, "the words shown");
+  assert.doesNotMatch(noteOf(written(typed, (t) => t.replace(">after<", ">after!<"), "the next write").file) ?? "", /merged/, "the next write: none of it");
+  const noted = (line) => `${GRID}\n<!-- gallery\n{"table":1,${head},${line}}\n-->\n`;
+  for (const [label, line] of [
+    ["past the rows", '"merged":{"2,0":[2,1]}'],
+    ["across the header row and the body", '"merged":{"0,1":[2,1]}'],
+    ["over another", '"merged":{"1,0":[1,2],"1,1":[2,1]}'],
+  ]) {
+    const shown = wrapOf(view(noted(line).replace("| 1 | 2 | 3 |", "| 1 |  | 3 |").replace("| 4 | 5 | 6 |", "| 4 |  | 6 |"), options).text);
+    assert.equal((shown.match(/<t[dh][^>]*span=/g) ?? []).length, label === "over another" ? 1 : 0, `${label}: ${shown}`);
+  }
+}
+
+// A table of no pipes at its edges (the review of 052-md-table-merge): a row written again whose first or last cell is empty
+// (a slot a merged cell covers) takes them, so that GFM reads all its cells (`4 | 5 |` is two cells, `| 5 | 6` two); until then
+// a merge over the header row's last column, or down the first column, was refused (verify).
+{
+  const EDGELESS = "a | b | c\n--- | --- | ---\n1 | 2 | 3\n4 | 5 | 6\n\nafter\n";
+  const top = written(EDGELESS, (t) => t.replace('<th class="doc-bold doc-highlight-gray">b</th><th class="doc-bold doc-highlight-gray">c</th>', '<th class="doc-bold doc-highlight-gray" colspan="2">b</th>'), "an edgeless table's header cells merged over its last column");
+  assert.equal(top.file, `${EDGELESS.replace("a | b | c", "| a | b |  |")}\n<!-- gallery\n{"table":1,"head":["a","b",""],"merged":{"0,1":[1,2]}}\n-->\n`);
+  const first = written(EDGELESS, (t) => t.replace("<tr><td>1</td><td>2</td><td>3</td></tr><tr><td>4</td>", '<tr><td rowspan="2">1<br>4</td><td>2</td><td>3</td></tr><tr>'), "an edgeless table's first column merged down");
+  assert.equal(first.file, `${EDGELESS.replace("1 | 2 | 3\n4 | 5 | 6", "1<br>4 | 2 | 3\n|  | 5 | 6 |")}\n<!-- gallery\n{"table":1,"head":["a","b","c"],"merged":{"1,0":[2,1]}}\n-->\n`);
+  const across = written(EDGELESS, (t) => t.replace("<td>2</td><td>3</td>", '<td colspan="2">2<br>3</td>'), "an edgeless table's last two body cells merged");
+  assert.equal(across.file, `${EDGELESS.replace("1 | 2 | 3", "| 1 | 2<br>3 |  |")}\n<!-- gallery\n{"table":1,"head":["a","b","c"],"merged":{"1,1":[1,2]}}\n-->\n`);
+  for (const { view: back } of [top, first, across]) assert.match(wrapOf(back.text), /span="[23]"/, "read back merged");
 }
 
 // ---------- the note read as the page writes it, nothing else ----------
 {
   const good = '{"table":1,"head":["a","b"],"cells":{"1,0":"+doc-highlight-blue"}}';
   assert.deepEqual([...readNote(`<!-- gallery\n${good}\n-->`)], [[1, { head: ["a", "b"], looks: { cells: { "1,0": "+doc-highlight-blue" } } }]]);
+  assert.deepEqual([...readNote('<!-- gallery\n{"table":2,"head":["a","b"],"merged":{"0,0":[3,2]},"headerRow":false}\n-->')], [[2, { head: ["a", "b"], looks: { merged: { "0,0": [3, 2] }, headerRow: false } }]], "a merged cell and the header row off");
   assert.equal(readNote("<!-- gallery is a word -->"), null, "a comment that only says gallery: no note");
   assert.equal(readNote("<!--\ngallery\n-->"), null, "not its first line");
   for (const line of [
@@ -193,10 +295,16 @@ assert.ok(keptAside(profileOf("markdown", { obsidian: true }), "tableColor"), "a
     '{"table":1,"head":["a"],"span":"9"}', '{"table":1,"head":["a"],"height":"10px"}', '{"table":1,"head":["a"],"widths":["1px"]}', '{"table":1,"head":["a"],"widths":["90px","90px"]}',
     '{"table":1,"head":["a"],"align":"left"}', '{"table":1,"head":["a"],"wide":"yes"}', '{"table":1,"head":["a"],"script":"x"}', '{"table":0,"head":["a"],"rowHeads":true}',
     '{"table":1,"head":"a","rowHeads":true}', '{"table":1,"head":["a"],"cells":{"1,4":"+doc-bold"}}', "not json", "[1]",
+    // A merged cell past the columns, of no more than its slot, of no whole numbers; a header row said on, or not false.
+    '{"table":1,"head":["a"],"merged":{"1,0":[1,2]}}', '{"table":1,"head":["a"],"merged":{"1,0":[1,1]}}', '{"table":1,"head":["a"],"merged":{"1,0":[0,2]}}',
+    '{"table":1,"head":["a"],"merged":{"1,0":[2.5,1]}}', '{"table":1,"head":["a"],"merged":{"1,0":"2,1"}}', '{"table":1,"head":["a"],"merged":{"1,0":[2,1,1]}}',
+    '{"table":1,"head":["a"],"merged":{"1,0":[1001,1]}}', '{"table":1,"head":["a"],"merged":{}}', '{"table":1,"head":["a"],"merged":{"x":[2,1]}}',
+    '{"table":1,"head":["a"],"headerRow":true}', '{"table":1,"head":["a"],"headerRow":"off"}',
   ]) {
     assert.equal(readNote(`<!-- gallery\n${line}\n-->`), null, `${line}: no look the page writes`);
     const file = `| a |\n|---|\n| 1 |\n\n<!-- gallery\n${line}\n-->\n`;
-    assert.doesNotMatch(view(file, options).text, /evil|url\(|doc-bold"[^>]*>1|scope="row"|--doc-span: 9/, `${line}: the view none of it`);
+    assert.doesNotMatch(view(file, options).text, /evil|url\(|doc-bold"[^>]*>1|scope="row"|--doc-span: 9|span="/, `${line}: the view none of it`);
+    assert.match(view(file, options).text, /<thead>/, `${line}: its header row as GFM has it`);
   }
   // A good line among bad ones: the good one's.
   const mixed = `| a | b |\n|---|---|\n| 1 | 2 |\n\n<!-- gallery\nnot json\n${good}\n-->\n`;
@@ -217,10 +325,22 @@ assert.ok(keptAside(profileOf("markdown", { obsidian: true }), "tableColor"), "a
   const plain = '<div class="doc-table-wrap"><table class="doc-table"><thead><tr><th class="doc-bold doc-highlight-gray">a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div>';
   assert.deepEqual(tableLooks(frame(plain)), { ok: true, looks: null }, "a table as GFM has it: no looks");
   for (const html of [
-    plain.replace("<td>", '<td rowspan="2">'), plain.replace("<td>1", "<td><ul><li>1</li></ul>"), plain.replace("<td>1", '<td><img src="a.png">'),
-    plain.replace("<thead><tr><th class=\"doc-bold doc-highlight-gray\">a</th></tr></thead>", ""), plain.replace("<td>", '<td class="x">'), plain.replace('class="doc-table-wrap"', 'class="doc-table-wrap" data-doc-chart-source="k"'),
+    plain.replace("<td>", '<td rowspan="2">'),
+    plain.replace("<td>", '<td class="x">'), plain.replace('class="doc-table-wrap"', 'class="doc-table-wrap" data-doc-chart-source="k"'),
     plain.replace("<td>", '<td style="--doc-column-width: 90px">'), plain.replace('class="doc-table-wrap"', 'class="doc-table-wrap" style="color: red"'), plain.replace("<td>", '<th scope="col">').replace("1</td>", "1</th>"),
+    // A merged cell the page writes no way: a span of no whole number, past the table or past the header row, two thead rows.
+    plain.replace("<th ", '<th rowspan="2" '), plain.replace("<td>", '<td colspan="x">'), plain.replace("<td>", '<td colspan="0">'), plain.replace("<td>", '<td colspan="1001">'),
+    plain.replace("</thead>", '<tr><th class="doc-bold doc-highlight-gray">b</th></tr></thead>'), plain.replace("<tbody>", '<tbody><tr><th class="doc-bold doc-highlight-gray">h</th></tr>').replace(/<thead>[\s\S]*<\/thead>/, ""),
   ]) assert.equal(tableLooks(frame(html)).ok, false, `${html}: what no Markdown table holds`);
+  // Its header row switched off, a merged cell (052-md-table-merge): the note's.
+  assert.deepEqual(tableLooks(frame(plain.replace(/<thead>[\s\S]*<\/thead><tbody>/, "<tbody><tr><td>a</td></tr>"))), { ok: true, looks: { headerRow: false } }, "no header row");
+  const two = '<div class="doc-table-wrap"><table class="doc-table"><thead><tr><th class="doc-bold doc-highlight-gray" colspan="2">a</th></tr></thead><tbody><tr><td rowspan="2">1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table></div>';
+  assert.deepEqual(tableLooks(frame(two)), { ok: true, looks: { merged: { "0,0": [1, 2], "1,0": [2, 1] } } }, "merged cells: where each begins, its rows and columns");
+  assert.deepEqual(tableLooks(frame(two.replace('colspan="2"', 'colspan="2" style="--doc-column-width: 90px"'))).ok, false, "a width on a merged cell: none the page writes");
+  assert.deepEqual(tableLooks(frame(two.replace("<td>2", '<td style="--doc-column-width: 90px">2'))), { ok: true, looks: { widths: [null, "90px"], merged: { "0,0": [1, 2], "1,0": [2, 1] } } }, "a column's width on its topmost cell of that column alone");
+  // A list and a picture in a cell (052-md-table-cells): the cell's words, no look of the note's.
+  assert.deepEqual(tableLooks(frame(plain.replace("<td>1", "<td><ul><li>1</li></ul>"))), { ok: true, looks: null }, "a list in a cell");
+  assert.deepEqual(tableLooks(frame(plain.replace("<td>1", '<td><img src="a.png" alt="">'))), { ok: true, looks: null }, "a picture in a cell");
   // A picture the file writes amid a cell's words (an atom of the view's, read only): the file's own, no picture of the page's.
   assert.equal(tableLooks(frame(plain.replace("<td>1", '<td>1 <span class="doc-md-atom" data-md-kind="image" data-md="1fd9aded"><img src="x.png" alt="i"></span>'))).ok, true, "a picture of the file's in a cell");
 }

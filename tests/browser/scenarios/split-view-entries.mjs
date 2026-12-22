@@ -97,7 +97,7 @@ export async function splitEntries(t, helpers) {
 
   // ---------- the tab strip: the quiet fill of the pane without the focus ----------
   await t.sleep(300);
-  t.check(now.bars.length === 2 && now.bars.every(bar => bar.plain) && now.drawn.length === 0, "one tab each, two plain bars", say(now));
+  t.check(now.bars.length === 2 && now.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close) && now.drawn.length === 2, "one tab each, two strips of one tab with its ×", say(now));
   const wide = await foldBars(t, waitFor);
   const tabs = await strip();
   const asides = tabs.filter((tab) => tab.aside);
@@ -149,7 +149,7 @@ export async function splitEntries(t, helpers) {
   now = await state(t);
   t.check(now.focus === "b" && now.current === 甲 && now.other?.slug === 丙 && now.tabs.length === 3, "甲 the focus pane, 丙 the other", say(now));
 
-  t.check(now.bars.find(bar => bar.pane === "a")?.plain && now.bars.find(bar => bar.pane === "b")?.tabs.length === 2,
+  t.check(now.bars.find(bar => bar.pane === "a")?.tabs.length === 1 && now.bars.find(bar => bar.pane === "b")?.tabs.length === 2,
     "甲 moved to b's strip, 丙 in a alone", say(now));
   // The paired source needs a single tab in the whole window. An old command must not replace the document on the left.
   const paired = await move(t, "openToSide", { kind: "document", slug: 甲, face: "source" });

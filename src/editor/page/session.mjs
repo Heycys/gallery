@@ -89,8 +89,9 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
   // A key combination the workbench asked for goes to it when nothing on the page took it (the
   // editor's own keys, Ctrl+K for a link among them, are handled and prevented before this).
   let keys = new Set();
-  // The workbench's window opens documents in tabs of its own (the desktop app's: keys's `tabs`): a link clicked with Ctrl or ⌘,
-  // or the middle button, asks it for a tab (open's `tab`) rather than the page opening a window (links/index.mjs follow).
+  // The workbench's window opens documents in tabs of its own (keys's `tabs`: the desktop app's, and from 0.5.2 the browser's too): a
+  // link clicked with Ctrl or ⌘, or the middle button, asks it for a tab (open's `tab`) rather than the page opening a window
+  // (links/index.mjs follow), one clicked with Alt for the split's other side (open's `side`).
   let tabs = false;
   addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || keys.size === 0) return;
@@ -210,8 +211,9 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     annotationsRemoved: (items) => send("annotations-removed", { items }),
     // Where the reader is, for gallery status (focus.mjs): { caret, selection }, told when it changed.
     focus: (where) => send("focus", where),
-    // `tab`: the reader asked for a tab of its own (Ctrl, ⌘, the middle button), sent only to a workbench that said tabs.
-    open: (place, tab = false) => send("open", tab && tabs ? { ...place, tab: true } : place),
+    // `tab`: the reader asked for a tab of its own (Ctrl, ⌘, the middle button: true) or the split's other side (Alt: "side"), sent
+    // only to a workbench that said tabs (`tab: true`, `side: true`); a plain open elsewhere.
+    open: (place, tab = false) => send("open", !tabs || !tab ? place : tab === "side" ? { ...place, side: true } : { ...place, tab: true }),
     // The workbench opens a document in a tab of its own (its keys said so): a link's Ctrl, ⌘ or middle click is its.
     tabs: () => tabs,
     jump: (fields) => send("jump", fields),

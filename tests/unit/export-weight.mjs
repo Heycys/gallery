@@ -396,7 +396,7 @@ const run = promisify(execFile);
   const out = path.join(root, "notes-exports");
   const gallery = (args, env = {}) => run(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], {
     timeout: 120000, cwd: folder,
-    env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", ...env },
+    env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_UPDATE_CHECK: "1", ...env },
   }).then(({ stdout, stderr }) => ({ status: 0, output: stdout + stderr }), (error) => ({ status: error.code, output: `${error.stdout}${error.stderr}` }));
   const noted = ({ output }) => output.split(/\r?\n/).filter((line) => line.startsWith("fix heavy.html: assets/shot.png"));
   const missing = { GALLERY_BROWSER: path.join(root, "no-browser", "chrome.exe") };

@@ -14,7 +14,7 @@ import type { TabFace, TabsState, TabTarget } from './tabs';
  * - 存下来（这个窗口的 sessionStorage，桌面版另有会话文件；savedSplit、readSplit）：SavedTabs 仍是 v1，多一个可选字段 split，指着存下来的标签的下标；
  *   没有这个字段的当单栏读，旧版读到会忽略，读不成的整个丢掉（单栏）。
  * - 热页和在线网页的预算：分屏时不留热页（另一栏就是活着、显示着的页面），在线网页每栏只留当前那一个（warmBudget、linkBudget）。
- * - 每栏自己的标签（用户 2026-12-18 第 88 条：分屏时顶栏也分成两条，标签条在各自栏里，一栏只有一个标签时不出标签条）：标签照旧是窗口里的一个列表
+ * - 每栏自己的标签（用户 2026-12-18 第 88 条：分屏时顶栏也分成两条，标签条在各自栏里；一栏只有一个标签时 0.5.2 起也有标签条和 ×，排查记录 5.3）：标签照旧是窗口里的一个列表
  *   （去重、顺序都照它），另一栏的那几个记在 other.tabs（总含 other.tab），焦点栏的是余下的，加上活动标签（同一个标签两栏各一种视图时两栏都有它）：groupOf。
  *   新开的标签落在焦点栏；换焦点时两组跟着对调（splitNav.ts focusPane）；焦点栏换到另一组里没显示着的标签时它挪到焦点栏（reconcile）。
  * 纯模块：除了 splitStore 不碰界面、地址栏、会话，只用 tabs.ts 的类型和 identityOf（单元测试 tests/unit/split.mjs 用 esbuild 打包它）。

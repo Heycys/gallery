@@ -14,7 +14,7 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // Gallery's data folder, an excluded folder leaving the column. folderRemoveColumn: 移除文件夹 forgets the folder alone
 // (its state kept), 撤销 puts the column back where it was. folderColumnMenu (the user's of 2026-12-13): the column's menu in their
 // order with no heading row, 全部折叠 turning into 全部展开 in its place with the menu left open, 重命名 naming the column alone, a
-// folder row folded showing how many documents it holds. folderColumnMenuFiles (find-and-text, 2026-12-13): no 全部折叠 or 全部展开 in
+// folder row showing no number, folded or open, in 文档 or 全部文件 (0.5.2). folderColumnMenuFiles (find-and-text, 2026-12-13): no 全部折叠 or 全部展开 in
 // the menu of a column that holds files alone.
 // folderRenameProps (ob-relink, the check's review): in an Obsidian vault, links of a front matter Gallery leaves as written (an
 // anchor of the value, a quote the new name breaks) are said: only such links, the question has no 一并更新 (取消 / 仍然改名, why
@@ -349,12 +349,12 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   const switches = () => t.page.evaluate(() => [...document.querySelectorAll('.folder-settings [role="switch"]')].map((node) => [node.dataset.key, node.getAttribute("aria-checked")]));
   const card = await t.page.evaluate(() => ({
     head: document.querySelector(".folder-settings-head")?.textContent, placeholder: document.querySelector(".folder-attachments").placeholder,
-    buttons: [...document.querySelectorAll(".folder-settings button")].filter((node) => !["switch", "checkbox"].includes(node.getAttribute("role"))).length,
+    buttons: [...document.querySelectorAll(".folder-settings button")].filter((node) => !["switch", "checkbox"].includes(node.getAttribute("role"))).map((node) => node.textContent),
     save: document.querySelectorAll(".folder-settings-save").length, selects: document.querySelectorAll(".folder-settings select").length,
   }));
   t.check(card.head === "文件夹设置settled" && card.placeholder === "每篇文档旁边的 assets/", "the head and the default place said", JSON.stringify(card));
   t.check(JSON.stringify(await switches()) === JSON.stringify([["gitignore", "true"], ["remoteImages", "true"], ["subpages", "true"], ["trust", "false"]]), "four switches: three on (同名文件夹作为子页面 too, S3 of the subpages), 允许联网 off (restricted, the default)", JSON.stringify(await switches()));
-  t.check(card.save === 0 && card.buttons === 0 && card.selects === 0, "no 保存 and no button but the switches; no browser dropdown", JSON.stringify(card));
+  t.check(card.save === 0 && JSON.stringify(card.buttons) === '["添加新格式"]' && card.selects === 0, "no 保存 and no button but the switches and 添加新格式 (0.5.2: folderOwnFormats); no browser dropdown", JSON.stringify(card));
   // The card tidied (the user's 2026-12-06: 感觉有些乱; 字太多了，这些灰色字，都不要写，光标可以停那一会以黑色框提示词出现 … 一个运行联网按钮开关不就可以了吗;
   // 这个选项卡不需要加保存按钮): two groups, no line between them, each item its name alone; what the grey lines said is the dark tip
   // under the pointer; the old 信任 and its two choices gone for the one switch 允许联网.
@@ -372,8 +372,8 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
       lines: [...document.querySelectorAll(".folder-settings *")].filter((node) => !node.matches("input, textarea") && (parseFloat(getComputedStyle(node).borderTopWidth) > 0 || parseFloat(getComputedStyle(node).borderBottomWidth) > 0 || node.localName === "hr")).length,
     };
   });
-  t.check(JSON.stringify(layout.groups) === JSON.stringify([["附件位置", "排除的路径"], ["按 .gitignore 跳过", "显示远程图片", "同名文件夹作为子页面", "允许联网"], ["显示的格式", "Markdown", "网页", "CSV", "JSONL", "Excel", "文本", "JSON", "YAML", "LaTeX"]]), "three groups: the paths, the four switches, the formats shown (MF-1)", JSON.stringify(layout.groups));
-  t.check(layout.words === "文件夹设置settled附件位置排除的路径按 .gitignore 跳过显示远程图片同名文件夹作为子页面允许联网显示的格式Markdown网页CSVJSONLExcel文本JSONYAMLLaTeX" && layout.hints === 0, "nothing on the card but the names (no grey line, no 信任 and its choices)", JSON.stringify(layout));
+  t.check(JSON.stringify(layout.groups) === JSON.stringify([["附件位置", "排除的路径"], ["按 .gitignore 跳过", "显示远程图片", "同名文件夹作为子页面", "允许联网"], ["显示的格式", "Markdown", "网页", "CSV", "JSONL", "Excel", "文本", "JSON", "YAML", "LaTeX"]]), "three groups: the paths, the four switches, the formats shown (MF-1; none of the folder's own after them: no example VSIX, 0.5.2)", JSON.stringify(layout.groups));
+  t.check(layout.words === "文件夹设置settled附件位置排除的路径按 .gitignore 跳过显示远程图片同名文件夹作为子页面允许联网显示的格式Markdown网页CSVJSONLExcel文本JSONYAMLLaTeX添加新格式" && layout.hints === 0, "nothing on the card but the names (no grey line, no 信任 and its choices)", JSON.stringify(layout));
   t.check(layout.lines === 0, "no lines on it", JSON.stringify(layout));
   // 2026-12-13 (settings-cards: “选项卡太宽了”, “不要一个格式一行……一个格式+旁边一个像待办一样的打勾正方形块……一行就可以放几个格式，格式+打勾放到一个个圆角矩形里面”):
   // the card 300 wide (360 before), 显示的格式 as rounded blocks, each a name and a to-do's box (16px, 5px corners; filled blue when ticked),
@@ -394,7 +394,7 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
     };
   });
   t.check(blocks.width === 300 && blocks.inside, "the card 300 wide, every block inside it", JSON.stringify(blocks));
-  t.check(blocks.count === 9 && JSON.stringify(blocks.roles) === '["checkbox"]' && blocks.switches === 0, "显示的格式: nine blocks (Excel the fifth, LaTeX the ninth), each a checkbox, no switch", JSON.stringify(blocks));
+  t.check(blocks.count === 9 && JSON.stringify(blocks.roles) === '["checkbox"]' && blocks.switches === 0, "显示的格式: nine blocks (Excel the fifth, LaTeX the ninth, none after them: no example VSIX), each a checkbox, no switch", JSON.stringify(blocks));
   t.check(blocks.perRow >= 2 && blocks.rows < blocks.count, "several blocks to a row, not one a line", JSON.stringify(blocks));
   t.check(blocks.radius === "8px" && JSON.stringify(blocks.markSize) === JSON.stringify(["16px", "16px", "5px"]) && blocks.ticked !== "rgba(0, 0, 0, 0)", "a rounded block, its box a to-do's (16px, 5px corners), blue when ticked", JSON.stringify(blocks));
   // The acceptance round after it (2026-12-13): the tick 12px in the 16px box like the to-do's (it was 16px, a third too big), the block's resting
@@ -649,15 +649,18 @@ export async function folderRootReplaced(t, { openHome, waitFor, workbenchPost }
   t.check(fresh && fresh !== folder.id && (await waitFor(t, async () => (await rowsOf(t, { ...folder, id: fresh })).includes("PLAN.md"), 8000)), "a new id's column in its place, the folder there listed", JSON.stringify(now));
 }
 
-// The column's menu in the user's order of 2026-12-13 (no heading row): 重命名 | 复制本地路径, 在文件夹中显示 | 添加文件夹…, 移除文件夹 |
-// 全部折叠 or 全部展开 | 显示全部文件 (A4's switch), 文件夹设置…; 全部折叠 turns into 全部展开 in its place, the menu left open, and back (全部展开 opening
+// The column's menu in the user's order (no heading row; 2026-12-13, its last two groups 2026-12-21): 重命名 | 复制本地路径, 在文件夹中显示 |
+// 全部折叠 or 全部展开 | 添加文件夹…, 显示全部文件 (A4's switch) | 文件夹设置…, 移除文件夹 (red, as 移到回收区 is: danger); 全部折叠 turns
+// into 全部展开 in its place, the menu left open, and back (全部展开 opening
 // every level); 重命名 names the column alone (the outline's title in workbench.json, the folder on the disk as it was; an empty name
-// back to the folder's); a folder row folded shows how many documents it holds (its assets/ not counted), none while open.
+// back to the folder's); a folder row shows no number, folded or open, in 文档 or in 全部文件 (0.5.2, the user's of 2026-12-21: it counted
+// 文档's documents alone; from 2026-12-13 a folded one showed how many it held).
 export async function folderColumnMenu(t, { openHome, waitFor, workbenchPost }) {
   const folder = await makeFolder(t, { openHome, workbenchPost }, "menu-folder", { "a.md": "# A\n", "归档/old.md": "旧的。\n", "归档/深/deep.md": "深的。\n", "归档/assets/note.md": "附件。\n" });
   await t.page.waitForSelector(dirRow(folder, "归档"), { timeout: 10000 });
-  const count = () => t.page.evaluate((selector) => document.querySelector(`${selector} .row-count`)?.textContent ?? null, dirRow(folder, "归档"));
-  t.check(await waitFor(t, async () => (await count()) === "2", 5000), "a folded folder: how many documents it holds (its assets/ not counted)", String(await count()));
+  const count = () => t.page.evaluate((selector) => document.querySelector(`${selector} .row-count, ${selector} .row-tag`)?.textContent ?? null, dirRow(folder, "归档"));
+  await t.sleep(800);
+  t.check((await count()) === null, "a folded folder: no number at its end", String(await count()));
   const head = () => t.page.evaluate((id) => { const rect = document.querySelector(`.sec-head[data-column="${id}"]`).getBoundingClientRect(); return { x: rect.left + 40, y: rect.top + rect.height / 2 }; }, folder.id);
   const menuNow = () => t.page.evaluate(() => {
     const menu = [...document.querySelectorAll(".menu")].at(-1);
@@ -673,13 +676,14 @@ export async function folderColumnMenu(t, { openHome, waitFor, workbenchPost }) 
   await t.page.mouse.click(at.x, at.y, { button: "right" });
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   const closed = await menuNow();
-  t.check(JSON.stringify(closed?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "移除文件夹", "|", "全部展开", "|", "显示全部文件", "文件夹设置…"]) && closed.heads === 0,
+  t.check(JSON.stringify(closed?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部展开", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]) && closed.heads === 0,
     "the column's menu in the user's order, no heading row; nothing open: 全部展开", JSON.stringify(closed));
+  t.check(await t.page.evaluate(() => [...[...document.querySelectorAll(".menu")].at(-1).querySelectorAll(".menu-item.danger")].map((item) => item.querySelector(".mi-label")?.textContent).join(",") === "移除文件夹"), "移除文件夹 red as 移到回收区 (danger), nothing else");
   await click("全部展开");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), docRow(folder, "归档/深/deep.md")), 8000), "全部展开 opens every level");
-  t.check(await waitFor(t, async () => JSON.stringify((await menuNow())?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "移除文件夹", "|", "全部折叠", "|", "显示全部文件", "文件夹设置…"]), 3000),
+  t.check(await waitFor(t, async () => JSON.stringify((await menuNow())?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部折叠", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), 3000),
     "the menu left open, 全部展开 now 全部折叠 in its place", JSON.stringify(await menuNow()));
-  t.check((await count()) === null, "an open folder shows no count");
+  t.check((await count()) === null, "an open folder: none either");
   await click("全部折叠");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => !document.querySelector(selector), docRow(folder, "归档/old.md")), 5000), "全部折叠 folds them");
   t.check(await waitFor(t, async () => (await menuNow())?.rows.includes("全部展开"), 3000), "and turns back into 全部展开, the menu still open", JSON.stringify(await menuNow()));
@@ -721,7 +725,7 @@ export async function folderColumnMenu(t, { openHome, waitFor, workbenchPost }) 
 
 // The column's 全部折叠 ⇄ 全部展开 only where there is a folder to open (find-and-text of the UI polish of 2026-12-13, G): a
 // column of files alone (or one whose only folder is an assets/) has no such row (its menu: 重命名 | 复制本地路径, 在文件夹中显示 | 添加文件夹…,
-// 移除文件夹 | 显示全部文件, 文件夹设置…, no stray separator), a column with a folder in it has it as before. GALLERY_FOLD_SHOTS=<folder> takes the
+// 显示全部文件 | 文件夹设置…, 移除文件夹, no stray separator), a column with a folder in it has it as before. GALLERY_FOLD_SHOTS=<folder> takes the
 // pictures of both menus (<name>-light.png, <name>-dark.png).
 export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPost }) {
   const SHOTS_FOLD = process.env.GALLERY_FOLD_SHOTS ?? "";
@@ -748,7 +752,7 @@ export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPos
     });
   };
   const rows = await menuAt(plain);
-  t.check(JSON.stringify(rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "移除文件夹", "|", "显示全部文件", "文件夹设置…"]), "a column of files alone: no 全部折叠 or 全部展开, no stray line", JSON.stringify(rows));
+  t.check(JSON.stringify(rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), "a column of files alone: no 全部折叠 or 全部展开, no stray line", JSON.stringify(rows));
   await pictures("1-files-only-menu");
   await t.press("Escape");
   await t.sleep(250);
@@ -765,7 +769,7 @@ export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPos
   const deep = await makeFolder(t, { openHome, workbenchPost }, "fold-deep", { "a.md": "# A\n", "归档/old.md": "旧的。\n" });
   await t.page.waitForSelector(dirRow(deep, "归档"), { timeout: 10000 });
   const deepRows = await menuAt(deep);
-  t.check(JSON.stringify(deepRows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "移除文件夹", "|", "全部展开", "|", "显示全部文件", "文件夹设置…"]), "a column with a folder in it: 全部展开 as before", JSON.stringify(deepRows));
+  t.check(JSON.stringify(deepRows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部展开", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), "a column with a folder in it: 全部展开 as before", JSON.stringify(deepRows));
   await pictures("2-with-folder-menu");
   await t.press("Escape");
   await t.sleep(250);

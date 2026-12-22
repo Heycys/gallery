@@ -53,7 +53,7 @@ const galleryOf = (text, id) => text
   .replace(/(<main class="doc-page" data-doc-id=")[^"]*(")/, `$1${id}$2`);
 // A Gallery document that is one .html exported by its path (the offline file, its pictures as they are: no browser asked), written to `out`.
 const exportFile = async (file, out) => {
-  await run(process.execPath, [bin, "export", file, "--out", out, "--original-images"], { cwd: path.dirname(file), env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" } });
+  await run(process.execPath, [bin, "export", file, "--out", out, "--original-images"], { cwd: path.dirname(file), env: { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1" } });
   return fs.readFile(out, "utf8");
 };
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);

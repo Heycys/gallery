@@ -784,11 +784,12 @@ export async function docTabsDrag(t, { openHome, frameReady }) {
     "dragged 400px straight down: the tab still in its row, 2px along it", JSON.stringify(below));
   t.check(JSON.stringify(now.names) === '["fourth","another","third","sample"]' && now.active === "third", "let go there: nothing moved", JSON.stringify(now));
 
-  // Far left: no more than 6px past the first tab.
+  // Far left, to the window's left edge (still in it: out of the window the tab would leave the strip, doc-tabs-drag-out.mjs):
+  // no more than 6px past the first tab.
   const last = await pointOf("sample");
   await t.page.mouse.move(last.x, last.y);
   await t.page.mouse.down();
-  await t.page.mouse.move(last.x - 900, last.y + 120, { steps: 16 });
+  await t.page.mouse.move(2, last.y + 120, { steps: 16 });
   const far = await strip();
   await t.page.mouse.up();
   await t.sleep(400);

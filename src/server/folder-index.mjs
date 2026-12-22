@@ -25,7 +25,9 @@ const MENTION = "doc-link-mention"; // a page block's class (render/page-chips.m
 
 const READ_SLICE = 40;
 const SAVE_AFTER = 2000;
-const VERSION = 2; // 2: page blocks drawn, and `chips` (5a-L): an index of before is built again
+// 2: page blocks drawn, and `chips` (5a-L); 3: each line whole (0.5.2: one of before was cut at its 100th character, its words past
+// it never found). An index of before is built again.
+const VERSION = 3;
 const stemOf = (relative) => {
   const name = relative.slice(relative.lastIndexOf("/") + 1);
   return name.lastIndexOf(".") > 0 ? name.slice(0, name.lastIndexOf(".")) : name;
@@ -43,6 +45,10 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
   const stale = new Set(); // doc ids the watcher said changed
   const redraw = new Set(); // doc ids holding a page block, to read again as a document's title changed (their files as they were)
   const held = new Set(); // of those, ids of a format hidden now (scope): read again once shown (touchAll)
+  // ① of the file tree's plan: doc ids whose file the last read could not stat or read (no access: a folder denied, the registry
+  // keeping its records; gone meanwhile): tried again at each read, counted still to read no more (the panel's asking again ends),
+  // said `unread` by search.
+  const unreadable = new Set();
   let before = null; // the documents of the read before (at first those of the index as kept, none if none): one not among them came
   let loaded = null;
   let building = null;
@@ -125,6 +131,7 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
       // A document the watcher told of that is gone: nothing to read (its entry went above).
       for (const docId of [...stale]) if (!present.has(docId)) stale.delete(docId);
       for (const docId of [...held]) if (!present.has(docId)) held.delete(docId);
+      for (const docId of [...unreadable]) if (!present.has(docId)) unreadable.delete(docId);
       let changed = false;
       for (const doc of docs) {
         if (closed) return;
@@ -140,15 +147,21 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
         stale.delete(doc.id);
         redraw.delete(doc.id);
         const stat = await fs.stat(store.fileOf(doc.id) ?? "").catch(() => null);
-        if (!stat) continue;
+        if (!stat) {
+          unreadable.add(doc.id);
+          continue;
+        }
         if (!again && known && known.path === doc.path && known.size === stat.size && known.mtime === stat.mtimeMs) {
           known.fresh = true;
+          unreadable.delete(doc.id);
           continue;
         }
         const entry = await read(doc, stat).catch((error) => {
           logger.warn?.(`[gallery] ${doc.path}: not indexed: ${error.message}`);
           return null;
         });
+        if (entry) unreadable.delete(doc.id);
+        else unreadable.add(doc.id);
         if (entry) {
           // A title changed, or a document came (not one read for the first time): the page blocks naming it say it now.
           if (known ? known.title !== entry.title : !came.has(doc.id)) titlesMoved(doc.id);
@@ -178,6 +191,7 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
     return building;
   };
   const pendingCount = () => listed().filter((doc) => {
+    if (unreadable.has(doc.id)) return false; // ①: tried, not readable now (said `unread`), never waited for
     const known = entries.get(doc.id);
     return !known || !known.fresh || known.path !== doc.path || stale.has(doc.id) || redraw.has(doc.id);
   }).length;
@@ -185,8 +199,8 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
   return {
     /**
      * Where `words` occur: { results: [{ doc (its id, path), title (the page's big title), titled (the words in it),
-     * count, hits }], pending }. Waits at most `wait` ms for the read to go on. A document not read yet is found by
-     * its file's name alone.
+     * count, hits }], pending, unread? }. Waits at most `wait` ms for the read to go on. A document not read yet is found by
+     * its file's name alone. `unread` (①): how many the last read could not read (no access, gone meanwhile; not `pending`).
      */
     async search(words, { wait = 0 } = {}) {
       await load();
@@ -202,11 +216,13 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
         const { count, hits } = findIn(lines, words);
         if (titled || count) results.push({ doc: { id: doc.id, path: doc.path, format: doc.format }, title, titled, count, hits });
       }
-      return { results, pending: pendingCount() };
+      const unread = unreadable.size ? listed().filter((doc) => unreadable.has(doc.id)).length : 0;
+      return { results, pending: pendingCount(), ...(unread ? { unread } : {}) };
     },
     /** Document `docId`'s file changed (or went): read again at the next search, or now when the index is built. */
     touch(docId) {
       stale.add(docId);
+      unreadable.delete(docId); // still to read until tried again
       const known = entries.get(docId);
       if (known) known.fresh = false;
       if (started) build();
@@ -214,6 +230,7 @@ export function createFolderIndex({ store, file, options, draw = async (text) =>
     /** Every document's file looked at again (a folder read again whole): those changed read again. */
     touchAll() {
       for (const entry of entries.values()) entry.fresh = false;
+      unreadable.clear();
       for (const docId of held) redraw.add(docId);
       held.clear();
       if (started) build();

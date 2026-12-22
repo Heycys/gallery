@@ -117,26 +117,27 @@ try {
     assert.deepEqual([plan.op, plan.from, plan.to, plan.into, plan.ask], ["across", src.id, dst.id, "归档", "links"]);
     assert.deepEqual(plan.items.map((item) => [item.name, item.verdict, item.covered ?? null]), [["a.md", "ok", null], ["b.md", "ok", null], ["d.md", "ok", null], ["周报.html", "ok", null], ["资料", "ok", null], ["r.md", "ok", "资料"]], "a document in a chosen folder goes with it");
     assert.deepEqual([plan.impact.docs, plan.impact.dirs, plan.impact.inside, plan.impact.refused], [4, 1, 3, 0]);
-    // c.md stays and links in (once, though twice written); a.md names c.md, which stays; d.md's and 周报's links between the
-    // chosen ones read otherwise once all are in one folder. a.md and b.md name each other as before: none of these.
-    assert.deepEqual([plan.impact.links.inbound, plan.impact.links.outbound, plan.impact.links.within, plan.impact.links.count], [1, 1, 2, 4], JSON.stringify(plan.impact.links));
-    assert.deepEqual([...plan.impact.links.names].sort(), ["a.md", "b.md", "c.md"]);
+    // c.md stays and links in: the one other document asked about (052-across-links). a.md names c.md, which stays (written as a
+    // path across folders, never asked); d.md's and 周报's links between the chosen ones written for where they lie in the new folder.
+    assert.deepEqual([plan.impact.links.inbound, plan.impact.links.outbound, plan.impact.links.count, plan.impact.links.names], [1, 1, 1, ["c.md"]], JSON.stringify(plan.impact.links));
+    assert.deepEqual(plan.impact.links.sample, { name: "c.md", before: "甲/a.md", after: `../${path.basename(dst.root)}/归档/a.md` });
     assert.ok(await src.there("甲/a.md"), "a plan moves nothing");
     const asked = await runOf(plan.batch);
-    assert.deepEqual([asked.ask, asked.broken, asked.count, asked.results], ["links", true, 4, undefined], JSON.stringify(asked));
+    assert.deepEqual([asked.ask, asked.broken, asked.count, asked.results], ["links", true, 1, undefined], JSON.stringify(asked));
     assert.ok((await src.there("甲/a.md")) && !(await dst.there("归档/a.md")), "asked: nothing moved");
     const c = await src.read("c.md");
     const done = await runOf(plan.batch, { links: "keep" });
     assert.equal(done.status, 200, JSON.stringify(done));
     assert.deepEqual(done.results.map((each) => [each.state, each.to]), [["done", "归档/a.md"], ["done", "归档/b.md"], ["done", "归档/d.md"], ["done", "归档/周报.html"], ["done", "归档/资料"], ["done", "归档/资料/r.md"]], JSON.stringify(done.results));
-    assert.deepEqual([done.undo, done.unasked], [false, undefined], "no 撤销 across columns; nothing unsaid");
+    assert.deepEqual([done.undo, done.unasked, done.updated, done.missed], [false, undefined, 0, []], "no 撤销 across columns; nothing unsaid; keep: none of the others written");
     for (const [was, now] of [["甲/a.md", "归档/a.md"], ["甲/b.md", "归档/b.md"], ["乙/d.md", "归档/d.md"], ["周报.html", "归档/周报.html"], ["资料/r.md", "归档/资料/r.md"], ["资料/子/s.md", "归档/资料/子/s.md"]]) {
       assert.ok(!(await src.there(was)) && (await dst.there(now)), `${was} moved`);
       assert.deepEqual([files.get(ids[was]).folderId, files.get(ids[was]).relativePath, files.get(ids[was]).state], [dst.id.slice(3), now, "present"], `${was}: its file id the same`);
     }
     assert.deepEqual(done.docs.map((doc) => doc.id).sort(), Object.values(ids).sort(), "each moved document's facts in its new column");
-    assert.deepEqual([await dst.read("归档/a.md"), await dst.read("归档/b.md")], ["# A\n\n看 [B](b.md)、[C](../c.md)，图 ![图](assets/p.png)。\n", "# B\n\n回 [A](a.md)，同一张 ![图](assets/p.png)。\n"], "the shared picture's references; no link between pages written");
-    assert.match(await dst.read("归档/周报.html"), /<a href="甲\/b\.md">B<\/a> <img src="assets\/p\.png">/);
+    const back = `../../${path.basename(src.root)}`;
+    assert.deepEqual([await dst.read("归档/a.md"), await dst.read("归档/b.md"), await dst.read("归档/d.md")], [`# A\n\n看 [B](b.md)、[C](${back}/c.md)，图 ![图](assets/p.png)。\n`, "# B\n\n回 [A](a.md)，同一张 ![图](assets/p.png)。\n", "# D\n\n见 [A](a.md)。\n"], "the shared picture's references; their links to pages written for where each is once all are across");
+    assert.match(await dst.read("归档/周报.html"), /<a href="b\.md">B<\/a> <img src="assets\/p\.png">/);
     assert.deepEqual((await fs.readdir(path.join(dst.root, "归档", "assets"))), ["p.png"], "copied once");
     assert.ok((await dst.bytes("归档/assets/p.png")).equals(PNG) && (await src.there("assets/p.png")), "the original stays for who else uses it");
     const keyed = byKey(done.results);
@@ -211,7 +212,7 @@ try {
     const named = await planOf(src, dst, "", [{ file: "已有.md" }, src.doc("已有.md"), { file: "二/同名.md" }, { file: "没有.png" }]);
     assert.deepEqual(named.items.map((item) => [item.kind, item.name, item.verdict, item.was ?? null, item.reason ?? null]), [["doc", "已有.md", "ok", null, null], ["doc", "同名.md", "ok", "file:二/同名.md", null], ["file", "没有.png", "refused", null, "missing"]], JSON.stringify(named.items));
     const again = await planOf(src, dst, "", one);
-    assert.equal((await runOf(again.batch, { links: "update" })).reason, "links", "no link is written across columns");
+    assert.equal((await runOf(again.batch, { links: "rewrite" })).reason, "links", "keep or update, nothing else");
     assert.equal((await runOf(again.batch, { only: "x" })).reason, "only");
   }
 
@@ -255,12 +256,17 @@ try {
     const keyed = byKey(done.results);
     assert.deepEqual([keyed[`doc:${a}`].state, keyed[`doc:${a}`].reason, keyed[`doc:${b}`].state, keyed[`doc:${c}`].state, keyed["dir:图"].state], ["failed", "move", "done", "done", "done"], JSON.stringify(done.results));
     assert.ok((await src.there("a.md")) && !(await dst.there("a.md")) && files.get(a).folderId === src.id.slice(3), "the one that failed whole where it was");
-    assert.deepEqual([done.unasked.count, done.unasked.names.sort()], [4, ["a.md", "b.md"]], `a.md to b, c and its picture, b.md to a: ${JSON.stringify(done.unasked)}`);
-    // Moved later by itself: everything right again, as it was written.
+    // What moved written for where a.md is (it stayed); a.md's links to what went, never asked about, said.
+    assert.equal(await dst.read("b.md"), `# B\n\n[A](../${path.basename(src.root)}/a.md)\n`, "b.md to a.md where it stayed");
+    assert.deepEqual([done.unasked.count, done.unasked.names], [3, ["a.md"]], `a.md to b, c and its picture: ${JSON.stringify(done.unasked)}`);
+    // Moved later by itself: b.md (in the new folder now) asked about, written back; a.md's links as it wrote them (they lead
+    // there in the new folder: none of them to a file of the old one).
     const later = await planOf(src, dst, "", [{ doc: a }]);
-    assert.equal(later.ask, undefined);
-    assert.equal((await runOf(later.batch)).results[0].state, "done");
+    assert.deepEqual([later.ask, later.impact.links.names], ["links", ["b.md"]], JSON.stringify(later.impact.links));
+    const after = await runOf(later.batch, { links: "update" });
+    assert.deepEqual([after.results[0].state, after.updated], ["done", 1], JSON.stringify(after));
     assert.equal(await dst.read("a.md"), "# A\n\n[B](b.md) [C](c.md) ![图](图/p.png)\n");
+    assert.equal(await dst.read("b.md"), "# B\n\n[A](a.md)\n");
   }
   {
     const src = await folder({ "1.md": "# 1\n\n[二](2.md)\n", "2.md": "# 2\n", "3.md": "# 3\n" });
@@ -274,7 +280,7 @@ try {
     faults.clear();
     assert.deepEqual([during.status.running, during.status.total, during.status.done, during.again.reason, during.stop.running], [true, 3, 0, "busy", true], JSON.stringify(during));
     assert.deepEqual(done.results.map((each) => each.state), ["done", "cancelled", "cancelled"], "the one being moved finished, the rest left");
-    assert.deepEqual([done.unasked.count, done.unasked.names], [1, ["1.md"]]);
+    assert.deepEqual([done.unasked, await dst.read("1.md")], [undefined, `# 1\n\n[二](../${path.basename(src.root)}/2.md)\n`], "its link to one that stayed written for where it stayed");
     assert.ok((await dst.there("1.md")) && (await src.there("2.md")) && (await src.there("3.md")));
     assert.deepEqual([across.status(plan.batch)[1].running, across.status(plan.batch)[1].cancelled], [false, true]);
     // A column taken off the sidebar meanwhile: what is left fails, nothing else.
@@ -430,16 +436,16 @@ try {
     const found = await linksOf(src.runtime.side(), dst.runtime.side(), [{ key: "a", from: "笔记/a.md", to: "a.md" }, { key: "b", from: "笔记/b.md", to: "b.md" }]);
     assert.deepEqual([found.inbound, found.outbound, found.within.map((each) => [each.doc, each.target, each.holds])], [[], [{ doc: "笔记/a.md", target: "留下.md" }], [["笔记/a.md", "笔记/b.md", true]]], "by its name: it holds wherever it is");
     const plan = await planOf(src, dst, "", ["笔记/a.md", "笔记/b.md"].map(src.doc));
-    assert.deepEqual([plan.impact.links.count, plan.impact.links.names], [1, ["留下.md"]]);
-    const done = await runOf(plan.batch, { links: "keep" });
-    assert.deepEqual(done.results.map((each) => each.state), ["done", "done"], JSON.stringify(done.results));
-    assert.equal(await dst.read("a.md"), "见 [[b]] 和 [[留下]]，图 ![[assets/图.png]]。\n", "its picture copied along, its embed written to the copy");
+    assert.deepEqual([plan.ask, plan.impact.links.count], [undefined, 0], "only their own links: nothing asked");
+    const done = await runOf(plan.batch);
+    assert.deepEqual([done.results.map((each) => each.state), done.wikis], [["done", "done"], 1], JSON.stringify(done));
+    assert.equal(await dst.read("a.md"), `见 [[b]] 和 [留下](../${path.basename(src.root)}/留下.md)，图 ![[assets/图.png]]。\n`, "its picture copied along, its embed written to the copy; a wikilink to the old folder a Markdown link");
     // The folder of pictures chosen too: across first, the embed (from the vault's root) as it was.
     const both = await folder(vault);
     const into = await folder({ ".obsidian/app.json": "{}", "x.md": "# X\n" });
     const whole = await planOf(both, into, "", [both.doc("笔记/a.md"), { dir: "附件" }]);
     assert.deepEqual((await runOf(whole.batch, { links: "keep" })).results.map((each) => [each.state, each.copied]), [["done", []], ["done", []]]);
-    assert.equal(await into.read("a.md"), vault["笔记/a.md"]);
+    assert.equal(await into.read("a.md"), `见 [b](../${path.basename(both.root)}/笔记/b.md) 和 [留下](../${path.basename(both.root)}/留下.md)，图 ![[附件/图.png]]。\n`);
     const deep = await folder({ ".obsidian/app.json": "{}", "收/x.md": "# X\n" });
     const again = await folder(vault);
     const lower = await planOf(again, deep, "收", [again.doc("笔记/a.md"), { dir: "附件" }]);
@@ -457,28 +463,24 @@ try {
     const found = await linksOf(src.runtime.side(), dst.runtime.side(), [{ key: "dir:资料", from: "资料", to: "归档/资料" }]);
     assert.deepEqual(found.within.map((each) => [each.doc, each.target, each.page, each.holds]), [["资料/r.md", "资料/s.md", true, false]], `a page of the folder it names from the root: nowhere from the new place (${JSON.stringify(found)})`);
     const plan = await planOf(src, dst, "归档", [{ dir: "资料" }]);
-    assert.deepEqual([plan.ask, plan.impact.links.within, plan.impact.links.count, plan.impact.links.names], ["links", 1, 1, ["s.md"]], JSON.stringify(plan.impact.links));
-    assert.equal((await runOf(plan.batch)).ask, "links", "asked before anything moves");
-    const done = await runOf(plan.batch, { links: "keep" });
+    assert.deepEqual([plan.ask, plan.impact.links.count], [undefined, 0], `its own links alone: nothing asked (${JSON.stringify(plan.impact.links)})`);
+    const done = await runOf(plan.batch);
     assert.deepEqual(done.results.map((each) => [each.state, each.to, each.copied, each.missed]), [["done", "归档/资料", [], []]], JSON.stringify(done.results));
-    assert.equal(await dst.read("归档/资料/r.md"), "![[归档/资料/图.png]] ![m](归档/资料/图.png) [[资料/s]] [s](资料/s.md) [t](/资料/s.md) ![近](图.png)\n", "its picture written to where it went with it; no link between pages written");
+    assert.equal(await dst.read("归档/资料/r.md"), "![[归档/资料/图.png]] ![m](归档/资料/图.png) [[资料/s]] [s](归档/资料/s.md) [t](/归档/资料/s.md) ![近](图.png)\n", "its pictures and its links to its own pages written to where they went with it ([[资料/s]] leads there still: the vault reads a wikilink's path by its end)");
     assert.equal(await dst.runtime.side().wikiPicture(dst.idAt("归档/资料/r.md"), "归档/资料/图.png"), path.join(dst.root, "归档", "资料", "图.png"), "it shows from its new place");
     // A plain folder's path from its root.
     const plain = await folder({ "资料/r.md": "![m](/资料/图.png) [s](/资料/s.md) ![近](图.png)\n", "资料/s.md": "# s\n", "资料/图.png": PNG });
     const into = await folder({ "归档/x.md": "# X\n" });
     const flat = await planOf(plain, into, "归档", [{ dir: "资料" }]);
-    assert.deepEqual([flat.ask, flat.impact.links.within, flat.impact.links.names], ["links", 1, ["s.md"]], JSON.stringify(flat.impact.links));
-    assert.deepEqual((await runOf(flat.batch, { links: "keep" })).results.map((each) => each.state), ["done"]);
-    assert.equal(await into.read("归档/资料/r.md"), "![m](/归档/资料/图.png) [s](/资料/s.md) ![近](图.png)\n");
-    // A folder moved by itself (the lifecycle's moveAcross): asked the same, its pictures written the same.
+    assert.deepEqual([flat.ask, flat.impact.links.count], [undefined, 0], JSON.stringify(flat.impact.links));
+    assert.deepEqual((await runOf(flat.batch)).results.map((each) => each.state), ["done"]);
+    assert.equal(await into.read("归档/资料/r.md"), "![m](/归档/资料/图.png) [s](/归档/资料/s.md) ![近](图.png)\n");
+    // A folder moved by itself (the lifecycle's moveAcross): its pictures and its links written the same, nothing asked.
     const one = await folder({ "资料/r.md": "![m](/资料/图.png) [s](/资料/s.md)\n", "资料/s.md": "# s\n", "资料/图.png": PNG });
     const there = await folder({ "归档/x.md": "# X\n" });
-    const asked = await lifecycle.moveAcross(one.runtime.side(), there.runtime.side(), { dir: "资料", to: "归档" });
-    assert.deepEqual([asked.ask, asked.count, asked.names], [true, 1, ["s.md"]], JSON.stringify(asked));
-    assert.ok(await one.there("资料/r.md"), "asked: nothing moved");
-    const moved = await lifecycle.moveAcross(one.runtime.side(), there.runtime.side(), { dir: "资料", to: "归档", links: "keep" });
-    assert.ok(moved.moved, JSON.stringify(moved));
-    assert.equal(await there.read("归档/资料/r.md"), "![m](/归档/资料/图.png) [s](/资料/s.md)\n");
+    const moved = await lifecycle.moveAcross(one.runtime.side(), there.runtime.side(), { dir: "资料", to: "归档" });
+    assert.ok(moved.moved && !moved.ask, JSON.stringify(moved));
+    assert.equal(await there.read("归档/资料/r.md"), "![m](/归档/资料/图.png) [s](/归档/资料/s.md)\n");
   }
 
   // ---------- an embed of a picture by its name alone, an <img> of a Markdown file's HTML: their pictures go along ----------
@@ -514,10 +516,10 @@ try {
     const src = await folder({ "a.md": text, "c.md": "# C\n", "图/p.png": PNG, "图/q.png": PNG, "图/z.png": PNG });
     const dst = await folder({ "x.md": "# X\n" });
     const plan = await planOf(src, dst, "", [src.doc("a.md")]);
-    assert.deepEqual([plan.ask, plan.impact.links.outbound, plan.impact.links.names], ["links", 1, ["c.md"]], `a link of its HTML to a page that stays leads nowhere too: ${JSON.stringify(plan.impact.links)}`);
-    const done = await runOf(plan.batch, { links: "keep" });
+    assert.deepEqual([plan.ask, plan.impact.links.count], [undefined, 0], `a link of its HTML to a page that stays: its own, written, never asked: ${JSON.stringify(plan.impact.links)}`);
+    const done = await runOf(plan.batch);
     assert.deepEqual(done.results.map((each) => [each.state, [...(each.copied ?? [])].sort(), each.missed]), [["done", ["assets/p.png", "assets/q.png"], []]], JSON.stringify(done.results));
-    assert.equal(await dst.read("a.md"), text.replace("图/p.png", "assets/p.png").replace("图/q.png", "assets/q.png"), "an <img> of its HTML written to its copy; code as it is");
+    assert.equal(await dst.read("a.md"), text.replace("图/p.png", "assets/p.png").replace("图/q.png", "assets/q.png").replace('href="c.md"', `href="../${path.basename(src.root)}/c.md"`), "an <img> of its HTML written to its copy, its <a> to the page where it stays; code as it is");
     assert.ok(!(await dst.there("assets/z.png")), "what code shows is no picture of it");
   }
 
@@ -534,10 +536,16 @@ try {
     assert.deepEqual([both.ask, both.impact.links.count], [undefined, 0], JSON.stringify(both.impact.links));
     // A single move the same: asked, its links counted; moved with `keep`, the page's bytes as they were.
     const one = await lifecycle.moveAcross(src.runtime.side(), dst.runtime.side(), { fileId: src.idAt("笔记/a.md"), to: "" });
-    assert.deepEqual([one.ask, one.inbound, one.pages, one.names], [true, 1, 1, ["页.html"]], JSON.stringify(one));
+    assert.deepEqual([one.ask, one.inbound, one.pages, one.names, one.left], [true, 1, 1, ["页.html"], { pages: 1 }], JSON.stringify(one));
     const moved = await lifecycle.moveAcross(src.runtime.side(), dst.runtime.side(), { fileId: src.idAt("笔记/a.md"), to: "", links: "keep" });
     assert.equal(moved.moved, true, JSON.stringify(moved));
     assert.equal(await src.read("页.html"), page, "never written");
+    // "update" the same: a plain page is never written, said among those it could not write.
+    const again = await folder({ "笔记/a.md": "# A\n", "页.html": page.replace("笔记/图.png", "x.png") });
+    const elsewhere = await folder({ "x.md": "# X\n" });
+    const updated = await lifecycle.moveAcross(again.runtime.side(), elsewhere.runtime.side(), { fileId: again.idAt("笔记/a.md"), to: "", links: "update" });
+    assert.deepEqual([updated.moved, updated.updated, updated.missed, updated.left], [true, 0, ["页.html"], { pages: 1 }], JSON.stringify(updated));
+    assert.equal(await again.read("页.html"), page.replace("笔记/图.png", "x.png"));
   }
 } finally {
   for (const runtime of runtimes.values()) await runtime.close().catch(() => {});
@@ -592,4 +600,4 @@ try {
   await server?.close?.();
   for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
 }
-console.log("Checked a selection moved into another column (batch-across): planned read-only, its links asked about once for the whole batch (those between what moves that read the same from their new places none), each item across by its file id with its history's id and its favorite, a picture two share copied once, pictures and data chosen with their documents moved first, names taken, clashing or passed over and files no document is refused alone, never a folder into itself, items changed since the plan skipped, one that fails or a batch stopped half way said with the links no one was asked about, what failed tried again knowing what the first batch took across, another program's file never written over, the copies across volumes, an Obsidian vault's links, a folder moved whole into a deeper place with what it names from the root, the pictures of an embed by its name alone and of a Markdown file's <img>, and the route of a server.");
+console.log("Checked a selection moved into another column (batch-across): planned read-only, the other documents' links asked about once for the whole batch and what moves written for where everything lies once all are across (052-across-links), each item across by its file id with its history's id and its favorite, a picture two share copied once, pictures and data chosen with their documents moved first, names taken, clashing or passed over and files no document is refused alone, never a folder into itself, items changed since the plan skipped, one that fails or a batch stopped half way said with the links no one was asked about, what failed tried again knowing what the first batch took across, another program's file never written over, the copies across volumes, an Obsidian vault's links, a folder moved whole into a deeper place with what it names from the root, the pictures of an embed by its name alone and of a Markdown file's <img>, and the route of a server.");

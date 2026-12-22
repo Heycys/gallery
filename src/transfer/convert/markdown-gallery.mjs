@@ -8,8 +8,11 @@ import { frontLines } from "../../formats/markdown/front-matter.mjs";
 import { hashText, parseMarkdown } from "../../formats/markdown/parse.mjs";
 import { renderView } from "../../formats/markdown/render.mjs";
 import { DROPPED, HTML_DEEPEST, elementsMost, sanitizeHtml } from "../../formats/markdown/sanitize.mjs";
+import { cardNote, embedTakes, ownFrame } from "../../formats/markdown/cards.mjs";
+import { backgroundTags } from "../../formats/markdown/ink.mjs";
+import { colourAt } from "../../formats/markdown/obsidian-marks.mjs";
 import { footnotesOf } from "../../formats/markdown/notes.mjs";
-import { readNote, readPictureSides } from "../../formats/markdown/table-looks.mjs";
+import { readNote, readPictureCrops, readPictureSides } from "../../formats/markdown/table-looks.mjs";
 import { withNeededKitTags } from "../../render/assets.mjs";
 import { starterPage } from "../../render/reports.mjs";
 import { escapeText } from "../../shared/escape.mjs";
@@ -47,7 +50,8 @@ import { randomBlockId } from "../../shared/ids.mjs";
 // as found: `dropped`), and the document's blocks, their nesting, a quote's and a callout's type, a task's mark and a cell's
 // alignment the view's, its moved footnotes and its folds counted where they went (`structure`).
 
-const NOT_ATOMS = new Set(["break", "html-break", "soft", "math"]);
+// (A cell's list's tag and a cell's picture, render.mjs cellWords and cellPictureOf: the cell's words, carried as such.)
+const NOT_ATOMS = new Set(["break", "html-break", "soft", "math", "cell-list", "cell-picture"]);
 // An inline element written as the file has it (Gallery's own inline elements: src/editor/page/own.mjs, and the format tags).
 const INLINE_KEPT = new Set([
   "span", "abbr", "cite", "dfn", "small", "mark", "q", "time", "data", "bdi", "bdo", "kbd", "samp", "var", "ins", "del", "strike",
@@ -285,6 +289,17 @@ export function readVault(parsed) {
       const last = parts.inner.at(-1);
       if (!words(parts.inner) || (first.type === "text" && /^\s/.test(first.value)) || (last.type === "text" && /\s$/.test(last.value))) return null;
       made.highlights++;
+      // A colour of Obsidian's right after the opening (==🔴…==): the page's reading (obsidian-marks.mjs), the emoji the opening's,
+      // the background that colour's (052-md-marks: the tags of its light value the view reads as it, ink.mjs backgroundTags). But
+      // 🟡's, the yellow one: among the words as before (a yellow background is written back ==…==, of no emoji, so read so the
+      // file comes back as it was, byte for byte: the round trip's gate, md-roundtrip.mjs; documents.mjs VAULT_MARKS alike).
+      const found = literal(first) ? colourAt(first.value, 0) : null;
+      const colour = found === "yellow" ? null : found;
+      const inner = colour ? [...(first.value.length > 2 ? [piece(first, 2, first.value.length)] : []), ...parts.inner.slice(1)] : parts.inner;
+      if (colour && words(inner) && !(inner[0].type === "text" && /^\s/.test(inner[0].value))) {
+        const [opening, closing] = backgroundTags(colour);
+        return [{ type: "html", value: opening, position: place(parts.open[0], parts.open[1] + 2) }, ...inner, { type: "html", value: closing, position: place(...parts.close) }];
+      }
       return [{ type: "html", value: "<mark>", position: place(...parts.open) }, ...parts.inner, { type: "html", value: "</mark>", position: place(...parts.close) }];
     });
     for (const node of out) if (PHRASING_PARENTS.has(node.type) && node.children) node.children = run(node.children);
@@ -405,6 +420,8 @@ function skeleton(A, root, raw = () => null) {
         if (A.attr(child, "data-md-alert") !== null) token += `[alert=${A.attr(child, "data-md-alert")}]`;
         if (A.attr(child, "data-md-callout") !== null) token += `[callout=${A.attr(child, "data-md-callout")}][fold=${A.attr(child, "data-md-fold") ?? ""}]`;
       }
+      // A callout (0.5.2: `[!WARNING]`, `[!callout]`) of its type or of none.
+      if (tag === "div" && classes.includes("doc-callout")) token += `[callout=${A.attr(child, "data-callout") ?? ""}]`;
       if (tag === "li" && A.attr(child, "data-md-task") !== null) token += `[task${A.attr(child, "data-checked") !== null ? "=x" : ""}]`;
       if (tag === "ul" && classes.includes("doc-todo")) token += "[todo]";
       if (tag === "ol" && A.attr(child, "start") !== null) token += `[start=${A.attr(child, "start")}]`;
@@ -455,11 +472,18 @@ function leavesOf(tree, emoji) {
       return;
     }
     if (node.type === "yaml" || node.type === "toml") return;
+    // An embed's link (052-md-links, [演示](演示.html)<!-- gallery:embed -->): its words none the page shows (its frame alone).
+    if (embedCard(node)) return;
     for (const child of node.children ?? []) visit(child, [...up, node]);
   };
   visit(tree, []);
   return out;
 }
+// A paragraph that is an embed of a Markdown page's (render.mjs cardOf): its link, the comment that says so right after it.
+const embedCard = (node) => {
+  const [link, note] = node.type === "paragraph" && node.children?.length === 2 ? node.children : [];
+  return link?.type === "link" && note?.type === "html" && cardNote(note.value) === "embed" && link.position?.end?.offset === note.position?.start?.offset && embedTakes(link.url);
+};
 /** How many of `needles` (each a string, or the strings it may be found as) are not in `haystack`, each looked for after the last found, else anywhere. */
 function notFound(needles, haystack) {
   let missing = 0;
@@ -551,7 +575,9 @@ function writtenSound(out, main, { ends, mainEnd, bare }) {
       const location = child.sourceCodeLocation;
       if (child.nodeName === "#comment" && location && across(location.startOffset, location.endOffset)) sound = false;
       if (!child.tagName) continue;
-      if (DROPPED.has(child.tagName) || attrsOf(child).some(liveAttribute)) sound = false;
+      // (An embed's frame of a Markdown file's [演示](演示.html)<!-- gallery:embed -->, 052-md-links: the embed block's own, its
+      // address and sandbox the block's and nothing else, cards.mjs ownFrame.)
+      if ((DROPPED.has(child.tagName) && !ownFrame(child, node)) || attrsOf(child).some(liveAttribute)) sound = false;
       if (location?.startTag && across(location.startTag.startOffset, location.startTag.endOffset)) sound = false;
       if (sound) visit(child);
     }
@@ -910,8 +936,10 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     // picture of a width or an align, <a><img width=200></a>: its side, its share) says it as that HTML does: the paragraph's
     // align its side, the picture's width its share (pictures.mjs), so that it is written back as the picture it was (the
     // round trip's, src/transfer/markdown.mjs ownParagraphLines).
+    // One with a caption (a figure's, 052-md-image) the same, its caption a paragraph after it.
     for (const figure of main.querySelectorAll("figure.doc-image")) {
-      if (!figure.querySelector(":scope > a") || figure.querySelector(":scope > figcaption")?.textContent.trim()) continue;
+      if (!figure.querySelector(":scope > a")) continue;
+      const caption = figure.querySelector(":scope > figcaption")?.textContent.trim() ?? "";
       const paragraph = document.createElement("p");
       const side = figure.classList.contains("doc-image--left") ? "left" : figure.classList.contains("doc-image--right") ? "right" : null;
       const share = /(?:^|;)\s*--doc-span\s*:\s*([^;]+)/.exec(figure.getAttribute("style") ?? "")?.[1].trim() ?? null;
@@ -921,6 +949,11 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
       if (width) picture.setAttribute("width", width);
       paragraph.append(...[...figure.childNodes].filter((node) => node.localName !== "figcaption"));
       swapped(figure, paragraph);
+      if (caption) {
+        const words = document.createElement("p");
+        words.textContent = caption;
+        paragraph.after(words);
+      }
     }
 
     // The footnotes into the area at the end, in its order.
@@ -939,9 +972,10 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
 
     // The comments between blocks, each where it stands among the blocks (the note of the tables' looks the view used aside): as
     // they are, or read only when they are not safe as they are (one ended early, by --!>, on a tag it leaves open). In a vault a
-    // note of its embeds' sides alone is that note too (put.mjs noteNode: S8's check), its sides the figures' classes already.
+    // note of its embeds' sides alone is that note too (put.mjs noteNode: S8's check), its sides the figures' classes already;
+    // so is one of its pictures' crops alone (052-md-image), its crops the pictures' data-original and data-crop already.
     let note = null;
-    for (const node of tree.children) if (node.type === "html" && node.value.startsWith("<!--") && (readNote(node.value) || (vault && readPictureSides(node.value)))) note = node;
+    for (const node of tree.children) if (node.type === "html" && node.value.startsWith("<!--") && (readNote(node.value) || (vault && readPictureSides(node.value)) || readPictureCrops(node.value))) note = node;
     const elementOfNode = new Map();
     view.units.forEach((unit, ordinal) => elementOfNode.set(unit.node, elementOf.get(ordinal)));
     const comments = (node, holder) => {
@@ -965,7 +999,9 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     for (const element of main.querySelectorAll("[data-block-id]")) element.removeAttribute("data-block-id");
     for (const element of main.querySelectorAll("[contenteditable]")) element.removeAttribute("contenteditable");
     for (const [element, id] of pointed) element.setAttribute("data-block-id", id);
-    // A Gallery code block holds its title (empty: the kit shows 代码块), which the view does not write.
+    // A Gallery code block holds its title (empty: the kit shows 代码块). The view writes one for every fence since 0.5.2 (its
+    // title="…", empty for none, its row hidden by doc-code--notitle where the fence has no title or showtitle=false: the
+    // document looks as the Markdown page did, and goes back to the same fence); one it holds of none still gets it.
     for (const code of main.querySelectorAll("div.doc-code")) {
       if (code.closest(".doc-md-raw, .doc-md-atom") || code.querySelector(":scope > .doc-code-title")) continue;
       const heading = document.createElement("div");

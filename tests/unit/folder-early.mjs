@@ -7,12 +7,13 @@ import path from "node:path";
 // C1 of the workbench plan (docs/folders.md "Scanning"): a folder's runtime opened apart from its first full read.
 //   1. scanFolder: an AbortSignal stops it between two folders (`cancelled`, "" among `partial`); it gives the server its turn while it reads.
 //   2. the registry's `heard`: a record whose own path holds its file no more may leave it though `partial` covers the folder.
-//   3. the runtime with its first read held back (the `scan` knob): `opened` before `ready`; a page of a document the registry knows, a
+//   3. the runtime with its first read held back (the `read` knob: every level's read, ③): `opened` before `ready`; a page of a document the registry knows, a
 //      level of the column (`pending`, the registry's documents), a known path located, a path no record knows located (taken in by
 //      itself: a file renamed while Gallery was not running keeps its id), the search (`scanning`, pending one at least), quick open
 //      (`pending`) answered meanwhile; a rename, the settings' change wait for the read; once it is done the workbench is told
 //      (onTree), the levels are no longer pending, every id the same, nothing missing.
-//   4. a file renamed while the read is on its way (its walk done, its taking in not yet): its id kept, followed once the read is done.
+//   4. a file renamed while the read is on its way (its levels read, their answers held: the discovery drops the stale one and reads
+//      it again, ③): its id kept, followed once the read is done.
 //   5. the search reads no document of a format the settings hide (the index's reads), and reads them once they are shown again.
 //   6. close() while the first read is held: it stops at once, nothing of the read taken in, nothing thrown.
 //   Of the review (C1's): in 3, the page of a document renamed while Gallery was not running, asked before the read, waits for it (never
@@ -20,7 +21,7 @@ import path from "node:path";
 //   is done (onEntries); 7. a file of a hidden format the watcher tells of, once the search's index started: its read ends.
 
 const { createFolderRuntime, TREE_WAIT } = await import("../../src/server/folder-runtime.mjs");
-const { scanFolder } = await import("../../src/server/folder-scan.mjs");
+const { readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
 const { newFolderId } = await import("../../src/core/ids.mjs");
 const { contentEvidence, createFileRegistry, evidenceAt } = await import("../../src/server/file-registry.mjs");
 const DATA = process.env.GALLERY_DATA_DIR;
@@ -35,20 +36,20 @@ const put = async (root, files) => {
 const settled = async (promise, ms) => Promise.race([promise.then(() => true, () => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
 let made = 0;
 
-// A runtime of folder `root` (id `id`) behind a server of its own, its first full read held at `gate` (`after`: the walk done first,
-// its taking in held; else the walk itself held).
+// A runtime of folder `root` (id `id`) behind a server of its own, its first full read held at `gate` (③: each level's read; `after`:
+// each level read first, its answer held; else the read itself held).
 async function runtimeOf(root, id, { gate = null, after = false, ...options } = {}) {
   const told = [];
   const entriesTold = [];
-  const scan = gate ? async (...args) => {
+  const read = gate ? async (folder, dir, rules, asked = {}) => {
     // held at the gate, or until the runtime's close stops its read (its signal), as GALLERY_TEST_SCAN_HOLD's
-    const stopped = new Promise((resolve) => args[1]?.signal?.addEventListener("abort", resolve, { once: true }));
+    const stopped = new Promise((resolve) => asked.signal?.addEventListener("abort", resolve, { once: true }));
     if (!after) await Promise.race([gate, stopped]);
-    const read = await scanFolder(...args);
-    if (after) await gate;
-    return read;
-  } : scanFolder;
-  const runtime = createFolderRuntime({ id, root, state: path.join(DATA, "folders", id.slice(3)), data: DATA, watch: false, token: TOKEN, logger: quiet, onTree: (ids) => told.push(ids ?? []), onEntries: (dirs) => entriesTold.push(dirs ?? null), scan, ...options });
+    const level = await readLevel(folder, dir, rules, asked);
+    if (after) await Promise.race([gate, stopped]);
+    return level;
+  } : readLevel;
+  const runtime = createFolderRuntime({ id, root, state: path.join(DATA, "folders", id.slice(3)), data: DATA, watch: false, token: TOKEN, logger: quiet, onTree: (ids) => told.push(ids ?? []), onEntries: (dirs) => entriesTold.push(dirs ?? null), read, ...options });
   const server = http.createServer((request, response) => runtime.handle(request, response, (error) => { response.statusCode = error ? 500 : 404; response.end(String(error?.stack ?? "")); }));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;

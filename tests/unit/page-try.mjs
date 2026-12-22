@@ -47,7 +47,7 @@ process.env.GALLERY_DATA_DIR = path.join(workspace, ".gallery");
 const home = internalWorkspace(); // the root the commands work on
 const { pageScratch, pageQa } = layoutOf(home); // the asset folder's try/ and the data folder's qa/
 const [low, high] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4200, 4260]).slice(1).map(Number);
-const env = { GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1" };
+const env = { GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1" };
 const gallery = async (...args) => {
   const given = { ...process.env, GALLERY_DEFAULT_WORKSPACE: path.join(root, "documents"), ...env };
   try {

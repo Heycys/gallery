@@ -8,7 +8,7 @@ import { hideTooltip, shortcut, tooltip } from "../tooltip.mjs";
 import { describeEffects } from "./brush.mjs";
 import { RINGS, colorName, recentColors } from "./colors.mjs";
 import { typeGrid } from "../type-grid.mjs";
-import { allows } from "../profile.mjs";
+import { allows, pageProfile } from "../profile.mjs";
 import { addStyle, appear, button, element, fadeIn, fadeOut, mount, still } from "../ui.mjs";
 import { ORDERS, barRows, defaultOrder, keepOrder, merged, readOrder, sameOrder, shownOrder } from "./order.mjs";
 import { EASE, SLIDE, createReorder } from "./reorder.mjs";
@@ -243,8 +243,9 @@ export function belowControl(panel, control, left = control.offsetLeft) {
 export function createFormatBar(run, { has = () => true, say = () => {} } = {}) {
   formatLook();
 
-  // The page's kind of bar (order.mjs): a Markdown page's, where the profile has neither colors nor underline.
-  const kind = !allows("color") && !allows("underline") ? "markdown" : "gallery";
+  // The page's kind of bar (order.mjs): a Markdown page's, where the page has a profile (since 052-md-marks it has colors and an
+  // underline too, in its 更多: the bar the user's of 2026-12-16 and 12-18 as it was).
+  const kind = pageProfile() ? "markdown" : "gallery";
   const samples = []; // the "A"s: the color's button and its row
   const sample = () => {
     const node = element("span", { class: "ge-ink-sample", text: "A" });
@@ -257,7 +258,8 @@ export function createFormatBar(run, { has = () => true, say = () => {} } = {}) 
     brush: { label: t("应用格式"), icon: ICONS.brush, keys: "mod+shift+h", hint: () => `${describeEffects() || t("先给文字设置格式，这里会记住")}\n${shortcut("mod+shift+h")}` },
     color: { label: t("文字颜色"), panel: "color" },
     bold: { label: t("加粗"), icon: ICONS.bold, keys: "mod+b", mark: "bold" },
-    underline: { label: t("下划线"), icon: ICONS.underline, keys: "mod+u", mark: "underline", panel: "line" },
+    // (Its line's color and weight where the page has them, `underlineLooks`: a Markdown page's underline is on or off, <u>.)
+    underline: { label: t("下划线"), icon: ICONS.underline, keys: "mod+u", mark: "underline", ...(allows("underlineLooks") ? { panel: "line" } : {}) },
     clear: { label: t("清除格式"), icon: ICONS.clear, keys: "mod+alt+\\" },
     link: { label: t("链接"), icon: ICONS.link, keys: "mod+k", mark: "link", off: (state) => !state.links },
     annotate: { label: t("批注"), icon: NOTE_ICON, keys: "mod+alt+m", gone: (state) => !state.annotates },

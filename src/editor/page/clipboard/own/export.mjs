@@ -16,13 +16,14 @@ import { quoteFamily } from "../../profile.mjs";
 
 // Copied blocks for other programs (Markdown, and HTML that reads as the same), each block by the writer of its kind
 // (writers.mjs). Pasted back here without the clipboard's own data, both read as the same blocks
-// (import/), but for a callout: its Markdown a GitHub alert (a note), its HTML a group of its blocks.
+// (import/), but for a callout's HTML: a group of its blocks (one of a type a quote, its label first).
 //   text/plain  Markdown: # … #### headings, "- " / "1. " / "- [ ] " items (an item's lists 4 spaces
 //               in), "> " quotes, a highlight block as "> [!highlight] 💡" (its background "[!highlight|yellow]", its
-//               emoji, its blocks under it: md-highlight), a callout as "> [!NOTE]" (in an Obsidian vault "> [!note]"),
+//               emoji, its blocks under it: md-highlight), a callout as "> [!WARNING]", one of no type "> [!callout]" (0.5.2;
+//               in an Obsidian vault "> [!warning]"),
 //               ``` code (its language), $$ formula blocks (an empty one: none), | tables | (their alignment in the
 //               delimiter row), ---, a disclosure as <details><summary> around its blocks (an Obsidian callout as
-//               > [!type]), a GitHub alert's > [!TYPE], a tabs area as each tab's name and blocks (a row of columns, copied
+//               > [!type]), a quote of GitHub's type (before 0.5.2) > [!TYPE], a tabs area as each tab's name and blocks (a row of columns, copied
 //               as itself, as its text); **bold** *italic* ~~strike~~ `code` $formula$, links as their text
 //               alone, a footnote's reference [^label] (the footnotes the copy refers to after its blocks, as their
 //               definitions), a piece of a Markdown file's own source (an atom's data-md-src) as it is; a list's items

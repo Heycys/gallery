@@ -1,19 +1,28 @@
 import { keepScan, scan, scanOnce } from "../../editor/source/blocks.mjs";
+import { MARKDOWN_REFS, withRefs } from "../../shared/document-refs.mjs";
 import { lineStart, skipPrefix } from "./align.mjs";
-import { generate, isIcon, isPanel, isTask, keyOf, listKind, panelOf, sameFamily, tableLines, tableStyleOf, underHead } from "./blocks.mjs";
+import { calloutHead, generate, isCalloutBox, isIcon, isPanel, isTask, keyOf, listKind, panelOf, sameFamily, tableLines, tableStyleOf, underHead } from "./blocks.mjs";
+import { CALLOUT_KIND, CALLOUT_KINDS, CALLOUT_WORD } from "../../shared/components/callout.mjs";
 import { HIGHLIGHT_COLORS, TASK_STATUS, highlightLine, isTaskStatus } from "../../shared/components/markdown.mjs";
 import { degradeView } from "./degrade.mjs";
-import { compareTrees, isArea } from "./diff.mjs";
+import { attributesOf, compareTrees, isArea } from "./diff.mjs";
+import { editFenceInfo, infoChange, openingFence } from "../../shared/code-fence.mjs";
+import { NOTITLE, NOWRAP } from "../../shared/code-lines.mjs";
 import { delimiterCan, destination, escapeWords } from "./escape.mjs";
 import { contentEdges, fileOf, hashText, parseMarkdown, syntaxOf } from "./parse.mjs";
-import { htmlWordsSplice } from "./html-words.mjs";
+import { htmlWordsSplice, wordsSpliceAt } from "./html-words.mjs";
+import { htmlPicture } from "./pictures.mjs";
+import { alignHead, escapeSummary } from "./wraps.mjs";
+import { alignPlan, boxLook, isAlignBox } from "./align-runs.mjs";
 import { areaKeys } from "./notes.mjs";
 import { renderView } from "./render.mjs";
 import { blankLine, chainPrefix, goesOnHtml, itemMarker, lineAfter, lineBefore, lineEnd, linesOf, opensHtml, ownLines, placeLines, prefixesOf, unitLines } from "./source.mjs";
 import { check, structureOf } from "./verify.mjs";
-import { looksAlone, NOTE_HEAD, noteRest, readNote, readPictureSides, sameNote, samePictures, writeNote } from "./table-looks.mjs";
+import { looksAlone, NOTE_HEAD, noteRest, readNote, readPictureCrops, readPictureSides, sameCrops, sameNote, samePictures, writeNote } from "./table-looks.mjs";
 import { writeTitle } from "./properties.mjs";
 import { LB, atomSources, borrow, compare, markersNear, newTokens, oldTokens, regionsOf, writeWords } from "./words.mjs";
+import { inkTag, partInk } from "./ink.mjs";
+import { HIGHLIGHT_EMOJI } from "./obsidian-marks.mjs";
 
 // Writing the reader's changes back into the Markdown. The editor's
 // engine commits on the view (commitEdits: the view before, its result after); put compares the two trees of units by
@@ -26,12 +35,17 @@ import { LB, atomSources, borrow, compare, markersNear, newTokens, oldTokens, re
 //     that stayed, else at the start of the box, under the box's prefixes (a quote's >, an item's indentation), with
 //     the blank lines its box takes between blocks (none between the items of a tight list);
 //   - a unit that stayed whose own markup changed: a paragraph turned heading (or back) written again in its place, a
-//     to-do ticked its box's one character, a list turned another kind its items' markers, a code block's language
-//     the first word of its info string, a table changed in its rows or columns written again as it was written;
-//   - a quote given a type or its type taken away (the block menu's 类型: a quote, alert or callout gone and one of another
-//     of those kinds come in its place holding the very blocks it held), and a quote turned into a highlight block or back
-//     (转换为, md-highlight): its `[!type]` line put in or taken out, every other line as it was (rewraps); written as a unit
-//     gone and one come where that cannot be;
+//     to-do ticked its box's one character, a list turned another kind its items' markers, a code block's language, title,
+//     显示标题 and author's wrapping the info string of its fence (src/shared/code-fence.mjs: its first word, the inside of
+//     title="…"'s quotes, showtitle=false and wrap=false, each alone, every other byte of the line as it was; an indented
+//     block, which has no info string, written again fenced), a table changed in its rows or columns written again as it was written;
+//   - a quote turned into a callout (提示块) or a highlight block or back, and a callout into a highlight block or back
+//     (转换为: a quote, callout or highlight block gone and one of another of those kinds come in its place holding the very
+//     blocks it held; in a vault a quote and an Obsidian callout): its `[!type]` line put in, taken out or written again,
+//     every other line as it was (rewraps); written as a unit gone and one come where that cannot be;
+//   - a callout's type (its block menu's 类型, 无类型 among them) and an Obsidian callout's: the word in its brackets alone
+//     (typeSplice), a type given one whose words are on its `[!callout]` line (`> [!callout] 一行写完`) them put on a line of
+//     their own (GitHub reads an alert's line alone);
 //   - a highlight block's emoji (its icon, a unit that is no line: on its `[!highlight]` line) given, changed or taken away,
 //     and its color: the characters of it on that line alone (iconSplices, colorSplice);
 //   - an ordered list's numbers: all the same stay so, counting on from its start renumber, irregular keep theirs
@@ -89,9 +103,15 @@ const LINE_START = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?
  * (renderView's, of this text) into `result` (commitEdits' text). Returns { file, view, changes, normalized, tier }
  * (`view`: the new file's, with the ids carried over: its `ids` the shadow id table to keep; `normalized`: the indices
  * of the result's text blocks, scan's, whose words in it differ from the engine's as allowed) or { refused: [{ block,
- * unit, reason }] }: nothing written.
+ * unit, reason }] }: nothing written. Under a Markdown document's tests of its references, whoever calls it (the worker,
+ * a command, a test): its scans, its degrading and its check read a picture in a cell as the service's commit did
+ * (shared/document-refs.mjs MARKDOWN_REFS, 052-md-table-cells).
  */
 export function put(current, before, result, options = {}) {
+  return withRefs(MARKDOWN_REFS, () => putUnder(current, before, result, options));
+}
+
+function putUnder(current, before, result, options) {
   if (result === before.text) return { file: current, view: null, changes: [], normalized: [], tier: 0 };
   // (Stage P2b of the plan: never HTML kept in the .md for what Markdown has not; a table's looks beyond GFM the file's note,
   // table-looks.mjs: `tables`, each table's in the page's order.)
@@ -107,14 +127,20 @@ export function put(current, before, result, options = {}) {
   const view = before.units.every((unit) => unit.node) && before.blocks.every((block) => block.atomAt) ? before : renderView(parsed, { ...before.options, ids: before.ids });
   const was = scan(before.text);
   const now = scan(result);
-  const trees = compareTrees(view, was, now, before.text, result);
-  const ctx = context(parsed, view, was, now, before.text, result, trees, options);
+  // (Runs of aligned blocks, the file's `<div align>` and the engine's blocks of a look: planned as boxes of their own, align-runs.mjs.)
+  const planned = alignPlan(view, was, now, before.text, result);
+  if (planned?.reason) return { refused: [{ block: null, unit: null, reason: planned.reason }] };
+  const on = planned ?? { view, was, now, before: before.text, result };
+  const trees = compareTrees(on.view, on.was, on.now, on.before, on.result);
+  const ctx = context(parsed, on.view, on.was, on.now, on.before, on.result, trees, options);
+  // (A run's box is none of the page's blocks: a change of it refused is its first block's.)
+  const refusalsOf = (change) => refusalOf(change).map((each) => (planned?.blockOf.has(each.unit) ? { ...each, unit: planned.blockOf.get(each.unit) } : each));
   // (The embeds' sides a vault's alone: elsewhere a note's lines of them are someone's words, kept as they are, S8's check.)
   const vault = Boolean(before.options?.dialect?.obsidian);
-  ctx.noteGoing = goingNote(parsed, degraded.tables, degraded.pictures, vault);
+  ctx.noteGoing = goingNote(parsed, degraded.tables, degraded.pictures, vault, degraded.images);
   const changes = plan(ctx);
   const early = changes.filter((change) => change.reason);
-  if (early.length) return { refused: early.flatMap(refusalOf) };
+  if (early.length) return { refused: early.flatMap(refusalsOf) };
   for (let round = 0; round < 40; round++) {
     const splices = [];
     const refused = [];
@@ -126,10 +152,10 @@ export function put(current, before, result, options = {}) {
         refused.push(change);
       } else splices.push(...made.splices.map((splice) => ({ ...splice, change })));
     }
-    if (refused.length) return { refused: refused.flatMap(refusalOf) };
+    if (refused.length) return { refused: refused.flatMap(refusalsOf) };
     const applied = apply(ctx, splices);
-    if (applied.overlap) return { refused: [...new Set(applied.overlap)].flatMap((change) => refusalOf({ ...change, reason: "overlap" })) };
-    if (applied.scope.length) return { refused: [...new Set(applied.scope)].flatMap((change) => refusalOf({ ...change, reason: "scope" })) };
+    if (applied.overlap) return { refused: [...new Set(applied.overlap)].flatMap((change) => refusalsOf({ ...change, reason: "overlap" })) };
+    if (applied.scope.length) return { refused: [...new Set(applied.scope)].flatMap((change) => refusalsOf({ ...change, reason: "scope" })) };
     let file = fileOf(applied.md, parsed);
     let parsedFile = parseMarkdown(file, syntax);
     // The engine's footnotes' area in the order the new file numbers them, its ids lined up so with the new view's units.
@@ -139,7 +165,7 @@ export function put(current, before, result, options = {}) {
     let written = renderView(parsedFile, { ...view.options, ids });
     // The tables' looks beyond GFM: the note the new file's tables, named by their places and header rows as it writes
     // them, take the engine's tables' looks from (written again only where what it says changes; table-looks.mjs).
-    const note = noteSplice(parsedFile, written, degraded.tables, degraded.pictures, vault);
+    const note = noteSplice(parsedFile, written, degraded.tables, degraded.pictures, vault, degraded.images);
     let noteMade = null;
     const noted = (made) => {
       noteMade = made;
@@ -173,32 +199,37 @@ export function put(current, before, result, options = {}) {
     const movable = [...blamed].filter((change) => change.at + 1 < change.attempts.length);
     for (const change of movable) change.at++;
     const stuck = movable.length ? [] : [...blamed];
-    if (stuck.length) return { refused: stuck.flatMap((change) => refusalOf({ ...change, reason: "verify" })) };
+    if (stuck.length) return { refused: stuck.flatMap((change) => refusalsOf({ ...change, reason: "verify" })) };
   }
-  return { refused: changes.flatMap((change) => refusalOf({ ...change, reason: "verify" })) };
+  return { refused: changes.flatMap((change) => refusalsOf({ ...change, reason: "verify" })) };
 }
 
 // The file's note of its tables' looks (table-looks.mjs) as the engine's tables have them (`looks`: degradeView's, in the page's
 // order), each named by its place and its header row as the new file writes it (`written`: the new file's view, its tables'
 // heads), and of its embeds' sides (`sides`: degradeView's `pictures`, S8; each embed put at a side named by its place among
-// the page's embeds and its target), against the note `parsed` (the new file's parse) holds: { md, splice, emptied } (the new Markdown, the note's
+// the page's embeds and its target), and of its pictures' crops (`crops`: degradeView's `images`, 052-md-image; each cropped
+// picture named by its place among the page's picture blocks and its address as the new file writes it: `written.images`),
+// against the note `parsed` (the new file's parse) holds: { md, splice, emptied } (the new Markdown, the note's
 // splice of it; for one taken away, the same with it left in its place, none of its lines kept: put's where taking it away
 // lets its two sides read as one) where it changes, null where it says the same (its bytes as they are). A new one goes at
 // the file's end after a blank line; one of no table's looks goes with the blank line before it. Not in a vault (`vault` false)
 // its lines of the embeds' sides are none of its own (a file moved out of a vault: kept as written, as any line of no look).
-function noteSplice(parsed, written, looks, sides = [], vault = true) {
+function noteSplice(parsed, written, looks, sides = [], vault = true, crops = []) {
   if (!Array.isArray(looks)) return null; // (no page's text read: the note as it is)
   const { md, eol } = parsed;
   const tables = looks.map((each, index) => (each && written.tables?.[index] ? { table: index + 1, head: written.tables[index].head, looks: each } : null)).filter(Boolean);
   const want = tables.length ? new Map(tables.map(({ table, head, looks: own }) => [table, { head, looks: own }])) : null;
   const pictures = vault ? (sides ?? []).map((each, index) => (each?.side && each.src ? { picture: index + 1, src: each.src, side: each.side } : null)).filter(Boolean) : [];
   const wantPictures = pictures.length ? new Map(pictures.map(({ picture, src, side }) => [picture, { src, side }])) : null;
+  // (A crop whose picture the new file writes at another address, or none at its place: no line.)
+  const images = (crops ?? []).map((each, index) => (each && written.images?.[index]?.src === each.src ? { image: index + 1, src: each.src, original: each.original, crop: each.crop } : null)).filter(Boolean);
+  const wantImages = images.length ? new Map(images.map(({ image, src, original, crop }) => [image, { src, original, crop }])) : null;
   const node = noteNode(parsed, vault);
   const have = node ? readNote(node.value) : null;
-  if (sameNote(have, want) && (!vault || samePictures(node ? readPictureSides(node.value) : null, wantPictures))) return null;
+  if (sameNote(have, want) && (!vault || samePictures(node ? readPictureSides(node.value) : null, wantPictures)) && sameCrops(node ? readPictureCrops(node.value) : null, wantImages)) return null;
   // Its lines of no look (someone's words in it, a later Gallery's looks) kept, before the tables' (noteRest); the embeds'
-  // sides after the tables'.
-  const text = writeNote(tables, eol, node ? noteRest(node.value, vault) : [], pictures);
+  // sides after the tables', the pictures' crops last.
+  const text = writeNote(tables, eol, node ? noteRest(node.value, vault) : [], pictures, images);
   let start;
   let end;
   let put;
@@ -251,17 +282,18 @@ function noteSplice(parsed, written, looks, sides = [], vault = true) {
 }
 
 // The file's note of its tables' looks (`parsed`, parseMarkdown's): the last comment of its own that is one (readNote's; in a vault,
-// `vault`, one of its embeds' sides alone too: readPictureSides'), or null.
+// `vault`, one of its embeds' sides alone too: readPictureSides'; one of its pictures' crops alone: readPictureCrops'), or null.
 function noteNode(parsed, vault = true) {
   let node = null;
-  for (const child of parsed.tree.children) if (child.type === "html" && child.value.startsWith("<!--") && (readNote(child.value) || (vault && readPictureSides(child.value)))) node = child;
+  for (const child of parsed.tree.children) if (child.type === "html" && child.value.startsWith("<!--") && (readNote(child.value) || (vault && readPictureSides(child.value)) || readPictureCrops(child.value))) node = child;
   return node;
 }
 
-// The note noteSplice takes away in this write (`looks`, `sides`: degradeView's; none of the result's tables has any, none of
-// its embeds a side, no line of no look in it), or null: no block that keeps two lists apart (apartInFile).
-function goingNote(parsed, looks, sides = [], vault = true) {
-  if (!Array.isArray(looks) || looks.some(Boolean) || (vault && (sides ?? []).some((each) => each?.side))) return null;
+// The note noteSplice takes away in this write (`looks`, `sides`, `crops`: degradeView's; none of the result's tables has any,
+// none of its embeds a side, none of its pictures a crop, no line of no look in it), or null: no block that keeps two lists
+// apart (apartInFile).
+function goingNote(parsed, looks, sides = [], vault = true, crops = []) {
+  if (!Array.isArray(looks) || looks.some(Boolean) || (vault && (sides ?? []).some((each) => each?.side)) || (crops ?? []).some(Boolean)) return null;
   const node = noteNode(parsed, vault);
   return node && !noteRest(node.value, vault).length ? node : null;
 }
@@ -351,6 +383,7 @@ function context(parsed, view, was, now, beforeText, result, trees, options) {
     numbers: new Map(),
     bullets: new Map(),
     delimiters: new Map(),
+    infoWritten: new Set(), // the code blocks whose info string a change writes (infoSplices): once each
   };
   // The addresses of the file's bare addresses (GFM's autolink literals and <…>): the only links whose address the check lets
   // follow their words (verify.mjs sameLinks), an address the engine kept for words the reader changed; never one the engine
@@ -457,10 +490,10 @@ function context(parsed, view, was, now, beforeText, result, trees, options) {
     const quote = view.units.find((unit) => unit.type === "blockquote" && unit.inside);
     return quote?.inside.at(-1).mark ?? "> ";
   };
-  // A GitHub alert's type as the document writes its alerts: in capitals (GitHub's own examples) unless its first alert
-  // is in small letters.
+  // A GitHub alert's type as the document writes its alerts (a callout's of a type: 0.5.2): in capitals (GitHub's own
+  // examples) unless its first alert is in small letters (`[!callout]` and `[!highlight]` none of them).
   ctx.alertWord = (type) => {
-    const written = view.units.find((unit) => unit.type === "blockquote" && unit.marker && unit.written)?.written;
+    const written = view.units.find((unit) => unit.type === "blockquote" && unit.marker && CALLOUT_KINDS.includes(unit.written?.toLowerCase()))?.written;
     return written && written === written.toLowerCase() ? type.toLowerCase() : type.toUpperCase();
   };
   // An Obsidian callout's title, the engine's words of its label on one line: { text } or { reason }. Its label is a text
@@ -477,6 +510,15 @@ function context(parsed, view, was, now, beforeText, result, trees, options) {
     }
     const words = ctx.write(block, labelOf(ctx.old.get(id), was), { mode: "single" });
     return words.reason ? words : { text: words.lines.join(" ").trim() };
+  };
+  // A disclosure's title (a text part of it, kind "label": source/blocks.mjs), its plain words on one line: { text } or { reason }
+  // where they hold more than words (degrade.mjs makes them plain: a format left is one it could not read).
+  ctx.detailsTitle = (id) => {
+    const block = (ctx.tree.get(id)?.parts ?? []).map((at) => now.blocks[at]).find((each) => each?.kind === "label");
+    if (!block) return { text: "" };
+    const tokens = newTokens(ctx.innerOf(result, block));
+    if (!tokens.every((token) => token.t === "c")) return { reason: "unsupported" };
+    return { text: tokens.map((token) => token.ch).join("").replace(/[\r\n]+/g, " ").trim() };
   };
   ctx.ruleLine = () => {
     const rule = nearest("thematicBreak");
@@ -697,16 +739,33 @@ function plan(ctx) {
       touchedLists.add(id);
       continue;
     }
-    if (a.tag === "div" && /doc-code/.test(a.shell) && b.tag === "div" && /doc-code/.test(b.shell)) {
-      const lang = (shell) => /data-language="([^"]*)"/.exec(shell)?.[1] ?? "";
-      const same = (shell) => shell.replace(/ ?data-language="[^"]*"/, "");
-      if (same(a.shell) === same(b.shell)) {
-        add("language", [id], [{}], () => languageSplice(ctx, unit, lang(b.shell)));
-        continue;
+    // A code block whose language, title row (doc-code--notitle) or author's wrapping (doc-code--nowrap) alone changed, its title's
+    // words with them (the words below leave them to this): its fence's info string (infoSplices); an indented block written again.
+    if (isCodeBox(a) && isCodeBox(b) && sameCodeShell(a, b)) {
+      ctx.infoWritten.add(id);
+      if (openingFence(md, unit.start)) add("info", [id], [{}], () => infoSplices(ctx, id, unit));
+      else {
+        regenerated.add(id);
+        ctx.touched.add(id);
+        add("rewrite", [id], MADE_ATTEMPTS, (attempt) => rewrite(ctx, id, attempt));
       }
+      continue;
     }
     if (a.tag === "div" && /doc-md-raw/.test(a.shell)) {
       add("own", [id], [{}], () => ({ reason: "readonly" }));
+      continue;
+    }
+    // A run of aligned blocks whose look changed (all its blocks given another: align-runs.mjs): its opening tag written again,
+    // `<div align="right">` (wraps.mjs alignHead), every other byte as it was.
+    if (unit.type === "wrap" && unit.wrap.tag === "div") {
+      add("own", [id], [{}], () => (isAlignBox(a) && isAlignBox(b) ? alignOpenSplices(ctx, unit, boxLook(b.scan.node)) : { reason: "unsupported" }));
+      continue;
+    }
+    // A container wrapped in HTML whose `open` alone changed (its file's: the page sends what it noted of the file, never the
+    // reader's opening, page/view-state.mjs): that attribute of its opening tag, every other byte as it was.
+    if (unit.type === "wrap") {
+      const bare = (shell) => shell.replace(/ open="[^"]*"/, "");
+      add("own", [id], [{}], () => (a.tag === b.tag && bare(a.shell) === bare(b.shell) ? wrapOpenSplices(ctx, unit, / open="/.test(b.shell)) : { reason: "unsupported" }));
       continue;
     }
     // A highlight block's icon: its block's change (iconSplices, above). Its color: what its brackets hold after the `|`.
@@ -717,7 +776,14 @@ function plan(ctx) {
       add("color", [id], [{}], () => (panel.reason ? panel : colorSplice(ctx, unit, panel.color)));
       continue;
     }
-    // A GitHub alert's or an Obsidian callout's type (the block menu's 类型): the word in its `[!TYPE]` alone.
+    // A callout's type (its block menu's 类型, 无类型 among them: 0.5.2): the word in its brackets alone (calloutTypeSplices).
+    if (isCalloutBox(a) || isCalloutBox(b)) {
+      const rest = (shell) => shell.replace(new RegExp(` ${CALLOUT_KIND}="[^"]*"`), "");
+      if (unit.marker && isCalloutBox(a) && isCalloutBox(b) && rest(a.shell) === rest(b.shell)) add("type", [id], [{}], () => calloutTypeSplices(ctx, unit, b));
+      else add("own", [id], [{}], () => ({ reason: "unsupported" }));
+      continue;
+    }
+    // An Obsidian callout's type (the block menu's 类型): the word in its `[!type]` alone.
     if (unit.marker && a.tag === b.tag && a.tag === "blockquote") {
       const name = / data-md-callout="/.test(a.shell) ? "data-md-callout" : "data-md-alert";
       const type = (shell) => new RegExp(` ${name}="([^"]*)"`).exec(shell)?.[1];
@@ -773,7 +839,51 @@ function plan(ctx) {
       continue;
     }
     const kind = entry.old.kind;
-    if (kind === "codeTitle" || kind === "mediaCaption" || kind === "field") {
+    // A code block's title: the inside of its title="…" (infoSplices), once for the block (its markup's change may have written it).
+    if (kind === "codeTitle" && isCodeBox(owner)) {
+      if (ctx.infoWritten.has(entry.id)) continue;
+      ctx.infoWritten.add(entry.id);
+      if (openingFence(ctx.md, unit.start)) add("info", [entry.id], [{}], () => infoSplices(ctx, entry.id, unit));
+      else {
+        regenerated.add(entry.id);
+        ctx.touched.add(entry.id);
+        add("rewrite", [entry.id], MADE_ATTEMPTS, (attempt) => rewrite(ctx, entry.id, attempt));
+      }
+      continue;
+    }
+    // A picture's caption (052-md-image): its words where the file's figure has them (`<figcaption>`, pictures.mjs), the
+    // characters that changed written in place as an HTML block's are (html-words.mjs); a caption made or emptied, or one
+    // of a figure written otherwise, the picture block written again (blocks.mjs: a figure, or a picture of none).
+    if (kind === "mediaCaption") {
+      const unit = ctx.unitOf(entry.id);
+      const plain = (text, at) => newTokens(ctx.innerOf(text, at), { code: true }).map((token) => (token.t === "c" ? token.ch : null));
+      const [was, now] = [plain(ctx.before, entry.old), plain(ctx.result, entry.now)];
+      // (Its words' place in the file: in its value, a container's prefix before its line where it stands in one.)
+      const value = unit?.type === "html" && unit.node?.position ? unit.node.value : null;
+      const shown = value === null ? null : htmlPicture(value);
+      const range = shown?.figure && shown.caption ? valueRange(ctx, unit, ...shown.captionAt) : null;
+      ctx.touched.add(entry.id);
+      // (Words the file's figure does not read as, a `&nbsp;` the page has as a space: the block written again, as below.)
+      const made = range && !was.includes(null) && !now.includes(null) && now.join("").trim() && !/[\r\n\t]/.test(now.join("")) ? wordsSpliceAt(ctx.md, ...range, was.join(""), now.join("")) : null;
+      if (made && !made.reason) {
+        add("words", [entry.id], [{}], () => {
+          const { from, to } = unitLines(ctx.md, unit);
+          return { splices: [{ ...made, rank: 1, allowed: [from, to], kind: "words" }] };
+        }, { block: ctx.was.blocks.indexOf(entry.old) });
+      } else {
+        regenerated.add(entry.id);
+        add("rewrite", [entry.id], MADE_ATTEMPTS, (attempt) => rewrite(ctx, entry.id, attempt));
+      }
+      continue;
+    }
+    // A disclosure's title (a container wrapped in HTML, wraps.mjs): the characters of its summary's words that changed, written in
+    // place as an HTML block's are (html-words.mjs); a summary put in after `<details>` where it had none.
+    if (kind === "label" && unit?.type === "wrap") {
+      ctx.touched.add(entry.id);
+      add("words", [entry.id], [{}], () => wrapTitleSplices(ctx, entry, unit), { block: ctx.was.blocks.indexOf(entry.old) });
+      continue;
+    }
+    if (kind === "codeTitle" || kind === "field") {
       if (ctx.innerOf(ctx.result, entry.now).trim()) add("words", [entry.id], [{}], () => ({ reason: "unsupported" }));
       continue;
     }
@@ -814,10 +924,12 @@ function apartInFile(ctx, box, a, b) {
   const parent = box.owner === null ? ctx.parsed.tree : ctx.unitOf(box.owner)?.node;
   if (!first?.position || !second?.position || !Array.isArray(parent?.children)) return false;
   const [from, to] = [first.position.end.offset, second.position.start.offset];
-  const key = (node) => `${node.position.start.offset}:${node.position.end.offset}`;
-  const gone = new Set(ctx.view.units.filter((unit) => unit.node?.position && !ctx.inPlace.has(unit.id)).map((unit) => key(unit.node)));
-  if (ctx.noteGoing?.position) gone.add(key(ctx.noteGoing));
-  return parent.children.some((node) => node.position && node.position.start.offset >= from && node.position.end.offset <= to && !gone.has(key(node)));
+  // What goes with the write: each unit gone, all it spans (a disclosure's or an aligned run's HTML blocks too, around its blocks:
+  // wraps.mjs, align-runs.mjs), and the note going.
+  const gone = ctx.view.units.filter((unit) => unit.node?.position && !ctx.inPlace.has(unit.id)).map((unit) => unit.node.position);
+  if (ctx.noteGoing?.position) gone.push(ctx.noteGoing.position);
+  const going = (node) => gone.some((at) => node.position.start.offset >= at.start.offset && node.position.end.offset <= at.end.offset);
+  return parent.children.some((node) => node.position && node.position.start.offset >= from && node.position.end.offset <= to && !going(node));
 }
 
 // The numbers, bullets and delimiters of every list of the result: an ordered list's numbers by the way it counted
@@ -957,11 +1069,13 @@ function notePlacement(ctx, ids) {
 
 // ---------- boxes ----------
 
-// The unit of a highlight block (`owner`, the view's) whose words start on its marker line (`> [!highlight] 💡 一行写完`: its
-// first paragraph, render.mjs quoteHead `onMark`), or null.
+// Where the words on a highlight block's or a callout's marker line start (render.mjs `wordsAt`), or null for none.
+const wordsAtOf = (unit) => unit?.highlight?.wordsAt ?? unit?.wordsAt ?? null;
+// The unit of a highlight block or a callout of no type (`owner`, the view's) whose words start on its marker line (`> [!highlight]
+// 💡 一行写完`, `> [!callout] 一行写完`: its first paragraph, render.mjs quoteHead `onMark`), or null.
 function onMarkOf(ctx, owner) {
   const unit = ctx.unitOf(owner);
-  const at = unit?.highlight?.wordsAt ?? null;
+  const at = wordsAtOf(unit);
   if (at === null) return null;
   const first = ctx.old.get(owner).children.find((id) => !isIcon(ctx.old.get(id)));
   return first !== undefined && ctx.unitOf(first)?.start === at ? first : null;
@@ -1006,17 +1120,20 @@ function boxInfo(ctx, box) {
   // A highlight block whose first block begins on its marker line (`> [!highlight] 💡 一行写完`, render.mjs `onMark`): a quote's
   // box, that block's words where they are, a block put before it on a line of its own after that line (placement), that block
   // gone from the mark's end (removal), turned another kind on a line of its own (rewrite).
-  const mark = isPanel(entry) ? onMarkOf(ctx, box.owner) : null;
+  const mark = isPanel(entry) || isCalloutBox(entry) ? onMarkOf(ctx, box.owner) : null;
   if (mark !== null && box.oldKids[0] === mark) return { kind: "quote", chain: unit.inside, prefixes: prefixesOf(unit.inside), start: markEndOf(unit), headed: false, empty: false, onMark: mark, markEnd: markEndOf(unit) };
+  // A container wrapped in HTML (wraps.mjs: a disclosure, `<details>` … `</details>`): its blocks between its two HTML blocks, under
+  // the prefixes it stands in (it adds none); one put in an empty one goes after a blank line under its opening (placement).
+  if (unit.type === "wrap") return { kind: "wrap", chain: unit.inside, prefixes: prefixesOf(unit.inside), start: firstOld ? unitLines(md, firstOld).from : lineAfter(md, unit.wrap.open[1]), empty: !firstOld };
   if (firstOld && unitLines(md, firstOld).shared) return { reason: "shared" };
   if (entry.tag === "ul" || entry.tag === "ol") {
     return { kind: "list", chain: unit.containers, prefixes: prefixesOf(unit.containers), start: firstOld ? unitLines(md, firstOld).from : null, tight: !ctx.looseList(box.owner) };
   }
-  // A quote, a GitHub alert, an Obsidian callout (a quote of its type in the view), a highlight block (a quote of
-  // `[!highlight]` in the file, its icon none of its box's units: plan()): its blocks under its mark; one put first in
-  // a callout, an alert or a highlight block holding none goes on the line after its `[!TYPE]` line (`headed`: written right under it or
-  // after a blank line of the mark, blocks.mjs underHead).
-  if (entry.tag === "blockquote" || isPanel(entry)) {
+  // A quote, a callout (a quote of `[!WARNING]` or `[!callout]` in the file), an Obsidian callout (a quote of its type in the
+  // view), a highlight block (a quote of `[!highlight]` in the file, its icon none of its box's units: plan()): its blocks under
+  // its mark; one put first in a callout or a highlight block holding none goes on the line after its `[!TYPE]` line (`headed`:
+  // written right under it or after a blank line of the mark, blocks.mjs underHead).
+  if (entry.tag === "blockquote" || isPanel(entry) || isCalloutBox(entry)) {
     const start = firstOld ? unitLines(md, firstOld).from : unit.marker ? lineAfter(md, unit.marker[1]) : null;
     return { kind: "quote", chain: unit.inside, prefixes: prefixesOf(unit.inside), start, headed: Boolean(unit.marker) && !firstOld, empty: !firstOld };
   }
@@ -1146,11 +1263,75 @@ function placement(ctx, box, info, ids, after, next, { separate = false } = {}) 
     // blank line of the mark (blocks.mjs underHead).
     const owner = box.owner === null ? null : ctx.unitOf(box.owner);
     if (info.kind === "quote" && owner?.marker && at === lineAfter(md, owner.marker[1]) && !underHead(made[0].entry, made[0].lines)) text = blank + text;
+    // Into an empty container wrapped in HTML: after a blank line under its opening (else its HTML block's), the blank line before
+    // its closing kept after them.
+    if (info.kind === "wrap" && info.empty) text = blank + text;
     if (at === md.length && md.length && !/[\r\n]$/.test(md)) text = eol + text;
   }
   if (separate && after !== null && info.kind !== "list" && touchesAfter(md, at, info.chain) && !text.endsWith(eol + blank)) text += blank;
   const after_ = after !== null || (info.kind === "nest" && info.empty);
   return { splices: [{ start: at, end: at, text, rank: after_ ? 1 : 3, depth: info.depth ?? 0, allowed: [at, at], kind: "place" }] };
+}
+
+// The place in the file [start, end) of [from, to) of an HTML block's value (`unit`'s node: its containers' prefixes taken off
+// its lines) that lies on one line of it (a figure's caption's words: 052-md-image), or null where the file's text there is not
+// the value's: the prefix of its line skipped (align.mjs skipPrefix, as the view reads it).
+function valueRange(ctx, unit, from, to) {
+  const { md } = ctx;
+  const { node } = unit;
+  const value = node.value;
+  if (/[\r\n]/.test(value.slice(from, to))) return null;
+  const before = value.slice(0, from);
+  const line = (before.match(/\r\n|\n|\r/g) ?? []).length;
+  const column = from - (Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
+  let at = node.position.start.offset;
+  for (let index = 0; index < line; index++) at = skipPrefix(md, lineEnd(md, at), unit.containers ?? []);
+  const start = at + column;
+  return md.slice(start, start + (to - from)) === value.slice(from, to) && start + (to - from) <= node.position.end.offset ? [start, start + (to - from)] : null;
+}
+
+// A disclosure's title (`entry` its words' change, `unit` the view's of the container wrapped in HTML: render.mjs `wrap`): plain
+// words, its summary's characters that changed written where they are (HTML's escapes for what would read as markup), a summary
+// put in past its opening tag where it had none (`<summary>…</summary>`). Every other byte of its opening as it was. { reason }
+// where they are no plain words of one line.
+function wrapTitleSplices(ctx, entry, unit) {
+  const { md } = ctx;
+  const plain = (text, at) => newTokens(ctx.innerOf(text, at), { code: true }).map((token) => (token.t === "c" ? token.ch : null));
+  const [was, now] = [plain(ctx.before, entry.old), plain(ctx.result, entry.now)];
+  if (was.includes(null) || now.includes(null) || /[\r\n]/.test(now.join(""))) return { reason: "unsupported" };
+  const { wrap } = unit;
+  const allowed = [lineStart(md, wrap.open[0]), lineAfter(md, wrap.open[1])];
+  if (wrap.summary) {
+    const made = wordsSpliceAt(md, wrap.summary[0], wrap.summary[1], was.join(""), now.join(""));
+    return made.reason ? made : { splices: [{ ...made, rank: 1, allowed, kind: "words" }] };
+  }
+  if (was.join("")) return { reason: "map" };
+  if (!now.join("")) return { splices: [] };
+  return { splices: [{ start: wrap.at, end: wrap.at, text: `<summary>${escapeSummary(now.join(""))}</summary>`, rank: 1, allowed, kind: "words" }] };
+}
+
+// A container wrapped in HTML given its `open` or taken it off (`opened`): ` open` put in after `<details`, or the attribute as
+// written (`open`, `open=""`…) taken out of its opening tag.
+function wrapOpenSplices(ctx, unit, opened) {
+  const { md } = ctx;
+  const [start] = unit.wrap.open;
+  const tag = /^([ \t]*<details)(\s+open(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)?/i.exec(md.slice(start, start + 200));
+  if (!tag) return { reason: "map" };
+  if (opened === Boolean(tag[2])) return { splices: [] };
+  const at = start + tag[1].length;
+  const allowed = [lineStart(md, start), lineAfter(md, unit.wrap.open[1])];
+  return { splices: [{ start: at, end: opened ? at : at + tag[2].length, text: opened ? " open" : "", rank: 0, allowed, kind: "own" }] };
+}
+
+// A run of aligned blocks (`unit` the view's: align-runs.mjs) given another look: its opening tag (`<div …>` on its line) written
+// as one of that look (wraps.mjs alignHead), the line's indentation and ending as they were.
+function alignOpenSplices(ctx, unit, look) {
+  const { md } = ctx;
+  const [start, end] = unit.wrap.open;
+  const tag = /^([ \t]*)<div\b[^>\r\n]*>/i.exec(md.slice(start, end));
+  if (!tag) return { reason: "map" };
+  const allowed = [lineStart(md, start), lineAfter(md, end)];
+  return { splices: [{ start: start + tag[1].length, end: start + tag[0].length, text: alignHead(look.align, look.indent), rank: 0, allowed, kind: "own" }] };
 }
 
 // Whether two picture blocks (parse5's: the view's and the engine's) of an embed of Obsidian's (data-md-wiki) differ in their
@@ -1195,14 +1376,14 @@ function rewrite(ctx, id, { separate = false } = {}) {
   return { splices: [{ start: unit.start, end: to, text: ended ? text : text.slice(0, text.length - eol.length), rank: 1, allowed: [from, to], kind: "rewrite" }] };
 }
 
-// A GitHub alert's or an Obsidian callout's type: the word between `[!` and `]`, in the case the file writes it in
-// (capitals, small letters, or as given).
-// A quote retyped in a box that stays (the block menu's 类型, 无类型 among them: editor/components/quote/page.mjs retypeQuote): a
-// plain quote, a GitHub alert or an Obsidian callout gone from between two units that stayed (or an end of the box) and,
-// between them, a unit come that is another of those kinds, exactly one of the two a plain quote, holding the very
-// blocks the one gone held, none of them changed (their markup and words, ids and all); a callout come with no title and
-// no fold sign. [{ gone, come, after, next }]: the pair, and the units that stayed before and after it (null: the box's end).
-const quoteKind = (entry) => (entry?.tag === "blockquote" ? (/ data-md-alert="/.test(entry.shell) ? "alert" : / data-md-callout="/.test(entry.shell) ? "callout" : "quote") : isPanel(entry) ? "highlight" : null);
+// A quote turned another kind in a box that stays (转换为; in a vault a quote's and an Obsidian callout's, editor/components/quote/
+// page.mjs retypeQuote): a plain quote, a callout (提示块, `box`), a highlight block or an Obsidian callout gone from between two
+// units that stayed (or an end of the box) and, between them, a unit come that is another of those kinds, exactly one of the
+// two a plain quote, or a callout and a highlight block, holding the very blocks the one gone held, none of them changed (their
+// markup and words, ids and all); an Obsidian callout come with no title and no fold sign. [{ gone, come, after, next }]: the
+// pair, and the units that stayed before and after it (null: the box's end).
+const quoteKind = (entry) => (isAlignBox(entry) ? null : entry?.tag === "blockquote" ? (/ data-md-alert="/.test(entry.shell) ? "alert" : / data-md-callout="/.test(entry.shell) ? "callout" : "quote") : isPanel(entry) ? "highlight" : isCalloutBox(entry) ? "box" : null);
+const rewraps = (from, to) => (from === "quote") !== (to === "quote") || (from === "box" && to === "highlight") || (from === "highlight" && to === "box");
 function rewrapsIn(ctx, box) {
   const { old, tree, inPlace } = ctx;
   const unchanged = (id) => old.has(id) && tree.has(id) && keyOf(old.get(id).scan.node, { ids: true }) === keyOf(tree.get(id).scan.node, { ids: true });
@@ -1217,7 +1398,7 @@ function rewrapsIn(ctx, box) {
     if (!come || old.has(come) || !ctx.topPlaced.includes(come) || (box.newKids[at + 1] ?? null) !== next) return;
     const [a, b] = [old.get(gone), tree.get(come)];
     const [from, to] = [quoteKind(a), quoteKind(b)];
-    if (!from || !to || (from === "quote") === (to === "quote")) return;
+    if (!from || !to || !rewraps(from, to)) return;
     // (A highlight block's icon none of the blocks it holds: its `[!highlight]` line's.)
     const [held, holds] = [a.children.filter((id) => !isIcon(old.get(id))), b.children.filter((id) => !isIcon(tree.get(id)))];
     if (held.length !== holds.length || held.some((id, k) => id !== holds[k] || !unchanged(id))) return;
@@ -1233,8 +1414,10 @@ function rewrapsIn(ctx, box) {
 
 // A retyped quote's `[!type]` line (rewrapsIn's pair): put in above its first line, as that line is written up to the quote's
 // own `>` (the marks of the quotes around it, the indentation of the item it is in, all as written), the word as the
-// document writes its alerts (alertWord) or, a callout's, as the type is named; or taken out, the whole line, when it
-// holds nothing but the mark and its fold sign. A quote opening on another's line (an item's marker: `- > quote`): the
+// document writes its alerts (alertWord: a callout's of a type; `[!callout]` of none) or, an Obsidian callout's, as the type
+// is named; or taken out, the whole line, when it holds nothing but the mark and its fold sign (its words on it, a callout's
+// or a highlight block's: the mark alone taken off them); or, a callout turned a highlight block or back, the mark (and the
+// emoji) written again where it is, the words on its line where they are. A quote opening on another's line (an item's marker: `- > quote`): the
 // mark put in after its `>` on that line, what followed it on a line of its own under the quote's prefixes, and taken out
 // so, up to where the words of the next line start. Every other line as it was. { reason } where it cannot be so (a mark
 // with words after it).
@@ -1245,6 +1428,16 @@ function rewrapSplices(ctx, gone, come) {
   if (md[unit.start] !== ">") return { reason: "unsupported" };
   const allowed = [from, to];
   const entry = ctx.tree.get(come);
+  // A callout turned into a highlight block or back: its mark (`[!callout]`, `[!highlight|yellow] 💡`) written again where it is.
+  if (unit.marker && (isPanel(entry) || isCalloutBox(entry))) {
+    const panel = isPanel(entry) ? panelOf(ctx, entry) : null;
+    if (panel?.reason) return panel;
+    const line = panel ? highlightLine(panel.color, panel.icon) : calloutHead(ctx, entry);
+    const end = unit.highlight?.iconAt?.[1] ?? unit.marker[1];
+    // (One of a type takes its line alone: no words after it.)
+    if (lineStart(md, unit.marker[0]) !== from || (isCalloutBox(entry) && line !== `[!${CALLOUT_WORD}]` && wordsAtOf(unit) !== null)) return { reason: "unsupported" };
+    return { splices: [{ start: unit.marker[0], end, text: line, rank: 0, allowed, kind: "type" }] };
+  }
   // A quote turned into a highlight block (md-highlight): its `[!highlight]` line, its color and emoji on it, put in so.
   if (isPanel(entry)) {
     const panel = panelOf(ctx, entry);
@@ -1257,10 +1450,10 @@ function rewrapSplices(ctx, gone, come) {
     const at = unit.start + 1 + (after === " " ? 1 : 0);
     return { splices: [{ start: at, end: at, text: `${line}${ending}${chainPrefix(unit.inside)}`, rank: 0, allowed, kind: "type" }] };
   }
-  const type = / data-md-(?:alert|callout)="([^"]*)"/.exec(entry.shell)?.[1] ?? null;
+  const type = isCalloutBox(entry) ? CALLOUT_WORD : / data-md-(?:alert|callout)="([^"]*)"/.exec(entry.shell)?.[1] ?? null;
   if (type !== null) {
     if (unit.marker || !/^[^\]\s|]+$/.test(type)) return { reason: "unsupported" };
-    const word = / data-md-alert="/.test(entry.shell) ? ctx.alertWord(type) : type;
+    const word = isCalloutBox(entry) ? calloutHead(ctx, entry).slice(2, -1) : / data-md-alert="/.test(entry.shell) ? ctx.alertWord(type) : type;
     const after = md[unit.start + 1];
     const mark = after === " " || after === undefined || after === "\n" || after === "\r" ? " " : "";
     const ending = linesOf(md, from, lineEnd(md, from))[0]?.ending || eol;
@@ -1269,9 +1462,9 @@ function rewrapSplices(ctx, gone, come) {
     return { splices: [{ start: at, end: at, text: `[!${word}]${ending}${chainPrefix(unit.inside)}`, rank: 0, allowed, kind: "type" }] };
   }
   if (!unit.marker || lineStart(md, unit.marker[0]) !== from) return { reason: "unsupported" };
-  // A highlight block whose first block begins on its line (`> [!highlight] 💡 一行写完`): the mark and its emoji taken off it,
-  // the words where they are (`> 一行写完`).
-  if (unit.highlight?.wordsAt != null) return shared ? { reason: "unsupported" } : { splices: [{ start: unit.marker[0], end: unit.highlight.wordsAt, text: "", rank: 0, allowed, kind: "type" }] };
+  // A highlight block or a callout whose first block begins on its line (`> [!highlight] 💡 一行写完`, `> [!callout] 一行写完`): the
+  // mark and its emoji taken off it, the words where they are (`> 一行写完`).
+  if (wordsAtOf(unit) !== null) return shared ? { reason: "unsupported" } : { splices: [{ start: unit.marker[0], end: wordsAtOf(unit), text: "", rank: 0, allowed, kind: "type" }] };
   const end = lineEnd(md, unit.marker[0]);
   const rest = md.slice(unit.marker[1], end);
   // (A highlight block's line holds its emoji too.)
@@ -1283,16 +1476,33 @@ function rewrapSplices(ctx, gone, come) {
 // The word alone (render.mjs typeAt): the spaces around it in the brackets, a callout's metadata after its `|`
 // (`[!note|wide]`, Obsidian's) and its fold sign stay as written; brackets of spaces alone (the empty type) take it in
 // their place.
-function typeSplice(ctx, unit, type) {
+function typeSplice(ctx, unit, type, given = null) {
   const { md } = ctx;
   const [start] = unit.marker;
   const word = unit.written ?? "";
   const [from, to] = unit.typeAt ?? [start + 2, start + 2 + word.length];
   if (md.slice(start, start + 2) !== "[!" || from < start + 2 || to > unit.marker[1] || md.slice(from, to).trim() !== word) return { reason: "map" };
   if (!/^[^\]\s|]+$/.test(type)) return { reason: "unsupported" };
-  const text = word === word.toUpperCase() && word !== word.toLowerCase() ? type.toUpperCase() : word === word.toLowerCase() ? type.toLowerCase() : type;
+  const text = given ?? (word === word.toUpperCase() && word !== word.toLowerCase() ? type.toUpperCase() : word === word.toLowerCase() ? type.toLowerCase() : type);
   const lines = unitLines(md, unit);
   return { splices: [{ start: from, end: to, text, rank: 0, allowed: [lines.from, lines.to], kind: "type" }] };
+}
+
+// A callout's type changed (`entry` the engine's): the word in its brackets alone, GitHub's type as the document writes its
+// alerts where it had none (alertWord), `callout` in small letters for none (Gallery's word, as `highlight`), another of
+// GitHub's types in the case the word was written in (typeSplice). One given a type whose words are on its `[!callout]` line:
+// them on a line of their own under it, the quote's prefixes before them (GitHub reads an alert's line alone).
+function calloutTypeSplices(ctx, unit, entry) {
+  const { md, eol } = ctx;
+  const type = entry.scan.node.attrs?.find((each) => each.name === CALLOUT_KIND)?.value ?? null;
+  const was = String(unit.written ?? "").toLowerCase();
+  const typed = type !== null && CALLOUT_KINDS.includes(type);
+  if (type !== null && !typed) return { reason: "unsupported" };
+  const word = !typed ? CALLOUT_WORD : CALLOUT_KINDS.includes(was) ? null : ctx.alertWord(type);
+  const made = typeSplice(ctx, unit, type ?? CALLOUT_WORD, word);
+  if (made.reason || !typed || wordsAtOf(unit) === null) return made;
+  const wordsAt = wordsAtOf(unit);
+  return { splices: [...made.splices, { start: unit.marker[1], end: wordsAt, text: eol + chainPrefix(unit.inside), rank: 0, allowed: made.splices[0].allowed, kind: "type" }] };
 }
 
 // A highlight block's emoji (`now`: its icon unit in the engine's result, null for none) on its `[!highlight]` line: the
@@ -1330,24 +1540,63 @@ function colorSplice(ctx, unit, color) {
   return { splices: [{ start: unit.metaAt[0] - 1, end: unit.metaAt[1], text: "", rank: 0, allowed, kind: "color" }] };
 }
 
-// A code block's language: the first word of its info string.
-function languageSplice(ctx, unit, language) {
+// Whether a unit (the view's or the engine's) is a code block.
+const isCodeBox = (entry) => entry?.tag === "div" && (entry.scan.node.attrs ?? []).some((each) => each.name === "class" && each.value.split(/\s+/).includes("doc-code"));
+// A code block's start tag without what its fence's info string says (its language, its title row hidden, its long lines
+// scrolled), and the rest of its markup: two the same but for those are one block whose info string changed.
+function sameCodeShell(a, b) {
+  const head = (entry) => `<${entry.tag} ${attributesOf(entry.scan.node)}>`;
+  const rest = (entry) => (entry.shell.startsWith(head(entry)) ? entry.shell.slice(head(entry).length) : null);
+  const own = (entry) => (entry.scan.node.attrs ?? []).filter((each) => each.name !== "data-language" && each.name !== "data-block-id" && !each.name.startsWith("data-ge-"))
+    .map((each) => (each.name === "class" ? { name: "class", value: each.value.split(/\s+/).filter((name) => name && name !== NOTITLE && name !== NOWRAP).sort().join(" ") } : each))
+    .map((each) => `${each.name}=${JSON.stringify(each.value)}`).sort().join(" ");
+  return rest(a) !== null && rest(a) === rest(b) && own(a) === own(b);
+}
+// What a code block's markup says of its fence (the view's or the engine's unit `entry`, of text `text` scanned `scanned`):
+// { language, title (its words; null where it has no title element, or where they cannot be read), titled (it has a title
+// element), shown (its title row: no doc-code--notitle), wrap (no doc-code--nowrap) }.
+function codeSays(ctx, entry, text, scanned) {
+  const attr = (name) => (entry.scan.node.attrs ?? []).find((each) => each.name === name)?.value;
+  const classes = (attr("class") ?? "").split(/\s+/);
+  const block = (entry.parts ?? []).map((at) => scanned.blocks[at]).find((each) => each?.kind === "codeTitle") ?? null;
+  let title = null;
+  if (block) {
+    const tokens = newTokens(ctx.innerOf(text, block), { code: true });
+    title = tokens.every((token) => token.t === "c") ? tokens.map((token) => token.ch).join("") : undefined;
+  }
+  return { language: attr("data-language") ?? "", title, titled: Boolean(block), shown: !classes.includes(NOTITLE), wrap: !classes.includes(NOWRAP) };
+}
+
+// A code block's info string (its fence's first line after the run of backticks or tildes: src/shared/code-fence.mjs) as the
+// engine's block now says: of what changed from the view's (its language, its title's words, 显示标题, its author's wrapping),
+// each where the file writes it (editFenceInfo: a language its first word, a title the inside of title="…"'s quotes, put in
+// last where it had none, showtitle=false and wrap=false put in or taken out), only the bytes that change written. A title of
+// no words whose row is hidden is a fence of no title (as the view reads one); a title given one of no title (显示标题 on a
+// fence of none) is title="" put in. Refused where Markdown cannot write it: a title of two lines or of both kinds of quote
+// (the page lets neither be typed), a backtick in the info string of a fence of backticks.
+function infoSplices(ctx, id, unit) {
   const { md } = ctx;
-  let fence = unit.start;
-  while (md[fence] === " ") fence++;
-  const run = /^(`{3,}|~{3,})/.exec(md.slice(fence, fence + 40));
-  if (!run) return { reason: "unsupported" };
-  const infoStart = fence + run[1].length;
-  const lineStop = lineEnd(md, infoStart);
-  const info = md.slice(infoStart, lineStop).replace(/[\r\n]+$/, "");
-  const lead = /^[ \t]*/.exec(info)[0].length;
-  const word = /^[^ \t]*/.exec(info.slice(lead))[0];
-  if (language && run[1][0] === "`" && language.includes("`")) return { reason: "unsupported" };
+  const opening = openingFence(md, unit.start);
+  if (!opening) return { reason: "unsupported" };
+  const was = codeSays(ctx, ctx.old.get(id), ctx.before, ctx.was);
+  const now = codeSays(ctx, ctx.tree.get(id), ctx.result, ctx.now);
+  if (now.title === undefined || was.title === undefined || !now.titled) return { reason: "unsupported" };
+  const want = {};
+  if (now.language !== was.language) want.language = now.language;
+  if (now.wrap !== was.wrap) want.wrap = now.wrap;
+  // Its title as the file is to hold it, where its words or its row changed: a row hidden of no words is a fence of no title
+  // (title="" taken out with showtitle=false: hidden again, a fence shown and hidden is as it was).
+  if (now.title !== was.title || now.shown !== was.shown) {
+    want.title = now.shown || now.title !== "" ? now.title : null;
+    want.showTitle = want.title === null ? true : now.shown;
+  }
+  const after = editFenceInfo(opening.info, want);
+  if (after === null) return { reason: "unsupported" };
+  if (opening.run[0] === "`" && after.includes("`")) return { reason: "unsupported" };
+  const change = infoChange(opening.info.replace(/[\r\n]+$/, ""), after);
+  if (!change) return { splices: [] };
   const allowed = [unitLines(md, unit).from, unitLines(md, unit).to];
-  if (!word) return { splices: [{ start: infoStart, end: infoStart, text: language, rank: 0, allowed, kind: "language" }] };
-  if (language) return { splices: [{ start: infoStart + lead, end: infoStart + lead + word.length, text: language, rank: 0, allowed, kind: "language" }] };
-  // No language: the info string goes whole (what follows its first word would read as the language).
-  return { splices: [{ start: infoStart, end: infoStart + info.length, text: "", rank: 0, allowed, kind: "language" }] };
+  return { splices: [{ start: opening.infoStart + change.start, end: opening.infoStart + change.end, text: change.text, rank: 0, allowed, kind: "info" }] };
 }
 
 // The markers of a list's items that stayed: its numbers, its kind's marker, a to-do's box (its tick one
@@ -1459,7 +1708,22 @@ function wordSplices(ctx, entry, unit, attempt) {
       }
     }
   }
-  if (compared.links.length) compared.hunks = rehunk(old, now, compared);
+  // An element of a color whose color alone changed (052-md-marks): its marks alone, on the narrow attempt (the whole block's
+  // words written again write it anew, its words' source kept: words.mjs writeWords).
+  let unlooked = false;
+  for (const { element, part } of compared.looks ?? []) {
+    const done = attempt.layer === 2 ? lookSplices(ctx, old.elements[element], part, allowed) : null;
+    if (done) extra.push(...done);
+    else if (attempt.layer === 2) {
+      const [t0, t1] = old.spans[element];
+      for (let index = t0; index < t1; index++) {
+        if (compared.matchOld[index] >= 0) compared.matchNew[compared.matchOld[index]] = -1;
+        compared.matchOld[index] = -1;
+      }
+      unlooked = true;
+    }
+  }
+  if (compared.links.length || unlooked) compared.hunks = rehunk(old, now, compared);
   const regions = regionsOf(old, now, compared, { layer: attempt.layer, edges });
   for (const region of regions) {
     let text = writeWords(now, region, old, compared, {
@@ -1607,6 +1871,28 @@ function linkSplice(ctx, link, url, allowed) {
     return [{ start, end: start + found[1].length, text: destination(url), rank: 1, allowed: lines, kind: "link" }];
   }
   return null;
+}
+
+// The marks of an element of a color whose color alone changed to `part` (052-md-marks, "写回只动标记": words.mjs compare's looks),
+// the words between them as they are: an element of the file's HTML tags (a <span style>, a <mark>) its opening tag the new
+// color's (ink.mjs inkTag; a yellow background <mark>) and its closing tag the one that closes it, where that differs; a vault's
+// ==…== its opening ==, its emoji the new colour's (Obsidian's six), or for a background of no colour of Obsidian's its tags.
+// Null for any other (written again in its place).
+function lookSplices(ctx, element, part, allowed) {
+  const { md } = ctx;
+  const ink = partInk(part);
+  if (!ink || !element) return null;
+  let open = null;
+  let close = null;
+  if (element.html) [open, close] = part === "mark" ? ["<mark>", "</mark>"] : [inkTag(ink), "</span>"];
+  else if (element.type === "mark" && ctx.dialect.obsidian && ink.family === "highlight") {
+    if (Object.hasOwn(HIGHLIGHT_EMOJI, ink.name)) open = `==${ink.name === "yellow" ? "" : HIGHLIGHT_EMOJI[ink.name]}`;
+    else [open, close] = [inkTag(ink), "</span>"];
+  }
+  if (open === null) return null;
+  const splices = [{ start: element.open[0], end: element.open[1], text: open, rank: 1, allowed, kind: "look" }];
+  if (close !== null && md.slice(element.close[0], element.close[1]) !== close) splices.push({ start: element.close[0], end: element.close[1], text: close, rank: 1, allowed, kind: "look" });
+  return splices;
 }
 
 // A code block's (or a formula block's) text that stayed: each run that changed replaced, its new lines under the

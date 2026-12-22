@@ -23,7 +23,7 @@ const home = path.join(root, "home");
 const folder = path.join(root, "project");
 const loose = path.join(root, "loose");
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const env = { GALLERY_DATA_DIR: data, GALLERY_ASSETS_DIR: path.join(root, "assets-home"), GALLERY_DEFAULT_WORKSPACE: home, GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
+const env = { GALLERY_DATA_DIR: data, GALLERY_ASSETS_DIR: path.join(root, "assets-home"), GALLERY_DEFAULT_WORKSPACE: home, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
 const gallery = async (args, extra = {}) => {
   const all = { ...process.env, ...env, ...extra };
   delete all.GALLERY_WORKSPACE;
@@ -109,7 +109,7 @@ try {
   result = await offline(["new", path.join(loose, "单独", "子.md"), "子"]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /（「单独\.md」的子页面）/, result.stdout);
-  assert.match(result.stdout, /单独打开的文件/, result.stdout);
+  assert.match(result.stdout, /单独打开这一个文件（侧栏的「临时文件」）/, result.stdout);
   assert.ok(await exists(path.join(loose, "单独", "子.md")));
 
   // ---------- gallery read: the page's subpages, last ----------

@@ -69,7 +69,7 @@ const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
 const quiet = { CLAUDE_CONFIG_DIR: path.join(root, "agents", "claude"), CODEX_HOME: path.join(root, "agents", "codex"), GALLERY_CACHE_DIR: path.join(root, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
 const gallery = async (args, workspace = reports, env = {}) => {
   try {
-    const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd: root, timeout: 120000, env: { ...process.env, ...quiet, GALLERY_DEFAULT_WORKSPACE: workspace ?? reports, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", ...env } });
+    const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd: root, timeout: 120000, env: { ...process.env, ...quiet, GALLERY_DEFAULT_WORKSPACE: workspace ?? reports, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", ...env } });
     return { code: 0, stdout, stderr };
   } catch (error) {
     if (typeof error.code !== "number") throw error;
@@ -105,6 +105,9 @@ try {
   assert.match(browserCommand(url, { platform: "linux", env: {}, wsl: false }).skip, /no display/);
   assert.match(browserCommand(url, { platform: "linux", env: { DISPLAY: ":0", PATH: "" }, wsl: false }).skip, /xdg-open/);
   assert.match(browserCommand(url, { platform: "darwin", env: { GALLERY_NO_BROWSER: "1" }, wsl: false }).skip, /GALLERY_NO_BROWSER/);
+  // GALLERY_NO_SYSTEM_OPEN (the tests': no program of the system at all) opens none either; "" and "0" are not set.
+  for (const platform of ["win32", "darwin"]) assert.match(browserCommand(url, { platform, env: { GALLERY_NO_SYSTEM_OPEN: "1" }, wsl: false }).skip, /GALLERY_NO_SYSTEM_OPEN/, platform);
+  assert.ok(browserCommand(url, { platform: "darwin", env: { GALLERY_NO_SYSTEM_OPEN: "0" }, wsl: false }).command, '"0" is not set');
   assert.deepEqual(browserCommand("http://127.0.0.1:4317/#项目周报-k3xv9q2a", { platform: "darwin", env: {}, wsl: false }).args, ["http://127.0.0.1:4317/#%E9%A1%B9%E7%9B%AE%E5%91%A8%E6%8A%A5-k3xv9q2a"], "a link's words percent-encoded");
   // The browser a command opens (browserLine): at the address its last line gives, none without one (no
   // server), none with --no-browser; GALLERY_NO_BROWSER, set here for this process as for every command
@@ -552,7 +555,7 @@ try {
     const mine = path.join(aside, "我的文档");
     const data = path.join(aside, "udata");
     const assets = path.join(aside, "uassets");
-    const base = { ...process.env, ...quiet, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(aside, "utrash"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1" };
+    const base = { ...process.env, ...quiet, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(aside, "utrash"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" };
     delete base.GALLERY_WORKSPACE;
     const galleryOn = async (args, cwd = root) => {
       try {

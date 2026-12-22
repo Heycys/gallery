@@ -492,8 +492,10 @@ export function createFolderText({ service, mount, store, states, textOf, tell, 
      * module's; `look`: the size its text shows ({ size, own }: the runtime's textSizeOf, T3), carried in its config so that it draws
      * at that size from the first frame. `ref`: the path a copied reference names the file by ({ path, full }: ./ref-path.mjs), carried as `config.ref`.
      * `notes`: a source page's 批注 ({ any }: whether the file has some; md-notes-source), carried as `config.notes`; none, it shows none.
+     * `levels`: a JSON's tree's 展开层级 ({ level, own }: the runtime's jsonLevelOfDoc, 0.5.2), carried as `config.levels` so that its tree
+     * opens at that level from the first frame.
      */
-    async page(docId, { surface, module, streamModule = null, lang, name, path: relative, ref = null, look = null, source = false, fallback = null, notes = null }) {
+    async page(docId, { surface, module, streamModule = null, lang, name, path: relative, ref = null, look = null, levels = null, source = false, fallback = null, notes = null }) {
       const now = await state(docId, { cut: "page", source });
       if (!now || now === BUSY) return null;
       // The source view (./folder-source.mjs) opens nothing: no write of someone else's kept for it, its version told by its own stream.
@@ -530,6 +532,8 @@ export function createFolderText({ service, mount, store, states, textOf, tell, 
         ...(now.stream ? { stream: now.stream } : {}),
         // 显示 › 字体大小 (T3): the size it shows ("small", "default", "large") and whether the file has its own (else the default of every text page).
         look: look ?? { size: 0, own: false },
+        // A JSON's tree's 展开层级 (0.5.2: ../shared/json-level.mjs): the level it opens to and whether the file has its own.
+        ...(levels && !source ? { levels } : {}),
         // The source view (./folder-source.mjs): which face it is, the page reading its file through the source routes.
         // `fallback`: the file is shown so because Gallery does not read it as a document (A6: its reason, and for "slow" the seconds).
         ...(source ? { source: { face: plugin.face, ...(fallback ? { fallback: fallback.reason, ...(fallback.limit ? { limit: fallback.limit } : {}) } : {}) } } : {}),

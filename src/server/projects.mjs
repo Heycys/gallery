@@ -1,10 +1,13 @@
 import { createExtensions } from "./extensions.mjs";
+import { createDocumentApi } from "./document-api.mjs";
+import { createAgents } from "./agents/service.mjs";
 import fs from "node:fs";
 import { loadToken } from "../editor/service.mjs";
 import { serviceLocation } from "../shared/service-location.mjs";
 import { createAppRoutes, oldAddressPage } from "./app-routes.mjs";
 import { projectOfPath, localPath } from "../shared/workspace-address.mjs";
 import { sendJson } from "../shared/http.mjs";
+import { folderChangeWords } from "../shared/folder-events.mjs";
 import { startup } from "../shared/startup.mjs";
 import { aboutOf } from "./about.mjs";
 import { servedDistribution, updatesOf } from "./update-check.mjs";
@@ -27,11 +30,13 @@ import { saying } from "../shared/i18n/index.mjs";
 import { migrateFolderState, needsFolderMigration } from "./state-migration.mjs";
 import { isFolderId } from "../shared/project-id.mjs";
 import { createFolderRuntime } from "./folder-runtime.mjs";
-import { scanFolder } from "./folder-scan.mjs";
+import { readLevel } from "./folder-scan.mjs";
+import { createReadGate } from "./folder-discover.mjs";
 import { createPreferencesRuntime } from "./preferences-runtime.mjs";
 import { preferencesFolder } from "../shared/preference-documents.mjs";
 import { createDocumentLibrary } from "./document-library.mjs";
 import { adoptLoose, looseRegistry, looseStateDirectory } from "./loose-files.mjs";
+import { openedRecent, setRecent } from "../shared/recent-files.mjs";
 import { runMigration } from "../migrations/run.mjs";
 import { listMigrations, migrationsFolder, readMigration, rootsOfSource, runHeld } from "../migrations/store.mjs";
 import { makePlan } from "../migrations/index.mjs";
@@ -56,23 +61,92 @@ import { createPreviewGrants } from "./preview-grants.mjs";
 /** GET /__gallery/workspace/resolve: at most this many entries a request (a window keeps 50 tabs at most: state/tabs.ts MOST_TABS). */
 export const RESOLVE_MOST = 64;
 // The tests' (the scenario folderEarlyOpen, docs/testing.md): each folder's first full read held back GALLERY_TEST_SCAN_HOLD ms (stopped
-// at once by the runtime's close), so that what is answered before it is done (C1, docs/folders.md "Scanning") can be seen.
+// at once by the runtime's close), so that what is answered before it is done (C1, docs/folders.md "Scanning") can be seen. ③: the
+// background's reads of its levels below the root held (heldRead), a level asked for (a folder opened in the column) read at once.
 const SCAN_HOLD = Number(process.env.GALLERY_TEST_SCAN_HOLD) || 0;
 // The tests' (docs/testing.md): GALLERY_TEST_STREAMS=1 answers GET /__gallery/test/streams with how many answers send a file as it is
 // read right now (./file-answer.mjs answersInFlight: a video playing, a large PDF fetched), so that a scenario sees them end with their
 // tab. Without it the address is no route.
 const TEST_STREAMS = process.env.GALLERY_TEST_STREAMS === "1";
-const heldScan = (ms) => {
-  let first = true;
-  return async (root, options = {}) => {
-    if (first) {
-      first = false;
+/** 快速打开 across the folders (2.1 of the 0.5.2 file tree): once a folder answered, how long the others are waited for at most (ms). */
+export const NAMES_AFTER = 300;
+/** …and how long all of them are, at most (ms): a folder that has not answered by then is said not to have (`roots`, state "waiting"). */
+export const NAMES_MOST = 800;
+/** How long a folder's own answer waits for the walk of its names (ms), well under NAMES_AFTER so that it answers within it: its find over 160,000 documents and as many walked names is about 70 ms more. */
+export const NAMES_WALK_WAIT = 150;
+// Resolves once every one of `promises` settled, or `after` ms after the first did, or `most` ms after it began, whichever is first.
+export const answeredInTime = (promises, { after = NAMES_AFTER, most = NAMES_MOST } = {}) => new Promise((resolve) => {
+  if (!promises.length) return resolve();
+  let left = promises.length;
+  let late = null;
+  const done = () => {
+    clearTimeout(total);
+    clearTimeout(late);
+    resolve();
+  };
+  const total = setTimeout(done, most);
+  for (const each of promises) {
+    Promise.resolve(each).finally(() => {
+      left -= 1;
+      if (!left) done();
+      else late ??= setTimeout(done, after);
+    }).catch(() => {});
+  }
+});
+/** How long a folder's late answer (namesAcross `kept`) is the next ask's at most once it came (ms): the panel asks again within a second, five past ten. */
+export const NAMES_KEPT = 10_000;
+/**
+ * 快速打开's answer across the folders `ids` (2.1; projects' folderNames below): each asked by itself (`ask(id)`: a runtime's names()
+ * answer, or null where there is no runtime of it: not there, not on), waited for as answeredInTime says, and put together: { results
+ * (each with its folder's id), pending (one asked again: its own `pending`, or no answer in time), cut, more?, partial?, roots? (with
+ * `words`: [{ id, name (`nameOf(id)`), state ("waiting" for one that did not answer, else its own), coverage? }], none for a folder of no
+ * runtime) }. A folder that answers late is not waited for: its ask is kept (`kept`: a Map the caller keeps, id -> { key, running, came })
+ * and is the next ask's of the same words (`keyOf(id)`), still on its way or come within NAMES_KEPT, never asked again meanwhile (the
+ * review of 2.1: a folder whose own answer always took more than `after` past the fastest one's, a big folder on a slower machine, was
+ * asked anew each time and cut off again, its files never shown; a drive that does not answer piled up an ask a second).
+ */
+export async function namesAcross(ids, ask, { words = "", after = NAMES_AFTER, most = NAMES_MOST, nameOf = () => null, kept = null, keyOf = () => words, now = Date.now } = {}) {
+  const answers = new Map(); // id -> its answer (null: no runtime of it)
+  const runs = new Map(); // id -> { key, running, came }
+  const asked = ids.map((id) => {
+    const key = keyOf(id);
+    const last = words ? kept?.get(id) : null;
+    if (words) kept?.delete(id);
+    const fresh = last && last.key === key && (last.came === null || now() - last.came <= NAMES_KEPT);
+    const run = fresh ? last : { key, came: null, running: Promise.resolve().then(() => ask(id)).then((answer) => answer ?? null, () => null) };
+    if (!fresh) run.running.then(() => { run.came = now(); });
+    runs.set(id, run);
+    return run.running.then((answer) => { answers.set(id, answer); });
+  });
+  await answeredInTime(asked, { after, most });
+  if (kept && words) for (const [id, run] of runs) if (!answers.has(id)) kept.set(id, run);
+  const found = ids.flatMap((id) => (answers.get(id) ? [[id, answers.get(id)]] : []));
+  const roots = [];
+  for (const id of ids) {
+    if (answers.has(id) && !answers.get(id)) continue; // no runtime of it (not there): nothing to wait for
+    const answer = answers.get(id);
+    roots.push({ id, name: nameOf(id), state: answer ? answer.state ?? (answer.pending ? "running" : "complete") : "waiting", ...(answer?.coverage ? { coverage: answer.coverage } : {}) });
+  }
+  const waiting = roots.some((root) => root.state === "waiting");
+  return {
+    results: found.flatMap(([id, each]) => each.results.map((result) => ({ ...result, folder: id }))),
+    pending: waiting || found.some(([, each]) => each.pending), cut: found.some(([, each]) => each.cut),
+    ...(found.some(([, each]) => each.more) ? { more: true } : {}), ...(found.some(([, each]) => each.partial) ? { partial: true } : {}),
+    ...(words ? { roots } : {}),
+  };
+}
+const heldRead = (ms) => {
+  const until = Date.now() + ms;
+  return async (root, dir, rules, options = {}) => {
+    const left = until - Date.now();
+    if (dir && !options.user && left > 0) {
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, ms);
-        options.signal?.addEventListener?.("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+        const stop = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => { options.signal?.removeEventListener?.("abort", stop); resolve(); }, left);
+        options.signal?.addEventListener?.("abort", stop, { once: true });
       });
     }
-    return scanFolder(root, options);
+    return readLevel(root, dir, rules, options);
   };
 };
 
@@ -146,39 +220,48 @@ export function createProjects({ watch = true, ...options } = {}) {
   };
   // The workbench told its sidebar changed (the folders' registry, a collection, a migration's sources forgotten).
   const changed = () => home.refresh();
+  const namesKept = new Map(); // 快速打开: each folder's ask that answered late, the next ask's of the same words (namesAcross `kept`)
   const access = {
     // 搜索文档 in every registered local folder (folder-runtime.mjs search: its index built in the background from
     // the first search on): { results (each with its folder's id), pending (documents still to read), scanning (C1: a folder's first full
-    // read still on its way: the results not complete) }.
+    // read still on its way: the results not complete), partial (①: a folder's reads did not reach all of it, its documents there found by none) }.
     folderSearch: async (words, options = {}) => {
       const ids = foldersShown() ?? [];
       const found = await Promise.all(ids.map(async (id) => {
         const runtime = await resolveFolder(id).catch(() => null);
         if (!runtime) return null;
-        const { results, pending, scanning } = await runtime.search(words, options);
-        return { pending, scanning, results: results.map((result) => ({ ...result, folder: id })) };
+        const { results, pending, scanning, partial } = await runtime.search(words, options);
+        return { pending, scanning, partial, results: results.map((result) => ({ ...result, folder: id })) };
       }));
-      return { results: found.flatMap((each) => each?.results ?? []), pending: found.reduce((sum, each) => sum + (each?.pending ?? 0), 0), ...(found.some((each) => each?.scanning) ? { scanning: true } : {}) };
+      return { results: found.flatMap((each) => each?.results ?? []), pending: found.reduce((sum, each) => sum + (each?.pending ?? 0), 0), ...(found.some((each) => each?.scanning) ? { scanning: true } : {}), ...(found.some((each) => each?.partial) ? { partial: true } : {}) };
     },
     // 快速打开 in every registered local folder (folder-runtime.mjs names: only names and paths read, no index waited for):
-    // { results (each with its folder's id), pending, cut }. `all`: the ids of the folders whose 全部文件 the workbench has on (their
+    // { results (each with its folder's id), pending, cut, more?, partial (①, as folderSearch's), roots }. `all`: the ids of the folders whose 全部文件 the workbench has on (their
     // disk's files are walked too); with no words only those are asked, to warm their walk. `previews`: every other folder's pictures,
     // PDFs, sounds and videos by their names too (folder-runtime.mjs names; the plan's D2: 文档's quick open), each warmed likewise.
+    // 2.1 of the 0.5.2 file tree: each folder asked by itself, a slow one never holding the others (a drive that does not answer, a
+    // walk of a big folder): once one answered the others are waited for NAMES_AFTER ms more, NAMES_MOST ms in all, and those that did
+    // not answer by then are said (`roots`: each folder asked, { id, name, state, coverage? }, state "waiting" for one that did not answer,
+    // else its own: "running", "partial", "complete") and `pending`, so that the panel asks again and says which folder is still read; a
+    // folder's late ask is the next ask's of the same words (`namesKept`), not asked again.
     folderNames: async (words, { all = new Set(), previews = false, limit } = {}) => {
       const ids = (foldersShown() ?? []).filter((id) => words || all.has(id) || previews);
-      const found = await Promise.all(ids.map(async (id) => {
+      const ask = async (id) => {
         const runtime = await resolveFolder(id).catch(() => null);
-        if (!runtime?.names) return null;
-        const { results, pending, cut } = await runtime.names(words, { all: all.has(id), previews, limit });
-        return { pending, cut, results: results.map((result) => ({ ...result, folder: id })) };
-      }));
-      return { results: found.flatMap((each) => each?.results ?? []), pending: found.some((each) => each?.pending), cut: found.some((each) => each?.cut) };
+        return runtime?.names ? runtime.names(words, { all: all.has(id), previews, limit, wait: NAMES_WALK_WAIT }) : null;
+      };
+      const nameOf = (id) => {
+        const entry = folderEntry(id);
+        return entry?.root ? path.basename(entry.root) || entry.root : null;
+      };
+      return namesAcross(ids, ask, { words, nameOf, kept: namesKept, keyOf: (id) => JSON.stringify([words, all.has(id), previews, limit ?? null]) });
     },
   };
   // The documents of every registered folder as one library (./document-library.mjs, 3e): what a page block, "@" and the cards
   // name across folders. Made once, here, and handed to the home's routes and each folder's runtime; what changed in a folder's
-  // documents told every page that reads the cards (the home's, and each folder's open runtime's).
-  const library = createDocumentLibrary({ files, runtimeOf: (id) => resolveFolder(id), logger: options.logger ?? console });
+  // documents told every page that reads the cards (the home's, and each folder's open runtime's). `openOf`: a folder's runtime
+  // only where it is open (0.5.2 双链: library.running(), a backlink asked of the folders open, never one opened for it).
+  const library = createDocumentLibrary({ files, runtimeOf: (id) => resolveFolder(id), openOf: (id) => folders.get(id) ?? null, logger: options.logger ?? console });
   // The 收藏 of the folders' documents (stage 3f, ./favorite-files.mjs; below, "3f"): the home's favorite command and its outline read
   // the list through these (each entry named as its file is now; a star only on an added folder's document).
   const favoriteFiles = {
@@ -196,6 +279,11 @@ export function createProjects({ watch = true, ...options } = {}) {
     for (const runtime of folders.values()) runtime.tellData?.(kinds);
   });
   const extensions = createExtensions({ edits: home.edits });
+  // An extension's reads of the documents (0.5.2, ./document-api.mjs): GET /__gallery/documents/resolve, list, notes, with the token.
+  const documents = createDocumentApi({ token: () => home.edits.token, files, library, runtimeOf: (id) => resolveFolder(id), data });
+  // 发送给 Agent (0.5.2, ./agents/service.mjs; docs/workbench.md "Sending notes to an Agent"): /__gallery/agents/*, a document's
+  // notes sent to the Agent session it is bound to, by the adapters GALLERY_AGENTS names (the tests' fake one alone).
+  const agents = createAgents({ edits: home.edits, files, data, states, logger: options.logger ?? console });
   home.base = "";
 
   // A local folder's runtime by its id: made for a registered folder whose root is a folder now, while local folders are on,
@@ -204,6 +292,10 @@ export function createProjects({ watch = true, ...options } = {}) {
   // back, 接回, whose identity was the old one's). An entry that kept no identity keeps this one's from now on.
   const folders = new Map(), folderPending = new Map(), folderUsed = new Map(), folderActive = new Map();
   const folderIdentities = new Map(); // project id -> the identity its runtime was made for (null: none kept then)
+  // ③ of the file tree's plan (docs/folders.md "Scanning"): one gate of folder reads for every folder's runtime (./folder-discover.mjs
+  // createReadGate: four levels read at once, a level the column asks for first, one slot always the background's, the background's
+  // taken in turn by folder), so that ten folders read at once do not hold the disk with forty reads.
+  const readGate = createReadGate();
   const stale = (id, entry) => Boolean(folderIdentities.get(id) && entry?.identity && folderIdentities.get(id) !== entry.identity);
   // A file opened by itself (2b, ./loose-files.mjs): its runtime at fp-<its file id>, a folder runtime of the folder it is in in
   // single-file mode, made while its record is the loose shard's and the file is there, closed once it is not (forgotten, or
@@ -261,10 +353,11 @@ export function createProjects({ watch = true, ...options } = {}) {
       };
       const adopted = await adoptLoose(files, { folderId: bareFolderId(id), root, inside, states, before: closeLoose }).catch((error) => ({ moved: [], kept: [], error }));
       if (adopted.kept.length || adopted.error) options.logger?.warn?.(`[gallery] ${root}: ${adopted.error ? adopted.error.message : `${adopted.kept.length} file(s) opened by themselves kept apart (the folder's record of the same path has its own history)`}`);
-      // Its tree changed (`moved`: documents renamed or moved, whose open tabs follow them by id: "folder <id> <doc id>…"), a
+      // Its tree changed (`moved`: documents renamed or moved, whose open tabs follow them by id: "folder <id> <doc id>…"; `dirs`:
+      // the levels whose rows changed, "dirs:…" after them, ../shared/folder-events.mjs), a
       // document opened before written by someone else (the sidebar's dot: "updated ~<id>/<doc id>"); `emojiLibrary`: the asset
       // folder's custom emojis, which its pages' icon picker offers.
-      const runtime = createFolderRuntime({ id, root, data, registry: files, watch, token, charts, ...emoji, ...(SCAN_HOLD > 0 ? { scan: heldScan(SCAN_HOLD) } : {}), logger: options.logger ?? console, lifecycle, library, onTree: (moved = []) => home.folderChanged(moved.length ? `${id} ${moved.join(" ")}` : id), onEntries: (dirs) => home.entriesChanged?.(id, dirs), onUpdated: (docId) => home.updated(`~${id}/${docId}`), onReplaced: () => changed() });
+      const runtime = createFolderRuntime({ id, root, data, registry: files, watch, token, charts, ...emoji, gate: readGate, ...(SCAN_HOLD > 0 ? { read: heldRead(SCAN_HOLD) } : {}), logger: options.logger ?? console, lifecycle, library, onTree: (moved = [], dirs = null) => home.folderChanged(folderChangeWords(id, moved, dirs)), onEntries: (dirs) => home.entriesChanged?.(id, dirs), onUpdated: (docId) => home.updated(`~${id}/${docId}`), onReplaced: () => changed() });
       if (closed) { await runtime.close(); return null; }
       folders.set(id, runtime);
       folderIdentities.set(id, entry.identity ?? null);
@@ -427,10 +520,14 @@ export function createProjects({ watch = true, ...options } = {}) {
   }
 
   // ---------- files opened by themselves (2b; docs/folders.md "Files opened by themselves") ----------
-  // POST /__gallery/workspace/loose { path, create?, title? }: the .html at absolute `path` (made first with `create`: the starter
+  // POST /__gallery/workspace/loose { path, create?, title?, recent? }: the .html at absolute `path` (made first with `create`: the starter
   // of a Gallery document, `title` its title, never over a file) opened by itself: in a registered folder, only said
   // ({ folder: its project id, relative }: that folder's runtime has it); else registered in the FileRegistry's loose shard (its
   // record found again by its path, or a new one), { id: fp-<its file id>, doc, file, created }. Nothing of its folder read.
+  // `recent` (gallery open, gallery new: the user opening it): first in the sidebar's 临时文件 (shared/recent-files.mjs); an
+  // Agent's command on the file (file-mount.mjs) and a trial's scratch copy (component-try.mjs) ask without it, and the list is as it was.
+  // POST /__gallery/workspace/recent-files { limit?, hidden? }: the 临时文件 section set (设置上限数量: a smaller limit keeps the
+  // newest; 隐藏临时文件, 显示临时文件), nothing forgotten (no record, history or note of a file off the list).
   // POST /__gallery/workspace/loose-forget { id }: one forgotten (从侧边栏移除: its record out of the shard, what is kept of it set
   // aside by the state store), its runtime closed. Both checked as a save is (the token, the Host, the Origin).
   const looseFailure = (status, reason, message) => [status, { ok: false, reason, ...saying(message) }];
@@ -452,7 +549,7 @@ export function createProjects({ watch = true, ...options } = {}) {
   // 3d: a file of any format Gallery shows (a .md, a .csv, a .jsonl, a plain page; MF-1 a .txt, .log, .json, .yaml, .yml, shown read only), not an .html alone; `create` makes an .html
   // (the starter) or a .md (`# title`, or empty), as the lifecycle's create does.
   const looseName = (name) => /\.html?$/i.test(name) || Boolean(formatOf(name));
-  async function openLooseFile({ path: written, create = false, title = "" } = {}) {
+  async function openLooseFile({ path: written, create = false, title = "", recent = false } = {}) {
     if (typeof written !== "string" || !path.isAbsolute(written) || !looseName(written)) return looseFailure(400, "path", "要一个 .html、.md、.csv、.jsonl、.txt、.json 或 .yaml 文件的完整路径");
     if (create && !/\.(?:html?|md|markdown)$/i.test(written)) return looseFailure(400, "format", "只能新建 Gallery 文档（.html）或 Markdown（.md）");
     const real = (folder) => { try { return fs.realpathSync.native(folder); } catch { return path.resolve(folder); } };
@@ -496,8 +593,15 @@ export function createProjects({ watch = true, ...options } = {}) {
     const id = folderProjectId(record.fileId);
     const runtime = folders.get(id);
     if (runtime) await runtime.refresh?.().catch?.(() => {});
+    if (recent === true) await openedRecent(record.fileId, { data }).catch((error) => options.logger?.warn?.(`[gallery] the list of recent files not written: ${error.message}`));
     changed();
     return [200, { ok: true, id, file: target, created, doc: { id: record.fileId, name: path.basename(target), path: path.basename(target), dir: "", format } }];
+  }
+  async function setRecentFiles({ limit, hidden } = {}) {
+    if ((limit === undefined && hidden === undefined) || (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 50)) || (hidden !== undefined && typeof hidden !== "boolean")) return looseFailure(400, "body", "要一个 1 到 50 的上限，或者显示还是隐藏");
+    const now = await setRecent({ limit, hidden }, { data });
+    changed();
+    return [200, { ok: true, limit: now.limit, hidden: now.hidden }];
   }
   async function forgetLooseFile({ id } = {}) {
     if (typeof id !== "string" || !isFolderId(id) || !looseRecord(id)) return looseFailure(404, "missing", "找不到这个单独打开的文件");
@@ -512,13 +616,22 @@ export function createProjects({ watch = true, ...options } = {}) {
   // POST /__gallery/workspace/folder-move { from, slug | dir, to, into?, links? }: a document (`slug`, its file id) or a folder
   // (`dir`) of folder `from` (its project id, fp-…) moved into folder `into` ("" its root) of another registered folder `to`
   // (the sidebar's drag across folders: 移动文件): the lifecycle's moveAcross (its pictures copied along, its record and what is
-  // kept of it following by its file id, its favorites renamed). Links that will lead nowhere asked first ({ ask, broken,
-  // inbound, outbound, count, names }, nothing done; "keep" moves on). Answers { ok, moved, kind, from, to, dir?, docs (each
-  // document's facts in its new folder: { id, name, path, dir, format }), copied, broken, missed, across, kept }.
+  // kept of it following by its file id, its favorites renamed). Its own links to pages written for where it goes; the two
+  // folders' other documents that lead to it asked about first (052-across-links: { ask, broken, inbound, outbound, count, names,
+  // more, pages?, props?, propsOnly?, wikis?, left?, sample? }, nothing done; "keep" moves on, "update" writes theirs too). Answers
+  // { ok, moved, kind, from, to, dir?, docs (each document's facts in its new folder: { id, name, path, dir, format }), copied,
+  // broken, updated, missed, propsLeft, wikis, left, across, kept }.
   // A page with its subpages' folder (docs/folders.md "Subpages"): the two moved as a batch across (./folder-batch-across.mjs: the
   // folder first, then the page, the folder back where the page did not go; its links asked once), the answer's `folder` { from, to };
   // a folder holding files of others' asked first ({ ok, ask: "mixed", folder, others, names, cut? }; `folder` "with" | "without").
   const answerOf = ({ ok: _, status = 409, reason, message, ...extra }) => [status, { ok: false, reason, ...(message ? saying(message) : {}), ...extra }];
+  // The question of a move across folders as the workbench gets it (askLinks: as a move in one folder asks it).
+  const acrossAsk = ({ count, names, more, inbound, outbound, pages, props, propsOnly, wikis, left, sample }) => [200, {
+    ok: true, ask: true, broken: true, inbound: inbound ?? 0, outbound: outbound ?? 0, count, names, more: Boolean(more),
+    ...(pages ? { pages } : {}), ...(props ? { props, propsOnly: propsOnly ?? 0 } : {}), ...(wikis ? { wikis } : {}), ...(left && Object.keys(left).length ? { left } : {}), ...(sample ? { sample } : {}),
+  }];
+  // What a move across folders did to links, as its answer says it.
+  const linksDone = (done) => ({ updated: done.updated ?? 0, missed: done.missed ?? [], propsLeft: done.propsLeft ?? [], wikis: done.wikis ?? 0, left: done.left ?? {} });
   async function folderMove({ from, slug = null, dir = null, to, into = "", links = null, folder = null } = {}) {
     if (typeof from !== "string" || typeof to !== "string" || !isFolderId(from) || !isFolderId(to) || from === to) return looseFailure(400, "folder", "要两个不同的本地文件夹");
     if ((slug === null) === (dir === null) || typeof into !== "string") return looseFailure(400, "body", "要移动的是一篇文档或一个文件夹");
@@ -534,9 +647,9 @@ export function createProjects({ watch = true, ...options } = {}) {
     }
     const done = await lifecycle.moveAcross(source.side(), target.side(), { fileId: slug, dir, to: into, links: links === "keep" || links === "update" ? links : null });
     if (!done.ok) return answerOf(done);
-    if (done.ask) return [200, { ok: true, ask: true, broken: Boolean(done.broken), inbound: done.inbound ?? 0, outbound: done.outbound ?? 0, count: done.count, names: done.names, more: Boolean(done.more) }];
+    if (done.ask) return acrossAsk(done);
     const docs = (await Promise.all(done.inside.map(({ docId }) => target.factsOf(docId)))).filter(Boolean);
-    return [200, { ok: true, moved: true, kind: done.kind, from, to, ...(done.kind === "dir" ? { dir: done.dest } : {}), docs, copied: done.copied, broken: done.broken, updated: done.updated, missed: done.missed, across: done.across, kept: done.kept ?? null }];
+    return [200, { ok: true, moved: true, kind: done.kind, from, to, ...(done.kind === "dir" ? { dir: done.dest } : {}), docs, copied: done.copied, broken: done.broken, ...linksDone(done), across: done.across, kept: done.kept ?? null }];
   }
   // A page and its subpages' folder dragged across (folderMove's): a batch across of the page alone, its folder an item of it.
   async function pageAcross({ from, slug, to, into, links, folder }) {
@@ -545,16 +658,16 @@ export function createProjects({ watch = true, ...options } = {}) {
     const page = planned.items.find((item) => item.key === `doc:${slug}`);
     const pair = planned.items.find((item) => item.along === page?.key);
     if (!page || page.verdict !== "ok") return [409, { ok: false, reason: page?.reason ?? "move", ...(page?.message ? { message: page.message } : {}) }];
-    const [status, ran] = await acrossBatches.post({ step: "run", batch: planned.batch, links: links === "keep" || links === "update" ? "keep" : null, folder: folder === "with" ? "with" : null });
+    const [status, ran] = await acrossBatches.post({ step: "run", batch: planned.batch, links: links === "keep" || links === "update" ? links : null, folder: folder === "with" ? "with" : null });
     if (!ran.ok) return [status, ran];
     if (ran.ask === "mixed") return [200, { ok: true, ask: "mixed", folder: ran.folder, others: ran.others, names: ran.names, ...(ran.cut ? { cut: true } : {}) }];
-    if (ran.ask) return [200, { ok: true, ask: true, broken: true, inbound: ran.inbound ?? 0, outbound: ran.outbound ?? 0, count: ran.count, names: ran.names, more: Boolean(ran.more) }];
+    if (ran.ask) return acrossAsk(ran);
     const result = ran.results.find((each) => each.key === page.key);
     if (result?.state !== "done") return [409, { ok: false, reason: result?.reason ?? "move", ...(result?.message ? { message: result.message } : {}) }];
     const folderResult = pair ? ran.results.find((each) => each.key === pair.key) : null;
     return [200, {
-      ok: true, moved: true, kind: "doc", from, to, docs: ran.docs, copied: [...(result.copied ?? []), ...(folderResult?.copied ?? [])], broken: 0, updated: 0,
-      missed: [...(result.missed ?? []), ...(folderResult?.missed ?? [])], across: Boolean(result.across || folderResult?.across), kept: result.kept ?? folderResult?.kept ?? null,
+      ok: true, moved: true, kind: "doc", from, to, docs: ran.docs, copied: [...(result.copied ?? []), ...(folderResult?.copied ?? [])], broken: 0,
+      ...linksDone(ran), missed: [...new Set([...(ran.missed ?? []), ...(result.missed ?? []), ...(folderResult?.missed ?? [])])], across: Boolean(result.across || folderResult?.across), kept: result.kept ?? folderResult?.kept ?? null,
       ...(result.dir ? { folder: result.dir } : {}),
     }];
   }
@@ -936,11 +1049,12 @@ export function createProjects({ watch = true, ...options } = {}) {
         if (request.headers.host !== `127.0.0.1:${request.socket.localPort}` && request.headers.host !== `localhost:${request.socket.localPort}`) return sendJson(response, 403, { ok: false, reason: "host" });
         return sendJson(response, 200, { ok: true, frame: charts.readerAddress() });
       }
-      if (url.pathname === "/__gallery/workspace/loose" || url.pathname === "/__gallery/workspace/loose-forget") {
+      if (url.pathname === "/__gallery/workspace/loose" || url.pathname === "/__gallery/workspace/loose-forget" || url.pathname === "/__gallery/workspace/recent-files") {
         if (request.method !== "POST") return sendJson(response, 405, { ok: false, reason: "method" });
         const checked = await home.edits.check(request);
         if (checked.error) return sendJson(response, ...checked.error);
         await migrated;
+        if (url.pathname.endsWith("/recent-files")) return sendJson(response, ...(await setRecentFiles(checked.body ?? {})));
         return sendJson(response, ...(url.pathname.endsWith("-forget") ? await forgetLooseFile(checked.body ?? {}) : await openLooseFile(checked.body ?? {})));
       }
       // POST /__gallery/workspace/preview-open { path }, preview-forget { id }: a preview grant made or forgotten; GET, POST
@@ -955,6 +1069,8 @@ export function createProjects({ watch = true, ...options } = {}) {
       if (grants.handles(url)) return await grants.handle(request, response, url);
       if (url.pathname === "/__gallery/workspace/migration") return await migrationCard(request, response);
       if (await extensions.handle(request, response)) return;
+      if (url.pathname.startsWith("/__gallery/documents/")) { await migrated; if (await documents.handle(request, response)) return; }
+      if (await agents.handle(request, response)) return;
       if (await preferences.handle(request, response)) return;
       const id = projectOfPath(url.pathname);
       if (!id) return home.handle(request, response, next);
@@ -999,6 +1115,7 @@ export function createProjects({ watch = true, ...options } = {}) {
     fs.unwatchFile(migrationsAt, migrationsChanged);
     clearTimeout(migrationTimer);
     await extensions.close();
+    await agents.close();
     await preferences.close();
     await home.close();
     await Promise.all([...folderPending.values()]);
@@ -1027,6 +1144,8 @@ export function createProjects({ watch = true, ...options } = {}) {
       // The lease is this server's now (announced): what was kept before 1b moved, and again whenever an old Gallery wrote it back.
       await migrateFolderState({ data, logger: options.logger ?? console }).catch((error) => options.logger?.warn?.(`[gallery] the local folders' data not moved: ${error.message}`));
       moved();
+      // The deliveries to Agents not ended when the server last closed: each asked again (./agents/service.mjs start), not waited for.
+      void agents.start();
       await startup().sync().catch(error => options.logger?.warn?.(`[gallery] login startup: ${error.message}`));
       await reconcile();
       fs.watchFile(appearanceFile, { interval: 250, persistent: false }, appearanceChanged);

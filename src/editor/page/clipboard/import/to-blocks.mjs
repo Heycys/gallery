@@ -2,6 +2,7 @@ import { escapeMarkup, escapeText } from "../../../../shared/escape.mjs";
 import { knownLanguage, languageId } from "../../../../shared/code-languages.mjs";
 import { iconKind, validIcon } from "../../../../shared/emoji/icon-value.mjs";
 import { isTaskStatus } from "../../../../shared/components/markdown.mjs";
+import { isCalloutKind } from "../../../../shared/components/callout.mjs";
 import { BLOCK_TYPES, COLOR_DEFAULTS, TOGGLES, accepts, clipboardOf } from "../../../components/registry.mjs";
 import { validDirection, validStart } from "../../../components/list/index.mjs";
 import { MAX_COLUMNS, MIN_COLUMNS } from "../../../components/columns/index.mjs";
@@ -290,7 +291,9 @@ function blockOf(s, options) {
       // A whole document's fence keeps the name it gives a language the kit does not know (`fence`, ```mermaid).
       const language = kitLanguage(s.props?.language) ?? s.props?.fence;
       const title = typeof s.props?.title === "string" ? s.props.title.replace(/\s+/g, " ").trim().slice(0, 200) : "";
-      return [{ type: "code", text: plainOf(s.title), ...(language ? { language } : {}), ...(title ? { title } : {}) }];
+      // Its title row hidden and its long lines scrolled where its fence says so (import/markdown.mjs).
+      return [{ type: "code", text: plainOf(s.title), ...(language ? { language } : {}), ...(title ? { title } : {}),
+        ...(s.props?.showTitle === false ? { showTitle: false } : {}), ...(s.props?.wrap === false ? { wrap: false } : {}) }];
     }
     case "equation": {
       const tex = plainOf(s.title).trim();
@@ -324,11 +327,12 @@ function blockOf(s, options) {
     case "report_callout": {
       // Yuque's 提示 (yuque.mjs): the page's callout of its blocks, none inside another (as a
       // highlight block's), its color a background (one of the nine, as a color mark names it; the
-      // callout's own default, its blue, no class).
+      // callout's own default, its blue, no class). A GitHub alert and `[!callout]` (markdown.mjs highlightQuote): the callout
+      // of that type (`kind`, one of GitHub's five: 0.5.2) or of none.
       const made = BLOCK_TYPES.callout;
       const blocks = children(made?.box).flatMap((block) => (made?.nests === false && BLOCK_TYPES[block.type] === made ? heldBy(block) : [block]));
       const name = typeof s.props?.color === "string" && s.props.color !== COLOR_DEFAULTS[made?.kind]?.background ? colorClass(`${s.props.color}_background`) : null;
-      return [{ type: "callout", blocks: blocks.length ? blocks : [{ type: "paragraph", html: "" }], ...(name ? { color: name } : {}) }];
+      return [{ type: "callout", ...(isCalloutKind(s.props?.kind) ? { alert: s.props.kind } : {}), blocks: blocks.length ? blocks : [{ type: "paragraph", html: "" }], ...(name ? { color: name } : {}) }];
     }
     case "toggle": return [{ type: "details", html: richHtml(s.title), blocks: children(BLOCK_TYPES.details?.box) }];
     case "section": {

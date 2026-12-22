@@ -212,7 +212,7 @@ export async function fileViewShell(t, { openHome, waitFor, workbenchPost }) {
   const system = t.page.waitForResponse((response) => response.url().endsWith("/workspace/external-editor"), { timeout: 8000 });
   await pick("用默认程序打开");
   const systemAnswer = await (await system).json().catch(() => null);
-  t.check(Boolean(systemAnswer?.ok) && systemAnswer.opened === false && /GALLERY_NO_BROWSER/.test(systemAnswer.why ?? "") && String(systemAnswer.path ?? "").replaceAll("\\", "/").endsWith("pics/sunset.png"), "用默认程序打开: that file to the system's own program, nothing opened by the test", JSON.stringify(systemAnswer));
+  t.check(Boolean(systemAnswer?.ok) && systemAnswer.opened === false && /GALLERY_NO_SYSTEM_OPEN/.test(systemAnswer.why ?? "") && String(systemAnswer.path ?? "").replaceAll("\\", "/").endsWith("pics/sunset.png"), "用默认程序打开: that file to the system's own program, nothing opened by the test", JSON.stringify(systemAnswer));
   await openMore();
   const revealed = t.page.waitForResponse((response) => response.url().endsWith("/workspace/reveal"), { timeout: 8000 });
   await pick("在文件夹中显示");

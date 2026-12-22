@@ -131,7 +131,8 @@ export function createCellBar(run) {
       tools.align.innerHTML = (now.aligns.find((align) => align.current && !align.vertical) ?? now.aligns[0]).icon;
       // 合并单元格 or 拆分单元格, or none (one plain cell).
       tools.merge.hidden = !now.merge || !allows("tableMerge");
-      // The page's profile (profile.mjs): a Markdown document's cells have no color, no look of their own, no merging.
+      // The page's profile (profile.mjs): what its cells may have (a Markdown document's all of these, in the note of its
+      // tables' looks: md-blocks, 052-md-table-merge).
       tools.color.hidden = !allows("tableColor");
       tools.align.hidden = !allows("tableCellLooks");
       tools.merge.innerHTML = TABLE_ICONS[now.merge ?? "merge"];

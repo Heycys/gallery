@@ -471,9 +471,9 @@ export function markdownLosses(all) {
  * the document's file's name without its extension (the place's by default), which a title taken from it is not written as a
  * heading by (markdown.mjs titleWritten); `plainTitle`: the title's words where `title` is written otherwise (escaped; by default
  * its h1's words, markdown.mjs reportMarkdown);
- * `escape` as markdown.mjs markdownWriter's.
+ * `escape` and `aligned` as markdown.mjs markdownWriter's.
  */
-export async function markdownText(opened, { title, plainTitle = null, nodes = null, place = null, full = false, dialect = null, stem = null, escape = null }) {
+export async function markdownText(opened, { title, plainTitle = null, nodes = null, place = null, full = false, dialect = null, stem = null, escape = null, aligned = null }) {
   const fileOf = (href) => fileReference(place, href);
   const sourceOf = (element) => {
     const at = opened.placeOf?.(element);
@@ -485,8 +485,8 @@ export async function markdownText(opened, { title, plainTitle = null, nodes = n
     return typeof x?.end === "number" && typeof y?.start === "number" && x.end <= y.start ? opened.text.slice(x.end, y.start) : null;
   };
   const named = stem ?? (place?.sourcePath ? path.basename(place.sourcePath).replace(/\.[^.]*$/, "") : null);
-  if (!nodes) return reportMarkdown(opened.document, { title, plainTitle, fileOf, full, dialect, sourceOf, gapOf, escape, stem: named });
-  const writer = await markdownWriter(opened.document, { fileOf, full, dialect, sourceOf, escape });
+  if (!nodes) return reportMarkdown(opened.document, { title, plainTitle, fileOf, full, dialect, sourceOf, gapOf, escape, aligned, stem: named });
+  const writer = await markdownWriter(opened.document, { fileOf, full, dialect, sourceOf, escape, aligned });
   const out = [];
   for (const node of nodes) {
     const written = markdownOf(node, writer);

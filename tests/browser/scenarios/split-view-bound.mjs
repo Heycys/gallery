@@ -71,7 +71,7 @@ const copied = (t) => t.page.evaluate(() => window.__copied);
 const noteAt = (id, block, quote, text) => ({ id, created: "2026-12-15T10:00:00.000Z", updated: "2026-12-15T10:00:00.000Z", text, anchor: { kind: "text", blocks: [block], quote, prefix: "", suffix: "" } });
 
 // The studio's sample in the left pane and its copy `other` (另一份报告) in the right one, each ready; the focus in the left pane.
-async function galleryPair(t, { openHome, waitFor, copyDocument, entryOf }) {
+export async function galleryPair(t, { openHome, waitFor, copyDocument, entryOf }) {
   await fakeDesktop(t); // the desktop app's window: the split is its (the browser has no tabs)
   await t.page.setViewport({ width: 1400, height: 820 });
   await copyDocument(t, "sample", "other", "另一份报告");

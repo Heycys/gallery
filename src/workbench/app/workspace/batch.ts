@@ -9,7 +9,7 @@ import { resumePicking, selectionStore, setTrashPicked, stopPicking, type PickKi
 import { leaveBeside } from '../state/splitNav';
 import { tabsStore } from '../state/tabs';
 import * as api from './api';
-import { askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
+import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
 import { copyText, folderPathOf, folderWord, followFolderRename, noBinSaid, pageWord, reloadLevels } from './commands';
 import { learnFolderDocs, refreshWorkspace, workspaceStore } from './store';
 import type { FolderEntryDoc } from './types';
@@ -36,10 +36,11 @@ export interface BatchSet { column: string; picks: BatchPick[]; picked?: boolean
 export interface BatchPlace {
   column: string; dir: string;
   /**
-   * 拖着整批落在那个文件夹的两行之间（batch-drag，features/sidebar/useTreeDnd.ts）：那一层的新顺序。here 是做完以后真在那一层里的 key（做成了的、本来就在那里的），
-   * 只把它们排进去；没有这一项（「移动到…」、落在文件夹那一行上）照服务器的顺序
+   * 拖着整批落在那个文件夹的两行之间（batch-drag，features/sidebar/useTreeDnd.ts）：把它们挪到落下的地方（folder/order 的锚点 move，0.5.2 文件树 ⑤：
+   * 不再发那一层整层的新顺序，分页读着的大文件夹也一样）。here 是做完以后真在那一层里的 key（做成了的、本来就在那里的），只挪它们；
+   * 没有这一项（「移动到…」、落在文件夹那一行上）照服务器的顺序
    */
-  order?: (here: ReadonlySet<string>) => { docs?: string[]; folders?: string[] } | null;
+  order?: (here: ReadonlySet<string>) => api.OrderBody | null;
 }
 
 /** 进度（选择条上显示，SidebarPicks.tsx）：发出以后 600 ms 还没回答才有 */
@@ -509,8 +510,8 @@ function followMoves(column: string, moved: { key: string; from?: string; to?: s
  */
 async function placeDropped(column: string, dir: string, order: NonNullable<BatchPlace['order']>, results: api.BatchResult[]) {
   const here = new Set(results.filter(result => !result.covered && (result.state === 'done' || (result.state === 'skipped' && result.reason === 'noop'))).map(result => result.key));
-  const lists = here.size ? order(here) : null;
-  if (lists) await api.folderOrder(column, dir, lists).catch(() => {});
+  const body = here.size ? order(here) : null;
+  if (body) await api.folderOrderMove(column, dir, body).catch(() => {});
 }
 
 /** 撤销一批（提示条、结果卡上的「撤销」）：移动按相反的顺序移回，删除从回收站放回原处；有撤销不了的，逐项说明，服务器说能再试的给「重试」 */
@@ -546,17 +547,6 @@ async function undoBatch(column: string, batch: string, op: 'move' | 'trash', it
 /** 移到另一栏的那个文件夹的叫法：栏名 › 子文件夹 */
 const placeSaid = (to: BatchPlace) => `${workspaceStore.get().folders[to.column]?.name ?? ''}${to.dir ? ` › ${to.dir.split('/').join(' › ')}` : ''}`;
 
-/** 移过去以后有链接会断开：照单项问「仍然移动」/ 取消（相对路径到不了另一个文件夹）；答要不要接着移 */
-async function askBroken(links: { count: number; names: string[]; more: boolean }, where: string) {
-  const choice = await choose({
-    title: t('移到「{0}」以后，有 {1} 处链接会断开', where, links.count),
-    message: t('相对路径到不了另一个文件夹：{0}', links.more ? t('{0} 等', links.names.join(t('、'))) : links.names.join(t('、'))),
-    actions: [{ id: 'cancel', label: t('取消') }, { id: 'keep', label: t('仍然移动'), primary: true }],
-    cancelId: 'cancel',
-  });
-  return choice === 'keep';
-}
-
 async function acrossRun(set: BatchSet, to: BatchPlace) {
   const from = set.column;
   const where = placeSaid(to);
@@ -564,10 +554,14 @@ async function acrossRun(set: BatchSet, to: BatchPlace) {
   try { plan = await api.folderBatchAcrossPlan(from, set.picks.map(pick => pick.item), to.column, to.dir); } catch (error) { fail(error); return; }
   const live = plan.items.filter(item => !item.covered && item.verdict === 'ok');
   if (!live.length) { await nothingToDo(plan, t('这几项都没法移动'), null); return; }
-  let links: 'keep' | undefined;
+  const many = live.length > 1;
+  // 别的文档里有链接指向它们：照单项问（askLinks，和同一个文件夹里移动一样：只移动文件 / 一并更新，说明里多一个改前改后的例子）
+  let links: 'update' | 'keep' | undefined;
   if (plan.ask === 'links') {
-    if (!(await askBroken(plan.impact.links, where))) return;
-    links = 'keep';
+    const found = plan.impact.links;
+    const choice = await askLinks(found, 'move', many, { where, wikis: found.wikis, left: found.left, sample: found.sample });
+    if (!choice) return;
+    links = choice;
   }
   // 移到另一栏：显示着的页面先离开（和单项跨栏一样，再加分屏的另一栏）；焦点栏的视图记下，跟到新地址时照旧
   const face = navStore.get().current?.face ?? null;
@@ -578,13 +572,16 @@ async function acrossRun(set: BatchSet, to: BatchPlace) {
     if (!chosen) return;
     folder = chosen;
   }
-  const run = (options: { links?: 'keep' }) => watched(from, 'across', live.length, api.folderBatchAcrossRun(plan.batch, { ...options, ...(folder ? { folder } : {}) }), () => api.folderBatchAcrossStatus(plan.batch), () => api.folderBatchAcrossCancel(plan.batch));
+  const run = (options: { links?: 'update' | 'keep' }) => watched(from, 'across', live.length, api.folderBatchAcrossRun(plan.batch, { ...options, ...(folder ? { folder } : {}) }), () => api.folderBatchAcrossStatus(plan.batch), () => api.folderBatchAcrossCancel(plan.batch));
   let ran: api.BatchAcrossRan;
   try {
     ran = await run(links ? { links } : {});
     if (ran.ask === 'links') {
-      if (!(await askBroken(ran, where))) return;
-      ran = await run({ links: 'keep' });
+      // 预检以后有别的文档新链接到了它们（服务器在执行前又算了一遍）：再问一次
+      const choice = await askLinks(ran, 'move', many, { where, wikis: ran.wikis, left: ran.left, sample: ran.sample });
+      if (!choice) return;
+      links = choice;
+      ran = await run({ links: choice });
     }
   } catch (error) { reloadLevels(from); fail(error); return; }
   if (ran.ask) return;
@@ -601,26 +598,38 @@ async function acrossRun(set: BatchSet, to: BatchPlace) {
   const name = (key: string) => items.get(key)?.name ?? '';
   const { done, left, refused } = sorted(ran.results, plan);
   const copied = ran.results.reduce((sum, result) => sum + (result.copied?.length ?? 0), 0);
+  // 一并更新时没能更新的文档（正被改、读不了、太大……）；服务器的 missed 里也有网页的名字，网页在「改不了的几类」里另说，不重复数（missedBesidesPages）
+  const missed = missedBesidesPages(ran.missed, links === 'update' ? ran.left?.pages ?? 0 : 0);
+  const after = acrossAfterLines(ran, links, many);
   const notes = [
     ...ran.results.filter(result => result.state === 'done' && result.kept).map(result => t('{0}：{1}', name(result.key), result.kept === 'changed' ? t('原来的文件在移动期间被改过，留在了原处，两边各有一份') : t('原来的没能全部删掉，剩下的留在原处'))),
     ...(copied ? [t('一起复制了 {0} 个附件到新位置旁边的 assets/', copied)] : []),
     ...(refused.length ? [t('{0} 项不能移动，没有动', refused.length)] : []),
     ...(ran.unasked ? [t('有 {0} 处链接没问过就断开了：{1}', ran.unasked.count, ran.unasked.more ? t('{0} 等', ran.unasked.names.join(t('、'))) : ran.unasked.names.join(t('、')))] : []),
+    ...after,
   ];
+  // 最后一句：问过一并更新的教怎么改回来，其余的照旧只说不能撤销
+  const lastly = acrossUndoSaid(links) ?? t('移到另一个文件夹的不能撤销');
   if (!left.length) {
     const one = done.length === 1 ? name(done[0].key) : null;
     // 移进那一栏一页的同名文件夹（S3）：说成了那一页的子页面
     const page = pageWord(to.column, to.dir);
-    const said = page !== null ? (one !== null ? t('已成为「{0}」的子页面', page) : t('{0} 项已成为「{1}」的子页面', done.length, page)) : one !== null ? t('已移至 {0}', `${where}/`) : t('已把 {0} 项移至 {1}', done.length, `${where}/`);
+    const said = page !== null
+      ? missed
+        ? (one !== null ? t('已成为「{0}」的子页面；{1} 篇文档里的链接没能更新', page, missed) : t('{0} 项已成为「{1}」的子页面；{2} 篇文档里的链接没能更新', done.length, page, missed))
+        : (one !== null ? t('已成为「{0}」的子页面', page) : t('{0} 项已成为「{1}」的子页面', done.length, page))
+      : missed
+        ? (one !== null ? t('已移至 {0}；{1} 篇文档里的链接没能更新', `${where}/`, missed) : t('已把 {0} 项移至 {1}；{2} 篇文档里的链接没能更新', done.length, `${where}/`, missed))
+        : (one !== null ? t('已移至 {0}', `${where}/`) : t('已把 {0} 项移至 {1}', done.length, `${where}/`));
     const kept = ran.results.some(result => result.kept);
     // 移到另一栏的没有撤销（和单项一样，计划 D8），照实说
-    toast(said, { detail: [...notes, t('移到另一个文件夹的不能撤销')].join(t('；')), duration: kept ? 9000 : 7000, ...(kept ? { tone: 'error' as const } : {}) });
+    toast(said, { detail: [...notes, lastly].join(t('；')), duration: kept || after.length > 1 ? 9000 : 7000, ...(kept ? { tone: 'error' as const } : {}) });
     return;
   }
   const choice = await choose({
     title: done.length ? t('移好了 {0} 项，有 {1} 项没有移动', done.length, left.length + refused.length) : t('这 {0} 项没有移动', left.length + refused.length),
-    message: t('移到另一个文件夹的不能撤销'),
-    items: [...left.map(result => lineOf(name(result.key), result)), ...notes],
+    message: lastly,
+    items: [...left.map(result => lineOf(name(result.key), result)), ...(missed ? [t('{0} 篇文档里的链接没能更新：{1}', missed, namesSaid(ran.missed ?? []))] : []), ...notes],
     actions: [{ id: 'retry', label: t('重试失败的') }, { id: 'ok', label: t('知道了'), primary: true }],
     cancelId: 'ok',
   });

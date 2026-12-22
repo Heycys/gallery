@@ -62,7 +62,7 @@ const checkRoot = () => internalWorkspace();
 const gallery = async (...args) => {
   const { env = {} } = typeof args.at(-1) === "object" ? args.pop() : {};
   try {
-    const { stdout, stderr } = await run(process.execPath, [bin, "component", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, ...env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1" }, maxBuffer: 1 << 24 });
+    const { stdout, stderr } = await run(process.execPath, [bin, "component", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, ...env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, maxBuffer: 1 << 24 });
     return { code: 0, stdout, stderr };
   } catch (error) {
     if (typeof error.code !== "number") throw error;
@@ -354,7 +354,7 @@ try {
     assert.deepEqual([again.code, again.stdout.trim()], [0, `gallery/metric 1.3.0 is in already, as Gallery ships it: ${folderOf("gallery/metric")}`], "by its id too");
     const listedNow = (await gallery("list")).stdout;
     assert.ok(listedNow.includes("gallery/metric  指标 / Metric\n  版本：1.3.0（available）\n") && !listedNow.includes("gallery block add metric") && listedNow.includes("gallery block add countdown"), listedNow);
-    assert.equal((await run(process.execPath, [bin, "block", "show", "gallery/metric"], { env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1" } })).stdout, (await gallery("show", "gallery/metric")).stdout, "gallery block and gallery component say the same");
+    assert.equal((await run(process.execPath, [bin, "block", "show", "gallery/metric"], { env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" } })).stdout, (await gallery("show", "gallery/metric")).stdout, "gallery block and gallery component say the same");
     // As an older Gallery added it: updated, a file the new one has not taken out.
     const older = JSON.stringify({ ...record, "gallery/metric": { version: "0.9.0", fingerprint: "" } });
     fs.writeFileSync(path.join(folderOf("gallery/metric"), "old.css"), "/* 0.9.0 */\n");

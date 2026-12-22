@@ -30,6 +30,8 @@ UI.push("src/shared/host-capabilities.mjs");
 UI.push("src/cli/host.mjs");
 // What became of a copy's pictures, charts and formulas (src/shared/rich-notes.mjs), said after 复制为富文本 by the workbench and the page.
 UI.push("src/shared/rich-notes.mjs");
+// Why an AI answer's card was kept as written (src/shared/visual/cards.mjs convertCard's `failed`), said by the page.
+UI.push("src/shared/visual/cards.mjs");
 // The server's files whose messages the UI shows (failures, refusals), and the strings of theirs that
 // are a report's content or a developer's (a new report's title, an export's file name), not messages.
 const SERVER = ["src/server/trash-policy.mjs", "src/shared/preference-documents.mjs", "src/editor/service.mjs", "src/editor/history.mjs", "src/server/document-service.mjs", "src/editor/media-store.mjs", "src/editor/net-fetch.mjs", "src/editor/unfurl.mjs", "src/workbench/service.mjs", "src/workbench/external-editor.mjs", "src/server/extensions.mjs", "src/server/extension-install.mjs", "src/shared/extension-manifest.mjs", "src/shared/web-links.mjs", "src/transfer/service.mjs", "src/transfer/browser.mjs", "src/transfer/jobs.mjs", "src/transfer/zip.mjs", "src/server/folder-runtime.mjs", "src/server/folder-rich.mjs", "src/server/folder-entries.mjs", "src/server/document-lifecycle.mjs", "src/server/folder-batch.mjs", "src/server/folder-batch-across.mjs", "src/shared/new-kinds.mjs", "src/server/folder-web.mjs", "src/server/trusted-page.mjs", "src/server/projects.mjs", "src/server/collections.mjs", "src/server/app-routes.mjs", "src/server/frame-notice.mjs", "src/server/snapshot-page.mjs", "src/server/embed-source.mjs", "src/server/preview-grants.mjs"];
@@ -39,6 +41,8 @@ SERVER.push("src/server/embed-file.mjs");
 SERVER.push("src/server/embed-apply.mjs");
 // What a drop of the system's files on the sidebar's tree refuses, by name (src/server/folder-drop.mjs partRefusal; tree-drop).
 SERVER.push("src/server/folder-drop.mjs");
+// What the link menu's server refuses (0.5.2 双链: src/server/folder-link-menu.mjs, link-for's and link-place's 409s).
+SERVER.push("src/server/folder-link-menu.mjs");
 const CONTENT = new Set(["未命名文档", "新文档", "写作偏好", "preferences/通用写作.md", "preferences/项目报告写作.md", "Agent 每次写报告前都会先读的写作偏好", "（副本）"]);
 
 const files = (directories) => directories.flatMap((directory) => {

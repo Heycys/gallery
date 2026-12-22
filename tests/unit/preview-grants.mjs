@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 // granted as its real path; the path kept replaced by a folder, or a folder on its way by a junction into Gallery's data folder, reads
 // nothing; a forged record of another kind reads and opens nothing; at most 64 kept, the oldest dropped; a grant forgotten answers
 // 404; a file of a registered folder only said (its folder's); the POSTs checked (the token, the Origin, the Host), the GETs the
-// workbench's own page's alone; 用默认程序打开 and 在文件夹中显示 start nothing here (GALLERY_NO_BROWSER) and only for a preview's kind.
+// workbench's own page's alone; 用默认程序打开 and 在文件夹中显示 start nothing here (GALLERY_NO_SYSTEM_OPEN) and only for a preview's kind.
 // Then gallery open of a picture outside any folder (a grant, #~pv-<id>) and of an .svg and an ASCII .pdf in a registered one (their
 // file view, #~fp-<id>?file=…), which answered 415 before.
 
@@ -23,6 +23,7 @@ const temporary = removedAtExit(await fsp.mkdtemp(path.join(os.tmpdir(), "galler
 const data = process.env.GALLERY_DATA_DIR;
 const assets = process.env.GALLERY_ASSETS_DIR;
 process.env.GALLERY_NO_BROWSER = "1";
+process.env.GALLERY_NO_SYSTEM_OPEN = "1";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MEDIA = path.join(repo, "tests", "fixtures", "media");
 const PNG = readFileSync(path.join(MEDIA, "image", "alpha.png"));
@@ -180,10 +181,10 @@ try {
   assert.equal((await post(`/__gallery/preview/${id}/open-system`, {}, { from: "http://evil.example" })).status, 403);
   const shown = await post(`/__gallery/preview/${id}/reveal`);
   assert.equal(shown.status, 200, JSON.stringify(shown.body));
-  assert.equal(shown.body.opened, false, "GALLERY_NO_BROWSER: no file manager");
+  assert.equal(shown.body.opened, false, "GALLERY_NO_SYSTEM_OPEN: no file manager");
   const opened = await post(`/__gallery/preview/${id}/open-system`);
   assert.equal(opened.status, 200, JSON.stringify(opened.body));
-  assert.equal(opened.body.opened, false, "GALLERY_NO_BROWSER: no program");
+  assert.equal(opened.body.opened, false, "GALLERY_NO_SYSTEM_OPEN: no program");
   // Its bytes changed: the old version pinned answers 412, the facts a new stamp.
   await fsp.writeFile(pic, Buffer.concat([PNG, Buffer.from("\0\0")]));
   assert.equal((await get(`/__gallery/preview/${id}/file?v=${stamp}`)).status, 412, "the version pinned is gone");
@@ -310,7 +311,7 @@ for (let candidate = high - 2; candidate >= low && port === null; candidate--) i
 assert.ok(port, "a free port");
 const env = {
   ...process.env, GALLERY_DATA_DIR: cliData, GALLERY_DEFAULT_WORKSPACE: path.join(base, "我的文档"), GALLERY_ASSETS_DIR: path.join(base, "assets"), GALLERY_SYSTEM_TRASH: path.join(base, "trash"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_PORT: String(port), TMPDIR: temp, TEMP: temp, TMP: temp,
 };
 for (const name of ["GALLERY_UNIFIED", "GALLERY_WORKSPACE", "GALLERY_SANDBOX", "GALLERY_NO_PREVIEW", "GALLERY_NO_DEFAULT_HOME"]) delete env[name];

@@ -688,9 +688,10 @@ export async function pdfReader(t, { openHome, waitFor, workbenchPost }) {
   await write(alone, await fixture("outline-3pages.pdf"));
   const granted = await workbenchPost(t, "preview-open", { path: alone });
   t.check(granted.status === 200 && /^pv-/.test(granted.body?.id ?? ""), "a PDF granted by itself", JSON.stringify(granted));
-  const grantRow = `.section[data-section="loose-files"] .row.preview-grant[data-id="~${granted.body?.id}/单独的报告.pdf"]`;
+  await t.page.evaluate(async () => (await import("/src/workbench/app/state/tree.ts")).openSection("temp-files")); // 临时文件 is folded by default (0.5.2)
+  const grantRow = `.section[data-section="temp-files"] .row.preview-grant[data-id="~${granted.body?.id}/单独的报告.pdf"]`;
   if (!(await waitFor(t, () => has(grantRow), 6000))) await openHome(t);
-  t.check(await waitFor(t, () => has(grantRow), 10000), "…listed under 单独打开的文件");
+  t.check(await waitFor(t, () => has(grantRow), 10000), "…listed under 临时文件");
   const grantFile = [];
   const listenGrant = (response) => { if (response.url().includes(`/__gallery/preview/${granted.body?.id}/file?v=`)) grantFile.push(response.status()); };
   t.page.on("response", listenGrant);

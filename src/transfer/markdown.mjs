@@ -10,17 +10,21 @@ import { FOOTNOTE_REFERENCE, footnotesIn } from "../shared/footnote-numbers.mjs"
 import { FOOTNOTE, FOOTNOTE_BOX } from "../shared/components/footnote.mjs";
 import { MARKDOWN_ATOM, MARKDOWN_RAW } from "../shared/components/markdown.mjs";
 import { htmlPictureLines } from "../formats/markdown/pictures.mjs";
+import { ALIGN_CLOSE, alignHead, classLook } from "../formats/markdown/wraps.mjs";
 import { destination } from "../formats/markdown/escape.mjs";
-import { PICTURE_RATIO, sizeHint, sizeText, writtenShare } from "../shared/markdown-picture.mjs";
+import { PICTURE_RATIO, sizeHint, sizeText, validCrop, writtenShare } from "../shared/markdown-picture.mjs";
 import { editProperties, frontMatterOf } from "../formats/markdown/properties.mjs";
 import { DROPPED } from "../formats/markdown/sanitize.mjs";
-import { tableLooks, writeNote } from "../formats/markdown/table-looks.mjs";
+import { inkWords, inksOfClasses } from "../formats/markdown/ink.mjs";
+import { HIGHLIGHT_EMOJI } from "../formats/markdown/obsidian-marks.mjs";
+import { delimiterAligns, tableLooks, writeNote } from "../formats/markdown/table-looks.mjs";
 import { escapeAttribute, escapeText } from "../shared/escape.mjs";
 import { codeSpan, splitMarkedCode } from "../shared/code-runs.mjs";
 import { currentCatalog } from "../shared/component-catalog.mjs";
 import { cellText, readDatabase, readElement } from "../shared/database.mjs";
 import { isTitle, nodesOf as frontNodesOf } from "../shared/front-matter.mjs";
 import { READING_WIDTH, referencedFile } from "../shared/media.mjs";
+import { mentionTakes, noteOf } from "../shared/markdown-cards.mjs";
 import { displayText, getValue } from "../shared/grid/types.mjs";
 import { editorCore } from "./dom.mjs";
 
@@ -60,11 +64,12 @@ function shownRecords(element) {
 //               the page does (writers.mjs lineOf); a flowchart (流程图) an ordered list, each
 //               node's emoji and title (bold as written) its item's line, its content (what it
 //               holds after its title) what its item holds
-//   quote       "> " before each line, its blocks (each by its kind's writer) an empty "> " line apart; a GitHub
-//               alert its "> [!NOTE]" line first
+//   quote       "> " before each line, its blocks (each by its kind's writer) an empty "> " line apart; one marked
+//               with GitHub's type (a Gallery document's of before 0.5.2) its "> [!NOTE]" line first
 //   highlight   "> [!highlight] 💡" (its background "[!highlight|yellow]", its emoji where it has one), its blocks under it
 //               as a quote's (md-highlight: a Markdown page's highlight block, Obsidian's callout of type highlight)
-//   callout     "> [!NOTE]" (in an Obsidian vault, `dialect.obsidian`, "> [!note]"), its blocks under it
+//   callout     of a type "> [!WARNING]" (in an Obsidian vault, `dialect.obsidian`, "> [!warning]"), of none
+//               "> [!callout]" (0.5.2), its blocks under it
 //   disclosure  <details><summary> and its title, an empty line, its blocks, an empty line, </details>;
 //               an Obsidian callout (a quote of its type, copied by this writer) "> [!type]± title" (its
 //               metadata "[!type|meta]"), its blocks under it
@@ -72,7 +77,8 @@ function shownRecords(element) {
 //               paragraph, its other blocks 4 spaces in
 //   Markdown    a block of a Markdown file's source Gallery shows read only (div.doc-md-raw) that
 //               source (data-md-src); a picture of an embed (![[图.png]]) the picture of its file (but in `full`: asEmbed)
-//   code        its title (a file's name) in bold where it has one, ```language … ```; a
+//   code        ```language title="its title" … ```, its title in its fence's info string where it has
+//               words (showtitle=false where its row is hidden, wrap=false: src/shared/code-fence.mjs); a
 //               declared diff (.doc-diff) ```diff with its lines "+", "-", " "; formula block $$ … $$;
 //               divider ---
 //   table       | a | b |, the "| --- |" line after the first row (each column's alignment, its first
@@ -113,7 +119,10 @@ function shownRecords(element) {
 // nothing in it would come alive (no element sanitize.mjs drops, no on* attribute, no javascript:, vbscript: or data:
 // address: liveHtml) and none of its text depends on an empty line (pre, textarea); a picture's width, side and title as
 // the Markdown page writes them (pictures.mjs htmlPictureLines); the comments between blocks (each once: commentsBy); the
-// tables' looks in the note at the end (table-looks.mjs); the page's description in the front matter's `description`. In
+// tables' looks in the note at the end (table-looks.mjs); a paragraph's or a heading's alignment and indent (components/align.mjs)
+// as a Markdown page writes them (052-md-align: src/formats/markdown/wraps.mjs), those of one look side by side in one
+// `<div align="center" style="margin-left: 2em">`, an empty line, their Markdown, an empty line, `</div>` (`aligned` told of
+// each, documents.mjs: its look is not lost); the page's description in the front matter's `description`. In
 // a vault whose line breaks are not strict (`dialect.breaks`) the caller writes a <br> as a line break of its own
 // (documents.mjs).
 
@@ -129,9 +138,8 @@ const tagged = (html) => html.replaceAll("<", TAG);
 // A footnote's reference, an atom of a Markdown file's own source.
 const REFERENCE = FOOTNOTE_REFERENCE;
 const SOURCE_ATOM = `.${MARKDOWN_ATOM}[data-md-src]`;
-// The elements written as HTML in `full`, around their Markdown; the kit's yellow highlight (a span of its class alone).
+// The elements written as HTML in `full`, around their Markdown (the colors of words: inlineOf, ink.mjs).
 const HTML_FORMATS = new Set(["sub", "sup", "u", "kbd"]);
-const YELLOW = "doc-highlight-yellow";
 const VOID = new Set(["br", "img", "wbr", "hr", "input"]);
 // A <kbd> of no attribute the conversion keeps (documents.mjs keptKeys: the page would show it as inline code, natural.mjs),
 // and an <abbr>, a <cite>… the page would show as its words, carry this while they are written, and are written without it.
@@ -235,6 +243,13 @@ function inlineOf(html, { media, fileOf, linkOf = () => null, full = false, dial
     if (full && ownInline(child.localName, [...child.attributes].map(({ name, value }) => ({ name, value })), Boolean(child.textContent.trim()))) {
       return VOID.has(child.localName) ? startTag(child) : `${startTag(child)}${walk(child, true)}${tagged(`</${child.localName}>`)}`;
     }
+    // `full`: a page block a Markdown page takes as one (052-md-links: src/shared/markdown-cards.mjs), its link and the comment that
+    // says so right after it, [其他页面](其他.html)<!-- gallery:mention -->; its target (a Native ID) none of the Markdown's.
+    if (full && child.matches("a.doc-link-mention")) {
+      const title = (child.querySelector(".doc-link-mention-title") ?? child).textContent.replace(/\s+/g, " ").trim();
+      const href = child.getAttribute("href");
+      if (title && mentionTakes(href)) return `[${bracketed(title)}](${destination(href)})${tagged(noteOf("mention"))}`;
+    }
     // `full`: a picture or a link of an attribute Markdown has no way to write (a width, an align; a name, a target): its tags
     // as written, a link's words Markdown between them (the plan's B7, B11).
     if (full && (child.localName === "img" || (child.localName === "a" && child.hasAttribute("href"))) && unwrittenIn(child)) {
@@ -248,6 +263,12 @@ function inlineOf(html, { media, fileOf, linkOf = () => null, full = false, dial
       const title = (child.querySelector(".doc-link-mention-title") ?? child).textContent.replace(/\s+/g, " ").trim();
       return child.getAttribute("href") ? `[${title || child.getAttribute("href")}](${child.getAttribute("href")})` : title;
     }
+    // A list in a table's cell (单元格里的列表; 052-md-table-cells): as GitHub and Obsidian both draw one there, and as a Markdown
+    // page writes one (src/formats/markdown/words.mjs), <ul><li>…</li></ul> (<ol>), each item's words Markdown between its tags.
+    if (child.localName === "ul" || child.localName === "ol") {
+      const items = [...child.children].filter((item) => item.localName === "li").map((item) => `${tagged("<li>")}${walk(item, own).trim()}${tagged("</li>")}`);
+      return items.length ? `${tagged(`<${child.localName}>`)}${items.join("")}${tagged(`</${child.localName}>`)}` : "";
+    }
     const inner = walk(child, own);
     if (child.localName === "br") return "\n";
     // An anchor of no address (<a name>, <a id>: a place others link to, empty or of words) as written in `full` (the plan's
@@ -256,9 +277,11 @@ function inlineOf(html, { media, fileOf, linkOf = () => null, full = false, dial
     if (!inner.trim()) return inner;
     const [lead, body, tail] = [inner.match(/^\s*/)[0], inner.trim(), inner.match(/\s*$/)[0]];
     if (full && HTML_FORMATS.has(child.localName)) return `${lead}${tagged(`<${child.localName}>`)}${body}${tagged(`</${child.localName}>`)}${tail}`;
-    if (full && child.localName === "span" && child.getAttribute("class")?.trim() === YELLOW) {
-      return dialect?.obsidian ? `${lead}==${body}==${tail}` : `${lead}${tagged("<mark>")}${body}${tagged("</mark>")}${tail}`;
-    }
+    // `full`: the colors of words, as a Markdown page writes them (052-md-marks: src/formats/markdown/ink.mjs): a text color
+    // <span style="color: #…"> outside, a background <span style="background-color: #…"> inside it, the light value of the color;
+    // a yellow background <mark> (in a vault ==…==, a background of Obsidian's colours ==🔴…==).
+    const inks = full && child.localName === "span" && ownAttributes(child).length === 0 ? inksOfClasses((child.getAttribute("class") ?? "").split(/\s+/)) : null;
+    if (inks) return `${lead}${inks.reduceRight((words, ink) => inkWords(words, ink, { obsidian: Boolean(dialect?.obsidian), emoji: HIGHLIGHT_EMOJI, tag: tagged }), body)}${tail}`;
     switch (child.localName) {
       case "strong": case "b": return `${lead}**${body}**${tail}`;
       case "em": case "i": return `${lead}*${body}*${tail}`;
@@ -327,15 +350,15 @@ const PICTURE = /(\d+)/g;
  * the link to the picture of a chart card, or null. fileOf(href): the file of the document's folder a link names, or null
  * (its place's rule: src/core/resources.mjs fileReference; the old layout's, shared/media.mjs referencedFile, for a
  * caller with no place, gallery read's part of a page until 3d). `stem`: the name of the document's file without its
- * extension (titleWritten), where it is known; `full`, `dialect`, `sourceOf` and `escape` as markdownWriter's.
+ * extension (titleWritten), where it is known; `full`, `dialect`, `sourceOf`, `escape` and `aligned` as markdownWriter's.
  */
-export async function reportMarkdown(document, { title, plainTitle = null, media = (src) => src, chart = () => null, fileOf = referencedFile, stem = null, full = false, dialect = null, sourceOf = null, gapOf = null, escape = null }) {
+export async function reportMarkdown(document, { title, plainTitle = null, media = (src) => src, chart = () => null, fileOf = referencedFile, stem = null, full = false, dialect = null, sourceOf = null, gapOf = null, escape = null, aligned = null }) {
   const big = bigTitleOf(document);
   const words = plainTitle ?? (big ? text(big) : title) ?? "";
   const description = full ? descriptionOf(document) : "";
   const front = frontMatterLines(document, { title: words, description });
   const titled = titleWritten(document, { title: words, titled: front.titled, stem, dialect });
-  const { lines, blocksIn, how, ending } = await markdownWriter(document, { media, chart, fileOf, full, dialect, sourceOf, gapOf, escape, titleHeading: titled ? title || "Untitled" : null });
+  const { lines, blocksIn, how, ending } = await markdownWriter(document, { media, chart, fileOf, full, dialect, sourceOf, gapOf, escape, aligned, titleHeading: titled ? title || "Untitled" : null });
   const header = document.querySelector(".doc-header");
   const headerLines = header ? lines(blocksIn(header)) : [];
   const main = document.querySelector("main");
@@ -426,9 +449,10 @@ export function titleWritten(document, { title = "", titled = false, stem = null
  * known; `sourceOf(element)`: an element's source as the file has it (read-view.mjs openForReading's text and placeOf),
  * for `full`; `titleHeading`: the big title's words where it is written as a heading (a heading's anchor counts it);
  * `escape(words)`: the words of an element of the document's own (`full`) as Markdown is to read them as words (the
- * conversion's: the page's other words it has escaped already, documents.mjs asMarkdownWords).
+ * conversion's: the page's other words it has escaped already, documents.mjs asMarkdownWords); `aligned(unit)`, told of each
+ * paragraph and heading `full` writes in a run's `<div>` (its alignment and indent kept: documents.mjs markdownLossCounts).
  */
-export async function markdownWriter(document, { media = (src) => src, chart = () => null, fileOf = referencedFile, full = false, dialect = null, sourceOf = null, gapOf = null, titleHeading = null, escape = null } = {}) {
+export async function markdownWriter(document, { media = (src) => src, chart = () => null, fileOf = referencedFile, full = false, dialect = null, sourceOf = null, gapOf = null, titleHeading = null, escape = null, aligned = null } = {}) {
   const { UNIT, unitsOf, serializeInner, nestedBlocks, isHost } = await editorCore();
   const inline = (html) => inlineOf(html, { media, fileOf, linkOf, full, dialect, escape });
 
@@ -488,17 +512,31 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     }
     const found = wrap?.tagName === "div" ? tableLooks(wrap) : null;
     if (!found?.ok || !found.looks) return;
-    const head = (written[0] ?? "").replace(/^\s*\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+    const cellsOf = (line) => (line ?? "").replace(/^\s*\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+    const head = cellsOf(written[0]);
+    // A table of a merged cell: its delimiter row says each column's alignment as the Markdown page reads and writes it
+    // (table-looks.mjs delimiterAligns), against which the note says its cells' own.
+    const aligns = found.looks.merged ? delimiterAligns(wrap) : null;
+    if (aligns && cellsOf(written[1]).length === aligns.length) written[1] = `| ${aligns.map((align) => ({ left: ":---", center: ":---:", right: "---:" })[align] ?? "---").join(" | ")} |`;
     looks.push({ table: tables, head, looks: found.looks });
   }
+  // `full`: a cropped picture's line of the note (052-md-image, table-looks.mjs: its place among the picture blocks, its address
+  // as written, the picture it was cropped from, carried along as any picture, and the box kept), as the Markdown page writes it.
+  const crops = [];
+  let pictureBlocks = 0;
+  function noteCrop({ src, original, crop, embed }, kind) {
+    pictureBlocks++;
+    if (full && original && validCrop(crop) && embed === null) crops.push({ image: pictureBlocks, src: media(src, kind, fileName(src)), original: media(original, kind, fileName(original)), crop });
+  }
   const ending = () => {
-    const note = full ? writeNote(looks) : null;
+    const note = full ? writeNote(looks, "\n", [], [], crops) : null;
     return note ? note.split("\n") : null;
   };
 
   // `full`: a picture's width, side and title, as the Markdown page writes them (pictures.mjs), where `![alt](src)` cannot
-  // say them: an image block with no caption (block()'s).
-  function pictureLines(unit) {
+  // say them; its caption (`caption`, its words: 052-md-image, the user's 转换时图注可变成独立段落) a figure's, as the page
+  // writes one (`<figure>`, its picture, `<figcaption>`), the caption going with the picture (block()'s).
+  function pictureLines(unit, caption = "") {
     const img = unit.querySelector(":scope > img, :scope > a > img");
     if (!img) return null;
     const src = img.getAttribute("src");
@@ -507,7 +545,7 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     const share = /(?:^|;)\s*--doc-span\s*:\s*([^;]+)/.exec(unit.getAttribute("style") ?? "")?.[1].trim() ?? null;
     const link = img.parentElement.localName === "a" ? img.parentElement : null;
     const title = img.getAttribute("title");
-    if (!src || (side === "center" && share === null && title === null && !link)) return null;
+    if (!src || (side === "center" && share === null && title === null && !link && !caption)) return null;
     // In an Obsidian vault (`dialect.obsidian`: 转换为 › Markdown in one), a centred picture of a width in Obsidian's words, as the
     // vault's page writes it (formats/markdown/blocks.mjs vaultLabel, S8 of the Obsidian alignment): `![alt|200](src)`, a shape
     // of its height `|200x100`, words that are their size alone (`![200x100](src)`); an alt with a `|` or a line break the HTML.
@@ -523,7 +561,7 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     const alt = img.getAttribute("alt") ?? "";
     const address = media(src, "image", fileName(src));
     const written = share === null ? null : writtenShare(share);
-    if (dialect?.obsidian === true && side === "center" && written !== null && !link && !/[|\r\n]/.test(alt) && !unit.hasAttribute("align")) {
+    if (dialect?.obsidian === true && side === "center" && written !== null && !link && !caption && !/[|\r\n]/.test(alt) && !unit.hasAttribute("align")) {
       const shape = new RegExp(`(?:^|;)\\s*${PICTURE_RATIO}\\s*:\\s*(\\d{1,5})\\s*/\\s*(\\d{1,5})`).exec(unit.getAttribute("style") ?? "");
       const width = Math.max(1, Math.round(Math.min(1, Number(written)) * READING_WIDTH));
       const size = shape && Number(shape[1]) === width ? { width, height: Number(shape[2]) } : { width, height: null };
@@ -532,7 +570,7 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
       const label = own && own.width === size.width && own.height === size.height ? words : `${words}|${sizeText(size)}`;
       return Object.assign([`![${label}](${destination(address)}${linkTitle(title)})`], { markdown: true }); // (Markdown's own: no HTML block of the file's, `together`)
     }
-    return htmlPictureLines({ src: address, alt, title, share, side, href: link?.getAttribute("href") ?? null, linkTitle: link?.getAttribute("title") ?? null });
+    return htmlPictureLines({ src: address, alt, title, share, side, href: link?.getAttribute("href") ?? null, linkTitle: link?.getAttribute("title") ?? null, caption });
   }
   // A text block's or a cell's HTML as the editor writes it (serializeInner), its pictures kept: the
   // editor writes none (a block holding one is read-only), and in the Markdown they are content; so are
@@ -542,10 +580,13 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
   const KEPT = `img, ${FORMULA_SPAN}:not([data-ge-atom]), a:not([href])`;
   // (A picture's attributes besides: `full`'s, those of its own Markdown has no way to write, its width, its align… inlineOf.)
   const KEPT_PICTURE = new Set(["src", "alt", "title", "data-md-src"]);
+  // (A cell's picture the page shows is kept from being dragged out, draggable="false": the page's, never the file's, as its
+  // data-ge-src says: components/table/ showPictures, 052-md-table-cells.)
+  const pageDraggable = (element, name) => name === "draggable" && element.hasAttribute("data-ge-src");
   const keptIn = (node) => [...node.querySelectorAll(KEPT)].filter((element) => element.localName !== "a" || (!element.textContent.trim() && element.children.length === 0));
   const attributesOf = (element, names) => names.map((name) => (element.hasAttribute(name) ? ` ${name}="${escapeAttribute(element.getAttribute(name))}"` : "")).join("");
   const keptMarkup = (element) => (element.localName === "img"
-    ? `<img src="${escapeAttribute(element.getAttribute("src") ?? "")}" alt="${escapeAttribute(element.getAttribute("alt") ?? "")}"${attributesOf(element, ["title", "data-md-src", ...(full ? keptAttributes(element).map(({ name }) => name).filter((name) => !KEPT_PICTURE.has(name)) : [])])}>`
+    ? `<img src="${escapeAttribute(element.getAttribute("src") ?? "")}" alt="${escapeAttribute(element.getAttribute("alt") ?? "")}"${attributesOf(element, ["title", "data-md-src", ...(full ? keptAttributes(element).map(({ name }) => name).filter((name) => !KEPT_PICTURE.has(name) && !pageDraggable(element, name)) : [])])}>`
     : element.localName === "a" ? `<a${attributesOf(element, [...element.attributes].map(({ name }) => name).filter((name) => !name.startsWith("data-ge-")))}></a>`
       : `<span class="doc-math-inline">${escapeText(element.textContent)}</span>`);
   const withPictures = (host) => {
@@ -622,8 +663,11 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     const gap = gapOf(a, b);
     return typeof gap === "string" && gap !== CONVERTED_GAP && /^[ \t]*(?:\n[ \t]*)?$/.test(gap);
   };
+  // `full`: whether `unit`, written in a run's <div> (block), joins the run `previous` is the last of (the same look, nothing
+  // between them): its lines (`written`) go into that <div>, the run's closing lines (an empty line, </div>) taken off `out` first.
+  const joins = (previous, unit) => previous !== null && alignedAs.has(previous) && alignedAs.get(previous) === alignedAs.get(unit);
   // Blocks in turn, an empty line between (none between two lists' items: lists side by side read as one; none between two of
-  // one HTML block, `together`); `full`, the comments among them too.
+  // one HTML block, `together`; those of one look in one run's <div>, `joins`); `full`, the comments among them too.
   function lines(units) {
     const out = [];
     let previous = null;
@@ -637,6 +681,12 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
       for (const each of before) comment(each);
       const written = block(unit);
       if (written.length === 0) continue;
+      if (joins(previous, unit)) {
+        out.splice(-2, 2);
+        out.push(...written.slice(1));
+        previous = unit;
+        continue;
+      }
       if (previous !== null && !(isList(previous) && isList(unit)) && !(before.length === 0 && together(previous, unit))) out.push("");
       else if (previous === null && out.length) out.push("");
       out.push(...written);
@@ -650,6 +700,7 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
   // them too, each as a block that is no list.
   function held(units) {
     const out = [];
+    let previous = null;
     const put = (written, list) => {
       if (!list && out.length > 0 && out.at(-1) !== "") out.push("");
       if (!list && out.length === 0) out.push("");
@@ -657,9 +708,14 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
       if (!list) out.push("");
     };
     for (const unit of units) {
-      for (const each of commentsBy(unit, "previousSibling")) put(each, false);
+      const before = commentsBy(unit, "previousSibling");
+      for (const each of before) put(each, false), (previous = null);
       const written = block(unit);
-      if (written.length > 0) put(written, isList(unit));
+      if (written.length === 0) continue;
+      // (One of the run before it: into its <div>, the empty line after the run, its empty line and </div> taken off first.)
+      if (joins(previous, unit)) out.splice(-3, 3), out.push(...indented(written.slice(1)), "");
+      else put(written, isList(unit));
+      previous = unit;
     }
     if (units.length) for (const each of commentsBy(units.at(-1), "nextSibling")) put(each, false);
     while (out.at(-1) === "") out.pop();
@@ -678,11 +734,20 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
   // cannot, and a table's looks noted. A picture of a Markdown file's own source (an embed) its source where asEmbed says so.
   function block(unit) {
     const clip = unitClipboard(unit);
-    if (clip.kind === "image" && !unit.querySelector(":scope > figcaption")?.textContent.trim()) {
-      const embed = asEmbed({ full, dialect }) ? unit.querySelector(":scope > img[data-md-src]") : null;
-      if (embed) return embed.getAttribute("data-md-src").split("\n");
+    // (An image block's picture, its caption and its crop: its clipboard's `written`, the image component's.)
+    const shown = clip.written?.(unit) ?? null;
+    if (shown) noteCrop(shown, clip.kind);
+    const embed = shown && asEmbed({ full, dialect }) ? shown.embed : null;
+    if (shown && !shown.caption) {
+      if (embed !== null) return embed.split("\n");
       const picture = full ? pictureLines(unit) : null;
       if (picture) return picture.markdown ? [...picture] : (writtenAs.set(unit, "picture"), picture);
+    }
+    // `full`: a picture with its caption a figure (052-md-image), but an embed's (Obsidian's has no words for one: its caption a
+    // paragraph after it, as before).
+    if (full && shown?.caption && embed === null) {
+      const picture = pictureLines(unit, shown.caption);
+      if (picture) return writtenAs.set(unit, "picture"), picture;
     }
     // (One holding blocks of the editor's writes them, as Markdown: flatten.)
     if (full && sourceOf && clip.kind !== "source" && !unit.querySelector("[data-ge-unit]") && (unit.getAttribute("data-ge-unit-kind") === "block" || (!unit.matches(UNIT) && !tagKind(unit)))) {
@@ -691,7 +756,8 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     }
     // `full`: a paragraph or a heading of the document's own HTML (<p style>, <h1 align>) its source; a table whose first row is
     // no header its HTML; a line break straight in the page (no block's) a <br> of its own.
-    if (full && sourceOf && (clip.kind === "paragraph" || clip.kind === "heading")) {
+    const textual = clip.kind === "paragraph" || clip.kind === "heading"; // (and a run's <div> below)
+    if (full && sourceOf && textual) {
       const source = ownParagraphLines(unit, sourceOf(unit));
       if (source) return writtenAs.set(unit, "source"), source;
     }
@@ -702,12 +768,22 @@ export async function markdownWriter(document, { media = (src) => src, chart = (
     }
     const written = WRITERS[clip.kind].exported(unit, how, clip);
     if (clip.kind === "table") tableLooksOf(unit, written);
+    // `full`: a paragraph or a heading of an alignment or an indent, and words (a run's <div> holds those alone: render.mjs
+    // `aligned`), in a run's <div>; lines() and held() join those of one look side by side.
+    const look = full && textual && OWN_TEXT_BLOCK.test(unit.localName) && written.length > 0 && text(unit).trim() ? classLook(unit.getAttribute("class")) : null;
+    if (look) {
+      alignedAs.set(unit, `${look.align}:${look.indent}`);
+      aligned?.(unit);
+      return [alignHead(look.align, look.indent), "", ...written, "", ALIGN_CLOSE];
+    }
     return written;
   }
 
   // `full`: how each block written as HTML was (`source`: as the file has it; `picture`: pictureLines'), for lines() to join those
   // of one HTML block (together).
   const writtenAs = new WeakMap();
+  // `full`: the look (align:indent) of each paragraph and heading written in a run's <div>, for lines() and held() to join a run.
+  const alignedAs = new WeakMap();
 
   // What a card of no title is called (`charted`: a chart's, else a drawing's): in the page's language
   // (its lang), not the reader's: Chart or Figure in an English page, 图表 or 图 in any other.

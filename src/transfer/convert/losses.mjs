@@ -17,9 +17,12 @@ const LOSSES = {
   bookmark: (n) => said("网页书签 {0} 个（没有网页的图标和封面）", n),
   "highlight-icon": (n) => said("高亮块的图标 {0} 个（Markdown 只能写表情）", n),
   "highlight-vault": (n) => said("高亮块 {0} 个（Obsidian 库里写成提示块）", n),
-  callout: (n) => said("提示块 {0} 个（写成 [!NOTE]）", n),
-  // (In an Obsidian vault the callout is written as Obsidian writes its callouts: documents.mjs markdownLossCounts.)
-  "callout-vault": (n) => said("提示块 {0} 个（写成 [!note]）", n),
+  // (A callout is a Markdown file's as it is: `> [!WARNING]`, `> [!callout]`, 0.5.2; in an Obsidian vault one of no type is
+  // Obsidian's callout of type callout, which Obsidian draws as a note: documents.mjs markdownLossCounts.)
+  "callout-vault": (n) => said("提示块 {0} 个（Obsidian 里显示成 Callout）", n),
+  // (Out of a vault one of a type in a list item, a quote, another callout or a highlight block, where GitHub reads no alert:
+  // `> [!callout]`, its type gone.)
+  "callout-nested": (n) => said("列表或引用里提示块的类型 {0} 个（写成无类型）", n),
   columns: (n) => said("分栏 {0} 个（并排的写成先后）", n),
   database: (n) => said("多维表格 {0} 个（只留下表格，没有视图和列的设置）", n),
   dialog: (n) => said("详情卡片 {0} 个（挪到文档最后）", n),

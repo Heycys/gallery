@@ -11,6 +11,18 @@ import { PICTURE_SPAN, READING_WIDTH, SPAN_SIZE } from "./media.mjs";
 const PIXELS = /^\s*(\d{1,5})\s*(?:px)?\s*$/i;
 const PERCENT = /^\s*(\d{1,3}(?:\.\d+)?)\s*%\s*$/;
 
+// A crop as an image block writes it (data-crop: "x y width height", in % of the picture it was cropped from: the editor's
+// 裁剪图片, components/image/crop.mjs; its check, components/image/file.mjs CROP), what a Markdown file's note of its
+// pictures' crops says (src/formats/markdown/table-looks.mjs, 052-md-image) and the view reads back.
+const CROP = /^\d{1,3}(?:\.\d{1,3})?(?: \d{1,3}(?:\.\d{1,3})?){3}$/;
+
+/** Whether `value` is a crop as the page writes one: four numbers of the picture's %, a box inside it of some size. */
+export function validCrop(value) {
+  if (typeof value !== "string" || !CROP.test(value)) return false;
+  const [x, y, width, height] = value.split(" ").map(Number);
+  return width > 0 && height > 0 && x + width <= 100.01 && y + height <= 100.01;
+}
+
 /** A share as the page writes one (its resize: three places, no trailing zeros: "1", "0.337"). */
 export const shareText = (share) => String(Math.round(Number(share) * 1000) / 1000);
 

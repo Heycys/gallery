@@ -23,3 +23,103 @@
 .annot-next { margin-left: auto; color: var(--texPri); }
 .annot-next:disabled { opacity: var(--off); cursor: default; }
 .annot-next svg { width: 14px; height: 14px; color: var(--icoSec); }
+
+/* 发送给 Agent…（AgentSend.tsx，0.5.2）：居中的对话框，宽 460，后面一层暗色（和导出、导入一样；圆角和淡入淡出在 styles/base.css）。
+   全是扁平的：按钮不带线，主按钮是淡蓝底（.dialog-btn.primary），选工具用 Gallery 的菜单卡片；会话、批注一行一个，光标移上去灰底 */
+.ag-overlay { position: fixed; inset: 0; z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--overlay); }
+.ag-dialog {
+  --ringBase: var(--bacEle); display: flex; flex-direction: column; gap: 12px; width: min(460px, 100%); max-height: 100%;
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 20px 20px 16px;
+  background: var(--bacEle); box-shadow: var(--shaOutScr); color: var(--texPri); font-size: 14px;
+}
+.ag-dialog > * { flex: none; }
+.ag-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ag-title { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.ag-doc { font-size: 13px; line-height: 1.5; color: var(--wb-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ag-wait, .ag-hint { font-size: 12px; line-height: 18px; color: var(--wb-muted); overflow-wrap: anywhere; }
+/* 一句要读者留意的话（复核：挪过、会话不对；勾着的里有原文改过的）：浅灰底的一块，不带线；不能发的那种字是淡红 */
+.ag-notice { padding: 8px 10px; border-radius: var(--r-ctl); background: var(--fill); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.ag-notice.warn, .ag-error, .ag-flag { color: color-mix(in srgb, var(--btnDanTex) 84%, var(--texSec)); }
+.ag-error { font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.ag-why { margin: -4px 0 0; padding: 0 0 0 18px; font-size: 13px; line-height: 1.6; color: var(--wb-muted); overflow-wrap: anywhere; }
+
+/* 工具：“工具 …… [当前的 ⌄]”，下拉按钮和导出对话框的一样（没有边框，悬停灰底） */
+.ag-row { display: flex; align-items: center; justify-content: space-between; height: 28px; }
+.ag-label { color: var(--texTer); white-space: nowrap; }
+.ag-select {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; margin-inline-end: -6px; border-radius: var(--r-ctl);
+  line-height: 1.2; white-space: nowrap; cursor: pointer; user-select: none; color: var(--texPri);
+}
+.ag-select:hover, .ag-select.open { background: var(--bacIntTra); }
+.ag-select:active { background: var(--bacPre); }
+.ag-select:focus-visible { outline: none; background: var(--bacTerTra); }
+.ag-select svg { width: 16px; height: 16px; margin-inline-end: -2px; color: var(--icoSec); stroke-width: 1.25; }
+.menu.ag-menu { z-index: 1600; min-width: 200px; }
+
+/* 会话：一行一条，标题（正在运行的后面一个灰底的小字）、下面一行项目路径和最近活动的时间；绑定着的那条浅灰底 */
+.ag-sessions-head, .ag-notes-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--texTer); }
+.ag-sessions-sub { margin-top: -6px; font-size: 12px; color: var(--wb-muted); }
+.ag-sessions, .ag-notes { display: flex; flex-direction: column; gap: 1px; max-height: 264px; margin: -4px -8px 0; overflow-y: auto; scrollbar-width: thin; }
+.ag-session, .ag-note {
+  display: flex; padding: 6px 8px; border: 0; border-radius: var(--r-row); background: none; text-align: start;
+  font: inherit; color: var(--texPri); cursor: pointer;
+}
+.ag-session { flex-direction: column; gap: 2px; }
+.ag-session:hover:not(:disabled), .ag-note:hover { background: var(--bacIntTra); }
+.ag-session:active:not(:disabled), .ag-note:active { background: var(--bacPre); }
+.ag-session:focus-visible, .ag-note:focus-visible { outline: none; background: var(--bacTerTra); }
+.ag-session.current { background: var(--fill); }
+.ag-session:disabled { cursor: default; }
+.ag-session-line { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
+.ag-session-title, .ag-path { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ag-session-sub { font-size: 12px; line-height: 17px; color: var(--wb-muted); }
+.ag-when { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.ag-badge { flex: none; padding: 0 6px; border-radius: 4px; background: var(--fill); font-size: 11px; line-height: 17px; color: var(--texSec); }
+
+/* 填会话 ID：输入框和「使用」并排 */
+.ag-typed { display: flex; align-items: center; gap: 8px; }
+.ag-typed .ag-id { flex: 1; min-width: 0; }
+.ag-typed .dialog-btn { flex: none; }
+
+/* 绑定着的会话：浅灰底的一块（工具、标题，下面一行项目路径），右边「换一个」「解除绑定」两个小的文字按钮 */
+.ag-bound { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 8px 6px 8px 10px; border-radius: var(--r-ctl); background: var(--fill); }
+.ag-bound-main { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ag-bound-line { display: flex; gap: 6px; min-width: 0; line-height: 20px; white-space: nowrap; }
+.ag-tool { flex: none; font-weight: 500; }
+.ag-sep { flex: none; color: var(--texTer); }
+.ag-bound-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ag-bound .ag-path { font-size: 12px; line-height: 17px; color: var(--wb-muted); }
+.ag-small {
+  flex: none; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r-ctl); background: none;
+  font: inherit; font-size: 13px; color: var(--texSec); white-space: nowrap; cursor: pointer;
+}
+.ag-small:hover { background: var(--bacIntTra); color: var(--texPri); }
+.ag-small:active { background: var(--bacPre); }
+.ag-small:focus-visible { outline: none; background: var(--bacTerTra); }
+
+/* 要发的批注：一行一条，前面 Gallery 自己画的勾选框（16px 的圆角方框，和文件夹设置的一样），建议一行、原文一行灰字，
+   找不到位置、分不清、原文改过的行尾一句淡红的小字 */
+.ag-notes-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ag-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ag-note { align-items: flex-start; gap: 10px; }
+.ag-check { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; margin-top: 2px; border-radius: 5px; box-shadow: inset 0 0 0 1.25px var(--icoSec); color: #fff; }
+.ag-note:hover .ag-check:not(.on) { box-shadow: inset 0 0 0 1.25px var(--icoPri); }
+.ag-check.on { background: var(--ctlBlue); box-shadow: none; }
+.ag-check svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.ag-check.on svg { opacity: 1; }
+.ag-note-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ag-note-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
+.ag-note-quote { font-size: 12px; line-height: 17px; color: var(--wb-muted); }
+.ag-flag { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 20px; }
+
+/* 按钮：「复制」在左边，「取消」和主按钮在右边 */
+.ag-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.ag-actions .ag-copy { margin-right: auto; }
+@media (max-height: 420px) {
+  .ag-overlay { padding-block: 8px; }
+  .ag-dialog { padding-block: 12px; gap: 8px; }
+  .ag-sessions, .ag-notes { max-height: 140px; }
+}
+@media (pointer: coarse) {
+  .ag-session, .ag-note, .ag-actions .dialog-btn { min-height: 44px; }
+}

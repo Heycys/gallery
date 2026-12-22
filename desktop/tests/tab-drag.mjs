@@ -14,7 +14,13 @@
 //      reordered; the sidebar head's tabs (a custom page made before the start, 读书, beside 首页): the second dragged before the first,
 //      the title bar the page's until they rest, then the head's empty part and the top bar's gaps drag the window again;
 //   4. the app quit: desktop/session.json holds the new order; started again: the tabs in that order, the same one active;
-//   5. never a window on the screen; each quit within 5 s; no error in the app's log.
+//   5. a tab dragged out of the window (0.5.2, the optimization notes' 5.4 将标签拖出当前窗口独立打开; the windows plan 2.4): words
+//      typed in 乙.md as an input method types them, its tab pressed and dragged below the window's bottom: every place still the
+//      page's, the window where it was; let go there: a second main window (openWindow, the point the pointerup gave), placed at
+//      that point (windows.cjs placeAtPoint: AT_POINT up and left of it, moved onto the screen), showing 乙.md with the words and
+//      the caret in the same block at the same offset; the first window's tabs the others in their order, desktop/session.json
+//      with both windows; then 甲.md the same by its tab menu's 在新窗口中打开 (no point: a window placed as a new one is);
+//   6. never a window on the screen; each quit within 5 s; no error in the app's log.
 // What this cannot do: press the person's real pointer on the window and drag it (the window is hidden, and the pointer is the
 // person's); the hit test is what decides whether Windows starts a window drag on a press, so 1 and 2 check that instead.
 // The window is never on the screen, and a window that is not draws a frame only now and then (here requestAnimationFrame ran about
@@ -26,10 +32,12 @@
 // Ports 13260-13299 (GALLERY_TAB_DRAG_PORTS=<from>-<to>: others, the first half the server's, the second the debugging port's).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { appProcesses, appEnvironment, checker, cleanUp, clock, flag, freePort, launch, logged, sleep, testRoots, theApp, visibleWindows, windows } from "./launch.mjs";
 
 const app = theApp("tab-drag");
+const { AT_POINT } = createRequire(import.meta.url)("../main/windows.cjs");
 const { failures, check } = checker();
 const say = (text) => console.log(text);
 const roots = testRoots("gallery-desktop-tab-drag-");
@@ -251,6 +259,101 @@ const put = (file, text) => {
   fs.renameSync(`${file}.part`, file);
 };
 const readSession = () => { try { return JSON.parse(fs.readFileSync(sessionFile, "utf8")); } catch { return null; } };
+// The workbench's pages (a window of the app's on the server, its top bar drawn) besides `before`, with their windows' kind.
+// The window focused as soon as it is found (the debugging protocol's focus emulation): a window of the app's opens in front and
+// focused, but this one is hidden and never gets the system's focus, and the caret comes back into the page with the focus
+// (ReportView focusBack; the editor's restoreView waits for its frame's focus).
+async function newWorkbench(browser, before, ms = 30_000) {
+  let found = null;
+  await until(async () => {
+    for (const each of await browser.pages()) {
+      if (before.includes(each) || !each.url().startsWith(origin)) continue;
+      if (!found) {
+        found = each;
+        const cdp = await each.createCDPSession().catch(() => null);
+        await cdp?.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+      }
+      if (await each.evaluate(() => Boolean(document.querySelector("header.topbar"))).catch(() => false)) return true;
+    }
+    return false;
+  }, ms);
+  return found;
+}
+// The editor's frame of `page` whose text blocks hold `text`, drawn and editing; null when not within the time.
+async function editorFrame(page, text, ms = 30_000) {
+  let found = null;
+  await until(async () => {
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame() || frame.isDetached()) continue;
+      const ok = await frame.evaluate((text) => document.documentElement.hasAttribute("data-ge-save") && [...document.querySelectorAll("[data-ge-block], [data-ge-new]")].some((node) => node.textContent.includes(text) && node.getClientRects().length > 0), text).catch(() => false);
+      if (ok) { found = frame; return true; }
+    }
+    return false;
+  }, ms);
+  return found;
+}
+// Words typed at the end of the text block holding `text` as Microsoft Pinyin puts them (close.mjs's way: its letters composed one more
+// at a time, each a key of 229, then the words committed); whether they are on the page.
+async function typeAfter(page, frame, text, letters, words) {
+  const placed = await frame.evaluate((text) => {
+    const host = [...document.querySelectorAll("[data-ge-block], [data-ge-new]")].find((each) => each.textContent.includes(text) && each.getClientRects().length > 0);
+    if (!host) return false;
+    host.scrollIntoView({ block: "center" });
+    host.focus();
+    const range = document.createRange();
+    range.selectNodeContents(host);
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    return true;
+  }, text);
+  if (!placed) return false;
+  await sleep(80);
+  const client = await page.createCDPSession();
+  const key = (type, name, code) => client.send("Input.dispatchKeyEvent", { type, key: name, code: "KeyA", windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
+  for (let end = 1; end <= letters.length; end += 1) {
+    await key("rawKeyDown", "Process", 229);
+    await client.send("Input.imeSetComposition", { text: letters.slice(0, end), selectionStart: end, selectionEnd: end });
+    await key("keyUp", "a", 65);
+  }
+  await client.send("Input.insertText", { text: words });
+  await client.detach().catch(() => {});
+  return until(() => frame.evaluate((words) => document.body.textContent.includes(words), words).catch(() => false), 3000);
+}
+// The caret in `frame`: its block's id and the words before it in its text block.
+const caretOf = (frame) => frame.evaluate(() => {
+  const selection = getSelection();
+  if (!selection.rangeCount) return null;
+  const anchor = selection.anchorNode;
+  const host = (anchor?.nodeType === 1 ? anchor : anchor?.parentElement)?.closest?.("[contenteditable='true']") ?? null;
+  const unit = host?.closest("[data-block-id]");
+  if (!host || !unit) return null;
+  const head = document.createRange();
+  head.setStart(host, 0);
+  head.setEnd(selection.anchorNode, selection.anchorOffset);
+  return { unit: unit.getAttribute("data-block-id"), offset: head.toString().length };
+}).catch(() => null);
+// The window the app made last after `mark` (its log: "window <id>: at x,y WxH", in the screen's DIPs), and the point openWindow was
+// given ("window: openWindow: window <id> at the point x,y"), if it was.
+function madeAfter(mark) {
+  const text = logText().slice(mark);
+  const made = [...text.matchAll(/window (\d+): at (-?\d+),(-?\d+) (\d+)x(\d+)/g)].at(-1);
+  const asked = [...text.matchAll(/window: openWindow: window (\d+)(?: at the point (-?\d+),(-?\d+))?/g)].at(-1);
+  return {
+    place: made ? { id: Number(made[1]), x: Number(made[2]), y: Number(made[3]), width: Number(made[4]), height: Number(made[5]) } : null,
+    asked: asked ? { id: Number(asked[1]), point: asked[2] === undefined ? null : { x: Number(asked[2]), y: Number(asked[3]) } } : null,
+  };
+}
+const clampTo = (value, from, to) => Math.min(Math.max(value, from), Math.max(from, to));
+// The tab of `name` in `page`'s strip, pressed and switched to (a click), its editor's frame (holding `text`) drawn.
+async function showTab(page, name, text) {
+  const tab = (await tabsOf(page)).tabs.find((each) => each.name === name);
+  if (!tab) return null;
+  await page.mouse.click(tab.box.x, tab.box.y);
+  await until(async () => activeName(await tabsOf(page)) === name);
+  await sleep(500);
+  return editorFrame(page, text);
+}
 const samePlace = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 const sameRect = (a, b) => Array.isArray(a) && Array.isArray(b) && a.every((value, index) => value === b[index]);
 
@@ -387,13 +490,97 @@ try {
   const again = run.page;
   check(await until(async () => JSON.stringify(names(await tabsOf(again))) === JSON.stringify(order) && activeName(await tabsOf(again)) === "丙.md"), `4. started again: the tabs in that order, 丙.md active (${JSON.stringify(names(await tabsOf(again)))})`);
   visible.push(...visibleWindows([run.app.pid]));
-  await quit(run, "4 again");
 
-  // ---- 5 ----------------------------------------------------------------------------------------------------------------------------------
-  check(visible.length === 0, `5. no window of the app was on the screen${visible.length ? ` (${[...new Set(visible)].join("; ")})` : ""}`);
+  // ---- 5: 乙.md dragged out of the window; 甲.md by its menu's 在新窗口中打开 ----------------------------------------------------------
+  say("乙.md dragged out below the window; 甲.md by its tab menu");
+  const againFrames = await drawFrames(again);
+  check(againFrames >= 30, `5. the window draws its frames as one on the screen does (${againFrames} a second)`);
+  let frame = await showTab(again, "乙.md", "第二个文件");
+  check(Boolean(frame), "5. 乙.md active, its page editing");
+  if (frame) {
+    check(await typeAfter(again, frame, "第二个文件", "tuochu", "拖出"), "5. 拖出 typed at the end of its paragraph (an input method's way)");
+    const caret = await caretOf(frame);
+    check(Boolean(caret?.unit) && caret.offset === "第二个文件。拖出".length, `5. the caret after the words (${JSON.stringify(caret)})`);
+    seen = await tabsOf(again);
+    const others = names(seen).filter((name) => name !== "乙.md");
+    spots = places(seen);
+    const box = seen.tabs.find((tab) => tab.name === "乙.md").box;
+    await again.evaluate(() => { window.__ups = []; window.addEventListener("pointerup", (event) => window.__ups.push({ x: event.screenX, y: event.screenY }), true); });
+    const before = await run.browser.pages();
+    const mark = logText().length;
+    await again.mouse.move(box.x, box.y);
+    await again.mouse.down();
+    await again.mouse.move(box.x + 30, box.y + 2, { steps: 4 });
+    await again.mouse.move(box.x + 30, seen.inner.height + 40, { steps: 12 });
+    await sleep(300);
+    const held = await tabsOf(again);
+    const leaving = await again.evaluate(() => [...document.querySelectorAll(".topbar .doc-tab[data-leaving] .doc-tab-name")].map((node) => node.textContent));
+    hits = hitsAsExpected(await hitTest(run.app.pid, held, spots), spots, { allClient: true });
+    check(held.held && held.lifted === "乙.md" && JSON.stringify(leaving) === '["乙.md"]' && hits.ok && samePlace(held.place, seen.place),
+      `5. dragged below the window's bottom: 乙.md leaving the strip, every place the page's, the window where it was (${hits.text}; leaving ${JSON.stringify(leaving)})`);
+    await again.mouse.up();
+    const up = await again.evaluate(() => window.__ups.at(-1) ?? null);
+    const made = await newWorkbench(run.browser, before);
+    check(Boolean(made), "5. let go there: a new window");
+    if (made) {
+      check(await made.evaluate(() => window.galleryDesktop?.windowKind) === "main", "5. …a main window");
+      check(await until(async () => JSON.stringify(names(await tabsOf(again))) === JSON.stringify(others), 40_000), `5. 乙.md gone from the first window once the new one took it, the others in their order (${JSON.stringify(names(await tabsOf(again)))})`);
+      const { place: placed, asked } = madeAfter(mark);
+      const area = await made.evaluate(() => ({ x: screen.availLeft, y: screen.availTop, width: screen.availWidth, height: screen.availHeight }));
+      const point = up && { x: Math.round(up.x), y: Math.round(up.y) };
+      const want = placed && point && { x: clampTo(point.x - AT_POINT.x, area.x, area.x + area.width - placed.width), y: clampTo(point.y - AT_POINT.y, area.y, area.y + area.height - placed.height) };
+      check(Boolean(asked?.point && point) && asked.point.x === point.x && asked.point.y === point.y, `5. openWindow given the point it was let go at (${JSON.stringify({ asked, up })})`);
+      check(Boolean(want) && placed.x === want.x && placed.y === want.y, `5. the window placed at that point, moved onto the screen (${JSON.stringify({ placed, want, area })})`);
+      const there = await editorFrame(made, "第二个文件。拖出");
+      check(Boolean(there), "5. the new window shows 乙.md with the words");
+      let now = null;
+      check(Boolean(there) && await until(async () => { now = await caretOf(there); return now?.unit === caret?.unit && now?.offset === caret?.offset; }, 8000), `5. …the caret in the same block at the same offset (${JSON.stringify({ caret, now })})`);
+      check(fs.readFileSync(two, "utf8").includes("第二个文件。拖出"), "5. the words in 乙.md's file");
+    }
+    // Both windows in the session (the first one's tabs without 乙.md).
+    const keys = (await tabsOf(again)).tabs.map((tab) => tab.key);
+    let kept = null;
+    check(await until(() => { kept = readSession(); return kept?.windows?.length === 2 && kept.windows.some((each) => JSON.stringify(each.tabs?.tabs?.map((tab) => (tab.kind === "page" ? `@${tab.slug}` : tab.slug)) ?? []) === JSON.stringify(keys)); }, 10_000),
+      `5. desktop/session.json: two windows, the first's tabs the others (${JSON.stringify(kept?.windows?.map((each) => ({ tabs: each.tabs?.tabs?.length ?? 0, hash: each.hash })))})`);
+  }
+  // 甲.md the same by its tab menu.
+  frame = await showTab(again, "甲.md", "第一个文件");
+  check(Boolean(frame), "5. 甲.md active, its page editing");
+  if (frame) {
+    check(await typeAfter(again, frame, "第一个文件", "caidan", "菜单"), "5. 菜单 typed in 甲.md");
+    const caret = await caretOf(frame);
+    const others = names(await tabsOf(again)).filter((name) => name !== "甲.md");
+    const before = await run.browser.pages();
+    const mark = logText().length;
+    const tab = (await tabsOf(again)).tabs.find((each) => each.name === "甲.md");
+    await again.mouse.click(tab.box.x, tab.box.y, { button: "right" });
+    await until(() => again.evaluate(() => Boolean(document.querySelector(".menu-item"))), 5000);
+    const chose = await again.evaluate(() => {
+      const item = [...document.querySelectorAll(".menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === "在新窗口中打开");
+      item?.click();
+      return Boolean(item);
+    });
+    check(chose, "5. 甲.md's tab menu: 在新窗口中打开");
+    const made = await newWorkbench(run.browser, before);
+    check(Boolean(made), "5. …a new window");
+    if (made) {
+      check(await until(async () => JSON.stringify(names(await tabsOf(again))) === JSON.stringify(others), 40_000), `5. 甲.md gone from the first window, the others in their order (${JSON.stringify(names(await tabsOf(again)))})`);
+      const { asked } = madeAfter(mark);
+      check(Boolean(asked) && asked.point === null, `5. openWindow asked with no point (${JSON.stringify(asked)})`);
+      const there = await editorFrame(made, "第一个文件。菜单");
+      check(Boolean(there), "5. the new window shows 甲.md with the words");
+      let now = null;
+      check(Boolean(there) && await until(async () => { now = await caretOf(there); return now?.unit === caret?.unit && now?.offset === caret?.offset; }, 8000), `5. …the caret in the same block at the same offset (${JSON.stringify({ caret, now })})`);
+    }
+  }
+  visible.push(...visibleWindows([run.app.pid]));
+  await quit(run, "5");
+
+  // ---- 6 ----------------------------------------------------------------------------------------------------------------------------------
+  check(visible.length === 0, `6. no window of the app was on the screen${visible.length ? ` (${[...new Set(visible)].join("; ")})` : ""}`);
   await sleep(300);
-  check(appProcesses(app.program, [roots.base, `--remote-debugging-port=${debugPort}`]).length === 0 || !windows, "5. no process of the app is left");
-  check(!/uncaughtException|unhandledRejection|showErrorBox|page gone|session: session\.json not (written|read)/.test(logText()), "5. the app's log has no error");
+  check(appProcesses(app.program, [roots.base, `--remote-debugging-port=${debugPort}`]).length === 0 || !windows, "6. no process of the app is left");
+  check(!/uncaughtException|unhandledRejection|showErrorBox|page gone|session: session\.json not (written|read)/.test(logText()), "6. the app's log has no error");
 } catch (error) {
   failures.push(`the test itself failed: ${error.stack}`);
   say(`  FAIL ${error.stack}`);

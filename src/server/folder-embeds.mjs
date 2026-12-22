@@ -38,6 +38,10 @@ import { blockAnchor, blockFor, headingFor, wikiTarget } from "./folder-links.mj
 // that lead to nothing are marked (data-ge-missing), as they lead from that note (the kit draws them paler, as on its own page).
 // A note read for one page is read once (its view, its reading of it), whatever parts of it the page shows; past the HTML the page
 // may be shown in all (EMBED_HTML_MOST), no note more is read.
+//
+// A peek (0.5.2 双链, docs/folders.md "Links, peeks and backlinks": ./folder-peek.mjs) shows a note the same way, of any Markdown
+// folder (`snippet`): the part a link leads to (its block, a heading's section, else the whole note) built as an embed's HTML
+// is, its embeds none opened (links, as written), its HTML cut where it comes to `most` characters (the elements it is in closed).
 
 /** The most levels of embeds shown opened below a page (its own embeds the first). */
 export const EMBED_DEEPEST = 5;
@@ -152,11 +156,28 @@ export function createEmbeds({ docs, pathOf, isMarkdown, read, missingOf, inner 
   }
 
   // The HTML of `nodes` (parse5's) as above: `missing` the links that lead to nothing from the note, `nested` its embeds' keys.
-  function build(nodes, { targetId, missing, nested }) {
+  // `budget` (a peek's: { most, spent, cut }): no node started once `spent` and what is built come to `most` characters, a text cut
+  // there (an ellipsis after it), the elements it is in closed; `cut` then true, `spent` counting what was built.
+  function build(nodes, { targetId, missing, nested, budget = null }) {
     const gone = { wiki: new Set(missing?.wiki ?? []), href: new Set(missing?.href ?? []) };
     let out = "";
+    const room = () => budget.most - budget.spent - out.length;
     const walk = (node) => {
-      if (node.nodeName === "#text") return void (out += escapeText(node.value));
+      if (budget?.cut) return;
+      if (budget && room() <= 0) return void (budget.cut = true);
+      if (node.nodeName === "#text") {
+        const text = escapeText(node.value);
+        if (!budget || text.length <= room()) return void (out += text);
+        let kept = "";
+        for (const character of node.value) {
+          const one = escapeText(character);
+          if (kept.length + one.length > room()) break;
+          kept += one;
+        }
+        out += `${kept}…`;
+        budget.cut = true;
+        return;
+      }
       if (!node.tagName || node.namespaceURI !== HTML || DROPPED.has(node.tagName)) return;
       // An HTML comment of the note (a vault's page shows it faint, a block or an atom of it): Obsidian's reading view none.
       if (attribute(node, "data-md-kind") === "comment") return;
@@ -178,16 +199,49 @@ export function createEmbeds({ docs, pathOf, isMarkdown, read, missingOf, inner 
       if (tag === "a" && href === null && gone.href.has(attribute(node, "href") ?? "")) attributes += ' data-ge-missing=""';
       const key = nested.get(node);
       if (key) attributes += ` data-ge-embed-part="${escapeAttribute(key)}"`;
+      // A peek's: an element whose start tag alone goes past what is left (a picture's alt, a link's title of thousands of
+      // characters) not started, the HTML cut there (the review's: an alt of 200,000 "&" came to a million characters).
+      if (budget && tag.length + attributes.length + 2 > room()) return void (budget.cut = true);
       out += `<${tag}${attributes}>`;
       if (VOID.has(tag)) return;
       for (const child of node.childNodes ?? []) walk(child);
       out += `</${tag}>`;
     };
     for (const node of nodes) walk(node);
+    if (budget) budget.spent += out.length;
     return out;
   }
 
-  return { answer };
+  /**
+   * What a peek shows of Markdown document `targetId` (./folder-peek.mjs): { html, cut } (cut: its HTML stopped at `most`
+   * characters) with `missing: "block"` where `block` names no block of it (the whole note shown), or { problem: "large" |
+   * "unreadable" } (none read: too large, its view too costly, not read). `block` the block a link leads to as the folder's resolve
+   * says it (a heading's id: its section; another block's: that block; "top" or none: the whole note, pickAt). Read as an embed
+   * reads a note (`read`), built as an embed's part is (build), its embeds none opened: their links as written. `reading` (a
+   * vault's): what Obsidian's reading view shows none of left out (readingOf); else its view as it is. `links` (a vault's): its
+   * links that lead to nothing from it marked. `name`: the name its peek's head says, its big title then not said again.
+   */
+  async function snippet(targetId, { block = null, most = 6000, reading = true, links = true, name = null } = {}) {
+    if (!isMarkdown(targetId)) return { problem: "unreadable" };
+    const got = await Promise.resolve(read(targetId)).catch(() => ({ problem: "unreadable" }));
+    if (!got?.view) return { problem: got?.problem === "large" ? "large" : "unreadable" };
+    let view = got.view;
+    if (reading && !mapped(view) && wantsReading(view) && typeof got.full === "function") {
+      const made = await Promise.resolve().then(() => got.full()).catch(() => null);
+      if (made?.text) view = made;
+    }
+    const main = reading ? readingOf(view) : firstOf(parse(String(view?.text ?? "")), "main");
+    const picked = pickAt(view, block, main);
+    const found = links ? linksOf(picked.nodes) : null;
+    const missing = found && (found.wiki.length || found.href.length) ? await Promise.resolve(missingOf(targetId, { wiki: found.wiki, href: found.href })).catch(() => null) : null;
+    const budget = { most, spent: 0, cut: false };
+    const made = { targetId, missing, nested: new Map(), budget };
+    const title = picked.title && wordsOf(picked.title).trim() !== String(name ?? "").trim() ? `<h1>${build(picked.title.childNodes, made)}</h1>\n` : "";
+    const html = title + build(picked.nodes, made);
+    return { html, cut: budget.cut, ...(picked.missing ? { missing: picked.missing } : {}) };
+  }
+
+  return { answer, snippet };
 }
 
 const attribute = (node, name) => node.attrs?.find((each) => each.name === name)?.value ?? null;
@@ -215,17 +269,43 @@ export function pick(view, sub, main = readingOf(view)) {
     if (block === "top") return { nodes: [], title };
     const element = byBlock(main, block);
     if (!element) return { missing: "block" };
-    if (element.tagName === "li") {
-      const list = element.parentNode?.tagName === "ol" ? "ol" : "ul";
-      return { nodes: [{ nodeName: list, tagName: list, namespaceURI: HTML, attrs: [], childNodes: [element] }], title: null };
-    }
-    return { nodes: [element], title: null };
+    return blockAlone(element);
   }
   const heading = headingFor(view?.headings ?? [], sub, { wiki: true, nested: true });
   if (!heading) return { missing: "section" };
   if (heading.title) return whole;
   const element = byBlock(main, heading.id);
   if (!element) return { missing: "section" };
+  return sectionOf(body, element);
+}
+
+/**
+ * What of a note's view `view` a peek shows (./folder-peek.mjs), `block` the block a link leads to as the folder's resolve says it
+ * (folder-runtime.mjs resolve: a heading's id, a block's, "top" the big title, null none): a heading's section (pick's), another
+ * block alone (pick's `^id`), else the whole note; { nodes, title } as pick's, `missing: "block"` with the whole note where no
+ * block of `main` has that id (one in a comment its reading left out).
+ */
+export function pickAt(view, block, main = readingOf(view)) {
+  const whole = pick(view, "", main);
+  if (!block || block === "top") return whole;
+  const element = byBlock(main, block);
+  if (!element) return { ...whole, missing: "block" };
+  if (LEVEL.test(element.tagName ?? "")) return sectionOf(elementsOf(main).filter((each) => !(each.tagName === "header" && classOf(each).includes(" doc-header "))), element);
+  return blockAlone(element);
+}
+
+// A block shown alone (a `^id`'s): an item in a list of its kind, any other the element.
+function blockAlone(element) {
+  if (element.tagName === "li") {
+    const list = element.parentNode?.tagName === "ol" ? "ol" : "ul";
+    return { nodes: [{ nodeName: list, tagName: list, namespaceURI: HTML, attrs: [], childNodes: [element] }], title: null };
+  }
+  return { nodes: [element], title: null };
+}
+
+// A heading's section of `body` (the note's blocks, its header none): it and what follows it up to the next heading of its level or
+// above, or its footnotes; a heading not among them (in a quote, a callout) alone.
+function sectionOf(body, element) {
   const at = body.indexOf(element);
   if (at < 0) return { nodes: [element], title: null };
   const level = Number(LEVEL.exec(element.tagName)?.[1] ?? 6);
@@ -238,6 +318,9 @@ export function pick(view, sub, main = readingOf(view)) {
   }
   return { nodes, title: null };
 }
+
+// The words of a parse5 node (its text nodes').
+const wordsOf = (node) => (node.nodeName === "#text" ? node.value : (node.childNodes ?? []).map(wordsOf).join(""));
 
 // The first element of `node` named `tag` (parse5's), or null.
 function firstOf(node, tag) {
@@ -372,7 +455,9 @@ function leaveOut(main, view, spans) {
       node.value = kept;
       if (!kept) gone(node);
     }
-    if (atoms.length === (block.atomAt ?? []).length) atoms.forEach(({ node }, at) => inside(block.atomAt[at].start, block.atomAt[at].end) && gone(node));
+    // (A cell's list's tags and pictures are items of its map but no atoms: render.mjs cellWords, cellPictureOf.)
+    const placed = (block.atomAt ?? []).filter((item) => item.kind !== "cell-list" && item.kind !== "cell-picture");
+    if (atoms.length === placed.length) atoms.forEach(({ node }, at) => inside(placed[at].start, placed[at].end) && gone(node));
     const host = byStart.get(block.at);
     // What was left with nothing (a format around a comment's words), up to the block's own element; a paragraph so, all of it.
     for (const node of [...emptied]) {

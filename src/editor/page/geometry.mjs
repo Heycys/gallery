@@ -13,7 +13,8 @@ import { SURFACE } from "../components/kit.mjs";
 //                of text blocks, the one a click there puts the caret into)
 //   pick         the blocks a box selection takes: the ones it touches, lifted to one level
 //   endOf        what a click below the last block of a box does: a new paragraph there, or the
-//                caret into the empty paragraph already at the end (none in a box whose end is its padding)
+//                caret into the box's last block when that is an empty paragraph (none in a box whose
+//                end is its padding)
 //   innerBox     the innermost box at a click's height, whose blocks are those beside it
 //
 // Where dragged blocks would go (resolveDrop) is drag/drop.mjs, from the same tree.
@@ -399,9 +400,11 @@ export function pick(tree, rect) {
 /**
  * A click on the empty space of `box` (measured) at height `y` (page coordinates): below its last
  * block, a flow or the page takes a new paragraph at its end ({ box, after }: after its last
- * block, or at its start); when the last block, followed down through the flows it holds (a
- * section's, a panel's, a disclosure's), is an empty paragraph, the caret goes there instead
- * ({ focus }), so clicking again does not pile them up. A box whose end is its own padding
+ * block, or at its start); when that last block is itself an empty paragraph, the caret goes there
+ * instead ({ focus }), so clicking again does not pile them up. What a last block holds is not
+ * looked into: an empty paragraph a highlight block, a callout, an open disclosure or a section ends
+ * with is inside it, and a click outside it writes outside it (0.5.1 put the caret there, and what
+ * was typed below the page went into the block: 0.5.2). A box whose end is its own padding
  * (endIsPadding: a highlight block, a disclosure's content) takes none: under its last block is a gap
  * like any other (insert/ clickBlank); nor does one whose last block stays last (`staysLast`: a Markdown
  * page's footnotes' area, the user's 2026-12-13: 脚注后面就不应该支持还能新建什么块了). Anywhere else, null.
@@ -411,13 +414,7 @@ export function endOf(box, y) {
   const last = box.children.at(-1) ?? null;
   if (last?.type === "unit" && staysLast(last.kind)) return null;
   if (last && y <= last.rect.bottom) return null;
-  let deepest = last;
-  while (deepest?.type === "unit") {
-    const next = deepest.children.filter((inner) => FLOWS.has(inner.role)).at(-1)?.children.at(-1);
-    if (!next) break;
-    deepest = next;
-  }
-  if (deepest?.type === "unit" && deepest.empty) return { focus: deepest.el };
+  if (last?.type === "unit" && last.empty) return { focus: last.el };
   return { box: box.el, after: last?.el ?? null };
 }
 

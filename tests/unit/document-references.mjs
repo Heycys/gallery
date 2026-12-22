@@ -24,7 +24,7 @@ import { mentionTakes } from "../../src/shared/resource-rules.mjs";
 // (src/server/document-library.mjs: a page block across folders, its target found again after a rename and a move by its
 // Native ID, two copies of one document candidates and never a guess), and what a folder's runtime makes of it on a Gallery
 // document's page (its page blocks drawn across folders, "@"'s list, the resolve route, the cards' query of every folder's
-// documents, a card's to-do checked in another folder), an export keeping a block's words alone.
+// documents, a card's to-do checked in another folder), an export keeping a block's words alone, and the heading a Markdown document's #fragment names across folders (052-across-read).
 
 // ---------- the core's rules, pure ----------
 {
@@ -184,7 +184,7 @@ const PLAN = newNativeId();
 const NOTE = newNativeId();
 const work = await folder("工作", {
   "计划.html": (file) => galleryFile(file, "季度计划", PLAN, '<ul class="doc-todo"><li>写周报</li><li data-checked="true">开会</li></ul>'),
-  "笔记/随手.md": (file) => write(file, "# 随手\n\n- [ ] 买菜\n"),
+  "笔记/随手.md": (file) => write(file, "# 随手\n\n- [ ] 买菜\n\n## 结论\n\n完毕。\n"),
 });
 const home = await folder("家", {
   "首页.html": (file) => galleryFile(file, "家里", NOTE, [
@@ -275,6 +275,41 @@ try {
   assert.deepEqual([answer.body.kind, answer.body.folder], ["doc", work.id], "a plain link out of the folder into another registered one: followed");
   answer = await resolve("../别处/x.md");
   assert.deepEqual([answer.status, answer.body.reason], [404, "outside"], "out of every registered folder: outside, as before");
+
+  // A Markdown document's #fragment of a link out of the folder is a heading's anchor of it, found as the folder it is in finds one (052-across-read: it
+  // was handed to the page as it was written, "结论", which no block of the page has: 这个块已经不在了。). The same block a link inside that folder
+  // names, "top" for the title, none (anchor: "missing") for a heading not there; a Gallery document's fragment a block id as it is written.
+  {
+    const noteId = work.idAt("笔记/随手.md");
+    const inside = (href) => work.get(`/__gallery/folder/resolve?${new URLSearchParams({ from: noteId, href })}`);
+    const own = await inside("#结论");
+    assert.equal(own.status, 200, JSON.stringify(own.body));
+    assert.ok(own.body.block && own.body.block !== "结论" && own.body.block !== "top" && own.body.anchor === undefined, `the folder's own: a heading's block id: ${JSON.stringify(own.body)}`);
+    for (const href of ["../工作/笔记/随手.md#结论", "../工作/笔记/随手.md#%E7%BB%93%E8%AE%BA", "../工作/笔记/%E9%9A%8F%E6%89%8B.md#结论"]) {
+      answer = await resolve(href);
+      assert.deepEqual([answer.status, answer.body.kind, answer.body.doc?.id, answer.body.folder, answer.body.block, answer.body.anchor], [200, "doc", noteId, work.id, own.body.block, undefined], `${href}: the same block as a link inside the folder: ${JSON.stringify(answer.body)}`);
+    }
+    const title = await inside("#随手");
+    assert.equal(title.body.block, "top", "the title: top");
+    answer = await resolve("../工作/笔记/随手.md#随手");
+    assert.deepEqual([answer.body.block, answer.body.anchor], ["top", undefined], "the title across folders: top too");
+    answer = await resolve("../工作/笔记/随手.md#没有的标题");
+    assert.deepEqual([answer.status, answer.body.kind, answer.body.doc?.id, answer.body.block, answer.body.anchor], [200, "doc", noteId, null, "missing"], `a heading not there: the document, no block, said missing: ${JSON.stringify(answer.body)}`);
+    assert.equal(answer.body.doc.format, "markdown", "the page words it as a heading not there");
+    answer = await resolve("../工作/笔记/随手.md");
+    assert.deepEqual([answer.body.block, answer.body.anchor], [null, undefined], "no fragment: the document alone, as before");
+    // From a document of that very folder, by a path that leaves it and comes back (../工作/…): the folder's own answer, the same block.
+    const back = await inside("../../工作/笔记/随手.md#结论");
+    assert.deepEqual([back.status, back.body.doc?.id, back.body.block, back.body.anchor], [200, noteId, own.body.block, undefined], JSON.stringify(back.body));
+    answer = await resolve("../工作/计划.html#b1", PLAN);
+    assert.equal(answer.body.block, "b1", "a Gallery document's fragment: as written, as before");
+    // What the folder says of a heading by its own (the answer a link out of another's gets): a Markdown document's alone.
+    assert.deepEqual(await work.runtime.anchorOf(noteId, "结论"), { block: own.body.block });
+    assert.deepEqual(await work.runtime.anchorOf(noteId, "没有"), { block: null, anchor: "missing" });
+    assert.equal(await work.runtime.anchorOf(planId, "b1"), null, "a Gallery document: none (its fragment is its block's)");
+    assert.equal(await work.runtime.anchorOf("nothing", "结论"), null, "a document not there");
+    assert.equal(await work.runtime.anchorOf(noteId, ""), null, "no fragment");
+  }
 
   // Renamed and moved within its folder (by another program: the folder read again): found by its Native ID, its path hint stale.
   await fs.mkdir(path.join(work.root, "归档"), { recursive: true });
@@ -486,6 +521,37 @@ try {
   assert.notEqual(await fs.readFile(idsFile, "utf8"), before.ids, "the shadow ids of the text its page then shows kept");
   for (const stream of streams) stream.abort();
 
+  // ---------- a change told the cards though a card's query read it first (noteFacts' factsTold; 0.5.2's gate, workspaceTodosLive) ----------
+  // A write, then a card's query before the runtime takes the write (the statistics card reading again on `activity`, told of an
+  // earlier write): the query reads the new facts, and the runtime's telling still weighs the write against what the cards were
+  // told last, never against what that query kept, so that 我的待办 hears `todos` (before: nothing was told, the item stayed open).
+  {
+    const file = path.join(work.root, "勾选.html");
+    await galleryFile(file, "勾选", newNativeId(), '<ul class="doc-todo"><li>要勾的事</li><li>另一件事</li></ul>');
+    await work.runtime.refresh();
+    const checkId = work.idAt("勾选.html");
+    const openOf = async () => (await ask("todos", { limit: 50 })).body.data.filter((todo) => todo.slug === checkId && !todo.done).map((todo) => todo.text);
+    assert.deepEqual(await openOf(), ["要勾的事", "另一件事"], "the cards read it");
+    await new Promise((resolve) => setTimeout(resolve, 400)); // what the refresh told, told
+    const heard = [];
+    const stop = library.listen((kinds) => heard.push(...kinds));
+    try {
+      await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("<li>要勾的事</li>", '<li data-checked="true">要勾的事</li>'));
+      assert.deepEqual(await openOf(), ["另一件事"], "a card's query between the write and its telling reads it checked");
+      assert.deepEqual(heard, [], "nothing told yet (no watcher here)");
+      await work.runtime.noticed(["勾选.html"]); // the watcher's news of it
+      const end = Date.now() + 3000;
+      while (!heard.includes("todos") && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.ok(heard.includes("todos") && heard.includes("stats"), `the cards told todos and stats all the same: ${JSON.stringify(heard)}`);
+      heard.length = 0;
+      await work.runtime.noticed(["勾选.html"]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.ok(!heard.includes("todos"), `told once: news of it with nothing changed tells no todos again: ${JSON.stringify(heard)}`);
+    } finally {
+      stop();
+    }
+  }
+
   // ---------- an export keeps a page block's words alone, a file: URL's too ----------
   const exported = '<p><a class="doc-link-mention" href="../工作/计划.html" data-doc-target="x">计划</a> 和 <a class="doc-link-mention" href="file:///D:/g/a.html">远处</a> 和 <a href="https://example.com/a.html">网</a></p>';
   assert.deepEqual(documentLinksOf(exported).map((link) => [link.path, Boolean(link.absolute)]), [["../工作/计划.html", false], ["D:/g/a.html", true]]);
@@ -496,4 +562,4 @@ try {
   await fs.rm(temporary, { recursive: true, force: true }).catch(() => {});
 }
 
-console.log("Checked the references between documents: the core's form and its choice (a path, the Native ID beside it, copies candidates), the library across two folders (a page block drawn across them, \"@\"'s list, the resolve route after a rename, a move into the other folder and a copy), the cards of every folder's documents (a to-do checked in the other folder; a card's read in the middle of an edit leaving the engine's takes, its pages' and the shadow ids as they were), and an export keeping their words alone and carrying no file id, no folder's id and nothing of another folder.");
+console.log("Checked the references between documents: the core's form and its choice (a path, the Native ID beside it, copies candidates), the library across two folders (a page block drawn across them, \"@\"'s list, the resolve route after a rename, a move into the other folder and a copy), the cards of every folder's documents (a to-do checked in the other folder; a card's read in the middle of an edit leaving the engine's takes, its pages' and the shadow ids as they were), an export keeping their words alone and carrying no file id, no folder's id and nothing of another folder, and a link's #heading across folders opening at the heading's block as one inside a folder does.");

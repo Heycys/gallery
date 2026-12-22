@@ -28,7 +28,9 @@ import { frameable as framed, unfurl as readPage } from "./unfurl.mjs";
 
 // The extension of the name a file came with (a link's query left off), or "".
 const extensionOf = (name) => extensionOfName(String(name ?? "").replace(/[?#].*$/, ""));
-// The name it came with, for saving it again: its last path part, decoded, with nothing a name cannot hold.
+// The name it came with, for saving it again: its last path part, decoded, with nothing a name cannot hold (a local folder's
+// Markdown page's file block names one so too: src/server/folder-runtime.mjs cardUpload).
+export const givenName = (name) => nameOf(name);
 const nameOf = (name) => {
   let text = String(name ?? "").replace(/[?#].*$/, "");
   text = text.slice(text.lastIndexOf("/") + 1);

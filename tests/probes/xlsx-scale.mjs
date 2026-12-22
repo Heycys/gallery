@@ -435,7 +435,7 @@ async function startServer(root) {
   for (const each of Object.values(dirs)) await fs.mkdir(each, { recursive: true });
   const env = {
     ...process.env, TEMP: dirs.tmp, TMP: dirs.tmp, TMPDIR: dirs.tmp, GALLERY_DATA_DIR: dirs.data, GALLERY_DEFAULT_WORKSPACE: dirs.home, GALLERY_ASSETS_DIR: dirs.assets, GALLERY_SYSTEM_TRASH: dirs.trash,
-    GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_VITE_CACHE_DIR: dirs.cache, GALLERY_SHEET_IDLE: String(IDLE * 1000),
+    GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_VITE_CACHE_DIR: dirs.cache, GALLERY_SHEET_IDLE: String(IDLE * 1000),
   };
   const releaseServer = path.join(projectRoot, "release", "npm", "dist", "server.mjs");
   if (RELEASE && !(await fs.stat(releaseServer).catch(() => null))) throw new Error(`--release: no ${releaseServer} (node src/cli/release-build.mjs makes it)`);

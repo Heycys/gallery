@@ -1,9 +1,12 @@
 import { CELL_ALIGN_CLASSES } from "../../../../shared/components/table.mjs";
+import { readFenceInfo } from "../../../../shared/code-fence.mjs";
 import { languageFromFence } from "./languages.mjs";
 import { decodeEntities, parseCellMarkdown, parseInlineMarkdown, unescapeMarkdown } from "./inline.mjs";
 import { spec } from "./rich.mjs";
 import { isTaskStatus, readHighlightLine } from "../../../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
+import { readCalloutLine } from "../../../../shared/components/callout.mjs";
+import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/cards.mjs";
 
 // Markdown and plain text as block specs, read line by line straight into blocks (no HTML between).
 // Notion's Markdown export reads back with its structure (own/export.mjs writes the same):
@@ -91,18 +94,24 @@ import { oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
 //   code        a ```mermaid fence code, never a flow
 //   inline      inline.mjs's: $ … $ with spaces inside, <font style> colors
 
-// A GitHub alert or Gallery highlight becomes a callout spec (a highlight block in to-blocks.mjs).
-// read(null) reads the remaining lines. For `> [!highlight] 💡 一行写完`, read("一行写完") includes
-// the words after the icon as the start of the first paragraph.
+// A GitHub alert or `[!callout]` becomes Gallery's callout of that type or of none (0.5.2: a spec { type: "report_callout",
+// props: { kind } }, to-blocks.mjs), a Gallery highlight a callout spec (a highlight block in to-blocks.mjs).
+// read(null) reads the remaining lines. For `> [!highlight] 💡 一行写完` and `> [!callout] 一行写完`, read("一行写完") includes
+// the words after the mark as the start of the first paragraph.
 function highlightQuote(line, read, { allowEmptyAlert = false } = {}) {
   const text = line.trim();
-  // Gallery copies a callout as a GitHub note. Parse its body as blocks so a list stays inside the panel.
-  // A pasted marker without a body remains literal text. Whole-document import also accepts empty alerts.
+  // Parse its body as blocks so a list stays inside the callout. A pasted marker without a body remains literal text. Whole-
+  // document import also accepts empty alerts.
   const alert = /^\[!(note|tip|important|warning|caution)\]$/i.exec(text);
   if (alert) {
     const blocks = read(null);
     if (!blocks.length && !allowEmptyAlert) return null;
-    return spec("callout", [], { icon: ALERTS[alert[1].toLowerCase()] }, blocks.length ? blocks : [spec("text")]);
+    return spec("report_callout", [], { kind: alert[1].toLowerCase() }, blocks.length ? blocks : [spec("text")]);
+  }
+  const plain = readCalloutLine(text);
+  if (plain) {
+    const blocks = read(plain.wordsAt === null ? null : text.slice(plain.wordsAt));
+    return spec("report_callout", [], {}, blocks.length ? blocks : [spec("text")]);
   }
   const head = readHighlightLine(text, oneEmoji);
   if (!head) return null;
@@ -150,6 +159,87 @@ const summaryInline = (html) => textOnly(parseInlineMarkdown(html, PASTED), 0, {
 
 /** Markdown (or any plain text) as block specs. `statuses`: a vault's page's paste (profile.mjs taskStatuses), Obsidian's task statuses read. */
 export const fromMarkdown = (text, { statuses = false } = {}) => parseLines(text.replace(/\r\n?/g, "\n").split("\n"), null, 0, statuses);
+
+// ---------- an AI answer's text ----------
+// What another program's plain text pastes as (read.mjs, and a paste after blocks selected: clipboard/index.mjs), 0.5.2's
+// visual cards (docs/editor.md "Visual cards of an AI answer"): fromMarkdown, and before it what ChatGPT's copy of an answer
+// writes besides Markdown, outside fenced code:
+//   - a card (src/shared/visual/cards.mjs cardRegions: <card …> at a line's start up to its </card>) a code block of language
+//     gallery holding its HTML (convertCard: a visual block, ```gallery on a Markdown page), or, one the converter cannot read, of
+//     language gallery-card holding its text as it is, not a character lost (`failed` counts them); its lines a paragraph of
+//     their own first, a placeholder, so that the lists, numbers and tables around it read as they do without it;
+//   - a badge alone on its line (<badge color="danger">先处理</badge>, badgeOf) its words bold in its color (one of the nine:
+//     a Markdown page writes the color as it writes any, <span style="color: …">);
+//   - a citation it leaves (:chatgpt-content-reference{…}, :contentReference[oaicite:0]{index=0}) taken out, the link right after
+//     the first its words alone (a sandbox: link is words already).
+// A table's cell reads none of it (clipboard/index.mjs cellsOf reads fromMarkdown). Returns { specs, cards (how many), failed }.
+export function fromPastedMarkdown(text, { statuses = false } = {}) {
+  const source = cleanCitations(String(text ?? "").replace(/\r\n?|\u2028/g, "\n"));
+  const regions = cardRegions(source);
+  if (!regions.length) return { specs: fromMarkdown(source, { statuses }), cards: 0, failed: 0 };
+  // A placeholder a region: a mark of the private use area the text holds nowhere, its number between.
+  let mark = "\uE000";
+  while (source.includes(mark)) mark += "\uE000";
+  const made = new Map();
+  let failed = 0;
+  let replaced = "";
+  let at = 0;
+  regions.forEach((region, index) => {
+    const piece = source.slice(region.start, region.end);
+    const key = `${mark}${index}\uE001`;
+    if (region.kind === "badge") {
+      const { words, color } = badgeOf(piece);
+      made.set(key, spec("text", [[words, [["b"], ["h", color]]]]));
+    } else {
+      const converted = convertCard(piece);
+      if (converted.failed) failed++;
+      const code = converted.failed ? piece : converted.html;
+      made.set(key, spec("code", [[code]], { fence: converted.failed ? "gallery-card" : "gallery", showTitle: false }));
+    }
+    replaced += `${source.slice(at, region.start)}${key}`;
+    at = region.end;
+  });
+  replaced += source.slice(at);
+  const placed = new Set();
+  const put = (specs) => specs.map((each) => {
+    const key = each.type === "text" && each.title.length === 1 && !each.title[0][1]?.length ? each.title[0][0] : null;
+    if (key !== null && made.has(key)) {
+      placed.add(key);
+      return made.get(key);
+    }
+    return each.children?.length ? { ...each, children: put(each.children) } : each;
+  });
+  let specs = put(fromMarkdown(replaced, { statuses }));
+  // A placeholder the reader took in with other lines (an indented fence's code, which cardRegions reads as none): the words it
+  // stands for again, as they were.
+  if (placed.size < made.size) {
+    const back = new Map([...made.keys()].map((key, index) => [key, source.slice(regions[index].start, regions[index].end)]));
+    const words = (value) => (typeof value === "string" ? value.replace(new RegExp(`${mark}\\d+\uE001`, "g"), (key) => back.get(key) ?? key)
+      : Array.isArray(value) ? value.map(words) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, each]) => [name, words(each)])) : value);
+    specs = words(specs);
+  }
+  return { specs, cards: regions.filter((region) => region.kind === "card").length, failed };
+}
+
+// ChatGPT's citations as its copy leaves them in an answer's text (outside fenced code): taken out, the link right after one its
+// words alone; one of no words with the spaces before it.
+const CITATION = /([ \t]*):chatgpt-content-reference\{[^{}\n]*\}(?:\[([^\]\n]*)\]\([^()\n]*\))?|[ \t]*:contentReference\[[^\]\n]*\]\{[^{}\n]*\}/g;
+export function cleanCitations(text) {
+  if (!text.includes(":chatgpt-content-reference{") && !text.includes(":contentReference[")) return text;
+  let fence = null;
+  return text.split("\n").map((line) => {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !line.trim().slice(open[1].length).trim()) fence = null;
+      return line;
+    }
+    if (open) {
+      fence = open[1];
+      return line;
+    }
+    return line.replace(CITATION, (_, space, words) => (words ? `${space}${words}` : ""));
+  }).join("\n");
+}
 
 // Display formulas: $$ on lines of their own (Notion's export) and what AI answers copy: $$ … $$ in
 // one line, $$ followed by the formula up to a line ending in $$, \[ … \] in one line or on lines
@@ -207,7 +297,9 @@ function tableCells(line, escaped = false) {
 }
 
 const HEADINGS = ["header", "sub_header", "sub_sub_header", "header_4", "header_4", "header_4"];
-const FENCE = /^(`{3,}|~{3,})\s*([\w+#.-]*)([^`]*)$/;
+// A fence's opening line: its run, the word its language is read from, the rest of its info string (no backtick after a run of
+// backticks; any after tildes, where Gallery's copy writes a code title holding one: src/shared/code-fence.mjs).
+const FENCE = /^(`{3,}(?!.*`)|~{3,})\s*([\w+#.-]*)(.*)$/;
 const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?$/;
 // The line of an item of no words over what it holds, as a page export writes it (own/writers.mjs lineOf).
 const NO_WORDS = "&nbsp;";
@@ -249,10 +341,24 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
       const body = [];
       for (i++; i < lines.length && !(lines[i].trim().startsWith(fence[0].repeat(fence.length)) && /^(`+|~+)$/.test(lines[i].trim())); i++) body.push(lines[i]);
       const code = dedent(body, indent).join("\n").replace(/\n+$/, ""); // no empty lines at its end
-      if (doc) block = documentCode(m[2], m[3], code, lineOf(start), doc);
+      // Its info string as a Markdown page reads it (src/shared/code-fence.mjs): none of its words its language where the first is
+      // an attribute (``` title="notes.txt", what Gallery's copy writes of a titled block of no language), the whole of it the rest.
+      const rest = line.slice(fence.length);
+      const named = readFenceInfo(rest).language ? m[2] : "";
+      if (doc) block = documentCode(named, named ? m[3] : rest, code, lineOf(start), doc);
       else {
-        const language = m[2] ? languageFromFence(m[2]) ?? m[2][0].toUpperCase() + m[2].slice(1) : undefined;
-        block = spec("code", code ? [[code]] : [], language ? { language } : {});
+        // Its title, its row and its wrapping as a Markdown page reads them: a fence of no title one whose title row is hidden,
+        // which a Markdown page writes back as the same fence.
+        const language = named ? languageFromFence(named) ?? named[0].toUpperCase() + named.slice(1) : undefined;
+        const info = readFenceInfo(rest);
+        const title = info.title?.trim() ?? "";
+        // A visual block's fence (```gallery, and an AI answer's card kept as written, ```gallery-card: src/shared/visual/cards.mjs)
+        // keeps its word as a whole document's fence does (`fence`), which the kit may know by no name of its languages.
+        const visual = /^gallery(?:-card)?$/i.test(named) ? { fence: named.toLowerCase() } : {};
+        block = spec("code", code ? [[code]] : [], {
+          ...(language ? { language } : {}), ...visual, ...(title ? { title } : {}),
+          ...(info.title === null || !info.showTitle ? { showTitle: false } : {}), ...(info.wrap ? {} : { wrap: false }),
+        });
       }
     } else if (doc?.yuque && (m = YUQUE_ALERT.exec(line))) {
       // Yuque's 提示: its blocks up to a line of ::: alone (one opened in it closing first).
@@ -488,7 +594,6 @@ const BLOCK_TAGS = new Set(("address article aside base basefont blockquote body
 const DROPPED_HTML = new Set(["script", "style", "textarea"]);
 // The tags an HTML block of pictures alone is made of (a README's <p align="center"><img …></p>).
 const PICTURE_TAGS = /<\/?(?:p|div|a|center|picture|source|span|br|img|hr)(?=[\s/>])[^>]*>/gi;
-const ALERTS = { note: "ℹ️", tip: "💡", important: "❗", warning: "⚠️", caution: "🚨" };
 // Yuque's 提示 opened (its Markdown's): ::: and its kind, alone on its line.
 const YUQUE_ALERT = /^:::[ \t]*([A-Za-z][\w-]*)[ \t]*$/;
 const LINK_DEFINITION = /^\[([^\]^][^\]]*)\]:\s*(<[^>]*>|\S+)(?:\s+("[^"]*"|'[^']*'|\([^)]*\)))?\s*$/;
@@ -660,11 +765,17 @@ function pictureSpec([, source, alt, title], line) {
   return spec("image", [], { source, ...(caption ? { caption: [[caption]] } : {}), line });
 }
 
-/** A fenced code block of a whole document: its title and language from its info string; a simple mermaid flowchart its steps. */
+/**
+ * A fenced code block of a whole document: its title and language from its info string (src/shared/code-fence.mjs, as a
+ * Markdown page reads it: title="…", showtitle=false, wrap=false; a title in braces, {title="…"}, as before); a fence of no
+ * title one whose title row is hidden (showTitle false: as the Markdown page shows it, and written back as it was); a simple
+ * mermaid flowchart its steps.
+ */
 function documentCode(name, meta, code, line, doc) {
   const braces = /^\{([^}]*)\}/.exec(meta.trim());
   const fence = name || /\.([\w+#-]+)/.exec(braces?.[1] ?? "")?.[1] || "";
-  const title = /(?:^|[\s{])title=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/.exec(meta);
+  const info = readFenceInfo(`${name ?? ""} ${meta ?? ""}`);
+  const title = info.title !== null ? [null, info.title] : /(?:^|[\s{])title=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/.exec(meta);
   if (fence.toLowerCase() === "mermaid" && !doc.yuque) {
     const steps = flowSteps(code);
     if (steps) return spec("flow", [], { steps, line });
@@ -676,6 +787,8 @@ function documentCode(name, meta, code, line, doc) {
     ...(language ? { language } : {}),
     ...(/^[a-z][\w+#.-]{0,23}$/i.test(fence) ? { fence: fence.toLowerCase() } : {}),
     ...(titled ? { title: titled } : {}),
+    ...(!title || !info.showTitle ? { showTitle: false } : {}),
+    ...(info.wrap ? {} : { wrap: false }),
   });
 }
 

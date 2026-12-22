@@ -39,6 +39,8 @@ process.env.GALLERY_NO_DEFAULT_HOME ||= "1";
 process.env.GALLERY_NO_WELCOME ||= "1";
 process.env.GALLERY_NO_PACKS ||= "1";
 process.env.GALLERY_NO_BROWSER ||= "1";
+process.env.GALLERY_NO_SYSTEM_OPEN ||= "1"; // as ./workspace-env.mjs: no file manager, editor or browser started
+process.env.GALLERY_AGENTS ||= "fake"; // as ./workspace-env.mjs: 发送给 Agent's fake tool alone
 process.env.NODE_DISABLE_COMPILE_CACHE ||= "1"; // as ./workspace-env.mjs: no compile cache left in os.tmpdir()
 process.env.GALLERY_LANGUAGE = "zh";
 

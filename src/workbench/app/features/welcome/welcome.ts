@@ -2,18 +2,21 @@ import { createStore } from '../../lib/store';
 import { closeSettings } from '../../state/settings';
 import { markWelcome, welcomeFacts } from '../../workspace/api';
 import { workspaceStore } from '../../workspace/store';
+import { miniWindow } from '../../windowKind';
 
 /**
  * 入门引导（0.5.0，用户 2026-12-19；docs/workbench.md「The welcome tour」）：工作台正中的一张卡片，四页，左右翻。
  * 每台电脑出一次：0.5.0 及以后的工作台第一次打开时，新装的和升级上来的一样。看过没有记在数据文件夹（服务端，shared/welcome.mjs：
  * hints.json 的 welcomeTour，带引导的版本），同一台电脑上网页版和桌面版只出一次；以后的版本把引导的版本加一就能再出一次。
  * 怎么关都算看过了（×、Esc、最后一页的「开始使用」）。设置 › 关于 Gallery 里可以再看一遍（openWelcome）。
- * 不出的地方：别人的框里（嵌入宿主的面板）、单独查看一个文件的窗口（#~pv-…）、演示（?present）；沙盒、GALLERY_NO_WELCOME（测试）由服务说不出。
+ * 不出的地方：别人的框里（嵌入宿主的面板）、单独查看一个文件的窗口（#~pv-…）、演示（?present）、桌面版的小窗口（windowKind.ts：系统交来的文件，
+ * 快速看一眼的地方；不记成看过，留给主窗口）；沙盒、GALLERY_NO_WELCOME（测试）由服务说不出。
  */
 export const welcomeStore = createStore<{ open: boolean; version: number | null; opened: number }>({ open: false, version: null, opened: 0 });
 
-/** 这个页面里不出引导：在别人的框里，单独查看一个文件（#~pv-），带着 ?present 来演示 */
+/** 这个页面里不出引导：在别人的框里，单独查看一个文件（#~pv-），带着 ?present 来演示，桌面版的小窗口 */
 function elsewhere(): boolean {
+  if (miniWindow()) return true;
   try {
     if (window.self !== window.top) return true;
   } catch {

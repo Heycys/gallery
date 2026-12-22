@@ -16,7 +16,8 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // folderHighlightLooks: highlight blocks of every kind drawn as a Gallery document draws its own (the icon on the first line's
 //   left, the background of their color, the blocks in them: a list, code, a table; one in a list, one in a quote), in light and
 //   dark; in a vault the same file's callouts Obsidian's; with GALLERY_HIGHLIGHT_SHOTS=<folder> pictures of each, and of the
-//   losses a Gallery document's 转换为 › Markdown lists, in a plain folder and in a vault (高亮块 written 提示块, [!note]).
+//   losses a Gallery document's 转换为 › Markdown lists, in a plain folder (the icon of a set) and in a vault (高亮块 written
+//   提示块, a 提示块 of no type Obsidian's [!callout]).
 // folderHighlightOneLine (md-highlight's check): the one-line form `> [!highlight] 💡 一行写完` a highlight block, its first
 //   paragraph those words (an icon or none), typed in with the form kept, a paragraph put before it under the mark; no card.
 // folderHighlightVaultPaste (md-highlight's review): a Gallery document's highlight block of an emoji copied and pasted into a
@@ -232,7 +233,7 @@ export async function folderHighlightLooks(t, context) {
     await t.page.waitForSelector(".dialog", { timeout: 8000 }).catch(() => {});
     await t.sleep(300);
     const items = await dialogItems(t);
-    t.check(JSON.stringify(items) === JSON.stringify(["高亮块的图标 1 个（Markdown 只能写表情）", "提示块 1 个（写成 [!NOTE]）"]), "the losses: the icon of a set, the callout written [!NOTE]", JSON.stringify(items));
+    t.check(JSON.stringify(items) === JSON.stringify(["高亮块的图标 1 个（Markdown 只能写表情）"]), "the losses: the icon of a set (the 提示块 none since 0.5.2: written [!callout])", JSON.stringify(items));
     await shot(t, "convert-losses");
     await closeAll(t);
     // The same document in a vault: its highlight blocks said written 提示块 (Obsidian's callout), its callout [!note].
@@ -248,7 +249,7 @@ export async function folderHighlightLooks(t, context) {
     await t.page.waitForSelector(".dialog", { timeout: 8000 }).catch(() => {});
     await t.sleep(300);
     const inVault = await dialogItems(t);
-    t.check(JSON.stringify(inVault) === JSON.stringify(["高亮块的图标 1 个（Markdown 只能写表情）", "高亮块 4 个（Obsidian 库里写成提示块）", "提示块 1 个（写成 [!note]）"]), "in a vault: the highlight blocks written 提示块, the callout [!note]", JSON.stringify(inVault));
+    t.check(JSON.stringify(inVault) === JSON.stringify(["高亮块的图标 1 个（Markdown 只能写表情）", "高亮块 4 个（Obsidian 库里写成提示块）", "提示块 1 个（Obsidian 里显示成 Callout）"]), "in a vault: the highlight blocks written 提示块, the 提示块 of no type Obsidian's [!callout]", JSON.stringify(inVault));
     await shot(t, "convert-losses-vault");
   } finally {
     await closeAll(t);
@@ -288,6 +289,9 @@ async function slash(t, text, label, filter = "", shown = async () => {}) {
     return rows;
   }
   const row = await page.evaluateHandle((label) => [...document.querySelectorAll(".ge-pop-row")].find((node) => node.getClientRects().length > 0 && node.querySelector(".ge-pop-label")?.textContent === label), label);
+  // (Scrolled into the menu's view first: a Markdown page offers 折叠列表 too since 0.5.2's notes 6.5, and the row may stand below it.)
+  await row.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
+  await t.sleep(100);
   const box = await row.boundingBox();
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
   await t.sleep(200);

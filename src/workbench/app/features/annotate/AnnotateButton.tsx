@@ -10,6 +10,7 @@ import { NestedMenu } from '../sidebar/collectionMenus';
 import { useBarPaneId, useBarSessionStore } from '../topbar/barPane';
 import { copyAnnotations, deleteAnnotations, deleteDoneAnnotations, listAnnotations, listClosed, locateAnnotation, pickAnnotation, placeAnnotation, removeAnnotation, rowPlace, type AnnotationRow } from './annotate';
 import './annotate.css';
+import { fileOfEntry } from '../../../../shared/project-id.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 
 const OWNER = 'annotate';
@@ -89,7 +90,7 @@ function AnnotationList({ onDone }: { onDone: () => void }) {
     ];
   }, [rows, count]);
   // 带处理状态的批注（普通网页的 W6，Gallery 文档的 W7）：分三栏的列表
-  if (staged) return <StagedList rows={rows} count={count} onDone={onDone} reload={() => setAsked(n => n + 1)} />;
+  if (staged) return <StagedList rows={rows} count={count} onDone={onDone} reload={() => setAsked(n => n + 1)} fileId={fileOfEntry(slug)} />;
   // 自己滚动的框里是各行批注，连同小标题和分不清的那几处（W2），到复制、删除上面的分隔线为止
   const listed = count === 0 || rows.length === 0 ? 0 : Math.max(0, entries.findIndex(entry => entry.kind === 'sep'));
   return <MenuList entries={entries} onDone={onDone} scrolled={listed} />;

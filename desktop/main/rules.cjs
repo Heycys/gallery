@@ -169,9 +169,10 @@ const whole = (value) => Number.isFinite(value) ? Math.round(value) : null;
  * work areas, `primary` the primary screen's. The saved bounds when at least 160 by 160 pixels of them are on some screen and its
  * title bar is on one (above); else the saved size (or 1280 by 860), no larger than the primary screen's work area, centred on it.
  * A saved size under 400 by 300 or over 16384 a side is no size (1280 by 860 then); one larger than all the screens together is
- * made that large. `maximized` and `fullScreen` as saved.
+ * made that large. `maximized` and `fullScreen` as saved. `first`: the size when there is none (the small window's is 880 by 760,
+ * and its `primary` the screen the pointer is on: windows.cjs MINI_FIRST).
  */
-function placeWindow(saved, displays, primary) {
+function placeWindow(saved, displays, primary, first = FIRST) {
   const bounds = saved?.bounds;
   const size = { width: whole(bounds?.width), height: whole(bounds?.height) };
   const usable = size.width >= 400 && size.height >= 300 && size.width <= MOST && size.height <= MOST;
@@ -179,7 +180,7 @@ function placeWindow(saved, displays, primary) {
   const all = { x: Math.min(...areas.map((area) => area.x)), y: Math.min(...areas.map((area) => area.y)) };
   all.width = Math.max(...areas.map((area) => area.x + area.width)) - all.x;
   all.height = Math.max(...areas.map((area) => area.y + area.height)) - all.y;
-  const sized = usable ? { width: Math.min(size.width, all.width), height: Math.min(size.height, all.height) } : { ...FIRST };
+  const sized = usable ? { width: Math.min(size.width, all.width), height: Math.min(size.height, all.height) } : { width: first.width, height: first.height };
   const states = { maximized: saved?.maximized === true, fullScreen: saved?.fullScreen === true };
   if (bounds && usable && [bounds.x, bounds.y].every((value) => Number.isFinite(value) && Math.abs(value) <= MOST * 8)) {
     const box = { x: whole(bounds.x), y: whole(bounds.y), ...sized };
@@ -191,6 +192,30 @@ function placeWindow(saved, displays, primary) {
   const width = Math.min(sized.width, primary.width);
   const height = Math.min(sized.height, primary.height);
   return { x: primary.x + Math.round((primary.width - width) / 2), y: primary.y + Math.round((primary.height - height) / 2), width, height, ...states };
+}
+
+/** The longest address a page may give the app to show in a window (desktop:open-window, desktop:to-main). */
+const MOST_ADDRESS = 8192;
+/**
+ * Whether `address`, given by a page (window.galleryDesktop.openWindow, toMainWindow: 0.5.2's windows), is the workbench's own on the
+ * server (`serverOrigin`): an http(s) address of the server's origin, its path `/` (never a document's own file, an API route or
+ * another page of the server's), at most MOST_ADDRESS characters, no control characters, no user or password; its ?… and #… are the
+ * workbench's to read (?handoff=…, the document's #…). Returns { ok: true, address } (as the URL parser writes it) or { ok: false, why }.
+ */
+function workbenchAddress(address, serverOrigin) {
+  if (typeof address !== "string" || !address) return { ok: false, why: "no address" };
+  if (address.length > MOST_ADDRESS) return { ok: false, why: `longer than ${MOST_ADDRESS} characters` };
+  if (/[\u0000-\u001f\u007f]/.test(address)) return { ok: false, why: "control characters" };
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return { ok: false, why: "not an address" };
+  }
+  if (!serverOrigin || !WEB.has(url.protocol) || url.origin !== serverOrigin) return { ok: false, why: "not the server's" };
+  if (url.username || url.password) return { ok: false, why: "a user or password in it" };
+  if (url.pathname !== "/") return { ok: false, why: "not the workbench's path" };
+  return { ok: true, address: url.href };
 }
 
 /**
@@ -359,6 +384,6 @@ function acceleratorMatches(accelerator, input, platform = process.platform) {
 
 module.exports = {
   originOf, described, documentFile, externalAllowed, pageMayOpen, navigation, windowOpen, ACTIVATION_MS, BURST, activatingKey, createActivation,
-  trustedSender, permitted, requestGranted, GRANTED, placeWindow, FIRST, SHOWN, TITLE, MOST, filesIn, openAnswer,
+  trustedSender, permitted, requestGranted, GRANTED, placeWindow, FIRST, SHOWN, TITLE, MOST, filesIn, openAnswer, workbenchAddress, MOST_ADDRESS,
   TITLE_BAR_HEIGHT, OVERLAY_COLOR, SYMBOLS, titleBarOf, frameOptions, LOOKS, lookOf, titleBarAsked, ROLE_KEYS, menuKeys, acceleratorMatches,
 };

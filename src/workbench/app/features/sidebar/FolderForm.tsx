@@ -60,7 +60,7 @@ export function newOrAddFolder(anchor: HTMLElement) {
  * 「添加文件夹…」（阶段 3c，定稿 6.9，docs/folders.md「One entry」）：路径框、右边的「选择文件夹」（服务器在这台电脑上打开系统的选文件夹对话框，
  * 选好的路径填进路径框）和淡蓝底的「添加」。路径停下来 400 毫秒就看一眼（POST folder-preview：只看文件名和文件夹的种类，不读文件内容，同步盘不会为此下载）：
  * 一行字说有几篇 Markdown、几个表格（CSV、JSONL）、几个网页（没读过内容的 .html 一律算网页），分在几个文件夹里、.gitignore 跳过的、Obsidian 库这些和
- * 「Gallery 会直接修改这些文件……」放在光标停留的提示里。认出旧格式（文件夹里旧版的文档、下面的旧版工作区，或者它自己就是旧版工作区，那时服务器拒绝它）时多一句可以让 Agent 迁移，
+ * 「Gallery 会直接修改这些文件……」放在光标停留的提示里；没数全的（①：文件夹太多、没有权限）在计数下面另起一行直接说（.folder-cut），不只藏在提示里。认出旧格式（文件夹里旧版的文档、下面的旧版工作区，或者它自己就是旧版工作区，那时服务器拒绝它）时多一句可以让 Agent 迁移，
  * 和一个「复制给 Agent 的话」。拒绝的（用户主目录、磁盘根、Gallery 的数据目录和资产目录、和已添加的互相包含、找不到……）在卡片里说为什么，卡片不关。
  * 还没看过预览就点「添加」（或回车）先看预览；看过了再点才登记（commands.ts addLocalFolder）；已经添加过的，「添加」直接定位到那一栏。
  * 钩子：.folder-form.folder-form-one、.folder-path、.folder-pick、.folder-confirm、.folder-preview（有 data-tip）、.folder-old（旧格式那一句）、.folder-copy-ask、.link-error（data-reason）
@@ -188,6 +188,7 @@ function AddFolderForm({ close, after }: { close: () => void; after: string | nu
           {preview.existing
             ? <div className="folder-preview">{t('这个文件夹已经在侧边栏里了')}</div>
             : previewCount(preview) && <div className="folder-preview" data-tip={previewDetails(preview)} data-sub={t('Gallery 会直接修改这些文件，每次修改都留历史版本，可以恢复。')}>{previewCount(preview)}</div>}
+          {!preview.existing && previewGaps(preview) && <div className="folder-preview-note folder-cut">{previewGaps(preview)}</div>}
           {old > 0 && (
             <div className="folder-old">
               <span>{t('有旧版 Gallery 的文档，可以让 Agent 迁移')}</span>
@@ -219,12 +220,27 @@ function previewCount(preview: api.FolderPreview) {
   return kinds.length ? kinds.join(t('、')) : legacy ? '' : t('还没有能打开的文件');
 }
 
-/** 光标停在预览上时的提示：分在几个文件夹里、.gitignore 跳过了几个、像不像 Obsidian 库、只数了一部分、下面跳过的旧版工作区 */
+/** 光标停在预览上时的提示：分在几个文件夹里、.gitignore 跳过了几个、像不像 Obsidian 库、下面跳过的旧版工作区（没数全的在 previewGaps，直接显示） */
 function previewDetails(preview: api.FolderPreview) {
   const parts = [preview.documents ? t('分在 {0} 个文件夹里', preview.folders ?? 0) : ''];
   if (preview.gitignored) parts.push(t('按 .gitignore 跳过了 {0} 个', preview.gitignored));
   if (preview.workspaces) parts.push(t('{0} 个旧版 Gallery 工作区没有计入', preview.workspaces));
   if (preview.obsidian) parts.push(t('看起来是 Obsidian 库'));
-  if (preview.cut) parts.push(t('文件夹太多，只数了一部分'));
   return parts.filter(Boolean).join(t('；')) || t('只看了文件名，没有读文件的内容');
+}
+
+/**
+ * 预览没数全时计数下面那一行（①，docs/folders.md「What a read did not reach」）：文件夹太多（到了上限，添加后侧栏的文档也会不全）、
+ * 有文件夹没有权限读、读不出来；都数到了是空的。旧的服务器只给 cut
+ */
+function previewGaps(preview: api.FolderPreview) {
+  const coverage = preview.coverage;
+  if (coverage?.state !== 'partial') return preview.cut ? t('文件夹太多，只数了一部分') : '';
+  const reasons = coverage.reasons ?? {};
+  const other = (reasons.changed ?? 0) + (reasons.io ?? 0) + (reasons.offline ?? 0) + (reasons.cancelled ?? 0);
+  const parts: string[] = [];
+  if (reasons.budget) parts.push(t('文件夹太多，只数了一部分，添加后侧栏里的文档也会不全'));
+  if (reasons.denied) parts.push(t('有 {0} 个文件夹没有权限读取，里面的文件没有数进去', reasons.denied));
+  if (other) parts.push(t('有 {0} 个文件夹读不出来，里面的文件没有数进去', other));
+  return parts.join(t('；'));
 }

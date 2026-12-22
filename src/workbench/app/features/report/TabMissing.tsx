@@ -25,7 +25,7 @@ export function TabMissing({ target }: { target: Current }) {
   const where = known?.path ? spotLabel((known.folder && folders[known.folder]?.name) || '', known.path).replace(/^ › /, '') : '';
   const said = target.kind === 'page' ? t('这个页面已删除。')
     : target.kind === 'extension' ? (extensionEntry(target.slug) ? t('没有找到这个页面。') : t('这个条目已被扩展移除'))
-    : target.kind === 'file' && isPreviewGrantId(fileParts(target.slug).id) ? t('它已从侧栏的「单独打开的文件」里移除：再打开这个文件就又能看了。')
+    : target.kind === 'file' && isPreviewGrantId(fileParts(target.slug).id) ? t('它已从侧栏的「临时文件」里移除：再打开这个文件就又能看了。')
     : target.kind === 'file' ? t('它所在的文件夹已从侧栏移除，或现在找不到。')
     : !known ? t('正在确认它现在在哪里…')
     : known.why === 'trashed' ? t('它在回收站里：从回收站还原后会自动接上。')

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { iconKind } from "../shared/emoji/icon-value.mjs";
 import { ownLookOf } from "../shared/document-look.mjs";
+import { jsonLevelOf } from "../shared/json-level.mjs";
 import { textStepOf } from "../shared/text-size.mjs";
 
 // What Gallery keeps of a local folder's documents and folders beside them, never in the user's files (docs/folders.md
@@ -10,7 +11,9 @@ import { textStepOf } from "../shared/text-size.mjs";
 //   { "version": 1, "icon"?: <an icon value>, "look"?: { <the look's own choices> },
 //     "csv"?: { delimiter, quote, header, encoding, detected } (a CSV's dialect, stage P7),
 //     "sheet"?: { "freeze": { "<a sheet's name>": { rows, cols } } } (an Excel workbook's 表格设置 › 固定行, 固定列: counts of the
-//     rows and columns as shown, null the file's own) }
+//     rows and columns as shown, null the file's own),
+//     "jsonLevel"?: 1… | "all", "jsonRevision"?: <appearance.json's json.revision then> (a JSON's tree's 展开层级, 0.5.2:
+//     ../shared/json-level.mjs; counted while the default's revision is the same) }
 // whatever its format, so that a rename by Gallery or another program (the id follows the file) keeps it. A folder's (its
 // icon alone: the user's 2026-12-06, 文件夹也支持设置图标) is the folder's own, in its data folder: <state>/meta.json,
 //   { "version": 1, "dirs"?: { "<relative path of a folder>": { "icon": <an icon value> } } }
@@ -98,7 +101,8 @@ export function createFolderMeta({ state, write, docFile, ids = () => [], keyOf 
   /**
    * Document `docId`'s meta changed by `patch` ({ icon }: a value, or null for none; { look }: its own choices, {} for
    * none; { csv }: a CSV's dialect, or null; { textSize, textRevision }: a text or source page's step of 字体大小, ../shared/text-size.mjs, or null; { sheet }:
-   * a workbook's frozen panes, { freeze }, or null), written; resolves to its meta as written ({ icon?, look?, csv?, textSize?, sheet? }).
+   * a workbook's frozen panes, { freeze }, or null; { jsonLevel, jsonRevision }: a JSON's tree's 展开层级, ../shared/json-level.mjs, or null),
+   * written; resolves to its meta as written ({ icon?, look?, csv?, textSize?, sheet?, jsonLevel? }).
    */
   function change(docId, patch) {
     return inQueue(async () => {
@@ -127,6 +131,14 @@ export function createFolderMeta({ state, write, docFile, ids = () => [], keyOf 
           if (Object.keys(rest).length) own.look = rest;
           else delete own.look;
         }
+      }
+      // A JSON's tree's 展开层级 (0.5.2): its level, with the revision of the default it was chosen under (none: no 应用到全部 yet).
+      if ("jsonLevel" in patch) {
+        const level = patch.jsonLevel === null ? null : jsonLevelOf(patch.jsonLevel);
+        if (level === null) delete own.jsonLevel;
+        else own.jsonLevel = level;
+        if (level !== null && patch.jsonRevision) own.jsonRevision = patch.jsonRevision;
+        else delete own.jsonRevision;
       }
       // A CSV's dialect (stage P7, ./folder-data.mjs): detected, or the reader's (detected false); the caller's, made whole.
       if ("csv" in patch) {

@@ -114,8 +114,12 @@ function withFacts(text, { title, icon, description, look } = {}) {
 }
 // Commands and servers use test-owned registry data, never the user's registry.
 process.env.GALLERY_DATA_DIR ||= path.join(os.tmpdir(), "gallery-browser-data");
-// Test servers open no browser or file manager.
+// Test servers open no browser by themselves (GALLERY_NO_BROWSER), and nothing of the system at all, a reader's 在文件夹中显示 and
+// external editor included (GALLERY_NO_SYSTEM_OPEN: src/workbench/reveal.mjs).
 process.env.GALLERY_NO_BROWSER ||= "1";
+process.env.GALLERY_NO_SYSTEM_OPEN ||= "1";
+// 发送给 Agent's tools: the fake one alone (src/server/agents/providers.mjs), never the user's own.
+process.env.GALLERY_AGENTS ||= "fake";
 // No Vite the studio starts keeps Node's compile cache (vite.js calls module.enableCompileCache(): an entry of about 14 MB a start,
 // never taken away; docs/testing.md "Temporary folders").
 process.env.NODE_DISABLE_COMPILE_CACHE ||= "1";
@@ -253,7 +257,7 @@ function runScript(root, command, args = [], env = {}) {
     cwd: projectRoot,
     // gallery new leaves the server alone: the harness runs its own (a second would run on after the tests).
     // No registry asked (gallery --version's check, which no command here makes but that one).
-    env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1", ...studioEnv(root), ...env },
+    env: { ...process.env, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_AGENTS: "fake", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1", GALLERY_NO_PACKS: "1", ...studioEnv(root), ...env },
     encoding: "utf8",
   });
   if (result.status !== 0) throw new Error(`${command} failed:\n${result.stdout}\n${result.stderr}`);

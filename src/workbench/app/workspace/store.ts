@@ -9,6 +9,7 @@ import { PROJECT_ID, fileOfEntry, isFolderEntry, isFolderId } from '../../../sha
 import { mergeFavorites } from '../../../shared/favorite-merge.mjs';
 import { headOrder, headPage } from '../../../shared/sidebar-head.mjs';
 import { t } from '../../../shared/i18n/index.mjs';
+import { followIconTheme } from '../state/iconTheme';
 
 const ENTRY = new RegExp(`^~(${PROJECT_ID})/(.+)$`);
 
@@ -37,10 +38,15 @@ export interface WorkspaceState {
   /** 有重号的页面 id，每个文件记一次所在文件夹（包括侧栏里没显示的）。 */
   /** 页面 id 重号的文件夹。null 表示登记表未能读全，保留完整链接。 */
   pageConflicts?: Record<string, string[]> | null;
-  /** 单独打开的文件（2b：不在任何添加的文件夹里，gallery open/new 它的路径时单独登记）的 id，侧栏「单独打开的文件」按这个顺序列 */
+  /** 单独打开的文件（2b：不在任何添加的文件夹里，gallery open/new 它的路径时单独登记）的 id，按名字；侧栏「临时文件」列哪几个、什么顺序看 recent */
   loose?: string[];
-  /** 单独查看的文件（预览授权，媒体查看 P7：不在任何添加的文件夹里的图片、PDF、音视频，只读这一个文件），侧栏「单独打开的文件」在文档后面按这个顺序列（先打开的在前） */
+  /** 单独查看的文件（预览授权，媒体查看 P7：不在任何添加的文件夹里的图片、PDF、音视频，只读这一个文件）；侧栏「临时文件」列哪几个看 recent */
   previews?: api.PreviewGrant[];
+  /**
+   * 侧栏「临时文件」（0.5.2，src/shared/recent-files.mjs）：用户打开过的单独打开的文件和单独查看的文件，ids 是它们的键（fp-<文件 id>、pv-<id>），最近打开的在前，
+   * 最多 limit 个；hidden：整栏藏起来了（侧栏空白处的右键菜单里有「显示临时文件」）。不在 ids 里的照样能在标签页里打开，只是不列
+   */
+  recent?: api.RecentFiles;
   /** 服务器说的默认文件夹（「我的文档」，阶段 3c）这类事实（GET outline 的 folders.unified）；还没读到时 null */
   unified?: UnifiedFacts | null;
 }
@@ -66,6 +72,29 @@ let headEdits = 0;
  * （state/folders.ts），地址栏里打开一篇时单独读（folderDoc）。放进 reports，打开、标题、地址都走它
  */
 const folderDocs: Record<string, Report> = {};
+/**
+ * folderDocs 按层分好（文件树计划的 ②）：<文件夹 id>\n<那一层> → 那一层里的条目。读到一层时只看那一层的，不再把知道的每一篇都和读到的每一篇比一遍
+ * （一个十六万篇的文件夹，展开一层要比上亿次）。只经过下面的 putFolderDoc、dropFolderDoc 改
+ */
+const folderLevels = new Map<string, Set<string>>();
+const levelKey = (id: string | undefined, rel: string | undefined) => `${id ?? ''}\n${rel?.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''}`;
+function dropFolderDoc(key: string) {
+  const known = folderDocs[key];
+  if (!known) return;
+  const level = levelKey(known.workspace, known.rel);
+  const set = folderLevels.get(level);
+  set?.delete(key);
+  if (set && !set.size) folderLevels.delete(level);
+  delete folderDocs[key];
+}
+function putFolderDoc(key: string, report: Report) {
+  dropFolderDoc(key);
+  folderDocs[key] = report;
+  const level = levelKey(report.workspace, report.rel);
+  let set = folderLevels.get(level);
+  if (!set) folderLevels.set(level, (set = new Set()));
+  set.add(key);
+}
 /** 文件名去掉扩展名：页面的大标题、标签页的标题用它 */
 const stemOf = (name: string) => (name.lastIndexOf('.') > 0 ? name.slice(0, name.lastIndexOf('.')) : name);
 /** 本地文件夹 id 里 dir 那一层读到了这些文档（dir 为 null：只是又知道了这几篇，不替换那一层的）：放进 reports，那一层里已经没有的拿掉 */
@@ -73,10 +102,11 @@ export function learnFolderDocs(id: string, dir: string | null, docs: FolderEntr
   const entry = (doc: FolderEntryDoc) => `~${id}/${doc.id}`;
   const changed: Record<string, Report | null> = {};
   if (dir !== null) {
-    for (const [key, report] of Object.entries(folderDocs)) {
-      const parent = report.rel?.includes('/') ? report.rel.slice(0, report.rel.lastIndexOf('/')) : '';
+    const read = new Set(docs.map(entry));
+    for (const key of folderLevels.get(`${id}\n${dir}`) ?? []) {
+      const report = folderDocs[key];
       // 侧栏不列的（A3，unlisted）不在任何一层里：那一层重新读时留着，单独问它（state/folders.ts reloadFolder）
-      if (report.workspace === id && parent === dir && !report.unlisted && !docs.some(doc => entry(doc) === key)) changed[key] = null;
+      if (report && report.workspace === id && !report.unlisted && !read.has(key)) changed[key] = null;
     }
   }
   for (const doc of docs) {
@@ -84,7 +114,7 @@ export function learnFolderDocs(id: string, dir: string | null, docs: FolderEntr
     const icon = doc.icon && !doc.icon.startsWith('assets/') ? doc.icon : undefined;
     const report: Report = { slug: entry(doc), title: stemOf(doc.name), description: '', kind: 'folder', workspace: id, name: doc.name, rel: doc.path, format: doc.format, ...(icon ? { icon } : {}), ...(doc.large ? { large: true } : {}), ...(doc.unlisted ? { unlisted: doc.unlisted, ...(doc.unlistedAt ? { unlistedAt: doc.unlistedAt } : {}) } : {}) };
     const known = folderDocs[report.slug];
-    // FA4: a file opened by itself whose page asked for a file beside it (LooseNote.tsx). Kept once known: what learns it without the
+    // FA4: a file opened by itself whose page asked for a file beside it (features/report/DocNotice.tsx). Kept once known: what learns it without the
     // server's facts (the sidebar's loose row, a tab's resolve, a favorite) does not know, and its runtime never forgets it (added to a
     // folder, it is that folder's, another entry)
     if (doc.looseBlocked || known?.looseBlocked) report.looseBlocked = true;
@@ -94,7 +124,7 @@ export function learnFolderDocs(id: string, dir: string | null, docs: FolderEntr
   }
   const keys = Object.keys(changed);
   if (!keys.length) return;
-  for (const key of keys) { if (changed[key]) folderDocs[key] = changed[key]!; else delete folderDocs[key]; }
+  for (const key of keys) { if (changed[key]) putFolderDoc(key, changed[key]!); else dropFolderDoc(key); }
   workspaceStore.set(s => {
     const reports = { ...s.reports };
     for (const key of keys) { if (changed[key] && s.folders[id]) reports[key] = changed[key]!; else delete reports[key]; }
@@ -109,7 +139,7 @@ export function learnFolderDocs(id: string, dir: string | null, docs: FolderEntr
 export function forgetFolderDocs(id: string, slugs: string[]) {
   const gone = slugs.filter(slug => folderDocs[slug]?.workspace === id);
   if (!gone.length) return;
-  for (const slug of gone) delete folderDocs[slug];
+  for (const slug of gone) dropFolderDoc(slug);
   workspaceStore.set(s => {
     const reports = { ...s.reports };
     for (const slug of gone) delete reports[slug];
@@ -157,7 +187,9 @@ export function refreshWorkspace(): Promise<void> {
     try {
       const seen = edits;
       const seenHead = headEdits;
-      const { outline = {}, pages = [], head = headOrder(null, pages.map(page => page.slug)), trash = [], extensions = [], sandbox, favorites: served, folders: local = { on: false, list: {}, loose: {} } } = await api.outline();
+      const { outline = {}, pages = [], head = headOrder(null, pages.map(page => page.slug)), trash = [], extensions = [], sandbox, favorites: served, folders: local = { on: false, list: {}, loose: {} }, iconTheme } = await api.outline();
+      // 文件图标的主题（设置 › 组件列表 › 文件图标）：换了就取新的那一套（state/iconTheme.ts）
+      followIconTheme(iconTheme);
       // 本地文件夹里文档的收藏（3f）：服务器改了名的（文件移到了别的文件夹），浏览器这边的两份先原地跟上，再合并
       const kept = followed(storage.get<string[]>(FAVORITES) ?? [], served);
       // 目录文件里的收藏（旧一点的服务器没有）合并进浏览器自己的；只在浏览器里有的，推给目录文件
@@ -172,7 +204,7 @@ export function refreshWorkspace(): Promise<void> {
       // 文件夹里侧栏读到过的文档（learnFolderDocs）：文件夹已经移除了的不要
       const shownDocs = Object.fromEntries(Object.entries(folderDocs).filter(([, report]) => local.on && known[report.workspace ?? '']));
       // 单独查看的文件（预览授权，媒体查看 P7）：在下面那次之前，读到列表时地址上的 #~pv-<id> 已经认得
-      patch({ previews: local.on ? local.previews ?? [] : [] });
+      patch({ previews: local.on ? local.previews ?? [] : [], recent: local.on ? local.recent : undefined });
       patch({ status: 'ready', message: undefined, reports: shownDocs, foldersOn: local.on, unified: local.unified ?? null, folders: known, pageConflicts: local.pageConflicts, loose: Object.keys(looseList).sort((a, b) => (looseList[a].name < looseList[b].name ? -1 : 1)), meta, pages, head: headEdits === seenHead ? head : headOrder(workspaceStore.get().head, pages.map(page => page.slug)), trash: trash.map(entry => ({ ...entry, kind: entry.kind ?? 'page' })), extensions, sandbox });
       if (meta.favorites.length !== saved.length || merged) storage.set(FAVORITES, meta.favorites);
       if (served) {

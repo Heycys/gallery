@@ -1,6 +1,6 @@
 import { parse } from "parse5";
 import { documentOfScan, scan } from "../../editor/source/blocks.mjs";
-import { linkOf, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
+import { linkOf, noItemEdges, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
 
 // The check of a write: the new Markdown's view, rendered
 // with the ids carried over, against the engine's result. The units (ids, kinds, places), every element's tag and
@@ -137,7 +137,7 @@ function tagWords(tokens) {
 function wordsOf(html, { code, exact }) {
   let tokens = exact ? tokensOf(html) : spacedTokens(tagWords(tokensOf(html, { pad: true })));
   if (!code) {
-    tokens = tokens.map((token) => (token.t === "c" && (token.ch === "\n" || token.ch === "\r") ? { ...token, ch: " " } : token));
+    tokens = noItemEdges(tokens.map((token) => (token.t === "c" && (token.ch === "\n" || token.ch === "\r") ? { ...token, ch: " " } : token)));
     let start = 0;
     let end = tokens.length;
     const space = (token) => token?.t === "c" && token.ch === " ";
@@ -233,7 +233,8 @@ export function sameWords(mine, theirs, { code = false, exact = false, bare = nu
     const [x, y] = [a[index], b[index]];
     if (x.t !== y.t) return false;
     if (x.t === "c" && x.ch !== y.ch) return false;
-    if ((x.t === "a" || x.t === "x") && x.html !== y.html) return false;
+    // (A cell's list's tag and a cell's picture, 052-md-table-cells, by their HTML too: inline.mjs writes each one way.)
+    if ((x.t === "a" || x.t === "x" || x.t === "s" || x.t === "i") && x.html !== y.html) return false;
     if (x.parts.join("/") !== y.parts.join("/")) return false;
   }
   if (!sameLinks(a, b, bare)) return false;

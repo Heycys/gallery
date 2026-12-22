@@ -7,7 +7,7 @@ import { TAB } from "../components/paragraph/index.mjs";
 import { COMPONENTS, componentOf, isInstance, matchesNode, partOf } from "../../shared/components/index.mjs";
 import { texSource } from "../components/math/index.mjs";
 import { MENTION, MENTION_ICON, MENTION_PAGE, MENTION_TARGET } from "../../shared/components/mention.mjs";
-import { refs } from "../../shared/document-refs.mjs";
+import { cellPictureFile, refs } from "../../shared/document-refs.mjs";
 import { isInkClass } from "../page/marks.mjs";
 import { ownInline } from "../page/own.mjs";
 import { BLOCK_LEVEL, hashOf } from "./html.mjs";
@@ -189,7 +189,8 @@ export function inlineProblem(node, atoms, plain = false, { cell = false, pictur
 }
 
 // A picture in a table cell's text (单元格里的图片: no image block, a light one amid the words): an <img>
-// of a picture of the report's folder (src="assets/<file>"; a folder's document a path from it, shared/document-refs.mjs), its alt words and its width in pixels at
+// of a picture of the report's folder (src="assets/<file>"; a folder's document a path from it, shared/document-refs.mjs; a Markdown
+// document's any picture its .md names by a path from its folder, MARKDOWN_REFS' cellPicture), its alt words and its width in pixels at
 // most (width="120"; none: the kit's own size), no other attribute. A whole, as a line break is: the
 // page writes it back from its element (core.mjs serializeNode), its width the one a drag of its edge
 // set (page/table/pictures.mjs). Any other <img> in a cell locks the cell (reason "picture"). Null, or
@@ -202,7 +203,7 @@ export function cellPictureProblem(node) {
   if (other) return `the attribute ${other}`;
   const src = attr(node, "src");
   // By the document's rule (shared/document-refs.mjs, 2a): the old layout's assets/<file>, a folder's a picture's path from the document.
-  if (!refs().file(src, "picture")) return `its src (${src === undefined ? "none" : src.slice(0, 80)}): no picture of the document's ${refs().name === "assets" ? "assets/ folder" : "folder"}`;
+  if (!cellPictureFile(src)) return `its src (${src === undefined ? "none" : src.slice(0, 80)}): no picture of the document's ${refs().name === "assets" ? "assets/ folder" : "folder"}`;
   const width = attr(node, "width");
   return width === undefined || PICTURE_WIDTH.test(width) ? null : `its width (${width}): a whole number of pixels`;
 }

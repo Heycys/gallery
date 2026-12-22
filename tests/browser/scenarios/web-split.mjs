@@ -9,7 +9,7 @@ import { showAlternate } from "../menu-alternate.mjs";
 //   tab's right click: 交换两侧, 关闭这一侧, 取消分屏, 关闭标签页, 关闭其他标签页 (no 在新标签页打开, a browser's tab: the visual check of
 //   2026-12-17, the user's item 54 taking it out of a browser's menus); the divider's menu.
 //   A CSV: the same ··· item puts its table and its raw lines side by side, the raw lines writing, the table following, no line over either.
-// - webTabsStrip: one tab, no strip and the crumbs; split, two plain bars; folded, the strip; 取消分屏 leaves two tabs and the strip in one pane; the search's
+// - webTabsStrip: one tab, no strip and the crumbs; split, two strips of one tab each; folded, the strip; 取消分屏 leaves two tabs and the strip in one pane; the search's
 //   Ctrl+Enter opens a third tab of the window's own; × back to one: no strip, the top bar as before; the strip's tab as tall and as high
 //   as the crumb it replaces at 1.25, 1.5 and 2 device pixels a pixel.
 // - webTabsKeys: Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1, Ctrl+2 and Ctrl+P left to the browser (no keydown's default prevented,
@@ -199,7 +199,7 @@ export async function webSplitEntries(t, helpers) {
   t.check(Boolean(source), "甲's source shown in the second pane");
   let now = await state(t);
   t.check(now.focus === "b" && now.other?.pane === "a" && now.other.slug === 甲 && now.current === 甲 && say(now.tabs) === say([甲]), "the source the focus pane, the document view the other, one tab", say(now));
-  t.check(now.drawn.length === 0 && now.bars.length === 2 && now.bars.every(bar => bar.plain), "two plain bars (one tab in both panes)", say(now.drawn));
+  t.check(now.drawn.length === 2 && now.bars.length === 2 && now.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close), "two strips of the one tab, each with its × (one tab in both panes)", say(now.drawn));
   t.check((await origin(f.a)) === originA, "the document view's page not loaded again");
   const sides = await bySide(t);
   t.check(sides.length === 2 && sides[0].pane === "a" && sides[1].pane === "b" && sides.every((pane) => pane.visibility === "visible"), "the document view left, its source right", say(sides));
@@ -246,7 +246,7 @@ export async function webSplitEntries(t, helpers) {
   now = await state(t);
   t.check(now.focus === "b" && now.current === 乙 && now.other?.slug === 甲 && now.tabs.length === 2, "split: 乙 the focus pane, 甲 the other, two tabs", say(now));
   t.check((await origin(f.a)) === originA, "甲's page not loaded again");
-  t.check(now.bars.length === 2 && now.bars.every(bar => bar.plain) && now.drawn.length === 0, "one tab each, two plain bars", say(now));
+  t.check(now.bars.length === 2 && now.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close) && now.drawn.length === 2, "one tab each, two strips of one tab with its ×", say(now));
   const back = await foldBars(t, waitFor);
   const drawn = await strip(t);
   t.check(drawn.tabs.length === 2 && drawn.tabs.find((tab) => tab.aside)?.key === 甲 && drawn.tabs.find((tab) => tab.active)?.key === 乙, "the strip: 甲 .aside, 乙 .active", say(drawn));
@@ -263,7 +263,7 @@ export async function webSplitEntries(t, helpers) {
   t.check(now.focus === "a" && now.current === 丙 && now.other?.slug === 乙 && now.tabs.length === 3, "丙 the focus, 乙 the other, three tabs", say(now));
 
   // ---------- the tab's menu ----------
-  t.check(now.bars.find(bar => bar.pane === "b")?.plain && now.bars.find(bar => bar.pane === "a")?.tabs.length === 2, "the strip in a only", say(now));
+  t.check(now.bars.find(bar => bar.pane === "b")?.tabs.length === 1 && now.bars.find(bar => bar.pane === "a")?.tabs.length === 2, "two tabs in a's strip, one in b's", say(now));
   const again = await foldBars(t, waitFor);
   t.check(await rightClick(t, waitFor, await tabAt(t, 乙)), "乙's tab (aside): a menu");
   rows = await labels(t);
@@ -332,11 +332,11 @@ export async function webTabsStrip(t, helpers) {
   const alone = await strip(t);
   t.check(alone.tabs.length === 0 && !alone.tabbed && alone.crumbs, "one tab: no strip, the crumbs", say(alone));
 
-  // split → two plain bars; folded → one strip; 取消分屏 → two tabs in one pane
+  // split → two strips of one tab each (0.5.2; plain bars until then); folded → one strip; 取消分屏 → two tabs in one pane
   t.check(await rowMore(t, waitFor, f.made, "乙.md") && await pick(t, "在右侧打开"), "乙 to the side");
   t.check(Boolean(await paneFrame(t, waitFor, "b", f.ids["乙.md"])), "乙 in the second pane");
   const split = await state(t);
-  t.check(split.bars.length === 2 && split.bars.every(bar => bar.plain) && split.drawn.length === 0, "split: two plain bars", say(split));
+  t.check(split.bars.length === 2 && split.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close) && split.drawn.length === 2, "split: two strips of one tab each, with ×", say(split));
   const wide = await foldBars(t, waitFor);
   t.check(await rightClick(t, waitFor, await tabAt(t, 乙)) && await pick(t, "取消分屏"), "取消分屏");
   t.check(await waitFor(t, async () => !(await state(t)).other, 5000), "one pane");
@@ -760,7 +760,7 @@ export async function webTabsKept(t, helpers) {
   t.check(Boolean(await paneFrame(t, waitFor, "b", f.ids["乙.md"], 20000)), "…and 乙 beside it");
   let now = await state(t);
   t.check(say(now.tabs) === say(before.tabs) && now.current === 甲 && now.other?.slug === 乙 && Math.abs(now.ratio - 0.4) < 0.01, "the same tabs, the split, its ratio, the focus on 甲", say({ now, before }));
-  t.check(say(now.bars) === say(before.bars) && say(now.drawn) === say([甲, 丙]) && now.bars.find(bar => bar.pane === "b")?.plain, "the strip of 甲, 丙 on the left and 乙 alone on the right, as before", say(await strip(t)));
+  t.check(say(now.bars) === say(before.bars) && say(now.drawn) === say(before.drawn) && say(now.drawn) === say([甲, 丙, 乙]) && now.bars.find(bar => bar.pane === "b")?.tabs.length === 1, "the strip of 甲, 丙 on the left and 乙's one tab on the right, as before", say(await strip(t)));
   await t.page.mouse.move(900, 600);
   await shots(t, "web-reloaded-split");
   t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelectorAll(".report-panes iframe.report-frame:not([data-pending])").length === 2), 5000), "two pages, 丙's not loaded");

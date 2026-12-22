@@ -9,7 +9,8 @@
 /** Whether a scanned node (parse5's) is the footnotes' area (render.mjs). */
 export const isArea = (node) => node?.tagName === "section" && (node.attrs ?? []).some((entry) => entry.name === "class" && entry.value.split(/\s+/).includes("doc-md-footnotes"));
 
-const attributesOf = (node) => (node?.attrs ?? []).filter((entry) => entry.name !== "data-block-id" && !entry.name.startsWith("data-ge-")).map((entry) => `${entry.name}=${JSON.stringify(entry.value)}`).sort().join(" ");
+/** A node's attributes as a unit's shell writes them (its block id and the editor's data-ge-* left out), sorted. */
+export const attributesOf = (node) => (node?.attrs ?? []).filter((entry) => entry.name !== "data-block-id" && !entry.name.startsWith("data-ge-")).map((entry) => `${entry.name}=${JSON.stringify(entry.value)}`).sort().join(" ");
 
 // A unit's own markup: its element written without the units it holds and its text blocks' words, no
 // whitespace between elements. Two units with the same shell differ only in their words and in what they hold.

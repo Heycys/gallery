@@ -10,11 +10,13 @@ import { own } from "../overlays.mjs";
 import { placeBox } from "../placement.mjs";
 import { tooltip } from "../tooltip.mjs";
 import { addStyle, appear, copyAddress, element, fadeAway, mount, swallowNext } from "../ui.mjs";
-import { typedHref } from "./address.mjs";
-import { findPages, folderAddress, heldList, leadsToDocument, onFolderPage, pageRows, pastedPage, placeIn, readPages, titleIn, trashed, webLinkIn } from "./pages.mjs";
+import { plainHref, shownAddress, typedHref, typedPath } from "./address.mjs";
+import { findPages, folderAddress, heldList, onFolderPage, pageRows, pastedPage, placeIn, readPages, titleIn, trashed, webLinkIn } from "./pages.mjs";
+import { pageProfile } from "../profile.mjs";
 import { DIALOG_TRIGGER } from "../../components/dialog/index.mjs";
 import { DIALOG_ICON } from "../../components/icons.mjs";
 import { VIEWS, closeOffer, closeViews, hasViews, hrefOf, isPageChip, offerViews, openViews, pageChip, refetch, viewNodes, viewOf, viewsHold } from "./views.mjs";
+import { closePeek, linkIntent, localHref, peekable, startPeek } from "./peek.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { referencedFile } from "../../../shared/media.mjs";
 import { documentTarget } from "../../../shared/resource-rules.mjs";
@@ -38,8 +40,10 @@ import { projectOfPath } from "../../../shared/workspace-address.mjs";
 // Enter takes the row the keys moved to, else what reads as a whole address, else the first row, and
 // with no row says so, the card staying; a press anywhere else keeps what the field says when that is
 // an address, and gives up words that are none; an emptied field takes the link away; Esc gives up. A
-// link to a document shows the document's title, the card keeping the link's own address beside
-// it: left as it is, nothing changes, and 复制 copies the address that opens it from anywhere. Resting
+// link there is shows its address as its file writes it (a path, a web address, #<block id>), its escapes of characters outside
+// ASCII shown as those characters (address.mjs shownAddress), in a card 346px wide, a local address scrolled to its end (its file's
+// name): left as it is, nothing changes, and 复制 copies the address that opens it from anywhere. On a local folder's page a path
+// typed (子/计划.md: address.mjs typedPath) is an address too, written as typed (its spaces %20 on a Markdown page). Resting
 // is a pointer's that moved onto the link: one that came under a still pointer opens nothing. A card
 // opened by resting goes again 0.3s after the pointer leaves the link and the card (and its views),
 // unless its field was clicked. A
@@ -52,7 +56,10 @@ import { projectOfPath } from "../../../shared/workspace-address.mjs";
 // the list, a document's if it holds it (shared/page-address.mjs addressOn), there on this server,
 // another program's if not, in a new tab as any web address (followElsewhere); a middle click, or Ctrl
 // or ⌘ held, opens it in a tab of its own, a middle click behind the page, which the browser leaves to
-// links outside editable text. The press stays the browser's, so a drag
+// links outside editable text; in a workbench (use.tabs: the desktop app's and, from 0.5.2, the browser's) a document's tab is one
+// of the workbench's, and Alt held opens it in the split's other side. On a local folder's page a link to something of its folder
+// (a page block, a relative address) brings no card on resting but a peek of what it leads to (./peek.mjs), whose 编辑链接 opens
+// this card on it. The press stays the browser's, so a drag
 // in a link selects its text, and the click that ends it opens nothing, nor does a Shift click (a
 // drag from which selects on as over any text), the second click of a double click, or the press
 // that closes something open: this card being filled in, a formula's editor, a menu or a picker. Its
@@ -85,7 +92,7 @@ const STYLE = `
     box-shadow: var(--ge-shadow-card);
     font: 14px/1.2 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
-  .ge-link[data-views] { width: 346px; }
+  .ge-link:is([data-views], [data-address]) { width: 346px; }
   .ge-link-field { display: flex; align-items: center; flex: 1; min-width: 0; height: 28px; margin-right: 4px; padding: 3px 6px; border-radius: var(--ge-r-ctl); background: var(--ge-field); box-shadow: 0 0 0 1px var(--ge-edge); cursor: text; }
   .ge-link-field:focus-within { box-shadow: inset 0 0 0 1px var(--ge-focus), 0 0 0 1px var(--ge-focus); }
   .ge-link-field:last-child { margin-right: 0; }
@@ -114,7 +121,7 @@ const LEAVE = 300; // a card opened by resting goes this long after the pointer 
 const DRAGGED = 4; // a pointer released this far from its press has dragged, not clicked
 const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>';
 
-let use = null; // { say, recordStep, hideFormatBar, active, served(file), closing(), slug, own(): this page, as pages.mjs readPages takes it, reveal(id), go(place, href), subpage(title): a new page under this one, the answer's report, null where it has none, note(title): a Markdown page's new note under it ({ title, ref }: subpage.mjs), null where it has none, folderLink(href, target, link, tab): a folder's page's link to another document of its folder followed (2b; a page block's target's Native ID beside it, 3e; `tab`: in a tab of the workbench's), or none, tabs(): the workbench's window opens documents in tabs of its own (the desktop app's, TB3) }
+let use = null; // { say, recordStep, hideFormatBar, active, served(file), closing(), slug, own(): this page, as pages.mjs readPages takes it, reveal(id), go(place, href), subpage(title): a new page under this one, the answer's report, null where it has none, note(title): a Markdown page's new note under it ({ title, ref }: subpage.mjs), null where it has none, folderLink(href, target, link, tab): a folder's page's link to another document of its folder followed (2b; a page block's target's Native ID beside it, 3e; `tab`: in a tab of the workbench's, "side" its split's other side), or none, tabs(): the workbench's window opens documents in tabs of its own (the desktop app's, TB3; the browser's too from 0.5.2) }
 
 export function connectLinks(editor) {
   use = editor;
@@ -126,7 +133,8 @@ export function connectLinks(editor) {
   // are open).
   document.addEventListener("mouseover", (event) => {
     const rested = use.active() && !event.buttons ? linkOf(event.target) : null;
-    const link = rested && !isPageChip(rested) ? rested : null; // a page block has no card
+    // A page block has no card; a link a peek is brought by (./peek.mjs: one to something of a local folder's) has the peek's.
+    const link = rested && !isPageChip(rested) && !peekable(rested) ? rested : null;
     clearTimeout(hoverTimer);
     reached = null;
     if (linkBox && !linkBox.pinned && (linkBox.held || link === linkBox.link || linkBox.node.contains(event.target) || viewsHold(event.target))) return;
@@ -197,6 +205,39 @@ export function connectLinks(editor) {
   document.addEventListener("compositionend", compositionEnded, true);
   addEventListener("scroll", () => { if (linkBox) linkBox.paint(); }, { passive: true, capture: true });
   addEventListener("resize", () => { if (linkBox) linkBox.paint(); });
+  // A local folder's page (0.5.2 双链, ./peek.mjs; nothing elsewhere): resting on a link of its to something of the folder (a page
+  // block, a relative address: a Gallery document's links; a Markdown page's the folder's follower takes first, folder-links.mjs)
+  // brings a peek of it. Its 打开 follows the link as a click does (Ctrl/⌘ a tab of its own, Alt the side), its 编辑链接 opens this
+  // card on an editable link of the text (not a page block's: no card); none while this card, a menu or a picker stands open.
+  startPeek({
+    slug: use.slug,
+    find: peekTarget,
+    open: (found, intent) => follow(hrefOf(found.node), intent, found.node.getAttribute("data-doc-target"), found.node),
+    edit: (node) => (use.active() && linkOf(node) === node && !isMention(node) && can(editable(node), "links") ? () => editLinkAt(node) : null),
+    blocked: () => Boolean(linkBox) || use.closing() || !use.active(),
+    tabs: () => Boolean(use.tabs?.()),
+    say: (...said) => use.say(...said),
+  });
+}
+
+// A link of the page a peek is brought by (./peek.mjs): one in `main` to something of the folder (a page block with its target's
+// Native ID, any other of a relative address), not one to save, nor a gray 链接 left empty.
+function peekTarget(node) {
+  const link = node.closest("main a[href]");
+  if (!link || link.hasAttribute("download") || link.hasAttribute("data-ge-empty")) return null;
+  const href = (link.getAttribute("data-ge-href") ?? hrefOf(link)).trim();
+  if (!localHref(href)) return null;
+  const target = link.getAttribute("data-doc-target");
+  return { node: link, query: { href, ...(target ? { target } : {}) }, from: null, words: link.textContent.trim() };
+}
+
+// A peek's 编辑链接: this card on the link, its field taking the focus (as Ctrl+K on it).
+function editLinkAt(link) {
+  const host = editable(link);
+  if (!host || !link.isConnected) return;
+  const range = document.createRange();
+  range.selectNode(link);
+  showCard(host, range, link, true);
 }
 
 // ---------- the link card ----------
@@ -375,18 +416,20 @@ function showEntry(host, range, link) {
 
 function showCard(host, range, link, focus, fresh = null) {
   closeLink(false);
+  closePeek();
   use.hideFormatBar();
   if (link?.classList.contains(DIALOG_TRIGGER) && !fresh) return showEntry(host, range, link);
   const asksPage = fresh?.chip.getAttribute("data-ge-empty") === "page";
   const asksNote = Boolean(fresh?.subpage);
   const input = element("input", { type: "text", placeholder: asksNote ? t("输入子页面标题") : asksPage ? t("输入页面标题") : t("输入链接或页面标题"), "aria-label": asksNote ? t("子页面标题") : asksPage ? t("页面标题") : t("链接地址"), spellcheck: "false" });
-  // A link to a document shows its title, once the list is read (a local folder's: a path from its folder to one, 5a-L).
-  const toPage = link ? wholeAddress(hrefOf(link)) ?? leadsToDocument(hrefOf(link), use.slug) : null;
-  input.value = link && !toPage ? hrefOf(link) : "";
+  // A link there is: its address as its file writes it, shown (address.mjs shownAddress; 0.5.2: a document's title before), what
+  // the card holds as `shown` (fieldHref: left as it is, the file's own address stands).
+  input.value = link ? shownAddress(hrefOf(link)) : "";
   // 复制链接 and 移除链接 only for a link there is: a new one's field takes the card's width.
   const tools = link ? [tool(t("复制链接"), ICONS.copy, () => copyLink(input.value, link)), tool(t("移除链接"), ICONS.trash, () => setLink(null))] : [];
   const views = link && hasViews(link) ? viewButton(link) : null;
   const node = element("div", { class: "ge-link", role: "dialog", "aria-label": t("链接") }, element("label", { class: "ge-link-field" }, input), ...tools);
+  if (link) node.setAttribute("data-address", "");
   if (views) {
     node.setAttribute("data-views", "");
     node.append(element("div", { class: "ge-link-sep", role: "separator" }), views);
@@ -460,12 +503,13 @@ function showCard(host, range, link, focus, fresh = null) {
     input.select();
     paint();
   }
-  if (toPage) readList(box).then(() => {
-    if (linkBox !== box || input.value) return;
-    input.value = box.shown = linkTitle(box.workspace ?? heldList(), hrefOf(link)) || hrefOf(link);
-    if (document.activeElement === input) input.select();
-  });
+  // A local address (a path, file:, a drive's) with its file's name in sight: the field scrolled to its end (Ctrl+K's select()
+  // does it in Chrome, a card opened by resting has no focus); a web address from its start.
+  if (link && localAddress(input.value)) input.scrollLeft = input.scrollWidth;
 }
+
+// Whether `href` is a local address: none of a scheme of the web's (http:, mailto:…), no #<block id> of this page.
+const localAddress = (href) => /^(?:file:|[a-z]:[\\/])/i.test(href) || (!/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("#") && !href.startsWith("//"));
 
 // The list of pages, read once for each opening of the card (for what is typed in its field, or the
 // title of the page it is about); what was typed before it came is looked for then, as it was typed
@@ -514,7 +558,7 @@ async function enterField(box) {
   box.entered = false;
   if (linkBox !== box) return;
   const value = box.input.value.trim();
-  if (box.link && value === box.shown) return setLink(value);
+  if (box.link && value === box.shown.trim()) return setLink(value);
   if (!results?.isOpen) search(box); // what a paste did not look for
   if (results?.isOpen && results.hasChoice) return void results.choose();
   if (box.asksPage) return enterPage(box, value);
@@ -596,10 +640,6 @@ function viewButton(link) {
   return button;
 }
 
-// The title of the page a link of this document's file leads to (`href` as written), of `list` or of its trash, or null. A local
-// folder's by its path from the folder (5a-L: pages.mjs pastedPage), which an old workspace's reading beside /<slug>/doc.html loses.
-const linkTitle = (list, href) => (onFolderPage() ? pastedPage(list, href, null, use.slug)?.title ?? null : titleIn(list, fromFile(href, use.slug, location.origin)));
-
 // What the link leads to, as an address that opens it from anywhere (a document's, a block's), else as it stands. A local
 // folder's link to a document by the list (5a-L: its path from the folder, pages.mjs folderAddress).
 function copyLink(value, link) {
@@ -627,20 +667,24 @@ const listed = (href) => (href && !href.startsWith("#") ? placeIn(listOf(), href
 // title, the title of a page in the trash, else the address.
 const wordsFor = (href, page) => page?.title ?? (href && titleIn(listOf(), href)) ?? href;
 
-// The href of what is typed in the card (links/address.mjs typedHref), "" for an empty field, null
-// for what is no address or is unsafe; the address of a document of the workspace as a file writes it
-// (one on another server only if the list holds it, pages.mjs placeIn, for it may be another program's,
-// and a click asks the list; so is a workbench's address, which only the list reads).
+// The href of what is typed in the card (links/address.mjs typedHref; on a local folder's page a path written alone too,
+// typedPath, as typed), "" for an empty field, null for what is no address or is unsafe; the address of a document of the
+// workspace as a file writes it (one on another server only if the list holds it, pages.mjs placeIn, for it may be another
+// program's, and a click asks the list; so is a workbench's address, which only the list reads).
 export function normalizeHref(value) {
   const href = value.trim();
   if (unsafe(href)) return null;
-  const typed = typedHref(href);
+  const typed = typedHref(href) ?? (use && onFolderPage() ? typedPath(href) : null);
   const place = listed(typed) ?? (use && elsewhere(typed, location.origin) ? null : pageAddress(typed));
   return place ? fileLink(place, use?.slug) : typed;
 }
 
-// The href of what the card's field says for `link`: what the field was given for it stands.
-const fieldHref = (value, link) => (link && value.trim() === linkBox?.shown ? hrefOf(link) : normalizeHref(value));
+// The href of what the card's field says for `link`: what the field was given for it stands (both trimmed: a file's href with a
+// space at its end, shown so, is left as it is), anything else written as this page writes a link (written).
+const fieldHref = (value, link) => (link && typeof linkBox?.shown === "string" && value.trim() === linkBox.shown.trim() ? hrefOf(link) : written(normalizeHref(value)));
+
+// An href as this page writes one: a Markdown page's spaces %20 (address.mjs plainHref, as "@" and "[[" write them).
+const written = (href) => plainHref(href, pageProfile()?.name === "markdown");
 
 /** Keep what the card's field says (`null`: take the link away) and close the card; `restore`: the
  * selection goes back to the text (not after a press elsewhere, which puts the caret there). */
@@ -654,7 +698,7 @@ export function setLink(value, restore = true) {
 }
 
 // A page chosen from the list (a row, Enter): the link leads to it.
-const keepPage = (page, restore = true) => keep(fileLink(page, use.slug), restore, page);
+const keepPage = (page, restore = true) => keep(written(fileLink(page, use.slug)), restore, page);
 
 // The link leads to `href` (`page`: the document of the list it is an address of), the card closing.
 function keep(href, restore, page) {
@@ -824,10 +868,10 @@ function selectionNow() {
 
 // Whether a click on a link in the text is one that opens it: not the end of a drag in it (a pointer
 // moved, or a selection the press made: a selection it came down on stands until after the click,
-// and a press on a whole touches none), not a Shift or Alt click, not the second click of a double
-// click, not the press that closed something open.
+// and a press on a whole touches none), not a Shift click nor an Alt click but in a workbench (the side), not the second
+// click of a double click, not the press that closed something open.
 function opens(event) {
-  if (event.shiftKey || event.altKey || event.detail > 1) return false;
+  if (event.shiftKey || (event.altKey && !use.tabs?.()) || event.detail > 1) return false;
   if (!press || event.detail === 0) return true;
   if (press.keeps || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAGGED) return false;
   return getSelection().isCollapsed || selectionNow().every((part, index) => part === press.selection[index]);
@@ -852,11 +896,14 @@ const fileOfLink = (href) => {
 // doc.html beside it is this document: a document's address there, with `tab` in a tab of its own, a
 // workbench at its link, by the list held (an id, with none, opens it all the same); a file of the
 // report's folder (assets/<file>; a folder's document's path, fileOfLink) in a new tab, where the preview serves it, and any other address too.
-// In a window that opens documents in tabs of its own (the desktop app's: use.tabs, which the workbench's keys told; TB3) a document's
-// `tab` is one of those, asked of the workbench as a click asks it to go there (use.go's and use.folderLink's `tab`: the session's open),
-// never a window of the page's; a web address and a file still open where they did.
+// In a window that opens documents in tabs of its own (use.tabs, which the workbench's keys told: the desktop app's, TB3, and the
+// browser's, 0.5.2) a document's `tab` is one of those, asked of the workbench as a click asks it to go there (use.go's and
+// use.folderLink's `tab`: the session's open), never a window of the page's; `tab` "side" (Alt) the split's other side there, a plain
+// click's elsewhere; a web address and a file still open where they did.
 function follow(href, tab, docTarget = null, link = null) {
-  const inTabs = tab && Boolean(use.tabs?.());
+  const tabs = Boolean(use.tabs?.());
+  if (tab === "side" && !tabs) tab = false;
+  const inTabs = tab && tabs ? tab : false;
   // A folder's document (its rule the relative one: a folder's Gallery page, 2b): a link to another document of its folder (a path
   // to a .md, an .html, a .csv…) is the folder's to resolve and open in Gallery (use.folderLink: the folder runtime's resolve, the
   // workbench's open; one out of the folder, or of a file opened by itself, said so), never a tab of the page. So is a page
@@ -868,7 +915,7 @@ function follow(href, tab, docTarget = null, link = null) {
     if (docTarget || (target && documentTarget(target))) {
       // With a key held or by the middle button, a tab of its own: a workbench at its address, as the list knows it (5a-L); one the
       // list does not hold (not read yet, gone, one of several copies) is the folder's to resolve, here.
-      if (inTabs) return void use.folderLink(href, docTarget, link, true);
+      if (inTabs) return void use.folderLink(href, docTarget, link, inTabs);
       const whole = tab ? folderAddress(heldList(), href, docTarget, use.slug) : null;
       return void (whole ? openTab(whole) : use.folderLink(href, docTarget, link));
     }
@@ -906,7 +953,7 @@ export function followLink(event, link) {
   else if (link.hasAttribute("data-doc-gone")) sayGone(link);
   else if (targetOf(link) instanceof HTMLDialogElement) openEntry(link, event);
   else if (anchorOf(link) !== null) use.reveal(anchorOf(link));
-  else if (leadsAway(link)) follow(hrefOf(link), event.ctrlKey || event.metaKey, link.getAttribute("data-doc-target"), link);
+  else if (leadsAway(link)) follow(hrefOf(link), linkIntent(event, Boolean(use.tabs?.())), link.getAttribute("data-doc-target"), link);
 }
 
 // A click on a link of the page outside editable text (a block the page does not edit, a card an
@@ -921,11 +968,14 @@ export function followLink(event, link) {
 // target is read as none, as 演示视图 reads it (5a-Q): _top or _parent would take the workbench away, _self or a frame's name
 // the page, so an anchor with one is the editor's to go to too (its block, an element's id, #top, or said gone). An image map's
 // area (<map><area href target>, wherever its map stands: the picture that names it is the page's) is such a link too (5a-Q).
-// In a window that opens documents in tabs of its own (use.tabs, TB3) a click with Ctrl or ⌘ held, and the middle button (auxclick), are
-// the editor's too, as on a link in the text: a document in a tab of the workbench's (follow's `tab`), a web address where it went.
+// In a window that opens documents in tabs of its own (use.tabs: the desktop app's, TB3, and the browser's, 0.5.2) a click with Ctrl or
+// ⌘ held, and the middle button (auxclick), are the editor's too, as on a link in the text: a document in a tab of the workbench's
+// (follow's `tab`), a web address where it went; one with Alt held (no other key) the split's other side.
 function followOutside(event) {
-  const inTab = Boolean(use.tabs?.()) && !event.shiftKey && !event.altKey && (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey)));
-  if (!use.active() || event.defaultPrevented || ((event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) && !inTab)) return;
+  const tabs = Boolean(use.tabs?.());
+  const inTab = tabs && !event.shiftKey && !event.altKey && (event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey)));
+  const side = tabs && event.button === 0 && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+  if (!use.active() || event.defaultPrevented || ((event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) && !inTab && !side)) return;
   const link = event.target.closest?.("main a[*|href], area[href]");
   if (!link || link.matches("[download]") || (link.hasAttribute("target") && browserTarget(link))) return;
   if (link.matches("[*|href='']")) return event.preventDefault();
@@ -937,7 +987,7 @@ function followOutside(event) {
   event.preventDefault();
   if (event.detail > 1 || press?.keeps) return;
   if (anchor !== null) use.reveal(anchor || "top");
-  else follow(href, inTab, link.getAttribute("data-doc-target"), link);
+  else follow(href, side ? "side" : inTab, link.getAttribute("data-doc-target"), link);
 }
 
 // ---------- an input method over a link ----------

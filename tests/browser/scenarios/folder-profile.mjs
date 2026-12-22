@@ -5,21 +5,31 @@ import { addByCommand } from "./folder-sidebar.mjs";
 
 // A local folder's Markdown page offers what Markdown writes and nothing else (stage P2b: docs/editor.md "Profiles",
 // docs/folders.md "Editing"). folderProfileMenus: "/" offers Markdown's blocks and 公式 and 链接 alone, the block menu
-// turns a block into them and has no 颜色, 对齐与缩进 or 分区与分栏, the format bar is bold, italic, strikethrough, a
-// link and 批注, code and a formula in 更多 (no underline, no colors; Ctrl+U said and doing nothing), a block dragged to another's edge goes
+// turns a block into them and has no 颜色 or 分区与分栏 (对齐与缩进 since 052-md-align), the format bar is bold, italic, strikethrough,
+// code and a formula, 链接, 批注, 文字颜色 and 下划线 in 更多 (052-md-marks: Ctrl+U an underline, <u>; a color <span style>), a block dragged to another's edge goes
 // above or below it (no columns); a table has a Gallery document's looks (md-blocks, 2026-12-13: its column menu's 标题列,
 // 颜色, 对齐 and widths, its cells' bar's color and alignment, its block menu's 对齐, 标题列, 一键优化, 均分列宽 and
-// 铺满正文宽度), but no 标题行 and no merging (what no GFM table holds): a column colored blue written as the file's note of
-// its tables' looks (src/formats/markdown/table-looks.mjs), the table's own lines as they were, the color there again
-// when the page opens again. folderProfilePaste: blocks copied on a Gallery document (a callout, a row of columns, a paragraph with colors,
-// an underline) and another program's HTML (a disclosure, a colored word, a superscript, a merged cell) pasted degraded,
-// the .md holding no HTML. folderProfileWrites: an address typed saved and shown as its link; a to-do list turned bullets
+// 铺满正文宽度) and, since 052-md-table-merge, its 标题行 and merging: a column colored blue written as the file's note of
+// its tables' looks (src/formats/markdown/table-looks.mjs), the table's own lines as they were; two cells merged from the
+// cells' bar (their words in the first, the slot it covers an empty cell of the file's, the merge the note's), made separate
+// again (Esc in it, 拆分单元格), the header row switched off from the block menu (the note's alone, the table's lines as they
+// were); the color, no header row there again when the page opens again. folderProfilePaste: blocks copied on a Gallery
+// document (a callout, a row of columns, a paragraph with colors, an underline, a table of a merged cell and no header row:
+// those two kept, the note's) and another program's HTML (a disclosure, a colored word, a superscript, a merged cell:
+// spread by the import, as in a Gallery document) pasted degraded, the .md holding no HTML but the disclosure's (GitHub's
+// <details> since 0.5.2's notes 6.5) and the underline and the colors of words (052-md-marks: <u>, <mark>, <span style>; the
+// paragraph's own color gone). folderProfileWrites: an address typed saved and shown as its link; a to-do list turned bullets
 // saved with no tick. folderProfileCodeMarks: bold over words and half an inline code taking the whole code; Ctrl+B at a caret
-// inside a code and letters typed there, the caret staying after them.
+// inside a code and letters typed there, the caret staying after them. folderAlign (052-md-align, 0.5.2's notes 6.5): a paragraph's
+// and a heading's alignment and indent, a run of one look written in one <div align="center" style="margin-left: 2em">.
 
-// 高亮块 among them since md-highlight (2026-12-17: `> [!highlight] 💡`, a page of no vault's).
-const OFFERED = ["paragraph", "heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "bullets", "numbers", "todo", "quote", "code", "math", "table", "divider", "image", "githubAlert", "highlight"];
-const LEFT_OUT = ["note", "details", "flowchart", "sheets", "database", "file", "bookmark", "embed"];
+// 高亮块 among them since md-highlight (2026-12-17: `> [!highlight] 💡`, a page of no vault's); 折叠列表 since 0.5.2's notes 6.5
+// (GitHub's `<details>`).
+// (附件, 网页书签 and 嵌入 since 052-md-links: a link with <!-- gallery:file|bookmark|embed --> after it.)
+// 可视化块 since 0.5.2's md-visual-blocks (052-visual-edit, 09d58202d: `visual` in profiles.mjs BASE, a code block of the language
+// gallery, a fence ```gallery): the "/" menu and 在下方新建 offer it right after 代码块, in a vault too.
+const OFFERED = ["paragraph", "heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "bullets", "numbers", "todo", "quote", "code", "visual", "math", "table", "divider", "image", "callout", "highlight", "details", "file", "bookmark", "embed"];
+const LEFT_OUT = ["note", "flowchart", "sheets", "database"];
 const label = (type) => TYPE_INFO[type].label;
 
 // A folder of notes beside the studio's workspace, registered, its note.md's page opened on its own (the editor started).
@@ -34,13 +44,15 @@ async function openNote(t, { openHome, workbenchPost }, text) {
   const address = `${new URL(t.home()).origin}/~${folder.id}/generated/${doc}.html`;
   await t.page.goto(address, { waitUntil: "load" });
   await t.ready();
-  return { file: () => fs.readFile(path.join(root, "note.md"), "utf8"), address };
+  return { file: () => fs.readFile(path.join(root, "note.md"), "utf8"), address, folder };
 }
 
 const visibleLabels = (t, selector) => t.page.evaluate((selector) => [...document.querySelectorAll(selector)].filter((node) => node.getClientRects().length > 0).map((node) => node.getAttribute("aria-label") ?? node.textContent), selector);
 const cards = (t) => t.page.evaluate(() => document.querySelectorAll(".ge-conflict").length);
 // Whether Markdown holds an HTML tag (an autolink's <https://…> is none).
 const holdsHtml = (text) => /<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?\/?>/i.test(text);
+// `text` without the marks a Markdown page writes as HTML (052-md-marks): <u>, <mark>, <span style="color|background-color: #…">.
+const marksAside = (text) => text.replace(/<\/?(?:u|mark)>|<span style="(?:color|background-color): #[0-9a-f]{6}">|<\/span>/g, "");
 
 // The words `part` of the block holding `text` selected (the format bar comes).
 async function selectWords(t, text, part) {
@@ -216,25 +228,26 @@ export async function folderProfileMenus(t, context) {
   const { file, address } = await openNote(t, context, MENUS);
   t.check(await page.evaluate(() => document.documentElement.getAttribute("data-ge-profile")) === "markdown", "the page's profile: Markdown's");
 
-  // "/" at a paragraph's end: Markdown's blocks to make below it, 公式, 链接, 脚注 (a footnote, 2026-12-06) and 子页面 (a new note's
-  // link, S4 of the subpages'); nothing else (no 页面: no page block).
+  // "/" at a paragraph's end: Markdown's blocks to make below it, 公式, 链接, 脚注 (a footnote, 2026-12-06), 子页面 (a new note's
+  // link, S4 of the subpages') and 页面 (a page block, `[其他](其他.md)<!-- gallery:mention -->` since 052-md-links); nothing else.
   await t.caret("第二段文字", { where: "end" });
   await t.type("/");
   await page.waitForSelector(".ge-pop-row", { visible: true, timeout: 5000 });
   const rows = await visibleLabels(t, ".ge-pop-row .ge-pop-label");
-  const allowed = new Set([...OFFERED.map(label), "公式", "链接", "脚注", "子页面"]);
+  const allowed = new Set([...OFFERED.map(label), "公式", "链接", "脚注", "子页面", "页面"]);
   t.check(rows.length > 0 && rows.every((row) => allowed.has(row)), "\"/\" offers what Markdown writes alone", JSON.stringify(rows));
   t.check(OFFERED.filter((type) => type !== "paragraph").every((type) => rows.includes(label(type))), "every block Markdown writes among them", JSON.stringify(rows));
-  t.check(!rows.includes("页面") && LEFT_OUT.every((type) => !rows.includes(label(type))), "no 折叠列表, 小字, 页面… (its 提示块 GitHub's alert, stage P2e)", JSON.stringify(rows));
+  t.check(LEFT_OUT.every((type) => !rows.includes(label(type))), "no 小字… (its 提示块 Gallery's, of no type or GitHub's five: 0.5.2; 折叠列表 offered since 0.5.2's notes 6.5)", JSON.stringify(rows));
   await t.press("Escape");
   await t.press("Backspace");
 
-  // The block menu: its grid Markdown's types alone, no 颜色, 对齐与缩进 or 分区与分栏; 在下方新建's blocks Markdown's.
+  // The block menu: its grid Markdown's types alone, no 颜色 or 分区与分栏 (对齐与缩进 since 052-md-align: a run's <div align>);
+  // 在下方新建's blocks Markdown's.
   const menu = await openBlockMenu(t, "main p");
   const types = menu.filter((row) => row.type).map((row) => row.text);
   const own = menu.filter((row) => !row.type).map((row) => row.text);
   t.check(types.length > 0 && types.every((type) => allowed.has(type)), "the handle's grid: Markdown's types alone", JSON.stringify(types));
-  t.check(!own.some((row) => /^(颜色|对齐与缩进|分区与分栏)/.test(row)), "no 颜色, 对齐与缩进 or 分区与分栏", JSON.stringify(own));
+  t.check(!own.some((row) => /^(颜色|分区与分栏)/.test(row)) && own.some((row) => row.startsWith("对齐与缩进")), "no 颜色 or 分区与分栏; 对齐与缩进", JSON.stringify(own));
   const below = await page.evaluateHandle(() => [...document.querySelectorAll(".ge-pop-row")].find((node) => node.textContent.startsWith("在下方新建")));
   const box = await below.boundingBox();
   await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 3 });
@@ -245,18 +258,24 @@ export async function folderProfileMenus(t, context) {
   await page.keyboard.press("Escape");
   await t.sleep(150);
 
-  // The format bar: the marks Markdown has, seven buttons and 更多 (链接 and 批注 in it: the user's 2026-12-18, 代码 and 公式 on the bar), no underline or colors.
+  // The format bar: the marks Markdown has, seven buttons and 更多 (链接 and 批注 in it: the user's 2026-12-18, 代码 and 公式 on the bar;
+  // 文字颜色 and 下划线 at its end since 052-md-marks).
   await selectWords(t, "第一段文字", "第一段");
   const tools = await page.evaluate(() => [...document.querySelectorAll(".ge-format:not(.ge-cell-bar) .ge-format-box .ge-tool")].filter((node) => node.getClientRects().length > 0).map((node) => node.dataset.tool));
   t.check(tools.join() === "brush,bold,italic,strike,clear,code,formula,more", "the format bar: Markdown's marks alone", tools.join());
   await clickControl(t, '.ge-format .ge-tool[data-tool="more"]');
   const more = await page.evaluate(() => [...document.querySelectorAll(".ge-format:not(.ge-cell-bar) .ge-more .ge-more-item")].filter((node) => node.getClientRects().length > 0).map((node) => node.dataset.tool));
-  t.check(more.join() === "link,annotate", "its 更多: 链接, 批注", more.join());
+  t.check(more.join() === "link,annotate,color,underline", "its 更多: 链接, 批注, 文字颜色, 下划线", more.join());
   await page.keyboard.press("Escape");
   await selectWords(t, "第一段文字", "第一段");
-  // Ctrl+U: said, nothing done.
+  // Ctrl+U: an underline, the file's <u> (052-md-marks); again, gone.
   await t.combo("Control", "u");
-  t.check((await t.status()).includes("没有这种格式") && await page.evaluate(() => !document.querySelector("main u")), "Ctrl+U: said, no underline", await t.status());
+  await t.settle();
+  t.check(await page.evaluate(() => document.querySelector("main u")?.className) === "doc-underline-plain doc-underline-thin" && (await file()).includes("<u>第一段</u>"), "Ctrl+U: an underline, <u> in the file", await file());
+  await selectWords(t, "第一段文字", "第一段");
+  await t.combo("Control", "u");
+  await t.settle();
+  t.check(await page.evaluate(() => !document.querySelector("main u")) && !(await file()).includes("<u>"), "Ctrl+U again: gone", await file());
   // Italic from its button: written.
   await clickControl(t, '.ge-format .ge-tool[data-tool="italic"]');
   await t.settle();
@@ -286,10 +305,10 @@ export async function folderProfileMenus(t, context) {
   t.check(colored.startsWith(before) && /^\n<!-- gallery\n\{"table":1,"head":\["甲","乙"\],"cells":\{"0,0":"\+doc-highlight-blue -doc-highlight-gray","1,0":"\+doc-highlight-blue","2,0":"\+doc-highlight-blue"\}\}\n-->\n$/.test(colored.slice(before.length)), "the column's color: the note at the file's end after a blank line, every byte before it as it was", colored);
   await page.keyboard.press("Escape");
   await t.sleep(150);
-  // Its cells' bar: color and alignment, no merging.
+  // Its cells' bar: color, alignment and merging (052-md-table-merge).
   const center = (words) => page.evaluate((words) => { const r = [...document.querySelectorAll("main .doc-table td")].find((node) => node.textContent === words).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, words);
   const a = await center("一");
-  const b = await center("四");
+  const b = await center("二");
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
@@ -297,25 +316,80 @@ export async function folderProfileMenus(t, context) {
   await page.mouse.up();
   await page.waitForSelector(".ge-cell-bar:not([hidden])", { timeout: 5000 });
   const bar = await page.evaluate(() => [...document.querySelectorAll(".ge-cell-bar .ge-format-box .ge-tool")].filter((node) => !node.hidden && node.getClientRects().length > 0).map((node) => node.dataset.tool));
-  t.check(bar.includes("color") && bar.includes("align") && !bar.includes("merge"), "the cells' bar: color and alignment, no merging", bar.join());
+  t.check(bar.includes("color") && bar.includes("align") && bar.includes("merge"), "the cells' bar: color, alignment and merging", bar.join());
+  // 合并单元格: their words in the first (a line break between), the slot it covers an empty cell of the file's, the merge the
+  // note's; every line before the table's row as it was.
+  const tableLines = (text) => text.slice(text.indexOf("| 甲 |"), text.indexOf("\n\n<!-- gallery"));
+  await clickControl(t, '.ge-cell-bar .ge-tool[data-tool="merge"]');
+  await waitFor(t, async () => (await file()).includes('"merged"'), 8000);
+  const merged = await file();
+  t.check(tableLines(merged) === "| 甲 | 乙 |\n|---|---|\n| 一<br>二 |  |\n| 三 | 四 |" && /"merged":\{"1,0":\[1,2\]\}/.test(merged) && merged.startsWith(before.slice(0, before.indexOf("| 甲 |"))), "two cells merged: the words in the first, the slot it covers empty, the merge the note's", merged);
+  t.check(await page.evaluate(() => document.querySelector("main .doc-table td[colspan='2']")?.textContent === "一二"), "the merged cell on the page");
   await page.keyboard.press("Escape");
   await t.sleep(150);
-  // The table's block menu: 对齐, 标题列, 一键优化, 均分列宽, 铺满正文宽度; no 标题行.
+  // 拆分单元格 (Esc with the caret in it selects it): the words in its first cell, the merge gone from the note.
+  const inMerged = await page.evaluate(() => { const r = document.querySelector("main .doc-table td[colspan='2']").getBoundingClientRect(); return { x: r.left + 12, y: r.top + r.height / 2 }; });
+  await page.mouse.click(inMerged.x, inMerged.y);
+  await t.sleep(150);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('.ge-cell-bar:not([hidden]) .ge-tool[data-tool="merge"][aria-label="拆分单元格"]', { visible: true, timeout: 5000 });
+  await clickControl(t, '.ge-cell-bar .ge-tool[data-tool="merge"]');
+  await waitFor(t, async () => !(await file()).includes('"merged"'), 8000);
+  const split = await file();
+  t.check(tableLines(split) === "| 甲 | 乙 |\n|---|---|\n| 一<br>二 |  |\n| 三 | 四 |" && split.includes('"cells":'), "made separate again: the words in its first cell, the note its looks alone", split);
+  await page.keyboard.press("Escape");
+  await t.sleep(150);
+  // The table's block menu: 对齐, 标题列, 标题行, 一键优化, 均分列宽, 铺满正文宽度.
   const tableMenu = (await openBlockMenu(t, "main .doc-table")).filter((row) => !row.type).map((row) => row.text);
-  t.check(["对齐", "标题列", "一键优化", "均分列宽", "铺满正文宽度"].every((row) => tableMenu.some((text) => text.startsWith(row))) && !tableMenu.some((text) => text.startsWith("标题行")), "the table's block menu: a Gallery document's rows but 标题行", JSON.stringify(tableMenu));
+  t.check(["对齐", "标题列", "标题行", "一键优化", "均分列宽", "铺满正文宽度"].every((row) => tableMenu.some((text) => text.startsWith(row))), "the table's block menu: a Gallery document's rows, 标题行 among them", JSON.stringify(tableMenu));
+  // 标题行 off: the note's alone, every line of the table as it was.
+  const headerRow = await page.evaluate(() => { const node = [...document.querySelectorAll(".ge-pop .ge-pop-row")].find((row) => row.querySelector(".ge-pop-label")?.textContent === "标题行"); const r = node.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; });
+  await page.mouse.click(headerRow.x, headerRow.y);
+  await waitFor(t, async () => (await file()).includes('"headerRow":false'), 8000);
+  const off = await file();
+  t.check(off.startsWith(split.slice(0, split.indexOf("\n\n<!-- gallery"))) && !await page.evaluate(() => Boolean(document.querySelector("main .doc-table thead"))), "the header row off: the note's, the file's lines before it as they were", off);
   await page.keyboard.press("Escape");
   await t.sleep(150);
-  // Opened again: the column blue (read from the note), nothing refused.
+  // Opened again: the column blue (read from the note), no header row, nothing refused.
   await page.goto(address, { waitUntil: "load" });
   await t.ready();
   const blue = await page.evaluate(() => [...document.querySelectorAll("main .doc-table tr")].map((row) => row.cells[0].classList.contains("doc-highlight-blue")));
   t.check(blue.length === 3 && blue.every(Boolean), "opened again: the column blue", JSON.stringify(blue));
+  t.check(await page.evaluate(() => !document.querySelector("main .doc-table thead") && document.querySelector("main .doc-table tr").cells[0].localName === "td"), "opened again: no header row");
+  t.check(await cards(t) === 0, "nothing refused");
+
+  // 文字颜色 from 更多 (052-md-marks): red words a <span style> of the light red; blue then, the tag's value alone changed; a
+  // background a <span style> of its own, the yellow one a <mark>.
+  const pickColor = async (words, part, family, value) => {
+    await selectWords(t, words, part);
+    await clickControl(t, '.ge-format .ge-tool[data-tool="more"]');
+    await clickControl(t, '.ge-format .ge-more .ge-more-item[data-tool="color"]');
+    await page.waitForSelector(`.ge-swatch[data-family="${family}"][data-value="${value}"]`, { visible: true, timeout: 5000 });
+    await clickControl(t, `.ge-swatch[data-family="${family}"][data-value="${value}"]`);
+    await page.keyboard.press("Escape");
+    await t.settle();
+  };
+  const plainSecond = await file();
+  await pickColor("第二段文字", "第二段", "text", "red");
+  await waitFor(t, async () => (await file()).includes('<span style="color: #cf5148">第二段</span>文字。'), 8000);
+  t.check((await file()) === plainSecond.replace("第二段文字。", '<span style="color: #cf5148">第二段</span>文字。'), "文字颜色 红色: a <span style> of the light red, nothing else", await file());
+  t.check(await page.evaluate(() => document.querySelector("main .doc-text-red")?.textContent) === "第二段", "red on the page");
+  await pickColor("第二段文字", "第二段", "text", "blue");
+  await waitFor(t, async () => (await file()).includes("#387dc9"), 8000);
+  t.check((await file()) === plainSecond.replace("第二段文字。", '<span style="color: #387dc9">第二段</span>文字。'), "made blue: the tag's value alone", await file());
+  await pickColor("第三段文字", "文字", "highlight", "yellow");
+  await waitFor(t, async () => (await file()).includes("<mark>"), 8000);
+  t.check((await file()).includes("第三段<mark>文字</mark>。"), "a yellow background: <mark>", await file());
+  await page.goto(address, { waitUntil: "load" });
+  await t.ready();
+  t.check(await page.evaluate(() => [document.querySelector("main .doc-text-blue")?.textContent, document.querySelector("main .doc-highlight-yellow")?.textContent].join()) === "第二段,文字", "opened again: the colors read back");
   t.check(await cards(t) === 0, "nothing refused");
 }
 
 const COPIED = `<div class="doc-callout"><p>提示里的话</p></div>
     <div class="doc-columns"><div class="doc-column"><p>左栏的字</p></div><div class="doc-column"><p>右栏的字</p></div></div>
-    <p class="doc-text-red">红色的段落，<u>下划线</u>和<span class="doc-highlight-yellow">底色</span>，<strong>粗体</strong>留着</p>`;
+    <p class="doc-text-red">红色的段落，<u>下划线</u>和<span class="doc-highlight-yellow">底色</span>，<strong>粗体</strong>留着</p>
+    <div class="doc-table-wrap"><table class="doc-table"><tbody><tr><td colspan="2">两格合一</td></tr><tr><td>甲</td><td>乙</td></tr></tbody></table></div>`;
 
 export async function folderProfilePaste(t, context) {
   const { pageOf } = context;
@@ -343,17 +417,20 @@ export async function folderProfilePaste(t, context) {
   await paste(copied);
   await t.settle();
   const shown = await page.evaluate(() => ({
-    gallery: document.querySelectorAll("main .doc-callout, main .doc-columns, main .doc-column, main u, main [class*='doc-text-'], main span[class*='doc-highlight-']").length,
-    quote: document.querySelector("main blockquote")?.textContent.trim() ?? null,
-    alert: document.querySelector("main blockquote")?.getAttribute("data-md-alert") ?? null,
+    gallery: document.querySelectorAll("main .doc-columns, main .doc-column, main u, main [class*='doc-text-'], main span[class*='doc-highlight-']").length,
+    quote: document.querySelector("main .doc-callout")?.textContent.trim() ?? null,
+    alert: document.querySelector("main .doc-callout")?.getAttribute("data-callout") ?? "none",
     words: [...document.querySelectorAll("main p")].map((node) => node.textContent.trim()),
     bold: document.querySelector("main strong")?.textContent ?? null,
   }));
-  t.check(shown.gallery === 0 && shown.quote === "提示里的话" && shown.alert === "note", "the callout GitHub's alert (stage P2e), the columns and the colors gone from the page", JSON.stringify(shown));
+  t.check(shown.gallery === 2 && shown.quote === "提示里的话" && shown.alert === "none", "the callout a 提示块 of no type (0.5.2; GitHub's note from stage P2e), the columns and the paragraph's color gone from the page, its underline and background kept (052-md-marks)", JSON.stringify(shown));
   t.check(["左栏的字", "右栏的字", "红色的段落，下划线和底色，粗体留着"].every((words) => shown.words.includes(words)) && shown.bold === "粗体", "the columns' blocks and the paragraph's words, its bold kept", JSON.stringify(shown));
   let md = await file();
-  t.check(!holdsHtml(md), "the .md holds no HTML", md);
-  t.check(md.includes("> [!NOTE]\n> 提示里的话") && md.includes("左栏的字\n\n右栏的字") && md.includes("红色的段落，下划线和底色，**粗体**留着"), "the .md: an alert, the columns' paragraphs, the paragraph with its bold", md);
+  t.check(!holdsHtml(marksAside(md)), "the .md holds no HTML but the marks", md);
+  t.check(md.includes("> [!callout]\n> 提示里的话") && md.includes("左栏的字\n\n右栏的字") && md.includes("红色的段落，<u>下划线</u>和<mark>底色</mark>，**粗体**留着"), "the .md: a [!callout], the columns' paragraphs, the paragraph with its bold, underline and background", md);
+  // The table: its merged cell and its header row off kept (052-md-table-merge), GFM's slots, the note saying them.
+  t.check(md.includes("| 两格合一 |  |\n| --- | --- |\n| 甲 | 乙 |") && md.includes('{"table":1,"head":["两格合一",""],"merged":{"0,0":[1,2]},"headerRow":false}'), "the table: its merged cell and no header row, the note's", md);
+  t.check(await page.evaluate(() => { const table = document.querySelector("main .doc-table"); return Boolean(table) && !table.tHead && table.rows[0].cells.length === 1 && table.rows[0].cells[0].colSpan === 2; }), "on the page: merged, no header row");
   t.check(await cards(t) === 0, "nothing refused");
 
   // Another program's HTML (a web page's, Notion's): a disclosure, colors, an underline, a superscript, a merged cell.
@@ -365,12 +442,111 @@ export async function folderProfilePaste(t, context) {
   });
   await t.settle();
   md = await file();
-  t.check(!holdsHtml(md), "the .md holds no HTML still", md);
-  t.check(/- 折叠的标题\n\n {2}折叠里面的字/.test(md), "the disclosure a list's item holding its words", md);
-  t.check(md.includes("红字、下划线、x2"), "the colors, the underline and the superscript: their words", md);
+  t.check(!holdsHtml(marksAside(md).replace(/<\/?(?:details|summary)>/g, "")), "the .md holds no HTML still but the disclosure's and the marks", md);
+  t.check(md.includes("<details><summary>折叠的标题</summary>\n\n折叠里面的字\n\n</details>"), "the disclosure GitHub's <details>, its words in it (0.5.2's notes 6.5; a list's item before)", md);
+  t.check(md.includes("红字、<u>下划线</u>、x2"), "the underline kept (052-md-marks); the color (a web page's style, the import's none as in a Gallery document) and the superscript their words", md);
   t.check(/\| 合并的格 \|\s*\|/.test(md) && md.includes("| 左 | 右 |"), "the merged cell made separate cells", md);
-  t.check(await page.evaluate(() => !document.querySelector("main details, main sup, main u, main [colspan]")), "none of them on the page");
+  t.check(await page.evaluate(() => !document.querySelector("main sup") && document.querySelectorAll("main u").length === 2 && document.querySelectorAll("main details.doc-details").length === 1 && document.querySelectorAll("main [colspan]").length === 1), "the superscript not on the page, the underlines are, the disclosure a 折叠列表 (the merged cell the Gallery document's table's alone)");
   t.check(await cards(t) === 0, "nothing refused");
+}
+
+// A note whose second paragraph the file centres (a run of one block, 0.5.2's notes 6.5).
+const ALIGNED = "# 对齐\n\n第一段文字。\n\n<div align=\"center\">\n\n居中一段。\n\n</div>\n\n第三段文字。\n";
+
+// folderAlign (052-md-align): the run drawn centred, no container of it on the page; 对齐与缩进 › 居中对齐 on the paragraph before
+// it written into the run's <div> (one run), 增加缩进 on the one after it a <div style="margin-left: 2em"> of its own (one undo step
+// takes it off, the file's bytes as before); Enter at the end of the run's last paragraph a centred one, its words written in the
+// run; Backspace at its start its alignment off, written after the run's </div>; the last one indented then right-aligned, one
+// <div align style>, then deleted, gone with it; opened again, the same looks; nothing refused. A quote's own block menu has
+// neither 对齐与缩进 nor 颜色 there (a Gallery document's quote has its paragraphs' since 0.5.2: looksHeld, on a page of block
+// colors alone).
+export async function folderAlign(t, context) {
+  const { openBlockMenu, pickInMenu, waitFor } = context;
+  const { page } = t;
+  const { file, address, folder } = await openNote(t, context, ALIGNED);
+  const looks = () => page.evaluate(() => [...document.querySelectorAll("main > p, main > h2")].map((node) => {
+    const style = getComputedStyle(node);
+    return `${node.textContent}:${style.textAlign}:${style.marginLeft}`;
+  }));
+  const shownAt = (words) => page.evaluate((words) => {
+    const node = [...document.querySelectorAll("main > p")].find((each) => each.textContent === words);
+    return node ? { align: getComputedStyle(node).textAlign, indent: getComputedStyle(node).marginLeft, cls: node.className } : null;
+  }, words);
+  const drawn = await shownAt("居中一段。");
+  t.check(drawn?.align === "center" && drawn.cls.includes("doc-align-center"), "the run's paragraph drawn centred", JSON.stringify(drawn));
+  t.check(await page.evaluate(() => !document.querySelector("main .doc-md-raw, main div[align]")), "no container of it on the page, no HTML shown");
+
+  // 对齐与缩进 on the paragraph before the run (no 颜色 there): 居中对齐 writes it into the run.
+  const rows = (await openBlockMenu(t, "main > p")).filter((row) => !row.type).map((row) => row.text);
+  t.check(rows.some((row) => row.startsWith("对齐与缩进")) && !rows.some((row) => row.startsWith("颜色")), "a paragraph's block menu: 对齐与缩进, no 颜色", JSON.stringify(rows));
+  await pickInMenu(t, "对齐与缩进", "居中对齐");
+  const joined = "# 对齐\n\n<div align=\"center\">\n\n第一段文字。\n\n居中一段。\n\n</div>\n\n第三段文字。\n";
+  await waitFor(t, async () => (await file()) === joined, 8000);
+  t.check((await file()) === joined && (await shownAt("第一段文字。"))?.align === "center", "居中对齐: the paragraph in the run's <div>, centred", await file());
+
+  // 增加缩进 on the paragraph after it: a <div style="margin-left: 2em"> of its own, a level (two characters) in; undone.
+  await openBlockMenu(t, "main > p:last-of-type");
+  await pickInMenu(t, "对齐与缩进", "增加缩进");
+  const indented = `${joined.slice(0, joined.indexOf("第三段文字。"))}<div style="margin-left: 2em">\n\n第三段文字。\n\n</div>\n`;
+  await waitFor(t, async () => (await file()) === indented, 8000);
+  const inset = await shownAt("第三段文字。");
+  t.check((await file()) === indented && inset?.indent === "32px", "增加缩进: its own <div style>, 32px in", JSON.stringify({ file: await file(), inset }));
+  await t.combo("Control", "z");
+  await waitFor(t, async () => (await file()) === joined, 8000);
+  t.check((await file()) === joined, "one undo step: the file as before", await file());
+
+  // Enter at the end of the run's last paragraph: a centred one, typed, in the run.
+  await t.caret("居中一段", { where: "end" });
+  await t.press("Enter");
+  await t.type("新的一段");
+  const typed = joined.replace("居中一段。\n\n</div>", "居中一段。\n\n新的一段\n\n</div>");
+  await waitFor(t, async () => (await file()) === typed, 8000);
+  t.check((await file()) === typed && (await shownAt("新的一段"))?.align === "center", "Enter in the run: a centred paragraph, its words in the run", await file());
+
+  // Backspace at its start: its alignment off, the words staying, written after the run.
+  await t.caret("新的一段", { where: "start" });
+  await t.press("Backspace");
+  const out = joined.replace("</div>\n\n第三段文字。", "</div>\n\n新的一段\n\n第三段文字。");
+  await waitFor(t, async () => (await file()) === out, 8000);
+  t.check((await file()) === out && ["start", "left"].includes((await shownAt("新的一段"))?.align), "Backspace at its start: its alignment off, written after the run", JSON.stringify({ file: await file(), look: await shownAt("新的一段") }));
+
+  // The paragraph after it indented, then right-aligned (the page's classes in that order, the file's view the other), then
+  // deleted: gone from the file (the page's next commit on the view the write answered with).
+  await openBlockMenu(t, "main > p:last-of-type");
+  await pickInMenu(t, "对齐与缩进", "增加缩进");
+  const inset2 = out.replace("第三段文字。\n", '<div style="margin-left: 2em">\n\n第三段文字。\n\n</div>\n');
+  await waitFor(t, async () => (await file()) === inset2, 8000);
+  await openBlockMenu(t, "main > p:last-of-type");
+  await pickInMenu(t, "对齐与缩进", "右对齐");
+  const right = out.replace("第三段文字。\n", '<div align="right" style="margin-left: 2em">\n\n第三段文字。\n\n</div>\n');
+  await waitFor(t, async () => (await file()) === right, 8000);
+  const both = await shownAt("第三段文字。");
+  t.check((await file()) === right && both?.align === "right" && both.indent === "32px", "增加缩进, then 右对齐: one <div align style>", JSON.stringify({ file: await file(), both }));
+  await t.caret("第三段文字", { where: "end" });
+  await t.press("Escape");
+  await t.press("Backspace");
+  const gone = out.replace("\n\n第三段文字。\n", "\n");
+  await waitFor(t, async () => (await file()) === gone, 8000);
+  t.check((await file()) === gone, "then deleted: gone from the file, its <div> too", await file());
+
+  // Opened again: the same looks.
+  const before = await looks();
+  await page.goto(address, { waitUntil: "load" });
+  await t.ready();
+  t.check(JSON.stringify(await looks()) === JSON.stringify(before), "opened again: the same looks", JSON.stringify({ before, after: await looks() }));
+  t.check(await cards(t) === 0, "nothing refused");
+
+  // A quote of the folder's: its block menu as before (no 对齐与缩进, no 颜色), its second paragraph's 对齐与缩进 as ever.
+  await fs.writeFile(path.join(folder.root, "quote.md"), "# 引用\n\n> 引文一\n>\n> 引文二\n");
+  const quoteDoc = () => page.evaluate(async (id) => (await (await fetch(`/~${id}/__gallery/folder/tree?dir=`)).json()).documents.find((each) => each.path === "quote.md")?.id ?? null, folder.id);
+  await waitFor(t, async () => Boolean(await quoteDoc()), 8000);
+  await page.goto(`${new URL(address).origin}/~${folder.id}/generated/${await quoteDoc()}.html`, { waitUntil: "load" });
+  await t.ready();
+  const quoteRows = (await openBlockMenu(t, "main > blockquote", { dy: 10 })).filter((row) => !row.type).map((row) => row.text);
+  await page.keyboard.press("Escape");
+  const secondRows = (await openBlockMenu(t, "main > blockquote > p:last-child", { dy: 10 })).filter((row) => !row.type).map((row) => row.text);
+  await page.keyboard.press("Escape");
+  t.check(!quoteRows.some((row) => /^(对齐|颜色)/.test(row)) && secondRows.some((row) => row.startsWith("对齐与缩进")), "a quote on a Markdown page: no 对齐与缩进 or 颜色 of its own, its later paragraph's 对齐与缩进", JSON.stringify({ quoteRows, secondRows }));
 }
 
 export async function folderProfileWrites(t, context) {
@@ -498,4 +674,106 @@ export async function folderProfileCodeMarks(t, context) {
   const typedFile = await file();
   t.check(typedFile.endsWith("\n光标在 **`abxycdef`** 里面。\n"), "written **`…`** with the letters in place", typedFile);
   t.check(await cards(t) === 0, "still no card", await t.status());
+}
+
+// 在单元格内编辑列表和图片 (052-md-table-cells; docs/folders.md "A cell's lists and pictures"): a Markdown page's table cell
+// holds a list and a picture as GitHub and Obsidian both draw them there. The file's <ul><li>…</li></ul> and ![图](pic.png)
+// shown as the cell's list and picture (through the folder's file route); a word typed in an item written there alone, every
+// other byte as it was; "- " typed at a cell's start making it a list's item, written <ul><li>…</li></ul>; a picture file pasted
+// into the picture's cell uploaded beside the .md (assets/) and written ![](assets/image-….png) beside the other (the caret at the
+// cell's end goes before a picture there, as on a Gallery document's page); its right edge's bar dragged, its width written
+// <img src alt width>; opened again, all of it shown, nothing refused.
+export async function folderTableCells(t, context) {
+  const { waitFor, pngOf } = context;
+  const { page } = t;
+  const md = "# 单元格\n\n| 名称 | 说明 |\n|---|---|\n| 甲 | <ul><li>项一</li><li>项二 **粗**</li></ul> |\n| 乙 | 前面 ![图](pic.png) |\n\n尾段。\n";
+  const png = Buffer.from(pngOf(60, 30));
+  await fs.mkdir(path.join(t.root, "notes"), { recursive: true });
+  await fs.writeFile(path.join(t.root, "notes", "pic.png"), png);
+  const { file, address } = await openNote(t, context, md);
+  const shown = () => page.evaluate(() => ({
+    items: [...document.querySelectorAll("main .doc-table td ul > li")].map((node) => node.textContent),
+    pictures: [...document.querySelectorAll("main .doc-table td img")].map((img) => ({ src: img.getAttribute("src"), file: img.getAttribute("data-ge-src"), loaded: img.complete && img.naturalWidth > 0 })),
+  }));
+  await waitFor(t, async () => (await shown()).pictures.every((each) => each.loaded), 8000);
+  const first = await shown();
+  t.check(first.items.join("|") === "项一|项二 粗", "the file's list: the cell's list", JSON.stringify(first));
+  t.check(first.pictures.length === 1 && first.pictures[0].loaded && first.pictures[0].src.includes("/__gallery/folder/file/") && first.pictures[0].file === "pic.png", "the file's picture: the cell's, shown through the folder's file route", JSON.stringify(first));
+
+  // A word typed in an item: there alone.
+  await t.caret("项一", { after: "项一" });
+  await t.type("改");
+  await t.save();
+  await t.settle();
+  t.check((await file()) === md.replace("<li>项一</li>", "<li>项一改</li>"), "a word in an item: written there alone", await file());
+
+  // "- " at a cell's start: a list's item, written as HTML's list.
+  await t.caret("乙", { where: "start" });
+  await t.type("- ");
+  await t.type("首");
+  await t.save();
+  await t.settle();
+  const listed = md.replace("<li>项一</li>", "<li>项一改</li>").replace("| 乙 |", "| <ul><li>首乙</li></ul> |");
+  t.check((await file()) === listed, "\"- \" typed at a cell's start: <ul><li>…</li></ul>", await file());
+
+  // A picture file pasted at the end of the picture's cell: uploaded beside the .md, written ![](assets/…).
+  await page.evaluate(() => {
+    const cell = [...document.querySelectorAll("main .doc-table td")].find((node) => node.textContent.includes("前面"));
+    cell.scrollIntoView({ block: "center" });
+    cell.focus();
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await t.sleep(200);
+  await page.evaluate(async (bytes) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "shot.png", { type: "image/png" }));
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [...png]);
+  await page.waitForFunction(() => document.querySelectorAll("main .doc-table td img").length === 2, { timeout: 10000 });
+  await t.settle();
+  const pasted = (await file()).match(/!\[\]\((assets\/image-[0-9a-f]{12}\.png)\)/);
+  const withPasted = await file();
+  t.check(Boolean(pasted) && withPasted.replace(pasted[0], "") === listed, "a picture pasted: ![](assets/image-….png) in the cell, every other byte as it was", withPasted);
+  const files = await fs.readdir(path.join(t.root, "notes", "assets")).catch(() => []);
+  t.check(files.some((name) => /^image-[0-9a-f]{12}\.png$/.test(name)), "its file in assets/ beside the .md", JSON.stringify(files));
+
+  // Its right edge's bar dragged: its width written as <img src alt width>.
+  await waitFor(t, async () => (await shown()).pictures.every((each) => each.loaded), 8000);
+  const geo = await page.evaluate(() => {
+    const img = [...document.querySelectorAll("main .doc-table td img")].find((each) => each.getAttribute("data-ge-src")?.startsWith("assets/"));
+    img.scrollIntoView({ block: "center" });
+    const rect = img.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width };
+  });
+  await page.mouse.move(geo.x, geo.y, { steps: 3 });
+  await t.sleep(150);
+  const bar = await page.evaluate(() => {
+    const rect = document.querySelector(".ge-cellpic-handle")?.getBoundingClientRect();
+    return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+  });
+  t.check(Boolean(bar), "under the pointer, the bar at its right edge");
+  if (bar) {
+    await page.mouse.move(bar.x, bar.y, { steps: 2 });
+    await page.mouse.down();
+    await page.mouse.move(bar.x + 15, bar.y, { steps: 3 });
+    await page.mouse.move(bar.x + 30, bar.y, { steps: 3 });
+    await page.mouse.up();
+    await t.settle();
+    const width = Math.round(geo.width + 30);
+    const sized = await file();
+    t.check(Boolean(pasted) && sized === withPasted.replace(pasted[0], `<img src="${pasted[1]}" alt="" width="${width}">`), "its width dragged: <img src alt width>, the rest as it was", JSON.stringify({ sized, width }));
+  }
+
+  // Opened again: the lists and pictures shown, nothing refused.
+  await page.mouse.move(5, 5);
+  await page.goto(address, { waitUntil: "load" });
+  await t.ready();
+  await waitFor(t, async () => (await shown()).pictures.length === 2 && (await shown()).pictures.every((each) => each.loaded), 8000);
+  const again = await shown();
+  t.check(again.items.join("|") === "项一改|项二 粗|首乙" && again.pictures.length === 2, "opened again: the lists and pictures", JSON.stringify(again));
+  t.check(await cards(t) === 0, "nothing refused");
 }

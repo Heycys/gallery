@@ -113,7 +113,7 @@ try {
     const before = await b.read("富.html");
     const asked = await lifecycle.convert(b.side(), { fileId: rich, to: "markdown" });
     assert.deepEqual([asked.ok, asked.ask], [true, "lossy"], JSON.stringify(asked));
-    assert.deepEqual(chinese(asked.losses), ["提示块 1 个（写成 [!NOTE]）", "换行 1 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）"]);
+    assert.deepEqual(chinese(asked.losses), ["换行 1 处（Markdown 里写不出来：会和下一行连成一行，或分成两段）"], "the callout none (0.5.2: `[!callout]`)");
     assert.ok(!(await exists(b.at("富.md"))) && (await b.read("富.html")) === before, "asked: nothing done");
     assert.equal((await lifecycle.convert(b.side(), { fileId: rich, to: "markdown", confirm: "0".repeat(64) })).ask, "lossy", "another version: asked again");
     // Changed since it was asked about: asked again, never converted as it was.

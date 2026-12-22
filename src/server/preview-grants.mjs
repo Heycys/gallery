@@ -9,6 +9,7 @@ import { saying } from "../shared/i18n/index.mjs";
 import { preferencesFolder } from "../shared/preference-documents.mjs";
 import { isPreviewGrantId } from "../shared/project-id.mjs";
 import { PREVIEWS_MOST, readPreviewRecords, writePreviewRecords } from "../shared/preview-store.mjs";
+import { openedRecent } from "../shared/recent-files.mjs";
 import { openInEditor, openablePreview } from "../workbench/external-editor.mjs";
 import { reveal } from "../workbench/reveal.mjs";
 import { answerPreviewFile } from "./file-preview.mjs";
@@ -18,8 +19,8 @@ import { previewFacts } from "./folder-entries.mjs";
 // (src/shared/format-rows.mjs PREVIEWS) opened by its path in no registered folder (gallery open <file>, the desktop app's 打开文件…, a
 // file dropped on its window, a system's 打开方式) is looked at by itself: a grant of that one file, nothing else of its folder. It is no
 // document (none of the FileRegistry's loose shard, which is a document's: its history, its states, its writes): a record of
-// <data>/previews.json (src/shared/preview-store.mjs: at most 64, the oldest dropped), listed under 单独打开的文件, shown in a file view
-// (the workbench's key ~pv-<id>/<name>, its address #~pv-<id>). Its routes:
+// <data>/previews.json (src/shared/preview-store.mjs: at most 64, the oldest dropped), listed under 临时文件 (each open puts it first:
+// src/shared/recent-files.mjs), shown in a file view (the workbench's key ~pv-<id>/<name>, its address #~pv-<id>). Its routes:
 //   POST /__gallery/workspace/preview-open { path }   (open): a file in a registered folder is only said, { folder, relative, kind } (its
 //        folder's runtime shows it: its 全部文件's facts and bytes); else granted (the record of its real path found again, or a new
 //        one), { id, file, name, kind }. Refused: a path that is not absolute, a network or device path or a stream's (Windows), a
@@ -130,6 +131,8 @@ export function createPreviewGrants({ data = dataDirectory(), placeOf = () => nu
       // Granted again: the newest; one more than PREVIEWS_MOST: the oldest dropped.
       return [...records.filter((record) => record !== known), granted].slice(-PREVIEWS_MOST);
     });
+    // Opened by the user (each way here is: gallery open, the desktop app's): first in the sidebar's 临时文件.
+    await openedRecent(granted.id, { data }).catch(() => {});
     changed();
     return [200, { ok: true, id: granted.id, file: granted.path, name: granted.name, kind: row.id }];
   }

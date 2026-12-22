@@ -23,6 +23,8 @@
 //              style and pictures, its image and color decoders and a color profile (the PDF reader: src/render/pdf-assets.mjs)
 //   starter/, assets/writing-preferences.md, sdk/   the new document, the default 写作偏好, the SDK's types
 //   assets/preference-examples/   写作偏好's two examples (project report, Chinese and English) its first-open note offers
+//   assets/icon-themes/   the file icon theme Gallery ships (src/shared/shipped-icon-themes/: Material Icon Theme's resources, a zip,
+//              its licence beside it), which a server's first start imports once into ~/.gallery
 //   packs/     Gallery's own block packs, a folder each (src/packs/: the server's first start installs them into ~/.gallery)
 //   skill/     the thin skill gallery skill install writes (SKILL.md, references/, sdk/, agents/)
 //   embed/     the embed's SDK for a host's program (src/embed/): client.mjs and client.d.mts (a host's page), host.mjs (its
@@ -269,6 +271,7 @@ copy(path.join(root, "src", "render", "starter"), "starter");
 copy(path.join(root, "src", "packs"), "packs");
 copy(path.join(root, "src", "shared", "writing-preferences.md"), "assets/writing-preferences.md");
 copy(path.join(root, "src", "shared", "preference-examples"), "assets/preference-examples");
+copy(path.join(root, "src", "shared", "shipped-icon-themes"), "assets/icon-themes");
 copy(path.join(root, "src", "preview"), "assets/preview");
 for (const file of fs.readdirSync(sdkDirectory).filter((file) => file.endsWith(".d.ts"))) copy(path.join(sdkDirectory, file), `sdk/${file}`);
 // (The SDK stands alone, importing nothing outside sdk/: buildSkill below refuses one that does.)
@@ -454,6 +457,14 @@ sections.push(`## Emoji data: Unicode CLDR\n\nThe emojis' names and keywords in 
 sections.push(`## MingCute icons\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-mingcute.txt"), "utf8").trim()}\n\`\`\`\n`);
 sections.push(`## Tabler icons\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-tabler.txt"), "utf8").trim()}\n\`\`\`\n`);
 sections.push(`## Lucide icons\n\nA few line icons are Lucide's (https://lucide.dev), as lucide-react 1.67.0 has them: the workbench's sidebar toggle, search, 新建 and settings gear, the 写作偏好 book, the icon of a page with none (the workbench, the editor, the kit's page block, the browser tab), and the default home page's house.\n\n\`\`\`\n${fs.readFileSync(path.join(emojiData, "LICENSE-lucide.txt"), "utf8").trim()}\n\`\`\`\n`);
+sections.push(`## Material Icon Theme
+
+assets/icon-themes/material-icon-theme-5.41.0.zip is Material Icon Theme 5.41.0 (https://github.com/material-extensions/vscode-material-icon-theme; first written by Philipp Kief), the resources of its VS Code extension alone (its package.json, its theme's JSON and the icons it names; its code left out), which Gallery's first start imports as a file icon theme; its licence is beside it (LICENSE-material-icon-theme.txt) and in the zip.
+
+\`\`\`
+${fs.readFileSync(path.join(root, "src", "shared", "shipped-icon-themes", "LICENSE-material-icon-theme.txt"), "utf8").trim()}
+\`\`\`
+`);
 sections.push(`## markdown-cjk-friendly
 
 How a Markdown file's emphasis and strikethrough are read beside Chinese, Japanese and Korean (dist/: src/formats/markdown/cjk-emphasis.mjs) is the rule of markdown-cjk-friendly (https://github.com/tats-u/markdown-cjk-friendly), its open and close written as micromark-extension-cjk-friendly 2.0.2 and micromark-extension-cjk-friendly-gfm-strikethrough 2.0.1 write them.
@@ -505,7 +516,7 @@ sections.push(`## Trademarks
 
 The brand icons among the page icons are trademarks of their owners and are there to name those products. Notion, Feishu and Lark, Yuque, Microsoft Word, Excel and PowerPoint, WPS, Google Docs and the other products Gallery reads pasted or imported content from are trademarks of their owners; Gallery is not affiliated with any of them.
 `);
-write("THIRD-PARTY-NOTICES.md", `# Third-party notices\n\n${metadata.name} ${metadata.version} carries the following code and data of others, bundled into dist/ and web/, built into kit/, or as files in vendor/ and browser/.\n\n${sections.join("\n")}`);
+write("THIRD-PARTY-NOTICES.md", `# Third-party notices\n\n${metadata.name} ${metadata.version} carries the following code and data of others, bundled into dist/ and web/, built into kit/, or as files in vendor/, browser/ and assets/.\n\n${sections.join("\n")}`);
 
 // (11) What npm would pack.
 const total = sizeOf(out);

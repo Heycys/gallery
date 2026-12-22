@@ -152,9 +152,10 @@ try {
     const weekly = src.idAt("notes/周报.html");
     await write(path.join(states.folder(weekly), "history", "20261208T000000000Z-aaaaaaaaaaaaaaaa.html"), "旧版本");
     await write(path.join(dataDirectory(), "favorites.json"), JSON.stringify({ version: 1, workspaces: { "ws-000000": [`~${src.id}/${weekly}`] } }));
-    // Links that will lead nowhere (计划.md links to it; it links to 计划.md): asked first, nothing moved.
+    // Another document's link to it (计划.md's): asked first, nothing moved (its own link to 计划.md is written whatever the answer).
     const ask = await lifecycle.moveAcross(src.side(), dst.side(), { fileId: weekly, to: "归档" });
-    assert.deepEqual([ask.ask, ask.broken, ask.inbound, ask.outbound], [true, true, 1, 1], JSON.stringify(ask));
+    assert.deepEqual([ask.ask, ask.broken, ask.inbound, ask.outbound, ask.count, ask.names], [true, true, 1, 1, 1, ["计划.md"]], JSON.stringify(ask));
+    assert.deepEqual(ask.sample, { name: "计划.md", before: "周报.html", after: "../../dst/归档/周报.html" }, "an example of what is written: a relative path across folders");
     assert.ok(await exists(path.join(src.root, "notes", "周报.html")), "asked: nothing moved");
     const done = await lifecycle.moveAcross(src.side(), dst.side(), { fileId: weekly, to: "归档", links: "keep" });
     assert.equal(done.ok && done.moved, true, JSON.stringify(done));
@@ -163,7 +164,9 @@ try {
     assert.ok(await exists(path.join(src.root, "figures", "图 1.png")), "the old folder's picture left where it was");
     const text = await dst.read("归档/周报.html");
     assert.ok(text.includes('src="assets/%E5%9B%BE%201.png"') || text.includes('src="assets/图 1.png"'), text);
-    assert.ok(text.includes('href="计划.md"'), "its link to a page of the old folder left as written (it leads nowhere now, as asked)");
+    assert.ok(text.includes('href="../../src/notes/计划.md"'), `its own link to a page of the old folder written for where it is (052-across-links): ${text}`);
+    assert.equal(await src.read("notes/计划.md"), "# 计划\n\n见 [周报](周报.html)。\n", "keep: the other document's link left as written");
+    assert.deepEqual([done.updated, done.broken, done.missed], [0, 1, []]);
     const record = files.get(weekly);
     assert.deepEqual([record.folderId, record.relativePath, record.state], [dst.id.slice(3), "归档/周报.html", "present"], "its record in the new folder, its file id the same");
     assert.equal(dst.idAt("归档/周报.html"), weekly, "the new folder lists it by that id");
@@ -235,19 +238,18 @@ try {
     assert.equal(await c.read("y.md"), before);
   }
 
-  // ---------- a folder moved into another folder: only what it takes along written ----------
+  // ---------- a folder moved into another folder: what it takes along and its links to pages written ----------
   {
     const h = await folder("h", { "项目/子/a.md": "# A\n\n![内](../内.png) ![外](../../外.png)\n\n[旧](../../别处.md) [远](../../../x.md)\n", "项目/内.png": PNG, "外.png": PNG, "别处.md": "# 别处\n" }, lifecycle);
     const i = await folder("i", { "已有.md": "# 已有\n" }, lifecycle);
     opened.push(h, i);
     const a = h.idAt("项目/子/a.md");
-    const asked = await lifecycle.moveAcross(h.side(), i.side(), { dir: "项目", to: "" });
-    assert.deepEqual([asked.ask, asked.outbound, asked.inbound], [true, 1, 0], JSON.stringify(asked));
-    const done = await lifecycle.moveAcross(h.side(), i.side(), { dir: "项目", to: "", links: "keep" });
-    assert.equal(done.ok && done.moved, true, JSON.stringify(done));
+    // Only its own links to write (no other document leads into it): not asked, moved and written at once.
+    const done = await lifecycle.moveAcross(h.side(), i.side(), { dir: "项目", to: "" });
+    assert.equal(done.ok && done.moved && !done.ask, true, JSON.stringify(done));
     assert.deepEqual(done.copied, ["项目/子/assets/外.png"], "the picture outside copied beside the document that names it");
     assert.ok(await exists(path.join(i.root, "项目", "内.png")), "what the folder held moved with it");
-    assert.equal(await i.read("项目/子/a.md"), "# A\n\n![内](../内.png) ![外](assets/外.png)\n\n[旧](../../别处.md) [远](../../../x.md)\n", "only the copied picture's reference written; the rest as written");
+    assert.equal(await i.read("项目/子/a.md"), "# A\n\n![内](../内.png) ![外](assets/外.png)\n\n[旧](../../../h/别处.md) [远](../../../x.md)\n", "the copied picture's reference and its link to a page of the old folder written; what the folder holds and what leads out of every registered folder as written");
     assert.equal(files.get(a).relativePath, "项目/子/a.md");
     assert.equal(files.get(a).folderId, i.id.slice(3));
     // The copy of what it takes along failing (the disk full): the folder renamed back whole, no assets/ made for the copy left in

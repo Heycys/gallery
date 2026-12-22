@@ -43,7 +43,7 @@ process.on("unhandledRejection", (error) => {
   }
 });
 const electron = require("electron");
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, session, shell } = electron;
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, screen, session, shell } = electron;
 dialog.showErrorBox = (title, content) => log(`showErrorBox: ${title}: ${content}`);
 
 const env = process.env;
@@ -94,15 +94,30 @@ if (!gotLock) {
 }
 
 function main() {
-  const { described, filesIn, originOf, externalAllowed, frameOptions, pageMayOpen, trustedSender } = require("./rules.cjs");
+  const { described, filesIn, originOf, externalAllowed, frameOptions, pageMayOpen, trustedSender, workbenchAddress } = require("./rules.cjs");
   const { createServer } = require("./server.cjs");
   const { isPrintWindow } = require("./pdf.cjs");
+  const { MINI_FIRST, MOST_WINDOWS, OPENED_FILES, OPEN_EVERY, createLimiter, createRecent, kindOf, openedFilesOf, placeAtPoint, pointOf, routeOf } = require("./windows.cjs");
   // The app's Gallery windows: never a hidden window printing a PDF (pdf.cjs).
   const galleryWindows = () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && !isPrintWindow(window));
   const frontWindow = () => {
     const focused = BrowserWindow.getFocusedWindow();
     return focused && !isPrintWindow(focused) ? focused : galleryWindows().at(-1) ?? null;
   };
+  // The windows' kinds (windows.cjs; docs/desktop.md "The small window"): "main", or "mini" for the small window where the system's
+  // files go when 设置 says so. A window a page opens (window.open) is a main one. The order they were last used in, the most recent
+  // first (focused, or made: a hidden test window is never focused, and the last made is in front, as Electron's own list has it).
+  const kinds = new Map(); // window id → "main" | "mini"
+  const recent = createRecent();
+  const kindOfWindow = (window) => kindOf(kinds.get(window.id));
+  const windowsOf = (kind) => {
+    const open = galleryWindows();
+    const ordered = [...recent.order().map((id) => open.find((window) => window.id === id)).filter(Boolean), ...open.filter((window) => !recent.order().includes(window.id))];
+    return ordered.filter((window) => kindOfWindow(window) === kind);
+  };
+  const frontMain = () => windowsOf("main")[0] ?? null;
+  // How often a page asks for a window (desktop:open-window, desktop:to-main): once every OPEN_EVERY ms a page (windows.cjs)
+  const opening = createLimiter({ every: OPEN_EVERY });
   const { createClosing } = require("./close.cjs");
   const own = carried({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, desktopDirectory: path.join(__dirname, "..") });
   let ready = false;
@@ -143,6 +158,9 @@ function main() {
   const titleBar = require("./titlebar.cjs").createTitleBar({ Menu, nativeTheme, test, log, remember: (look) => writeJson(files.state, { ...(readJson(files.state) ?? {}), look }) });
   let words = null;
   let windowState = null;
+  let miniState = null; // the small window's place (window-mini.json): its own, never window.json
+  // Where the files the system hands over open (设置's 「从资源管理器打开的文件」, desktop.json `openedFiles`: windows.cjs OPENED_FILES)
+  let openedFiles = openedFilesOf(state.openedFiles);
   let address = null; // the workbench's, from the last answer
   const targets = new Map(); // window id → the address it was to show when it got the offline page
   const listening = new Map(); // web contents id → the menu commands its page listens for
@@ -151,7 +169,7 @@ function main() {
   let stopping = false;
   // The windows' tabs kept across a restart (session.cjs, TB8; docs/desktop.md "Tabs kept across a restart").
   const { createSession, hashOf, MOST_BYTES: MOST_TABS_BYTES } = require("./session.cjs");
-  const { windowsHolding } = require("./session.cjs");
+  const { closedMains, forgetOnClose, windowsHolding } = require("./session.cjs");
   const kept = createSession({ file: files.session, log });
   const startHashes = new Map(); // window id → the #… it opens on (a window of the last start's: arrive)
   const handTabs = new Set(); // window ids whose next page gets the tabs kept for them (the app loaded it: a restart, the server back)
@@ -202,7 +220,7 @@ function main() {
   // The files the system hands over after the server's first answer (a second start's command line, Finder's open-file; before it,
   // they wait for it with the start's own, one batch: openFiles): gathered into batches as they come (open.cjs createBurst: Explorer
   // starts one Gallery.exe a file, Finder sends one open-file a file), at most open.cjs MOST of a burst; each file shown in the window
-  // that holds it already, else the one in front (showAddress `find`).
+  // that holds it already, else the main window in front, or the small window when 设置 says so (showAddress `find`, windows.cjs routeOf).
   const burst = require("./open.cjs").createBurst({ open: (files, { how, more }) => void opener?.open(files, { window: null, how, more, find: true }) });
   function handFiles(files, how) {
     if (!files.length) return;
@@ -220,13 +238,32 @@ function main() {
   // given the window's tabs), and each other, and every one while the window's workbench is on its way (onItsWay), waits for the page
   // to take it as a tab (a page that never does, a workbench older than the app: each in a window of its own, as before). "The first"
   // is the window's (loading, below), not a batch's: the files of a burst, a batch each (open.cjs createBurst), were each the first of
-  // their batch and loaded over one another, the last alone opened (the plan's 2.3). A file the system handed over (`find`, its `fileId` gallery open's) goes to the window that holds it
-  // already (holdingWindow), where its page shows that tab.
-  function showAddress(url, target, { fileId = null, find = false } = {}) {
+  // their batch and loaded over one another, the last alone opened (the plan's 2.3). A file the system handed over (`find`, its `fileId`
+  // gallery open's, `how` the way it came) goes where windows.cjs routeOf says: the window that holds it already (holdersOf), where its
+  // page shows that tab, else the main window most recently used; with 设置's 「在独立小窗口打开」 the small window (the one that holds
+  // it, else the small window, else a new one, the rest of the batch waiting for its page), never a main window.
+  function showAddress(url, target, { fileId = null, find = false, how = null } = {}) {
     if (originOf(url) !== serverOrigin()) return;
-    const holder = find && !target ? holdingWindow(fileId) : null;
-    const window = holder ?? (target === "new" ? null : target && !target.isDestroyed() && !isPrintWindow(target) ? target : frontWindow());
-    if (!window) {
+    let window = null;
+    let holder = false;
+    if (find && !target) {
+      const route = routeOf({ how, way: openedFiles, holding: holdersOf(fileId), mains: windowsOf("main").map((each) => each.id), minis: windowsOf("mini").map((each) => each.id) });
+      if (route.create === "mini") {
+        const made = openWindowSafely(url, { kind: "mini" });
+        if (made) markLoading(made);
+        log(`open: ${made ? `window ${made.id}: a small window made for it` : "no small window made"} (${how})`);
+        return;
+      }
+      if (route.create === "main") {
+        const main = mainWindowFor(url);
+        if (!main.window || main.given) return;
+        window = main.window;
+      } else {
+        window = BrowserWindow.fromId(route.window);
+        holder = route.holder === true;
+      }
+    } else window = target === "new" ? null : target && !target.isDestroyed() && !isPrintWindow(target) ? target : frontWindow();
+    if (!window || window.isDestroyed()) {
       openWindowSafely(url);
       return;
     }
@@ -277,16 +314,52 @@ function main() {
     clearTimeout(loading.get(id));
     loading.delete(id);
   }
-  // The window that holds file `fileId` in a tab already (session.cjs windowsHolding: the tabs each window's page last handed in, or the
-  // last start's): one whose page listens, the one in front among them first; else one whose page is on its way (a start, a reload:
-  // loaded with the address, it shows that tab). Null for none.
-  function holdingWindow(fileId) {
+  // The windows that hold file `fileId` in a tab already (session.cjs windowsHolding: the tabs each window's page last handed in, or the
+  // last start's), best first, each with its kind ([{ id, kind }], for windows.cjs routeOf): those whose page listens before those whose
+  // page is on its way (a start, a reload: loaded with the address, it shows that tab), the one in front first among each, then the
+  // session's order. [] for none.
+  function holdersOf(fileId) {
     const windows = windowsHolding(kept.windows(), fileId).map((id) => BrowserWindow.fromId(id)).filter((window) => window && !window.isDestroyed() && !isPrintWindow(window));
-    if (!windows.length) return null;
-    const listens = windows.filter((window) => addressTakers.has(window.webContents.id));
-    const pool = listens.length ? listens : windows;
     const front = frontWindow();
-    return pool.includes(front) ? front : pool[0];
+    const rank = (window) => (addressTakers.has(window.webContents.id) ? 0 : 2) + (window === front ? 0 : 1);
+    return windows.map((window, index) => ({ window, index })).sort((a, b) => rank(a.window) - rank(b.window) || a.index - b.index)
+      .map(({ window }) => ({ id: window.id, kind: kindOfWindow(window) }));
+  }
+  // The main window an address goes to (the small window's back arrow: desktop:to-main; a file the system hands over for a tab of the
+  // main window): the one most recently used; none open (the last one closed while a small window stayed open, or on macOS none at all),
+  // the main windows the session keeps opened again with their tabs (restoreMains), the address waiting for the page to take it as a
+  // tab; nothing kept, a new main window loaded with the address (`given`). Returns { window, given }.
+  function mainWindowFor(url) {
+    const front = frontMain();
+    if (front) return { window: front, given: false };
+    const restored = restoreMains();
+    if (restored) {
+      markLoading(restored);
+      return { window: restored, given: false };
+    }
+    const made = openWindowSafely(url);
+    if (made) markLoading(made);
+    return { window: made, given: true };
+  }
+  // The main windows the session keeps and that are not open (session.cjs closedMains) opened again, each on its active tab's #… with
+  // its tabs (the page takes them: takeTabs), as at a start: the one most recently used of them, or null when the session keeps none.
+  function restoreMains() {
+    const gone = closedMains(kept.windows(), new Set(galleryWindows().map((window) => window.id)));
+    if (!gone.length) return null;
+    for (const [id] of gone) kept.drop(id);
+    const opened = restoreWindows(gone.map(([, each]) => each));
+    if (!opened.length) return null;
+    if (address) for (const window of opened) window.loadURL(startOf(window)).catch(() => {});
+    return opened.at(-1);
+  }
+  // A main window in front: the one most recently used, else the session's opened again, else a new one (a second start with no file,
+  // macOS's Dock icon: only small windows open, or none).
+  function showMain() {
+    const window = frontMain() ?? restoreMains() ?? openWindowSafely(address);
+    if (!window || test) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
   }
   // What was not opened, one line each, in one message (a dialog nobody sees while testing: logged).
   function tellNotOpened(lines, target) {
@@ -317,11 +390,17 @@ function main() {
   }
 
   // A window, the first or one a page opened: shown once painted (never while testing), its failed loads turned into the offline page.
+  // Its place kept in its kind's file (window.json, the small window's window-mini.json); in front of the others (recent) until another
+  // is used. A main window made anew forgets the main window the session kept closed (forgetClosedMains).
   function manage(window, placed = null) {
     const place = placed ?? popupPlace;
     if (!placed && popupPlace) settle(window, popupPlace);
     popupPlace = null;
-    windowState.follow(window, place);
+    const kind = kindOfWindow(window);
+    kinds.set(window.id, kind);
+    (kind === "mini" ? miniState : windowState).follow(window, place);
+    recent.add(window.id);
+    if (kind === "main" && !restoring) forgetClosedMains(window.id);
     window.once("ready-to-show", () => {
       if (!shown) log(`window ${window.id}: painted`);
       shown = true;
@@ -383,24 +462,39 @@ function main() {
     window.on("closed", () => {
       targets.delete(window.id);
       unmarkLoading(window.id);
+      recent.remove(window.id);
+      opening.forget(id);
       if (!galleryWindows().length) setImmediate(() => endPrinting("no Gallery window is left"));
     });
-    followSession(window);
+    followSession(window, kind);
+    window.on("closed", () => kinds.delete(window.id));
+  }
+  // A main window made anew (not one of the session's opened again) while the session keeps one that is closed (the last main window
+  // closed while a small window stayed open: forgetOnClose): that one is forgotten, as a window closed beside another always was, so
+  // that the next start does not bring it back beside the new one.
+  function forgetClosedMains(except) {
+    const open = new Set(galleryWindows().map((each) => each.id));
+    open.add(except);
+    const gone = closedMains(kept.windows(), open);
+    for (const [id] of gone) kept.drop(id);
+    if (gone.length) log(`session: ${gone.length} closed main window(s) forgotten: window ${except}, a main window, was made`);
   }
 
   // ---- the session (session.cjs, TB8) --------------------------------------------------------------------------------------------
   const ADDRESS_WAIT = 10_000; // ms the files' addresses wait for a page on its way to take them as tabs
   const placeNow = (window) => ({ bounds: window.getNormalBounds(), maximized: window.isMaximized(), fullScreen: window.isFullScreen() });
-  // A window in the session: its #… on the server (read from the window, never from its page) and its place, kept as they change; as
-  // it closes by itself (another Gallery window still open, the app not quitting, the session not ending) it goes out of it: the last
-  // window closed (the app quits with it on Windows and Linux) stays, as every window of a quit does.
-  function followSession(window) {
+  // A window in the session: its #… on the server (read from the window, never from its page), its place and its kind (the small
+  // window is kept in memory only: session.cjs), kept as they change; as it closes by itself it goes out of it when session.cjs
+  // forgetOnClose says so: a small window always, a main window while another main window is still open (the app not quitting, the
+  // session not ending). The last main window closed stays, as every window of a quit does: the app quits with it on Windows and
+  // Linux, or a small window is left open, whose back arrow (desktop:to-main) opens it again with its tabs.
+  function followSession(window, kind = "main") {
     const id = window.id;
     const contents = window.webContents;
     const note = () => {
       if (window.isDestroyed() || contents.isDestroyed()) return;
       const hash = hashOf(contents.getURL(), serverOrigin());
-      if (hash || kept.has(id)) kept.put(id, { ...(hash ? { hash } : {}), place: placeNow(window) });
+      if (hash || kept.has(id)) kept.put(id, { ...(hash ? { hash } : {}), place: placeNow(window), kind });
     };
     let timer = null;
     const soon = () => {
@@ -429,23 +523,32 @@ function main() {
       }
       startHashes.delete(id);
       handTabs.delete(id);
-      if (!quitting && !closing.ending() && galleryWindows().length) kept.drop(id);
+      const mainsLeft = windowsOf("main").filter((each) => each.id !== id).length;
+      if (forgetOnClose(kind, { quitting: quitting || closing.ending(), mainsLeft })) kept.drop(id);
+      else if (kind === "main" && !quitting && !closing.ending() && windowsOf("mini").length) log(`session: window ${id}, the last main window, kept: a small window is open (its back arrow opens it again)`);
     });
   }
 
-  // The windows of the last start (session.json): each opened (only one: where window.json says; more: each where it was) on about:blank,
-  // its active tab's #… loaded once the server answers (arrive), its tabs kept for its page (takeTabs). How many were opened.
+  // The main windows of the last start (session.json), or those the session kept closed (restoreMains): each opened (only one: where
+  // window.json says; more: each where it was) on about:blank, its active tab's #… loaded once the server answers (arrive), its tabs
+  // kept for its page (takeTabs). The windows opened.
+  let restoring = false; // a main window made now is one of the session's opened again (manage: it forgets no closed main window; openWindow: not 24 off)
   function restoreWindows(saved) {
-    let opened = 0;
-    for (const each of saved) {
-      const window = openWindowSafely(null, saved.length > 1 ? each.place : null);
-      if (!window) continue;
-      kept.put(window.id, each);
-      if (each.hash) startHashes.set(window.id, each.hash);
-      if (each.tabs) handTabs.add(window.id);
-      opened += 1;
+    const opened = [];
+    restoring = true;
+    try {
+      for (const each of saved) {
+        const window = openWindowSafely(null, { at: saved.length > 1 ? each.place : null });
+        if (!window) continue;
+        kept.put(window.id, { ...each, kind: "main" });
+        if (each.hash) startHashes.set(window.id, each.hash);
+        if (each.tabs) handTabs.add(window.id);
+        opened.push(window);
+      }
+    } finally {
+      restoring = false;
     }
-    if (opened) log(`session: ${opened} window(s) of the last start opened again (${saved.map((each) => each.tabs?.tabs.length ?? 0).join(", ")} tab(s))`);
+    if (opened.length) log(`session: ${opened.length} window(s) of the last start opened again (${saved.map((each) => each.tabs?.tabs.length ?? 0).join(", ")} tab(s))`);
     return opened;
   }
   // The address a window of the session opens on (its #… taken once), else the workbench's.
@@ -484,21 +587,29 @@ function main() {
     window.loadURL(page).then(() => { if (!contents.isDestroyed()) given.add(contents.mainFrame.url); }, () => {});
   }
 
-  // A window, made where window.json says; when that fails (a window.json no window can be made of), made where a first one goes.
-  function openWindowSafely(url, at = null) {
+  // A window, made where window.json says (the small window: window-mini.json); when that fails (a file no window can be made of), made
+  // where a first one goes.
+  function openWindowSafely(url, { at = null, placed = null, kind = "main" } = {}) {
     try {
-      return openWindow(url, { at });
+      return openWindow(url, { at, placed, kind });
     } catch (error) {
-      log("window: not made where window.json says, made where a first one goes:", error);
-      return openWindow(url, { fresh: true });
+      log(`window: not made where ${kind === "mini" ? "window-mini.json" : "window.json"} says, made where a first one goes:`, error);
+      return openWindow(url, { fresh: true, kind });
     }
   }
 
-  function openWindow(url, { fresh = false, at = null } = {}) {
-    // `at`: where a window of the session was (restoreWindows), checked against the screens as window.json is
-    const placed = at && !fresh ? windowState.placeAt(at) : windowState.place(galleryWindows().length ? 24 : 0, { fresh });
-    const window = makeWindow({ placed, version, test, show: showTesting, log });
-    log(`window ${window.id}: at ${placed.x},${placed.y} ${placed.width}x${placed.height}${placed.maximized ? ", maximized" : ""}${placed.fullScreen ? ", full screen" : ""}`);
+  // `at`: where a window of the session was (restoreWindows), checked against the screens as window.json is; `placed`: where it goes,
+  // worked out already (desktop:open-window); `kind`: "main" or "mini" (the small window, where window-mini.json says, the first time
+  // 880 by 760 on the screen the pointer is on). A main window opened beside others goes 24 down and right of window.json's place, but
+  // not one of the session's opened again (restoring): the main window kept while the small window stayed open came back 24 off and
+  // never maximized, a little further each time (the review of 052-desktop-windows).
+  function openWindow(url, { fresh = false, at = null, placed: given = null, kind = "main" } = {}) {
+    const mini = kind === "mini";
+    const state = mini ? miniState : windowState;
+    const placed = given && !fresh ? given : at && !fresh ? state.placeAt(at) : state.place(!mini && !restoring && galleryWindows().length ? 24 : 0, { fresh });
+    const window = makeWindow({ placed, version, test, show: showTesting, log, kind });
+    kinds.set(window.id, kindOf(kind));
+    log(`window ${window.id}: ${mini ? "the small window, " : ""}at ${placed.x},${placed.y} ${placed.width}x${placed.height}${placed.maximized ? ", maximized" : ""}${placed.fullScreen ? ", full screen" : ""}`);
     manage(window, placed);
     if (url) window.loadURL(url).catch(() => {}); // a failure is did-fail-load's
     else {
@@ -673,21 +784,85 @@ function main() {
     if (on && command === "check-updates") offerUpdate(BrowserWindow.fromWebContents(event.sender));
     refreshMenu();
   });
+  // ---- 0.5.2: the small window, a tab moved to another window (windows.cjs; docs/desktop.md "The small window") -------------------
+  // A page may ask for a window to be opened on an address, or for an address in the main window, only the workbench's own on the
+  // server (rules.cjs workbenchAddress: never another site, a document's own file or a route of the server's), once every
+  // OPEN_EVERY ms a page and while there are fewer than MOST_WINDOWS Gallery windows; what is refused is logged (a page that asks again
+  // and again does not fill the log: log.cjs quiet).
+  const refusedWindow = require("./log.cjs").quiet(log);
+  const pageAddress = (address, asked) => {
+    const checked = workbenchAddress(address, serverOrigin());
+    if (!checked.ok) refusedWindow(`window: ${asked} of ${described(address)} refused: ${checked.why}`);
+    return checked.ok ? checked.address : null;
+  };
+  const mayOpen = (event, asked) => {
+    if (!opening.take(event.sender.id)) {
+      refusedWindow(`window: ${asked} refused: asked again within ${OPEN_EVERY} ms`);
+      return false;
+    }
+    return true;
+  };
+  // openWindow(address, at): a main window of its own on the address, made by the app (never window.open: no opener, nothing of the
+  // page's session storage copied, the editor's crash buffer's slot among it: the spec's 03 §4), not given the tabs of any (takeTabs:
+  // null, the address's one tab). `at` (the page's screenX and screenY: a tab let go there) times the page's zoom is the screen's
+  // point it opens at, on a screen whatever the point (windows.cjs placeAtPoint); without it, as a window a page opens (24 down and right).
+  ipcMain.handle("desktop:open-window", (event, asked, at) => {
+    if (!askedBy(event)) return false;
+    const url = pageAddress(asked, "openWindow");
+    if (!url || !mayOpen(event, "openWindow")) return false;
+    if (galleryWindows().length >= MOST_WINDOWS) {
+      refusedWindow(`window: openWindow refused: ${MOST_WINDOWS} Gallery windows are open`);
+      return false;
+    }
+    const point = pointOf(at, event.sender.getZoomFactor());
+    const size = windowState.place(0);
+    const placed = (point && placeAtPoint(point, size, screen.getAllDisplays().map((display) => display.workArea))) || windowState.place(24);
+    const window = openWindowSafely(url, { placed });
+    log(`window: openWindow: ${window ? `window ${window.id}` : "no window"}${point ? ` at the point ${point.x},${point.y}` : ""}`);
+    return Boolean(window);
+  });
+  // toMainWindow(address): the address in the main window (mainWindowFor: the one most recently used, else the session's opened
+  // again with its tabs, else a new one), as a file is (showAddress: a tab where its page listens), that window brought forward.
+  ipcMain.handle("desktop:to-main", (event, asked) => {
+    if (!askedBy(event)) return false;
+    const url = pageAddress(asked, "toMainWindow");
+    if (!url || !mayOpen(event, "toMainWindow")) return false;
+    const main = mainWindowFor(url);
+    if (!main.window) return false;
+    if (!main.given) showAddress(url, main.window);
+    log(`window: toMainWindow: window ${main.window.id}${main.given ? " made for it" : ""}`);
+    return true;
+  });
+  // closeWindow(): this window closed as its close button closes it (close.cjs asks its page first).
+  ipcMain.on("desktop:close-window", (event) => {
+    if (!askedBy(event)) return;
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (window && !window.isDestroyed() && !isPrintWindow(window)) window.close();
+  });
+  // 设置's 「从资源管理器打开的文件」: where the files the system hands over open ("tab" or "mini"), kept in desktop.json.
+  ipcMain.handle("desktop:opened-files", (event) => (askedBy(event) ? openedFiles : null));
+  ipcMain.handle("desktop:set-opened-files", (event, way) => {
+    if (!askedBy(event) || !OPENED_FILES.includes(way)) return false;
+    openedFiles = way;
+    writeJson(files.state, { ...(readJson(files.state) ?? {}), openedFiles: way });
+    log(`window: the files the system hands over open in ${way === "mini" ? "the small window" : "a tab of the main window"}`);
+    return true;
+  });
 
   // ---- quitting ------------------------------------------------------------------------------------------------------------------
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin" || stopOnQuit) app.quit();
   });
   app.on("activate", () => {
-    if (!ready || galleryWindows().length) return;
-    // macOS: the app runs on with no window; its last one (kept in the session as it closed) opens again, its tabs with it
-    const alive = new Set(galleryWindows().map((window) => window.id));
-    const gone = kept.windows().filter(([id]) => !alive.has(id));
-    for (const [id] of gone) kept.drop(id);
-    if (!restoreWindows(gone.map(([, each]) => each))) openWindowSafely(address);
-    else if (address) void arrive({ ok: true, address });
+    if (!ready || frontMain()) return;
+    // macOS: the app runs on with no main window (none at all, or the small window alone); its last one (kept in the session as it
+    // closed) opens again, its tabs with it, else a new one
+    showMain();
   });
-  app.on("browser-window-focus", () => refreshMenu());
+  app.on("browser-window-focus", (_event, window) => {
+    if (window && kinds.has(window.id)) recent.use(window.id);
+    refreshMenu();
+  });
   app.on("before-quit", () => { quitting = true; });
   app.on("will-quit", (event) => {
     kept.flush();
@@ -779,15 +954,11 @@ function main() {
     log(`second start: handed over${named.length ? `, ${named.length} file(s): ${named.join(", ")}` : ""}`);
     handFiles(named, "second start");
     if (!ready) return;
-    const window = galleryWindows()[0];
-    offerUpdate(window);
-    if (!window) {
-      if (!named.length) openWindowSafely(address); // a named file opens its own (open.cjs)
-    } else if (!test) {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-    }
+    offerUpdate(frontMain() ?? frontWindow());
+    // Files: the window each goes to is brought forward as it is shown (showAddress), the small one among them, so that the main window
+    // does not come forward first and then go behind it. None: the main window in front, or the session's opened again when only the
+    // small window is open (or none), else a new one.
+    if (!named.length) showMain();
   });
 
   app.whenReady().then(async () => {
@@ -796,6 +967,8 @@ function main() {
     // The workbench's look as it last said it (desktop.json): the first window, its frame and buttons, as light or dark as the page.
     titleBar.setLook(state.look, "kept");
     windowState = createWindowState(files.window, log);
+    // The small window's own place: the first time 880 by 760, centred on the screen the pointer is on
+    miniState = createWindowState(files.miniWindow, log, { first: MINI_FIRST, home: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea });
     opener = require("./open.cjs").createOpener({ server, serverOrigin, show: showAddress, tell: tellNotOpened, words, log });
     secure({ serverOrigin, external, newWindow, opened: manage, test, log });
     // 检查更新… asks the app (desktop/main/updates.cjs, D4): GitHub through Electron's net (the system's proxy), the app's version.
@@ -814,8 +987,12 @@ function main() {
       if (!askedBy(event)) return { phase: "error", reason: "sender" };
       return installer.request(action, latest);
     });
-    // 设置 › 默认打开方式…: what the system offers Gallery for, and the page of its settings that makes it the default (assoc.cjs, FA5).
+    // 设置 › 文件关联: what opens each of Gallery's file types now, whether the system offers Gallery for them, and the page of its settings
+    // that makes it the default (assoc.cjs, FA5).
     require("./assoc.cjs").registerAssoc({ ipcMain, app, trusted: (event) => askedBy(event), shell, log, test, env });
+    // Files dragged out of the window (drag-out.cjs, 0.5.2): the paths checked against the registered folders, the system's drag started
+    // only while the left button is held in that window; never while testing. Before the first window, so that its mouse is watched.
+    require("./drag-out.cjs").registerDragOut({ ipcMain, app, webContents: electron.webContents, nativeImage: electron.nativeImage, trusted: (event) => askedBy(event), data, log, test });
     // macOS and Linux say the system is shutting down here (Windows says it to each window: close.cjs follow).
     if (process.platform !== "win32") closing.followShutdown(powerMonitor);
     // The crash buffer (localStorage) on disk within half a second, for an app ended by force (close.cjs keepStorage).
@@ -823,7 +1000,7 @@ function main() {
     refreshMenu();
     log("ready");
     // The windows of the last start (session.json; a file that is no session: none), else one window
-    if (!restoreWindows(kept.read())) openWindowSafely(null);
+    if (!restoreWindows(kept.read()).length) openWindowSafely(null);
     if (askMove) {
       const moved = await askToMove();
       if (moved) return;

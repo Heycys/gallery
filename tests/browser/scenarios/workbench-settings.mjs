@@ -172,6 +172,17 @@ export async function workbenchSettings(t, { openHome }) {
       document.querySelector('.sidebar')?.dataset.density, document.querySelector('.sb-container').getBoundingClientRect().width]);
     await t.sleep(300);
     t.check((await look()).join() === 'dark,true,roomy,480', 'theme, motion, density and width all affect the live workbench', JSON.stringify(await look()));
+    // 列表密度's three a row 26, 30 and 34px high, one step each way (the user's 2026-12-21: 宽松 was 36, "应该一致")
+    const heights = [];
+    for (const density of ['compact', 'regular', 'roomy']) {
+      await page.click(setting('density') + ` [data-value="${density}"]`);
+      await t.sleep(150);
+      heights.push(await page.evaluate(() => {
+        const row = document.querySelector('.sidebar[data-density] .sb-scroll .row');
+        return row ? [row.closest('.sidebar').dataset.density, row.getBoundingClientRect().height] : null;
+      }));
+    }
+    t.check(JSON.stringify(heights) === '[["compact",26],["regular",30],["roomy",34]]', 'density: rows 26, 30, 34px high, one step each way', JSON.stringify(heights));
     await other.bringToFront();
     await other.waitForFunction(() => document.querySelector('.sidebar')?.dataset.density === 'roomy'
       && document.querySelector('.sb-container')?.getBoundingClientRect().width === 480);

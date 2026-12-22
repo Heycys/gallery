@@ -325,7 +325,7 @@ const capabilitiesPath = `${classesKeyName}\\HeycysGallery\\Capabilities`;
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
-  GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_DESKTOP_TEST: "1", // the app under test: no window shown or focused, no dialog, nothing given to the system's browser
 };
 delete env.ELECTRON_RUN_AS_NODE;

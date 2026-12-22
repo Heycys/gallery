@@ -1,0 +1,22 @@
+<card>
+  <title size="sm">功能优先级</title>
+  <svg viewBox="0 0 240 240" width="100%">
+    <defs>
+      <linearGradient id="fade" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="#2F80ED" stopOpacity={0.18}/>
+        <stop offset="1" stopColor="#2F80ED" stopOpacity={0}/>
+      </linearGradient>
+    </defs>
+    <title>四象限</title>
+    <rect x="120" y="0" width="120" height="120" fill="url(#fade)"/>
+    <line x1="120" y1="0" x2="120" y2="240" stroke="currentColor" strokeOpacity={0.3} strokeDasharray="4 4"/>
+    <line x1="0" y1="120" x2="240" y2="120" stroke="currentColor" strokeOpacity={0.3} strokeDasharray="4 4"/>
+    <text x="180" y="20" fontSize={11} textAnchor="middle" fill="currentColor">先做</text>
+    <text x="60" y="20" fontSize={11} textAnchor="middle" fill="currentColor">排期</text>
+    {#each [{"x": 170, "y": 60, "label": "搜索"}, {"x": 70, "y": 170, "label": "主题"}] as dot}
+    <circle cx={dot.x} cy={dot.y} r="6" fill="#2F80ED"/>
+    <text x={dot.x} y={dot.y} dy="-10" fontSize={10} textAnchor="middle" fill="currentColor">{dot.label}</text>
+    {/each}
+  </svg>
+  <caption>横轴是影响，纵轴是投入。</caption>
+</card>

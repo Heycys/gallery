@@ -14,7 +14,7 @@ import { shownFrame, sourceFolder, toggle } from "./source-view.mjs";
 //                        never the list's file name); 只读 a label with no fill; the 源码 × pressed a step darker than hovered,
 //                        its keyboard focus a ring; a Markdown's 已保存 kept through the gap between the two pages; the source
 //                        view's 更多 › 历史版本 its history
-//   topbarSourceJson     a JSON: no 树 or 文本 button; 更多 › 切换为源码视图 its text (源码 ×, 更多 › 退出源码视图, the same
+//   topbarSourceJson     a JSON: no 树 or 文本 button (its tree's 更多 with 展开层级 › under 复制路径); 更多 › 切换为源码视图 its text (源码 ×, 更多 › 退出源码视图, the same
 //                        source-view 更多 as every format's), the 源码 × pressed its tree again
 //   topbarSourcePlaces   a JSONL's 记录 and 表格: every top-bar button at the same place in both (measured); 筛选, 排序 and
 //                        表格设置 in 记录 faded (aria-disabled), their tip's second line saying why, a press opening nothing; in
@@ -303,7 +303,8 @@ export async function topbarSourceJson(t, { openHome, waitFor, workbenchPost }) 
   t.check(!tree.views.includes("tree") && !tree.views.includes("text") && !tree.words.some((words) => /^(树|文本|源码)$/.test(words)) && tree.chip === null, "no 树 or 文本 button, no 源码 ×", JSON.stringify(tree));
   const rows = (await moreRows(t, waitFor)).map((row) => row.label);
   t.check(rows.includes("切换为源码视图") && !rows.includes("退出源码视图"), "更多 › 切换为源码视图", JSON.stringify(rows));
-  t.check(rows.slice(0, 6).join() === "复制内容,复制路径,历史版本,在文件夹中显示,在外部编辑器中打开,切换为源码视图", "the same command order in the JSON tree", JSON.stringify(rows));
+  // The tree's own 展开层级 › right under 复制路径 (0.5.2: ./folder-json-levels.mjs); the rest in every format's order.
+  t.check(rows.slice(0, 7).join() === "复制内容,复制路径,展开层级,历史版本,在文件夹中显示,在外部编辑器中打开,切换为源码视图", "the same command order in the JSON tree, 展开层级 under 复制路径", JSON.stringify(rows));
   await copyFromMenu(t, waitFor, JSON_TEXT);
   await shots(t, "json-tree");
   t.check(await toggle(t, "text", false), "切换为源码视图 pressed");

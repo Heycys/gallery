@@ -28,7 +28,7 @@ const home = path.join(root, "home");
 const folder = path.join(root, "project");
 const loose = path.join(root, "loose");
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: path.join(root, "assets"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
+const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: home, GALLERY_ASSETS_DIR: path.join(root, "assets"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_SYSTEM_TRASH: path.join(root, "trash") };
 const gallery = async (args, { cwd = folder } = {}) => {
   const all = { ...process.env, ...env };
   delete all.GALLERY_WORKSPACE;

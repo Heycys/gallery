@@ -15,6 +15,18 @@ import path from "node:path";
 //   made). A name no file of the folder may have (a dot first): refused, said at the bottom with its name and why, the others of
 //   the same drop put in. The row lit: data-dropped, the pale blue of a chosen row (a click elsewhere, in the document's frame too,
 //   ends it, and so does the next drag over the tree).
+//   A file the column's 文档 does not list (a .zip) dropped: the bottom says the 其他文件 button at the foot of the column shows it (0.5.2: it
+//   said 切到「全部文件」, a button that has been named 其他文件 since 318d7bf0c), and that button is there and does show it.
+// - treeFileDropPeek (0.5.2): the sidebar shut, a file of the system dragged to the window's left edge (the strip 8-32 px wide, #sbEdge:
+//   the browser's own drag sends no mouse events, so the sidebar's hover way of coming out never happens): the sidebar comes out
+//   (#sidebar.floating.peek) the moment the drag is over the strip, stays out while the drag is over it, whether or not the drag
+//   moves (the hover is not updated during a drag: the real mouse is far away), a drop on a folder's row copies in as ever, the sidebar
+//   not shut under the pointer at once (it waits for the mouse to move) and gone once the mouse is away; a drag taken back out to the
+//   report area, or given up (Esc), shuts it 300 ms after; a drag of text (no files) at the strip does nothing; the sidebar kept open:
+//   the same drags change nothing (never floating, no peek); after all of this the ordinary pointer's coming out and going back still
+//   works (no hold left behind).
+//   With GALLERY_TEST_SHOTS=<folder> it also takes pictures (light and dark, 2 device pixels a pixel): the file at the edge with the sidebar
+//   sliding out, and over a folder's row in it.
 // - treeFileDropShots: pictures alone (GALLERY_TEST_SHOTS=<folder>), light and dark at 2 device pixels a pixel (the user's screen
 //   is 2560×1600 at 2): a file held over a folder's row, over the column's head, the row lit after the drop, an English window, a
 //   narrow one; a row of the sidebar dragged onto a folder (the ghost, nothing under it: item 86), a page dragged over the left and
@@ -117,6 +129,7 @@ async function setUp(t) {
     report: await write(path.join(from, "周报.md"), "# 周报\n\n先写结论。\n"),
     table: await write(path.join(from, "表.csv"), "名字,数量\n苹果,3\n"),
     hidden: await write(path.join(from, ".私密.md"), "# 不该进来\n"),
+    zip: await write(path.join(from, "备份.zip"), "PK not a real archive\n"),
     folder: path.join(from, "资料"),
   };
   await write(path.join(from, "资料", "说明.md"), "# 说明\n\n资料里的一篇。\n");
@@ -213,6 +226,19 @@ export async function treeFileDrop(t, helpers) {
   await cdp.detach().catch(() => {});
   t.check(await waitFor(t, () => exists(path.join(t.studio, "归档", "周报.md")), 8000), "let go: into it");
 
+  // A file the column's 文档 does not list (a .zip): said at the bottom with the button's own name (其他文件, at the column's foot), and that
+  // button is there and shows it (0.5.2: the sentence said 切到「全部文件」, the button's old name).
+  await systemDrag(t, [files.zip], [archive]);
+  t.check(await waitFor(t, () => exists(path.join(t.studio, "归档", "备份.zip")), 8000), "a .zip dropped into 归档: copied in");
+  t.check(await waitFor(t, async () => /备份\.zip/.test(await toasts(t)), 4000), "…said at the bottom: the column lists documents only", await toasts(t));
+  const said = await toasts(t);
+  t.check(/点栏底的「其他文件」能看到它/.test(said) && !/全部文件/.test(said), "…and that the 其他文件 button at the column's foot shows it (not the old 全部文件)", said);
+  t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), `${section(t)} .sb-extras[data-extras="more"]`), 6000), "…the 其他文件 button is there");
+  await t.page.click(`${section(t)} .sb-extras[data-extras="more"]`);
+  t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), `${section(t)} .row[data-path="归档/备份.zip"]`), 8000), "…and it lists the .zip");
+  await t.page.click(`${section(t)} .sb-extras[data-extras="hide"]`);
+  await t.sleep(300);
+
   // Over the sidebar's tabs and over the document: no blue, nothing written (the drag given up there: a drop outside the tree is the
   // browser's own as before, which would leave the workbench for the file).
   await t.sleep(600);
@@ -233,6 +259,164 @@ export async function treeFileDrop(t, helpers) {
   t.check(await waitFor(t, () => exists(path.join(t.studio, "归档", "表.csv")), 8000), "a drop of two, one refused: the other put in");
   t.check(!(await exists(path.join(t.studio, "归档", ".私密.md"))), "…the refused one not written");
   t.check(await waitFor(t, async () => /\.私密\.md/.test(await toasts(t)) && /点/.test(await toasts(t)), 4000), "…said at the bottom, its name and why", await toasts(t));
+}
+
+const setSidebar = (t, expanded) => t.page.evaluate(async (expanded) => (await import("/src/workbench/app/state/sidebar.ts")).setExpanded(expanded), expanded);
+const peeking = (t) => t.page.evaluate(() => Boolean(document.querySelector("#sidebar.floating.peek")));
+const floating = (t) => t.page.evaluate(() => Boolean(document.querySelector("#sidebar.floating")));
+const centreOf = (t, selector) => t.page.evaluate((selector) => {
+  const node = document.querySelector(selector);
+  if (!node) return null;
+  const r = node.getBoundingClientRect();
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+}, selector);
+
+/**
+ * A drag of the system's held open by the scenario (CDP, the browser's own drag): `over(point)` moves it, `drop(point)` lets go,
+ * `cancel(point)` gives it up (Esc), `close()` ends the session. `files` empty and `text` set: a drag of text (no Files).
+ */
+async function heldDrag(t, { files = [], text = "" } = {}) {
+  const cdp = await t.page.createCDPSession();
+  const data = text ? { items: [{ mimeType: "text/plain", data: text }], files: [], dragOperationsMask: 1 } : { items: [], files, dragOperationsMask: 1 };
+  let entered = false;
+  return {
+    async over(point) {
+      await cdp.send("Input.dispatchDragEvent", { type: entered ? "dragOver" : "dragEnter", ...point, data });
+      if (!entered) { entered = true; await cdp.send("Input.dispatchDragEvent", { type: "dragOver", ...point, data }); }
+      await t.sleep(30);
+    },
+    // what the browser does while the pointer rests: dragover over and over
+    async rest(point, ms) {
+      for (let waited = 0; waited < ms; waited += 100) {
+        await cdp.send("Input.dispatchDragEvent", { type: "dragOver", ...point, data });
+        await t.sleep(100);
+      }
+    },
+    drop: (point) => cdp.send("Input.dispatchDragEvent", { type: "drop", ...point, data }),
+    cancel: (point) => cdp.send("Input.dispatchDragEvent", { type: "dragCancel", ...point, data }),
+    close: () => cdp.detach().catch(() => {}),
+  };
+}
+
+export async function treeFileDropPeek(t, helpers) {
+  const { waitFor } = helpers;
+  const files = await setUp(t);
+  await open(t, helpers, { width: 1280, height: 800, scale: SHOTS ? 2 : 1 });
+  const away = { x: 900, y: 600 }; // the real pointer: far from the sidebar and its edge, so that :hover has nothing to keep the sidebar out
+  await t.page.mouse.move(away.x, away.y);
+  await setSidebar(t, false);
+  await t.sleep(600);
+  t.check((await floating(t)) && !(await peeking(t)), "the sidebar shut: floating, not out");
+  const edge = await centreOf(t, "#sbEdge");
+  t.check(Boolean(edge), "the left edge strip is there (#sbEdge)");
+
+  // A file dragged to the left edge: the sidebar comes out at once (not after the hover's wait of a second or so).
+  let drag = await heldDrag(t, { files: [files.report] });
+  const began = Date.now();
+  await drag.over(edge);
+  t.check(await waitFor(t, () => peeking(t), 1500), "a file over the window's left edge: the sidebar comes out", `${Date.now() - began} ms`);
+  const took = Date.now() - began;
+  t.check(took < 700, "…at once, as the pointer resting there would bring it", `${took} ms`);
+  await t.sleep(450); // the slide in (280 ms)
+  await snap(t, "peek-file-at-edge");
+  // Moving on into the sidebar, to a folder's row; resting there longer than the hide's 300 ms and even without the drag saying anything
+  // (a real drag keeps saying dragover; the sidebar must not rely on it): still out.
+  const sampleRow = await pointOf(t, dirRow(t, "sample"));
+  await drag.over(sampleRow);
+  t.check(say((await look(t)).blue) === say(["sample"]), "dragged on to a folder's row in it: that row lit (the tree's own drop)", say(await look(t)));
+  await snap(t, "peek-file-over-folder-row");
+  await drag.rest(sampleRow, 600);
+  await t.sleep(900);
+  t.check(await peeking(t), "held over the sidebar a good while (the real pointer far away): it stays out");
+
+  // Let go on the folder's row: copied in as ever; the sidebar stays until the mouse moves, then goes.
+  await drag.drop(sampleRow);
+  await drag.close();
+  const copied = path.join(t.studio, "sample", "周报.md");
+  t.check(await waitFor(t, () => exists(copied), 8000), "let go on a folder's row: copied into it as ever");
+  t.check(await waitFor(t, async () => say((await look(t)).lit) === say(["sample/周报.md"]), 6000), "…its row lit in the sidebar", say(await look(t)));
+  await t.sleep(900);
+  t.check(await peeking(t), "…the sidebar still out (the hover is old just after a drag: it is not shut under the pointer at once)");
+  // The pointer is on the sidebar after all (it moves there): hover is true again, the sidebar stays; then it goes off: back.
+  await t.page.mouse.move(sampleRow.x + 4, sampleRow.y);
+  await t.page.mouse.move(sampleRow.x + 8, sampleRow.y + 2);
+  await t.sleep(900);
+  t.check(await peeking(t), "the pointer moves on the sidebar: it stays (an ordinary hover now)");
+  await t.page.mouse.move(away.x, away.y, { steps: 8 });
+  t.check(await waitFor(t, async () => !(await peeking(t)), 2500), "…and off it: the sidebar goes back");
+
+  // Let go with nothing moving afterwards (the pointer is in the document's frame, which the workbench hears nothing from): a few
+  // seconds on, it goes back by itself.
+  drag = await heldDrag(t, { files: [files.table] });
+  await drag.over(edge);
+  t.check(await waitFor(t, () => peeking(t), 1500), "another drag: out at the edge");
+  await t.sleep(450);
+  await drag.over(sampleRow);
+  await drag.drop(sampleRow);
+  await drag.close();
+  t.check(await waitFor(t, () => exists(path.join(t.studio, "sample", "表.csv")), 8000), "let go: copied");
+  t.check(await peeking(t), "…it is out just after");
+  t.check(await waitFor(t, async () => !(await peeking(t)), 6000), "…and goes back by itself a few seconds on (nothing keeps it out)");
+
+  // Taken back out of the sidebar to the report area: it goes back (300 ms after).
+  const before = await listing(t.studio);
+  drag = await heldDrag(t, { files: [files.zip] });
+  await drag.over(edge);
+  t.check(await waitFor(t, () => peeking(t), 1500), "again: out at the edge");
+  await t.sleep(450);
+  await drag.over(sampleRow);
+  const area = await centreOf(t, ".report-panes");
+  await drag.over(area);
+  t.check(await waitFor(t, async () => !(await peeking(t)), 2500), "dragged out of the sidebar to the report area: it goes back");
+  // …and back in: out again (the edge again), held; then given up (Esc): goes back.
+  await drag.over(edge);
+  t.check(await waitFor(t, () => peeking(t), 1500), "over the edge again: out again");
+  await t.sleep(450);
+  await drag.over(sampleRow);
+  await t.sleep(700);
+  t.check(await peeking(t), "…and held over a row: out");
+  await drag.cancel(sampleRow);
+  await drag.close();
+  // (CDP's cancel sends no dragleave to the page, a real Esc does: what ends it here is the mouse moving again, over the workbench's own
+  // parts: the top bar. A real Esc is followed by the pointer moving as well.)
+  await t.sleep(500);
+  t.check(await peeking(t), "the drag given up: the sidebar is not shut under the pointer before it moves");
+  const bar = (await centreOf(t, "header.topbar")) ?? { x: 640, y: 20 };
+  await t.page.mouse.move(bar.x, bar.y, { steps: 4 });
+  t.check(await waitFor(t, async () => !(await peeking(t)), 2500), "…the pointer moves off: it goes back");
+  await t.sleep(800);
+  t.check(say(await listing(t.studio)) === say(before), "…nothing was copied", say({ before, now: await listing(t.studio) }));
+
+  // A drag with no files (text) at the edge: nothing comes out.
+  const words = await heldDrag(t, { text: "just words" });
+  await words.over(edge);
+  await words.rest(edge, 600);
+  t.check(!(await peeking(t)), "text (no files) dragged to the edge: the sidebar does not come out");
+  await words.cancel(edge);
+  await words.close();
+
+  // The sidebar kept open: the same drag over it changes nothing (never floating, never a peek).
+  await setSidebar(t, true);
+  await t.sleep(600);
+  drag = await heldDrag(t, { files: [files.table] });
+  const pinnedRow = await pointOf(t, dirRow(t, "sample"));
+  await drag.over({ x: 6, y: pinnedRow.y });
+  await drag.over(pinnedRow);
+  await drag.rest(pinnedRow, 400);
+  t.check(!(await floating(t)) && !(await peeking(t)), "the sidebar kept open: a file dragged over it changes nothing");
+  await drag.cancel(pinnedRow);
+  await drag.close();
+  await t.sleep(300);
+
+  // No hold left behind: shut it again, the pointer to the edge brings it out, and away from it, it goes back.
+  await setSidebar(t, false);
+  await t.sleep(600);
+  await t.page.mouse.move(edge.x + 8, edge.y);
+  await t.page.mouse.move(edge.x, edge.y);
+  t.check(await waitFor(t, () => peeking(t), 3000), "afterwards: the pointer at the edge still brings the sidebar out");
+  await t.sleep(400);
+  await t.page.mouse.move(away.x, away.y, { steps: 6 });
+  t.check(await waitFor(t, async () => !(await peeking(t)), 3000), "…and away from it, it goes back (nothing keeps it out)");
 }
 
 export async function treeFileDropShots(t, helpers) {

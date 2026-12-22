@@ -56,6 +56,8 @@ export function oneFileRegistry(files, folderId, relativePath) {
     get: (id) => files.get(id),
     at: (id, relative) => (id === folderId && mine(relative) ? record() : null),
     records: (id) => (id === folderId && record() ? [record()] : []),
+    // No count of its structure: what reads it reads its one record each time (folder-store.mjs structure(), ② of the file tree).
+    structure: () => null,
     register: (options) => (mine(options?.relativePath) ? files.register({ ...options, folderId }) : Promise.reject(Object.assign(new Error(`one file mounted: ${options?.relativePath}`), { code: "FENCE" }))),
     // The one file looked at (its evidence as it is now): present, or missing; nothing else of the shard.
     async reconcile(id, present, { statOf = async () => null } = {}) {
@@ -98,6 +100,9 @@ export function oneFileRegistry(files, folderId, relativePath) {
     candidates: (id) => files.candidates(id),
     pending: () => files.pending(),
     recover: (folderId, options) => files.recover(folderId, options),
+    // The eight-character page addresses, the registry's own (unique on the computer): its own library reads them through
+    // this view when no server's library is given (folder-runtime.mjs libraryOf).
+    pageAddresses: (projects) => files.pageAddresses?.(projects),
   });
 }
 

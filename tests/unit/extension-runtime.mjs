@@ -65,7 +65,7 @@ try {
   const info = await (await fetch(origin + "/__gallery/workspace/info")).json();
   assert.equal(await (await fetch(origin + "/__gallery/extensions/sample/icon")).text(), "test icon", "an icon is available while disabled");
   const headers = { Origin: origin, "Content-Type": "application/json", "X-Gallery-Token": info.token };
-  const cli = (...args) => promisify(execFile)(process.execPath, [path.resolve("src/cli/bin.mjs"), "extension", ...args], { env: { ...process.env, GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_BROWSER: "1" }, timeout: 30000 });
+  const cli = (...args) => promisify(execFile)(process.execPath, [path.resolve("src/cli/bin.mjs"), "extension", ...args], { env: { ...process.env, GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, timeout: 30000 });
   const streamAbort = new AbortController();
   const events = await fetch(origin + "/__gallery/events?workspace", { signal: streamAbort.signal });
   const reader = events.body.getReader();

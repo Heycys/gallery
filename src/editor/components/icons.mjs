@@ -24,6 +24,16 @@ export const FORMULA_ICON = svg(FORMULA_LINES);
 /** A page (the workbench's plain Lucide file outline, here in 20 units): the "/" menu's 页面, a page block left empty, a page with no icon in a search's rows. */
 export const PAGE_ICON = svg('<path d="M5 18.33a1.67 1.67 0 0 1-1.67-1.66V3.33a1.67 1.67 0 0 1 1.67-1.66h6.67a2 2 0 0 1 1.42.58l2.99 2.99a2 2 0 0 1 .59 1.43v10a1.67 1.67 0 0 1-1.67 1.66z"/><path d="M11.67 1.67v4.16c0 .46.37.84.83.84h4.17"/>');
 
+/**
+ * 提示块 in every format, one drawing (the user's, 2026-12-21: "ob的，md的，gallery的提示块图标，统一换成之前的一个竖线+一个圆形
+ * 里面是感叹号的，那个图标"): a line at its left (the callout's), a ring with a dot over a short stroke in it, as a Markdown
+ * page's 提示块 (GitHub's alert) had it from P2e to 0.5.1. The "/" menu's and 转换为's 提示块 of a Gallery document, a Markdown
+ * page (components/callout/) and an Obsidian vault (components/quote/ obsidianCallout), 类型's 无类型 (callout/page.mjs), and
+ * the callout's line in 设置 › 组件列表 and its 新建时的类型 (the server's "/" icon). A type's own icon (GitHub's Octicons,
+ * Obsidian's Lucide: src/shared/markdown-looks.mjs) is the type's, not this.
+ */
+export const CALLOUT_ICON = svg('<path d="M4.75 4.5v11"/><circle cx="12" cy="10" r="4.75"/><path d="M12 9.6v2.65"/><path d="M12 7.75h.01"/>');
+
 /** A section (分区): blocks gathered between brackets, the block menu's 组成新分区 and the section's line in 设置 › 组件列表. */
 export const SECTION_ICON = svg('<path d="M6 3.75h-.75a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2H6M14 3.75h.75a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H14"/><path d="M7.25 7.75h5.5M7.25 12.25h5.5"/>');
 

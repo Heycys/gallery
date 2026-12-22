@@ -133,8 +133,12 @@ try {
     assert.equal((await ask("/__gallery/edit/unfurl", { slug: docId, url: `${site}/page` }, { from: "http://evil.example" })).status, 403, "another site's request: refused");
     assert.equal((await ask("/__gallery/edit/unfurl", null, { method: "GET" })).status, 405, "a GET: 405");
     assert.equal((await ask("/__gallery/edit/unfurl", { slug: docId, url: "file:///C:/Windows/win.ini" })).body.reason, "url", "no http(s) address: refused by fetchWeb, as before");
+    // A Markdown page's bookmark (052-md-links: [标题](地址 "说明")<!-- gallery:bookmark -->): its title and description alone,
+    // whatever the page asks, no picture kept in the user's folder (its card has no icon or cover).
+    const rootBefore = (await fs.readdir(root)).sort();
     const markdown = await ask("/__gallery/edit/unfurl", { slug: mdId, url: `${site}/page` });
-    assert.deepEqual([markdown.status, markdown.body.reason], [404, "missing"], "a Markdown page has no bookmark");
+    assert.deepEqual([markdown.status, markdown.body.title, markdown.body.description, markdown.body.icon, markdown.body.cover], [200, "书签的标题", "书签的说明", null, null], "a Markdown page's bookmark: its words alone");
+    assert.deepEqual((await fs.readdir(root)).sort(), rootBefore, "nothing written beside the .md");
     assert.equal((await ask("/__gallery/edit/unfurl", { slug: "a".repeat(26), url: `${site}/page` })).status, 404, "a document the folder has not: 404");
     assert.deepEqual(await assetsOf(), after, "nothing written by any of them");
   }
@@ -147,7 +151,9 @@ try {
     assert.deepEqual([open.status, open.body.frameable], [200, true], "no header against it: a frame");
     assert.deepEqual((await ask("/__gallery/edit/frameable", { slug: docId, url: "not a url" })).body.frameable, false, "no address: no frame");
     assert.equal((await ask("/__gallery/edit/frameable", { slug: docId, url: `${site}/open` }, { token: null })).status, 403, "no token: refused");
-    assert.equal((await ask("/__gallery/edit/frameable", { slug: mdId, url: `${site}/open` })).status, 404, "a Markdown page has no embed");
+    const mdFrame = await ask("/__gallery/edit/frameable", { slug: mdId, url: `${site}/open` });
+    assert.deepEqual([mdFrame.status, mdFrame.body.frameable], [200, true], "a Markdown page's embed asks as a Gallery document's does (052-md-links)");
+    assert.equal((await ask("/__gallery/edit/frameable", { slug: mdId, url: `${site}/deny` })).body.frameable, false, "and is told no the same way");
   }
 
   // ---------- 3. 隔离预览's key and the "/" menu's blocks: POSTs the method check lets by ----------

@@ -2348,6 +2348,11 @@ const WIRED = `<main>
   assert.deepEqual(groupTargets([text(page, "前言"), text(page, "前端")]).current, null);
   assert.equal(groupTargets([text(page, "前言"), page.document.querySelector("figure")]), null, "an image among them: none");
   assert.equal(groupTargets([text(page, "前言"), page.document.querySelector("main > hr")]), null, "a divider among them: none");
+  // A whole flowchart among them: its steps asked alone (map's index taken for the group threw, the block menu never opening).
+  const withFlowchart = groupTargets([text(page, "前言"), page.document.querySelector("main > ol")]);
+  assert.ok(withFlowchart && LISTS.every((type) => withFlowchart.types.includes(type)) && withFlowchart.current === null, `a paragraph and a whole flowchart: the kinds of list, ${JSON.stringify(withFlowchart)}`);
+  const quotedFlow = openPage(source.replace("<p>引言</p>", '<p>引言</p><ol class="doc-flow"><li><p><strong>引中</strong></p></li></ol>'));
+  assert.doesNotThrow(() => groupTargets([text(quotedFlow, "前言"), quotedFlow.document.querySelector("blockquote")]), "a quote holding a flowchart: its blocks asked alone");
   assert.deepEqual(groupTargets([text(page, "前言"), page.document.querySelector("blockquote")]), { types: ALL, current: null, first: "paragraph" }, "a whole quote: its paragraphs' types (theirs, as text across them gives)");
   assert.deepEqual(groupTargets([text(page, "引言"), text(page, "结尾")]).types, ALL, "a quote's paragraph is a text block of its own");
 
@@ -3166,9 +3171,13 @@ const WIRED = `<main>
         }
       }
       assert.ok(focus !== null || type === "sheets" || created.length > 0, `${type} is made`);
-      // (A Markdown page's 提示块 is a quote, marked: GitHub's alert a quote's type; Obsidian's callout a quote of its own type,
+      // (A vault's 提示块 is Obsidian's callout, a quote of its own type,
       // its title row first, never a disclosure.)
-      const standsAs = { githubAlert: '[data-ge-type="quote"][data-md-alert]', obsidianCallout: 'blockquote[data-ge-type="obsidianCallout"][data-md-callout] > .doc-md-callout-title + p' }[type] ?? `[data-ge-type="${type}"]`;
+      // (A 可视化块 is a code block of the language gallery, its source shown: code/page.mjs make.)
+      const standsAs = {
+        obsidianCallout: 'blockquote[data-ge-type="obsidianCallout"][data-md-callout] > .doc-md-callout-title + p',
+        visual: '.doc-code[data-ge-type="code"][data-language="gallery"][data-ge-view-visual="source"] > pre > code[data-ge-kind="code"]',
+      }[type] ?? `[data-ge-type="${type}"]`;
       assert.ok(page.document.querySelector(standsAs), `${type} stands where the empty block stood`);
     }
   }

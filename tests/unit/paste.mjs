@@ -466,14 +466,16 @@ const callout = toBlocks([{ type: "callout", title: [], props: { icon: "🚀" },
 assert.deepEqual(callout, [{ type: "highlight", blocks: [{ type: "icon", icon: "🚀" }, { type: "paragraph", html: "x" }] }], "a callout a highlight block with its emoji");
 {
   const paste = (text) => blocksOf({ "text/plain": text });
-  assert.deepEqual(paste("> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一项"), [{ type: "highlight", blocks: [
-    { type: "icon", icon: "ℹ️" },
+  // GitHub's alerts the callout of their type, `[!callout]` one of none (0.5.2's notes 6.2: before, a highlight block of an emoji).
+  assert.deepEqual(paste("> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一项"), [{ type: "callout", alert: "note", blocks: [
     { type: "paragraph", html: "提示<strong>加粗</strong>的话" },
     { type: "bullets", blocks: [{ type: "item", html: "一项", lists: [] }] },
   ] }], "a GitHub note keeps the formatted text and list together");
-  for (const [name, icon] of [["note", "ℹ️"], ["TIP", "💡"], ["Important", "❗"], ["warning", "⚠️"], ["CAUTION", "🚨"]]) {
-    assert.deepEqual(paste(`> [!${name}]\n> 字`), [{ type: "highlight", blocks: [{ type: "icon", icon }, { type: "paragraph", html: "字" }] }]);
+  for (const [name, alert] of [["note", "note"], ["TIP", "tip"], ["Important", "important"], ["warning", "warning"], ["CAUTION", "caution"]]) {
+    assert.deepEqual(paste(`> [!${name}]\n> 字`), [{ type: "callout", alert, blocks: [{ type: "paragraph", html: "字" }] }]);
   }
+  assert.deepEqual(paste("> [!callout]\n> 字"), [{ type: "callout", blocks: [{ type: "paragraph", html: "字" }] }], "[!callout]: one of no type");
+  assert.deepEqual(paste("> [!callout] 一行\n> 字"), [{ type: "callout", blocks: [{ type: "paragraph", html: "一行" }, { type: "paragraph", html: "字" }] }], "words after it: its first block's (a line each, as this reader reads them)");
   for (const mark of ["[!NOTE] words", "[!unknown]", "[!NOTE]-", "\\[!NOTE]"]) {
     const [quote] = paste(`> ${mark}\n> 字`);
     assert.equal(quote.type, "quote");

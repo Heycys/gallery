@@ -65,6 +65,9 @@ const allFolders = () => Object.keys(treeStore.get().scopes).filter(id => worksp
 const FILES_IN_SEARCH = 5;
 /** 最近打开的：开着的标签和离开过的页，没有字时列它们，找到的里面它们排前面 */
 const RECENT_MOST = 12;
+/** 文件名的回答说还有文件夹没读完（pending）时，先每过一秒再问一次，问这么多次（0.5.2 文件树 2.1）；之后每 NAMES_LATER 毫秒问一次，直到读完、字变了或者面板关上 */
+const NAMES_ASKED_AGAIN = 10;
+const NAMES_LATER = 5000;
 
 const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -124,6 +127,9 @@ const openFile = (file: FileEntry, intent: OpenIntent) => {
  * 回答来了才换上；没有「正在搜索正文…」那一行。等过 0.3 秒还没回答，搜索框右端才出一句灰字「正在搜索…」（不占列表的地方），
  * 「没有找到结果」只在回答来了以后说。列表在等回答时 aria-busy。
  * 文件夹的索引在后台读，回答说还有几篇没读（pending），或者有文件夹第一遍还没读完（scanning，C1）时过一秒再问，搜索框右端灰字「结果不完整，正在读取本地文件夹…」；
+ * 文件名那一段说哪个文件夹还没读完（roots，0.5.2 文件树 2.1：没及时回答，或者第一遍、文件名的遍历还在走）时，同一个位置说「“文件夹” 还在读取，结果可能不全」，
+ * 先每过一秒自动再问一次（十次），之后每五秒一次，直到读完；
+ * 读完了、但有文件夹没读全（partial，①：文件夹太多、没有权限）时不再问，列表下面一行灰字「有的文件夹没有读全，那里的文件可能搜不到」；
  * 侧栏还没读到的那一篇先放进 reports，第二行是文件夹的名字和它所在的子文件夹。
  * 是一个对话框（role dialog、aria-modal）：焦点在搜索框里，Tab 不走到后面去，关上时焦点回到打开前的地方（lib/modalFocus.ts）；
  * 列表是 listbox，选中的一行是搜索框的 aria-activedescendant。
@@ -132,8 +138,8 @@ function SearchPanel({ mode, opening }: Opened) {
   const ws = useStore(workspaceStore);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
-  const [found, setFound] = useState<{ words: string; results: api.SearchResult[]; pending?: boolean; failed?: boolean } | null>(null);
-  const [named, setNamed] = useState<{ words: string; results: api.NameResult[]; pending?: boolean; cut?: boolean; failed?: boolean } | null>(null);
+  const [found, setFound] = useState<{ words: string; results: api.SearchResult[]; pending?: boolean; partial?: boolean; failed?: boolean } | null>(null);
+  const [named, setNamed] = useState<{ words: string; results: api.NameResult[]; pending?: boolean; cut?: boolean; partial?: boolean; roots?: api.NameRoot[]; failed?: boolean } | null>(null);
   const [retryText, setRetryText] = useState(0);
   const [retryNames, setRetryNames] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -159,12 +165,12 @@ function SearchPanel({ mode, opening }: Opened) {
     if (files || !words) { setFound(null); return; }
     let live = true;
     let timer = setTimeout(function ask() {
-      api.search(words).then(({ results, pending, scanning }) => {
+      api.search(words).then(({ results, pending, scanning, partial }) => {
         if (!live) return;
         // 本地文件夹里的文档：侧栏可能还没读到它那一层，先放进 reports（打开、标题、图标都和别的文档一样走）
         for (const { doc } of results) if (doc) learnFolderDocs(doc.folder, null, [doc]);
         const incomplete = pending > 0 || scanning;
-        setFound({ words, results, pending: incomplete });
+        setFound({ words, results, pending: incomplete, partial });
         // 本地文件夹还有文档没读进搜索（后台在读，docs/folders.md「Search」）：过一秒再问一次，读到的接着列出来
         if (incomplete) timer = setTimeout(ask, 1000);
       }, () => { if (live) setFound({ words, results: [], failed: true }); });
@@ -173,19 +179,22 @@ function SearchPanel({ mode, opening }: Opened) {
   }, [words, files, retryText]);
 
   // 文件：按文件名和路径找（GET names，只读名字、不等索引，docs/folders.md「Quick open」）。快速打开里输入就问（不等 120ms），搜索里和正文一起等；
-  // 回答说有文件夹的登记表还没读好（pending）时过一秒再问一次。「全部文件」开着的文件夹，磁盘上没登记的文件也找（all）；打开面板时先让它们把遍历做好
+  // 回答说有文件夹还没读完（pending：登记表还没读好、第一遍或文件名的遍历还在走、没及时回答）时过一秒再问一次，问过 NAMES_ASKED_AGAIN 次以后每 NAMES_LATER 毫秒一次
+  // （一个不回答的盘不至于让面板每秒问一次，一个很大的文件夹读完了提示也会消失）。
+  // 「全部文件」开着的文件夹，磁盘上没登记的文件也找（all）；打开面板时先让它们把遍历做好
   const scopes = useMemo(() => allFolders(), []);
   // previews：「文档」模式也按名字找图片、PDF、音视频（媒体查看 D2：只读名字），打开面板时每个文件夹先把遍历做好
   useEffect(() => { void api.names('', scopes, { previews: true }).catch(() => {}); }, [scopes]);
   useEffect(() => {
     if (!words) { setNamed(null); return; }
     let live = true;
+    let asked = 0;
     let timer = setTimeout(function ask() {
-      api.names(words, scopes, { previews: true }).then(({ results, pending, cut }) => {
+      api.names(words, scopes, { previews: true }).then(({ results, pending, cut, partial, roots }) => {
         if (!live) return;
         for (const result of results) if (result.doc) learnFolderDocs(result.folder, null, [result.doc]);
-        setNamed({ words, results, pending, cut });
-        if (pending) timer = setTimeout(ask, 1000);
+        setNamed({ words, results, pending, cut, partial, roots });
+        if (pending) timer = setTimeout(ask, asked++ < NAMES_ASKED_AGAIN ? 1000 : NAMES_LATER);
       }, () => { if (live) setNamed({ words, results: [], failed: true }); });
     }, files ? 0 : 120);
     return () => { live = false; clearTimeout(timer); };
@@ -277,6 +286,8 @@ function SearchPanel({ mode, opening }: Opened) {
   // 向右分屏打开的：输入框里说选中的开在哪一侧（它在左边时说左侧）
   const hint = files && opening === 'side' ? (toSide() === 'left' ? t('选一个文件，在左侧打开…') : t('选一个文件，在右侧打开…')) : files ? t('按文件名或路径打开…') : t('搜索文档…');
   const incomplete = (searched && found?.pending) || (namedNow && named?.pending);
+  // 文件名那一段还没读完的文件夹（没及时回答、还在读）的名字：侧栏里的叫法，没有就用服务说的
+  const reading = namedNow && named?.pending ? (named.roots ?? []).filter(root => root.state === 'waiting' || root.state === 'running').map(root => ws.folders[root.id]?.name || root.name || '').filter(Boolean) : [];
   const empty = waiting || error || incomplete ? '' : files
     ? (!words ? t('没有最近打开的文件，输入文件名或路径') : t('没有找到文件'))
     : !words ? t('输入标题、正文片段或文件名开始搜索。') : t('没有找到结果');
@@ -312,7 +323,7 @@ function SearchPanel({ mode, opening }: Opened) {
           {/* 等过 0.3 秒还没回答才淡出来（key：每换一次字重新等） */}
           {waiting && <span key={words} className="search-wait" aria-hidden="true">{t('正在搜索…')}</span>}
           {/* 回答来了，本地文件夹还有文档没读进搜索、或第一遍还没读完（C1）：同一个位置说一句结果不完整，读完就收起 */}
-          {!waiting && incomplete && <span key={`${words}:pending`} className="search-wait" role="status">{t('结果不完整，正在读取本地文件夹…')}</span>}
+          {!waiting && incomplete && <span key={`${words}:pending`} className="search-wait" role="status">{reading.length ? t('“{0}” 还在读取，结果可能不全', reading.join(t('、'))) : t('结果不完整，正在读取本地文件夹…')}</span>}
           {q && <button type="button" className="icon-btn search-clear" aria-label={t('清除搜索')}
             onClick={() => { setQ(''); setActive(0); input.current?.focus(); }}><Icon name="close" /></button>}
           {!q && <button type="button" className="icon-btn search-escape" aria-label={t('关闭')} aria-keyshortcuts="Escape" onClick={closeSearch}><Icon name="close" /></button>}
@@ -367,8 +378,10 @@ function SearchPanel({ mode, opening }: Opened) {
               })}
             </>
           ) : empty && <div className="menu-empty" aria-hidden="true">{empty}</div>}
-          {/* 「全部文件」的遍历到了上限停下：说一句，找不到的文件可能在后面 */}
-          {namedNow && named?.cut && <div className="menu-empty search-cut">{t('文件太多，只找了每个文件夹的前 5000 项')}</div>}
+          {/* 文件名的遍历到了上限停下（每个文件夹 20 万个名字）：说一句，找不到的文件可能在后面（输入完整的路径照样找得到） */}
+          {namedNow && named?.cut && <div className="menu-empty search-cut">{t('文件太多，有的文件夹只找了前 20 万个名字')}</div>}
+          {/* 有文件夹没读全（①：文件夹太多、没有权限）：读完了也说一句，不再问（侧栏那一栏最后说是哪些） */}
+          {!incomplete && ((searched && found?.partial) || (namedNow && named?.partial)) && <div className="menu-empty search-cut search-partial">{t('有的文件夹没有读全，那里的文件可能搜不到')}</div>}
         </div>
         <output className="search-announcement" aria-live="polite">
           {!!entries.length ? !waiting && words && t('搜索结果共 {0} 项', entries.length) : empty}

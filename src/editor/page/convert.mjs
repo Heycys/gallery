@@ -4,9 +4,9 @@ import { formatRange } from "./marks.mjs";
 import { HEADING, LEFT_OUT } from "./outline/read.mjs";
 import { menuEntry, pageOfType, variantKeys } from "./page-objects.mjs";
 import { offers } from "./profile.mjs";
+import { dressNew, newObsidianCallout } from "./new-blocks.mjs";
 import { ATTRIBUTES, BLOCK_TYPES, FRESH, HEADING_TYPES, HOLDERS, IDENTITY, PART_SELECTOR, TEXT_TYPES, TOGGLES, TURN_INTO, accepts, blockTypeOf, refusedWithin, textTypeOf, turnsEmpty } from "../components/registry.mjs";
 import { pageBuild } from "../components/builders.mjs";
-import { iconElement } from "../components/icon/index.mjs";
 import { retagList } from "../components/list/page.mjs";
 import { joins } from "../components/list/join.mjs";
 import { LIST_TYPES } from "../components/list/index.mjs";
@@ -356,13 +356,14 @@ function putAt(place, block, type) {
   if (!CONTAINERS[type]) return place.parent.insertBefore(block, place.before);
   const previous = elementAt(place, false);
   const next = elementAt(place, true);
-  const { joins = true, leadIcon } = BLOCK_TYPES[type];
+  const { joins = true } = BLOCK_TYPES[type];
   if (joins && joinable(previous, type)) return previous.append(block);
   if (joins && joinable(next, type)) return next.prepend(block);
   const wrapper = made(newContainer(block.ownerDocument, type));
   wrapper.append(block);
-  if (leadIcon) wrapper.prepend(iconElement(block.ownerDocument, leadIcon));
   place.parent.insertBefore(wrapper, place.before);
+  // As the reader has a new one (new-blocks.mjs): a highlight block's icon and color, a callout's type (where it stands now).
+  dressNew(wrapper, type, BLOCK_TYPES[type]);
 }
 
 /** The containers whose child lists a conversion of this text block or container may change. */
@@ -393,7 +394,8 @@ const makerOf = (key) => menuEntry(key).variant?.create ?? BLOCK_TYPES[key]?.cre
 
 // A new block of a type with a content region of its own (`content`: a disclosure), as its page
 // module makes one, its title empty.
-const newHolder = (doc, type) => made(pageBuild(type)({ doc, block: { html: "", blocks: [] }, inline: () => [], inner: () => [] }));
+// An Obsidian callout of the reader's type (new-blocks.mjs: the one they picked last, a note where the vault has it not).
+const newHolder = (doc, type) => made(pageBuild(type)({ doc, block: { html: "", blocks: [], ...(type === "obsidianCallout" ? { callout: newObsidianCallout() } : {}) }, inline: () => [], inner: () => [] }));
 
 // A new holder's content given `blocks` (its own empty paragraph gone): its content region's children, or, where its blocks
 // stand straight in it after its title's part (an Obsidian callout's title row), after that part.
@@ -589,7 +591,8 @@ export function convertContainer(unit, type) {
   // Another disclosure, quote or highlight block, holding what this one held: a disclosure's title
   // the first paragraph of a quote or highlight block made of it; a disclosure made of a quote or a
   // highlight block holds all its blocks in its content, its title empty to type (the reader's rule,
-  // as for the blocks of a group); a new highlight block has 💡. An empty paragraph made on the page
+  // as for the blocks of a group); a new highlight block or callout opens as the reader has one (new-blocks.mjs: 💡 by
+  // default, the color and icon, the type they last chose). An empty paragraph made on the page
   // is left behind (the new one has its own when nothing else is left).
   if (HOLDERS.includes(type) && HOLDERS.includes(containerType(unit))) {
     const kept = blocks.filter((block) => !(block.hasAttribute("data-ge-new") && isHost(block) && isEmpty(block)));
@@ -602,9 +605,9 @@ export function convertContainer(unit, type) {
     } else {
       next = made(newContainer(doc, type));
       next.append(...(kept.length > 0 ? kept : [newHost(doc, "paragraph")]));
-      if (BLOCK_TYPES[type].leadIcon) next.prepend(iconElement(doc, BLOCK_TYPES[type].leadIcon));
     }
     unit.replaceWith(next);
+    if (!content) dressNew(next, type, BLOCK_TYPES[type]);
     const focus = content ? title(next) : [...next.children].find((child) => isHost(child));
     return done(focus ?? null);
   }
@@ -654,7 +657,8 @@ const outermost = (nodes) => nodes.filter((node) => !nodes.some((other) => other
 // block its targets; an item holding blocks another kind of
 // list, a highlight block or a disclosure; a whole list another kind of list or paragraphs
 // (containerTargets), a highlight block or a disclosure, or a type each of its items can be turned
-// into; a whole quote what each of its paragraphs can; anything else nothing.
+// into; a whole quote what each of its paragraphs can; anything else nothing. A block inside one is
+// asked alone, of no group (a step of a whole flowchart: a group of no array threw).
 function memberTargets(unit, group = []) {
   if (isHost(unit)) return turnTargets(unit);
   // A flowchart's step: the kinds of list (each its own item); with every step of its flowchart in the
@@ -666,13 +670,13 @@ function memberTargets(unit, group = []) {
   }
   const own = containerType(unit);
   if (own === "quote") {
-    const each = containerTargets(unit).length > 0 ? blocksIn(unit).map(memberTargets) : [];
+    const each = containerTargets(unit).length > 0 ? blocksIn(unit).map((block) => memberTargets(block)) : [];
     return each.length > 0 ? TURN_INTO.filter((type) => each.every((types) => types.includes(type))) : [];
   }
   if (!LIST_TYPES.includes(own ?? "")) return [];
   const whole = containerTargets(unit);
   if (whole.length === 0) return [];
-  const each = itemsIn(unit).map(memberTargets);
+  const each = itemsIn(unit).map((item) => memberTargets(item));
   const box = boxKind(unit.parentElement);
   return TURN_INTO.filter((type) => whole.includes(type) || (TAKES_AS_IS.has(type) && takesType(box, type)) || (each.length > 0 && each.every((types) => types.includes(type))));
 }
@@ -825,7 +829,6 @@ export function convertGroup(units, type) {
       holder = contentOf(unit);
     } else {
       unit = holder = made(newContainer(doc, type));
-      if (BLOCK_TYPES[type].leadIcon) holder.append(iconElement(doc, BLOCK_TYPES[type].leadIcon));
       place.parent.insertBefore(unit, place.before);
     }
     outer.forEach((member, index) => {
@@ -836,6 +839,7 @@ export function convertGroup(units, type) {
       (joinable(last, kind) ? last : holder.appendChild(made(newTail(wrappers[index], kind)))).append(member);
     });
     leftovers.forEach((node) => node.remove());
+    if (!BLOCK_TYPES[type].content) dressNew(unit, type, BLOCK_TYPES[type]);
     created.push(...done(null).created);
     for (const member of members) {
       for (const host of whole.has(member) ? itemsIn(member) : isHost(member) ? [member] : []) hosts.set(host, host);

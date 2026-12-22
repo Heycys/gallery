@@ -146,7 +146,7 @@ assert.equal(formats([{ type: "paragraph", html: '<code>a<a href="https://y.exam
 assert.equal(formats([{ type: "paragraph", html: "```js" }]).text, "\\```js", "a fence");
 assert.equal(formats([{ type: "paragraph", html: "a &lt;b&gt; 3 &lt; 4" }]).text, "a <b> 3 < 4", "amid words nothing opens");
 assert.equal(formats([{ type: "paragraph", html: "&lt; 4 &lt;5" }]).text, "< 4 <5", "nor a < that is no tag");
-assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "&lt;/aside&gt;" }] }]).text, "> [!NOTE]\n> \\</aside>", "a callout's words that read as a tag, escaped under its mark");
+assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "&lt;/aside&gt;" }] }]).text, "> [!callout]\n> \\</aside>", "a callout's words that read as a tag, escaped under its mark");
 {
   const { fromMarkdown } = await import("../../src/editor/page/clipboard/import/markdown.mjs");
   const read = (blocks) => fromMarkdown(formats(blocks).text).map(({ type, title }) => [type, title]);
@@ -168,19 +168,22 @@ assert.deepEqual(formats([{ type: "paragraph", html: "前" }, { type: "math", te
 formula.remove();
 
 // The clipboard's formats for other programs: plain markup, and Markdown as a page export writes it.
-// A callout's Markdown is a page export's (writers.mjs `callout`, md-highlight): GitHub's alert, a note (`> [!NOTE]`), its
-// blocks under it an empty line apart; its HTML a group of its blocks. Copied, it
+// A callout's Markdown is a page export's (writers.mjs `callout`, md-highlight; 0.5.2): of no type `> [!callout]`, of a type
+// GitHub's alert (`> [!WARNING]`), its blocks under it an empty line apart; its HTML a group of its blocks (of a type a quote
+// of them; its rich text's, for Word and the like, its type's name bold first). Copied, it
 // carries its blocks and its color, and is pasted back a callout of them (set-apart.mjs, the highlight
 // block's rule).
 {
   const callout = { type: "callout", blocks: [{ type: "paragraph", html: "提示<strong>加粗</strong>的话" }, { type: "bullets", blocks: [{ type: "item", html: "一", lists: [] }] }], color: "doc-highlight-green" };
-  assert.deepEqual(formats([callout]).text, "> [!NOTE]\n> 提示**加粗**的话\n>\n> - 一", "a callout");
+  assert.deepEqual(formats([callout]).text, "> [!callout]\n> 提示**加粗**的话\n>\n> - 一", "a callout");
+  assert.deepEqual(formats([{ ...callout, alert: "warning" }]).text, "> [!WARNING]\n> 提示**加粗**的话\n>\n> - 一", "one of a type: GitHub's alert");
+  assert.ok(formats([{ ...callout, alert: "warning" }]).html.startsWith("<blockquote><p>提示"), `its HTML a quote of its blocks: ${formats([{ ...callout, alert: "warning" }]).html}`);
   assert.ok(/^<div[^>]*>$/.test(formats([callout]).html.split("<p>")[0]) && formats([callout]).html.endsWith("<p>提示<strong>加粗</strong>的话</p><ul><li>一</li></ul></div>"), `its HTML a group of its blocks: ${formats([callout]).html}`);
-  assert.deepEqual(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "一行<br>二行" }] }]).text, "> [!NOTE]\n> 一行\n> 二行", "its lines");
-  assert.equal(formats([{ type: "paragraph", html: "前" }, { type: "callout", blocks: [{ type: "paragraph", html: "中" }] }, { type: "paragraph", html: "后" }]).text, "前\n\n> [!NOTE]\n> 中\n\n后", "an empty line around it, as any block");
+  assert.deepEqual(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "一行<br>二行" }] }]).text, "> [!callout]\n> 一行\n> 二行", "its lines");
+  assert.equal(formats([{ type: "paragraph", html: "前" }, { type: "callout", blocks: [{ type: "paragraph", html: "中" }] }, { type: "paragraph", html: "后" }]).text, "前\n\n> [!callout]\n> 中\n\n后", "an empty line around it, as any block");
   // A first paragraph of marks alone (`===`, `---`) right under the mark would make that line a heading's (md-highlight's
   // review): an empty line of the mark between them, the mark kept.
-  assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "===" }] }]).text, "> [!NOTE]\n>\n> ===", "a callout's first paragraph of = alone: after an empty line");
+  assert.equal(formats([{ type: "callout", blocks: [{ type: "paragraph", html: "===" }] }]).text, "> [!callout]\n>\n> ===", "a callout's first paragraph of = alone: after an empty line");
   assert.equal(formats([{ type: "highlight", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "---" }] }]).text, "> [!highlight] 💡\n>\n> ---", "a highlight block's first paragraph of - alone: after an empty line");
   assert.equal(formats([{ type: "highlight", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "== 不是 =" }] }]).text, "> [!highlight] 💡\n> == 不是 =", "words amid the marks: right under it");
   $("a").insertAdjacentHTML("afterend", '<div id="callout" class="doc-callout doc-highlight-green" data-ge-unit="50" data-ge-unit-kind="callout" data-ge-box="50" data-ge-box-kind="callout"><p contenteditable="true" data-ge-block="50" data-ge-unit="51" data-ge-unit-kind="paragraph">提示<strong>加粗</strong>的话</p><ul data-ge-unit="52" data-ge-unit-kind="list" data-ge-box="51" data-ge-box-kind="list"><li contenteditable="true" data-ge-block="51" data-ge-unit="53" data-ge-unit-kind="item">一</li></ul></div>');

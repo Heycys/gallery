@@ -8,8 +8,16 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // the toast at the bottom in the middle 「已把「a.md」移到回收站」 with what names it in small print below (另一篇文档的链接) and 撤销, which
 // puts it back with its id; a folder the same. folderDragAcross: a document dragged from one local folder onto another's column:
 // no badge on the ghost over its own folder's rows (an order alone: the line; 调整位置 until the user's 2026-12-17), 移动文件 over the other folder (that column's head in blue, 移到「…」
-// under the ghost until the user's 2026-12-18 item 86, nothing since); let go, the links that will lead nowhere asked (仍然移动), the file moved for real, its picture copied beside it
-// into the new folder's assets/ and shown when it is opened, its row in the new column with its id, the open tab following it.
+// under the ghost until the user's 2026-12-18 item 86, nothing since); let go, the other documents that link to it asked about the way a move inside one folder asks (有 1 篇文档引用了它，
+// 要一并更新链接吗？ 只移动文件 / 一并更新, with one before-and-after example, 0.5.2), 只移动文件: the file moved for real, its own link to the old folder's page written at once
+// (a relative path from where it is now), the other document left as it was, its picture copied beside it into the new folder's assets/ and shown when it is opened, its row in the new
+// column with its id, the open tab following it.
+// acrossMoveUpdate / acrossMoveBack (0.5.2, the plan 2026-12-21 cross-folder move; the server's half src/server/document-lifecycle.mjs moveAcross, the reading side folder-runtime.mjs acrossAnswer):
+// 项目计划.md dragged from 甲 into the vault 乙库, 一并更新: the two files linking each way written as relative paths across the folders (the document that linked to it, the document's own
+// link to 会议记录.md#结论), the links open the other folder's page from either side, the heading link lands on the heading and is not drawn as missing in the vault, the picture shows;
+// then dragged back, 一并更新 again: no refusal for the attachment already there with the same bytes, both files as they were first, byte for byte.
+// acrossAskShapes: the question's shapes the page draws from what the server says (askLinks.ts askAcross, no server needed): the example line, the lines about [[ ]], web pages,
+// embeds, pictures and drives, the batch's 它们, the question with nothing left to update (取消 / 仍然移动), and what the toast says after.
 
 const write = async (file, text) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -165,6 +173,15 @@ export async function folderDeleteRecycle(t, { openHome, waitFor, workbenchPost,
   await t.press("Escape");
 }
 
+// The dialog on screen now: its words, its list, its buttons and the primary one's, or null.
+const dialogNow = (t) => t.page.evaluate(() => {
+  const node = document.querySelector(".dialog");
+  return node ? { title: node.querySelector(".dialog-title")?.textContent ?? "", message: node.querySelector(".dialog-message")?.textContent ?? "", items: [...node.querySelectorAll(".dialog-list li")].map((item) => item.textContent), buttons: [...node.querySelectorAll(".dialog-btn")].map((button) => button.textContent), primary: node.querySelector(".dialog-btn.primary")?.textContent ?? null } : null;
+});
+const pressDialog = (t, words) => t.page.evaluate((words) => [...document.querySelectorAll(".dialog .dialog-btn")].find((button) => button.textContent === words)?.click(), words);
+// A path as the links of a document at `file` write it to `target`: relative, with /.
+const written = (file, target) => path.relative(path.dirname(file), target).split(path.sep).join("/");
+
 export async function folderDragAcross(t, { openHome, waitFor, workbenchPost, dialogTitle }) {
   const from = await makeFolder(t, { openHome, workbenchPost }, "来源", {
     "周报/第 48 周.md": "# 第 48 周\n\n![走势](../图/走势.png)\n\n上周见 [计划](计划.md)。\n",
@@ -194,21 +211,26 @@ export async function folderDragAcross(t, { openHome, waitFor, workbenchPost, di
   });
   t.check(held?.badge === "移动文件" && held.where === null, "over the other folder's row: 移动文件, nothing under the ghost (the user's 2026-12-18 item 86)", JSON.stringify(held));
   t.check(JSON.stringify(held?.blue) === JSON.stringify([`head:${to.id}`]), "the other column's head in blue", JSON.stringify(held?.blue));
-  // Let go: links that will lead nowhere asked (计划.md links to it; it links to 计划.md).
+  // Let go: asked about the other documents that link to it (计划.md does; its own link to 计划.md is written whatever is answered, and not asked about), the way a move inside one folder asks.
   await waitFor(t, async () => Boolean(await dialogTitle(t)), 8000);
-  t.check((await dialogTitle(t)) === "移到「去处」以后，有 2 处链接会断开", "asked first", await dialogTitle(t));
+  const asked = await dialogNow(t);
+  t.check(asked?.title === "有 1 篇文档引用了它，要一并更新链接吗？" && JSON.stringify(asked.buttons) === JSON.stringify(["只移动文件", "一并更新"]) && asked.primary === "一并更新", "asked first the way a move inside one folder asks: 只移动文件, 一并更新", JSON.stringify(asked));
+  const [names, example] = (asked?.message ?? "").split("\n");
+  const after = written(path.join(from.root, "周报", "计划.md"), path.join(to.root, "第 48 周.md"));
+  t.check(names === "计划.md" && example === `例如 计划.md 里的 第%2048%20周.md 会改成 ${after.replace(/ /g, "%20")}`, "its words: the name and one example of what is written (a relative path, not an absolute one)", JSON.stringify(asked?.message));
   t.check(await exists(path.join(from.root, "周报", "第 48 周.md")), "asked: nothing moved yet");
   if (SHOTS) await shot(t, "drag-across-ask", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
-  await t.page.evaluate(() => [...document.querySelectorAll(".dialog .dialog-btn")].find((button) => button.textContent === "仍然移动").click());
-  t.check(await waitFor(t, () => exists(path.join(to.root, "第 48 周.md")), 10000), "仍然移动: the file in the other folder");
+  await pressDialog(t, "只移动文件");
+  t.check(await waitFor(t, () => exists(path.join(to.root, "第 48 周.md")), 10000), "只移动文件: the file in the other folder");
   t.check(!(await exists(path.join(from.root, "周报", "第 48 周.md"))), "its old place empty");
   t.check(await exists(path.join(to.root, "assets", "走势.png")) && (await exists(path.join(from.root, "图", "走势.png"))), "its picture copied beside it, the old one left");
   // Its references are written later in the same request (moveAcross: the file moved, its records, then its links), so waited
   // for: read the moment the file shows there, it may still be as it was (the server writing them 20 to 500 ms after the move).
-  const written = "# 第 48 周\n\n![走势](assets/走势.png)\n\n上周见 [计划](计划.md)。\n";
+  const wrote = `# 第 48 周\n\n![走势](assets/走势.png)\n\n上周见 [计划](${written(path.join(to.root, "第 48 周.md"), path.join(from.root, "周报", "计划.md"))})。\n`;
   let text = null;
-  await waitFor(t, async () => (text = await fs.readFile(path.join(to.root, "第 48 周.md"), "utf8")) === written, 8000);
-  t.check(text === written, "its picture's reference written to the copy, its link to the old folder's page as it was", text);
+  await waitFor(t, async () => (text = await fs.readFile(path.join(to.root, "第 48 周.md"), "utf8")) === wrote, 8000);
+  t.check(text === wrote, "its picture's reference written to the copy, its own link to the old folder's page a relative path from where it is now (written whatever was answered)", text);
+  t.check((await fs.readFile(path.join(from.root, "周报", "计划.md"), "utf8")) === "# 计划\n\n看 [第 48 周](第%2048%20周.md)。\n", "只移动文件: the other document left as it was");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), docRow(to, "第 48 周.md")), 8000), "its row in the other column");
   t.check(await waitFor(t, async () => !(await rowsOf(t, from)).includes("周报/第 48 周.md"), 8000), "out of the first");
   t.check((await idOfRow(t, docRow(to, "第 48 周.md"))) === `~${to.id}/${doc}`, "its file id the same, under the new folder");
@@ -224,4 +246,200 @@ export async function folderDragAcross(t, { openHome, waitFor, workbenchPost, di
     return Boolean(frame) && (await frame.evaluate(() => [...document.querySelectorAll("main img")].some((img) => img.complete && img.naturalWidth > 0)).catch(() => false));
   }, 15000);
   t.check(shows, "its picture shows in the new folder");
+}
+
+// ---------- 0.5.2: moving into another folder updates the links across (the plan 2026-12-21 cross-folder move) ----------
+
+const PLAN_FILE = "# 项目计划\n\n![图](assets/diagram.png)\n\n结论见 [会议结论](笔记/会议记录.md#结论)。\n";
+const MEETING_FILE = "# 会议记录\n\n## 结论\n\n定了。\n\n回头看 [演示文档](../项目计划.md)。\n";
+
+// 甲 (a plain folder: 项目计划.md and 笔记/会议记录.md linking to each other, a picture) and the vault 乙库, both registered, with the ids of the two documents.
+async function acrossPair(t, context) {
+  const { openHome, workbenchPost, waitFor } = context;
+  const from = await makeFolder(t, { openHome, workbenchPost }, "甲", { "说明.md": "# 说明\n", "项目计划.md": PLAN_FILE, "笔记/会议记录.md": MEETING_FILE });
+  await write(path.join(from.root, "assets", "diagram.png"), PNG);
+  const lib = await makeFolder(t, { openHome, workbenchPost }, "乙库", { ".obsidian/app.json": "{}\n", "已有.md": "# 已有\n" });
+  await t.page.waitForSelector(docRow(from, "项目计划.md"), { timeout: 15000 });
+  await t.page.waitForSelector(docRow(lib, "已有.md"), { timeout: 15000 });
+  const plan = (await idOfRow(t, docRow(from, "项目计划.md"))).split("/").pop();
+  const meeting = await t.page.evaluate(async (id) => (await (await fetch(`/~${id}/__gallery/folder/tree?dir=${encodeURIComponent("笔记")}`)).json()).documents?.find((each) => each.path === "笔记/会议记录.md")?.id ?? null, from.id);
+  t.check(Boolean(plan && meeting), "both documents listed", JSON.stringify({ plan, meeting }));
+  return { from, lib, plan, meeting, files: { plan: path.join(from.root, "项目计划.md"), meeting: path.join(from.root, "笔记", "会议记录.md"), moved: path.join(lib.root, "项目计划.md") } };
+}
+// Row `rowSelector` dragged onto the row `target` of the other folder (into that folder's root), the question asked.
+async function dragAcrossAsking(t, rowSelector, target, waitFor, dialogTitle) {
+  const over = await boxOf(t, target);
+  await dragRow(t, rowSelector, { x: over.x + 40, y: over.y });
+  await waitFor(t, async () => Boolean(await dialogTitle(t)), 8000);
+  return dialogNow(t);
+}
+// A page of folder `folder` by its file id, its editor started.
+async function openPageOf(t, folder, id) {
+  await t.page.goto(`${new URL(t.home()).origin}/~${folder.id}/generated/${id}.html`, { waitUntil: "load" });
+  await t.ready();
+  await t.page.mouse.move(2, 2);
+  await t.sleep(300);
+}
+// A click on the link whose words are `words` in the page shown, then where the window lands (the page's pathname once it has changed).
+async function followLink(t, waitFor, words) {
+  const before = await t.page.evaluate(() => location.pathname);
+  const spot = await t.page.evaluate((words) => {
+    const node = [...document.querySelectorAll("main a")].find((each) => each.textContent.trim() === words);
+    if (!node) return null;
+    node.scrollIntoView({ block: "center" });
+    const rect = node.getBoundingClientRect();
+    return { x: rect.left + Math.min(10, rect.width / 2), y: rect.top + rect.height / 2 };
+  }, words);
+  if (!spot) return null;
+  await t.page.mouse.click(spot.x, spot.y);
+  await waitFor(t, () => t.page.evaluate((before) => location.pathname !== before, before), 15000);
+  await t.ready();
+  await t.sleep(600);
+  return t.page.evaluate(() => location.pathname);
+}
+
+export async function acrossMoveUpdate(t, context) {
+  const { waitFor, dialogTitle } = context;
+  const pair = await acrossPair(t, context);
+  const { from, lib, plan, meeting, files } = pair;
+  // 项目计划.md onto the vault's row: asked about 会议记录.md, the one other document that links to it (its own link to 会议记录.md is written whatever is answered).
+  const asked = await dragAcrossAsking(t, docRow(from, "项目计划.md"), docRow(lib, "已有.md"), waitFor, dialogTitle);
+  t.check(asked?.title === "有 1 篇文档引用了它，要一并更新链接吗？" && JSON.stringify(asked.buttons) === JSON.stringify(["只移动文件", "一并更新"]) && asked.primary === "一并更新", "asked: 有 1 篇文档引用了它，要一并更新链接吗？ 只移动文件 / 一并更新", JSON.stringify(asked));
+  const [names, example] = (asked?.message ?? "").split("\n");
+  t.check(names === "会议记录.md" && example === `例如 会议记录.md 里的 ../项目计划.md 会改成 ${written(files.meeting, files.moved)}`, "one example, the relative path the link will have", JSON.stringify(asked?.message));
+  t.check(await exists(files.plan) && (await fs.readFile(files.meeting, "utf8")) === MEETING_FILE, "asked: nothing moved, nothing written");
+  if (SHOTS) await shot(t, "across-ask", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+  await pressDialog(t, "一并更新");
+  t.check(await waitFor(t, () => exists(files.moved), 10000), "一并更新: the file in the vault");
+  t.check(!(await exists(files.plan)), "its old place empty");
+  const planNow = `# 项目计划\n\n![图](assets/diagram.png)\n\n结论见 [会议结论](${written(files.moved, files.meeting)}#结论)。\n`;
+  const meetingNow = `# 会议记录\n\n## 结论\n\n定了。\n\n回头看 [演示文档](${written(files.meeting, files.moved)})。\n`;
+  let planText = null;
+  let meetingText = null;
+  await waitFor(t, async () => (planText = await fs.readFile(files.moved, "utf8")) === planNow && (meetingText = await fs.readFile(files.meeting, "utf8")) === meetingNow, 10000);
+  t.check(planText === planNow, "its own link to 会议记录.md#结论 a relative path across, the picture's still beside it", planText);
+  t.check(meetingText === meetingNow, "the other document's link to it a relative path across, no absolute path", meetingText);
+  t.check(!/[A-Za-z]:[\\/]|file:/.test(`${planText}${meetingText}`), "no drive letter or file: address anywhere");
+  t.check(await exists(path.join(lib.root, "assets", "diagram.png")), "the picture copied into the vault's assets/");
+  await waitFor(t, async () => Boolean((await toastNow(t))?.detail), 8000);
+  const toast = await toastNow(t);
+  t.check(toast?.text === "已移至 乙库/" && toast.detail === "一起复制了 1 个附件到新位置旁边的 assets/；移到另一个文件夹的不能撤销：要改回来，把它拖回原处，再选「一并更新」" && !toast.button, "said: moved, the picture copied, cannot be undone and how to change it back, no 撤销", JSON.stringify(toast));
+  if (SHOTS) await shot(t, "across-done", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+  // The links work from either side (the reading side: folder-runtime.mjs acrossAnswer).
+  await openPageOf(t, from, meeting);
+  const forth = await followLink(t, waitFor, "演示文档");
+  t.check(forth === `/~${lib.id}/generated/${plan}.html`, "in 甲: 演示文档 opens the page in the vault", String(forth));
+  const drawn = await t.page.evaluate(() => ({ missing: [...document.querySelectorAll("main a[data-ge-missing]")].map((node) => node.textContent), picture: [...document.querySelectorAll("main img")].some((img) => img.complete && img.naturalWidth > 0), hint: document.body.innerText.includes("不在了") || document.body.innerText.includes("没有这个标题") }));
+  t.check(drawn.picture, "its picture shows in the vault", JSON.stringify(drawn));
+  t.check(!drawn.missing.includes("会议结论"), "in the vault: the link out of it is not drawn as one to nothing (it opens)", JSON.stringify(drawn));
+  const back = await followLink(t, waitFor, "会议结论");
+  t.check(back === `/~${from.id}/generated/${meeting}.html`, "in the vault: 会议结论 opens 会议记录 in 甲", String(back));
+  const landed = await t.page.evaluate(() => { const heading = [...document.querySelectorAll("main h2")].find((node) => node.textContent.trim() === "结论"); const rect = heading?.getBoundingClientRect(); return { heading: Boolean(heading), inView: Boolean(rect && rect.top >= 0 && rect.bottom <= innerHeight), said: document.body.innerText.includes("这个块已经不在了") || document.body.innerText.includes("这篇文档里没有这个标题") }; });
+  t.check(landed.heading && landed.inView && !landed.said, "it lands on the heading 结论 and says nothing is missing", JSON.stringify(landed));
+}
+
+export async function acrossMoveBack(t, context) {
+  const { waitFor, dialogTitle } = context;
+  const pair = await acrossPair(t, context);
+  const { from, lib, files } = pair;
+  const picture = await fs.readFile(path.join(from.root, "assets", "diagram.png"));
+  // Out into the vault with 一并更新 ...
+  await dragAcrossAsking(t, docRow(from, "项目计划.md"), docRow(lib, "已有.md"), waitFor, dialogTitle);
+  await pressDialog(t, "一并更新");
+  t.check(await waitFor(t, async () => (await exists(files.moved)) && (await fs.readFile(files.meeting, "utf8")) !== MEETING_FILE, 10000), "out into the vault, the other document's link written");
+  await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), docRow(lib, "项目计划.md")), 8000);
+  await t.sleep(5600); // the toast gone
+  // ... and back to where it was: 会议记录.md links to it across now, so asked again; the picture is in 甲 already with the same bytes, so no refusal.
+  const asked = await dragAcrossAsking(t, docRow(lib, "项目计划.md"), docRow(from, "说明.md"), waitFor, dialogTitle);
+  t.check(asked?.title === "有 1 篇文档引用了它，要一并更新链接吗？" && asked.message.startsWith("会议记录.md") && !asked.message.includes("乙库/项目计划.md\n"), "asked again, about 会议记录.md", JSON.stringify(asked));
+  await pressDialog(t, "一并更新");
+  t.check(await waitFor(t, () => exists(files.plan), 10000), "一并更新: back where it was, not refused for the attachment of the same name");
+  t.check(!(await exists(files.moved)), "gone from the vault");
+  let planText = null;
+  let meetingText = null;
+  await waitFor(t, async () => (planText = await fs.readFile(files.plan, "utf8")) === PLAN_FILE && (meetingText = await fs.readFile(files.meeting, "utf8")) === MEETING_FILE, 10000);
+  t.check(planText === PLAN_FILE, "its own links as they were first, byte for byte", planText);
+  t.check(meetingText === MEETING_FILE, "the other document's link as it was first, byte for byte", meetingText);
+  t.check((await fs.readFile(path.join(from.root, "assets", "diagram.png"))).equals(picture), "the picture in 甲 untouched");
+  t.check(!(await toastNow(t))?.text?.includes("没能更新"), "no link left unupdated", JSON.stringify(await toastNow(t)));
+}
+
+// The question's shapes (workspace/askLinks.ts askAcross), asked from the page with what the server says: no server's answer needed.
+export async function acrossAskShapes(t, { openHome }) {
+  await openHome(t);
+  await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }]);
+  const ask = (asked, many, across) => t.page.evaluate((asked, many, across) => {
+    window.__asked = undefined;
+    import("/src/workbench/app/workspace/askLinks.ts").then(async (module) => { window.__asked = (await module.askLinks(asked, "move", many, across)) ?? "none"; });
+  }, asked, many, across);
+  const answered = async () => { for (let i = 0; i < 40; i += 1) { const value = await t.page.evaluate(() => window.__asked); if (value !== undefined && value !== null) return value; await t.sleep(50); } return null; };
+  const shown = async () => { for (let i = 0; i < 60; i += 1) { const now = await dialogNow(t); if (now) return now; await t.sleep(50); } return null; };
+  const sample = { name: "会议记录.md", before: "../项目计划.md", after: "../../乙库/项目计划.md" };
+
+  // The question with something to update: the way a move inside one folder asks, one example below the names, then what cannot be done.
+  await ask({ count: 2, names: ["会议记录.md", "周报.md"] }, false, { where: "乙库", wikis: 1, left: { embeds: 1, props: 1, pictures: 2, drives: 1 }, sample });
+  let now = await shown();
+  t.check(now?.title === "有 2 篇文档引用了它，要一并更新链接吗？" && JSON.stringify(now.buttons) === JSON.stringify(["只移动文件", "一并更新"]) && now.primary === "一并更新", "with something to update: the same title and buttons as inside one folder", JSON.stringify(now));
+  t.check(now?.message === "会议记录.md、周报.md\n例如 会议记录.md 里的 ../项目计划.md 会改成 ../../乙库/项目计划.md", "the names, then the example on the next line", JSON.stringify(now?.message));
+  t.check(JSON.stringify(now?.items) === JSON.stringify([
+    "1 个 [[ ]] 链接会改成 [名字](路径) 的写法：[[ ]] 到不了别的文件夹",
+    "2 处是 ![[ ]] 嵌入或属性里的链接，Gallery 不改，会断开",
+    "2 处引用的图片或附件跟着搬走了：Gallery 不显示文件夹外面的图片，这几处不改",
+    "1 处在另一个磁盘上：Markdown 里写不了相对路径，不改",
+  ]), "the lines: [[ ]] written as a Markdown link, embeds and properties together, pictures, another drive", JSON.stringify(now?.items));
+  const look = await t.page.evaluate(() => { const node = document.querySelector(".dialog"); const message = node.querySelector(".dialog-message"); return { lines: Math.round(message.getBoundingClientRect().height / parseFloat(getComputedStyle(message).lineHeight)), pre: getComputedStyle(message).whiteSpace, border: [...node.querySelectorAll(".dialog-btn")].map((button) => getComputedStyle(button).borderTopWidth) }; });
+  t.check(look.pre === "pre-line" && look.lines >= 2 && look.border.every((width) => width === "0px"), "the example on a line of its own, the buttons without a border", JSON.stringify(look));
+  if (SHOTS) await shot(t, "across-shape-update", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+  await pressDialog(t, "一并更新");
+  t.check((await answered()) === "update", "一并更新 answers update");
+
+  await ask({ count: 7, names: ["a.md", "b.md", "c.md", "d.md", "e.md"], more: true }, false, { where: "乙库", sample });
+  now = await shown();
+  t.check(now?.message?.startsWith("a.md、b.md、c.md、d.md、e.md 等\n") && now.items.length === 0, "more than the names given: 等, no lines when there is nothing else to say", JSON.stringify(now));
+  await pressDialog(t, "只移动文件");
+  t.check((await answered()) === "keep", "只移动文件 answers keep");
+
+  // A batch: 它们; a web page among the documents is not counted as one to update, it has its line.
+  await ask({ count: 3, names: ["a.md", "b.html", "c.md"], pages: 1 }, true, { where: "乙库", left: { pages: 1 }, sample });
+  now = await shown();
+  t.check(now?.title === "有 2 篇文档引用了它们，要一并更新链接吗？" && JSON.stringify(now.items) === JSON.stringify(["1 个网页引用了它们：Gallery 不改网页，那里的链接会断开"]), "a batch says 它们, the web page counted apart with its line", JSON.stringify(now));
+  await t.page.keyboard.press("Escape");
+  t.check((await answered()) === "none", "Esc answers nothing: nothing is moved");
+
+  // Nothing to update, things that cannot be: the question names them, 取消 / 仍然移动.
+  await ask({ count: 0, names: [] }, false, { where: "乙库", left: { embeds: 2, drives: 1 } });
+  now = await shown();
+  t.check(now?.title === "移到「乙库」以后，有 3 处链接会断开" && now.message === "" && JSON.stringify(now.buttons) === JSON.stringify(["取消", "仍然移动"]) && now.primary === "仍然移动", "only what cannot be updated: 移到「乙库」以后，有 3 处链接会断开, 取消 / 仍然移动", JSON.stringify(now));
+  t.check(JSON.stringify(now?.items) === JSON.stringify(["2 处是 ![[ ]] 嵌入或属性里的链接，Gallery 不改，会断开", "1 处在另一个磁盘上：Markdown 里写不了相对路径，不改"]), "each of them said", JSON.stringify(now?.items));
+  if (SHOTS) await shot(t, "across-shape-left", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+  await pressDialog(t, "仍然移动");
+  t.check((await answered()) === "keep", "仍然移动 answers keep");
+
+  await ask({ count: 1, names: ["本周进展.html"], pages: 1 }, false, { where: "乙库", left: { pages: 1 } });
+  now = await shown();
+  t.check(now?.title === "移到「乙库」以后，有 1 处链接会断开" && now.message === "本周进展.html" && JSON.stringify(now.items) === JSON.stringify(["1 个网页引用了它：Gallery 不改网页，那里的链接会断开"]), "only a web page links to it: named, and that Gallery leaves web pages", JSON.stringify(now));
+  await t.page.keyboard.press("Escape");
+  t.check((await answered()) === "none", "Esc here answers nothing too");
+
+  // Inside one folder nothing changed.
+  await ask({ count: 1, names: ["a.md"] }, false, undefined);
+  now = await shown();
+  t.check(now?.title === "有 1 篇文档引用了它，要一并更新链接吗？" && now.message === "a.md" && now.items.length === 0 && JSON.stringify(now.buttons) === JSON.stringify(["只移动文件", "一并更新"]), "inside one folder: as before", JSON.stringify(now));
+  await t.page.keyboard.press("Escape");
+  await answered();
+
+  // What the toast says after (the lines, what the reader answered deciding).
+  const after = await t.page.evaluate(async () => {
+    const { acrossAfterLines, acrossUndoSaid } = await import("/src/workbench/app/workspace/askLinks.ts");
+    const done = { wikis: 2, left: { pages: 1, embeds: 1, pictures: 3 } };
+    return { update: acrossAfterLines(done, "update"), keep: acrossAfterLines(done, "keep"), none: acrossAfterLines({}, undefined), batch: acrossAfterLines({ left: { pages: 2 } }, "update", true), undo: acrossUndoSaid("update"), noUndo: acrossUndoSaid("keep") };
+  });
+  t.check(JSON.stringify(after.update) === JSON.stringify(["2 个 [[ ]] 链接改成了 [名字](路径) 的写法", "1 个网页引用了它：Gallery 不改网页，那里的链接会断开", "1 处是 ![[ ]] 嵌入或属性里的链接，Gallery 不改，会断开", "3 处引用的图片或附件跟着搬走了：Gallery 不显示文件夹外面的图片，这几处不改"]), "after 一并更新: the [[ ]] written as links, then what was left", JSON.stringify(after.update));
+  t.check(JSON.stringify(after.keep) === JSON.stringify(["2 个 [[ ]] 链接改成了 [名字](路径) 的写法"]) && after.none.length === 0, "after 只移动文件: only its own [[ ]]; nothing asked, nothing said", JSON.stringify(after));
+  t.check(after.batch[0] === "2 个网页引用了它们：Gallery 不改网页，那里的链接会断开" && after.undo === "移到另一个文件夹的不能撤销：要改回来，把它拖回原处，再选「一并更新」" && after.noUndo === null, "a batch says 它们; how to change it back only after 一并更新", JSON.stringify(after));
+  if (SHOTS) {
+    await t.page.evaluate(async (said) => { (await import("/src/workbench/app/components/Toast.tsx")).toast("已移至 乙库/", { detail: said, duration: 60000 }); }, [...after.update, after.undo].join("；"));
+    await t.sleep(600);
+    await shot(t, "across-shape-toast", (name) => t.page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+  }
 }

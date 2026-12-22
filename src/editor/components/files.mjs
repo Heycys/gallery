@@ -1,4 +1,5 @@
 import bookmark from "./bookmark/file.mjs";
+import callout from "./callout/file.mjs";
 import code from "./code/file.mjs";
 import columns from "./columns/file.mjs";
 import database from "./database/file.mjs";
@@ -59,7 +60,7 @@ import table from "./table/file.mjs";
 //                           (source/commit.mjs, before the commit's blocks go in), or null
 //
 // Only the server loads these (the preview never serves a file.mjs or this module).
-export const FILES = { ...bookmark, ...code, ...columns, ...database, ...details, ...dialog, ...embed, ...file, ...flowchart, ...footnote, ...image, ...installed, ...list, ...quote, ...sheets, ...table };
+export const FILES = { ...bookmark, ...callout, ...code, ...columns, ...database, ...details, ...dialog, ...embed, ...file, ...flowchart, ...footnote, ...image, ...installed, ...list, ...quote, ...sheets, ...table };
 
 const FIELD_OWNERS = Object.entries(FILES).flatMap(([type, own]) => (own.fields ?? []).map((field) => [field, type]));
 

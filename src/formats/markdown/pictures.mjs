@@ -1,5 +1,5 @@
 import { parseFragment } from "parse5";
-import { escapeAttribute } from "../../shared/escape.mjs";
+import { escapeAttribute, escapeTyped } from "../../shared/escape.mjs";
 import { SPAN_SIZE } from "../../shared/media.mjs";
 import { shareOfWidth, widthOfShare, writtenShare } from "../../shared/markdown-picture.mjs";
 import { safeHref, safeSrc } from "./sanitize.mjs";
@@ -15,6 +15,13 @@ import { safeHref, safeSrc } from "./sanitize.mjs";
 // and no narrower than the least the page sizes a picture to (SPAN_SIZE.min: an icon of 32 pixels stays as it is written).
 // Wherever the block stands: at the top level, in a quote, an alert, a list item (the HTML block's value, its containers'
 // prefixes taken off), so the same bytes are the same block in any of them.
+// A picture with its caption (052-md-image, 0.5.2's notes 6.5: 图片…绑定图注, the caption going with the picture) is HTML's
+// figure, which GitHub and Obsidian both show with its caption under the picture: `<figure>`, the picture (in a link or not),
+// `<figcaption>` and its words, `</figure>`. A bare one is the image block as the page has one of no side (centred: the
+// page's own way, the figure the form the plan writes, every reader showing it as a block of its own); at a side it stands in a
+// `<div align>` (a figure takes no align a reader shows; a `<p>` holds no figure). The caption is words alone, on one line,
+// the figure of no attribute, every tag closed: any other figure (a caption of tags, a class) is an HTML block as before, its
+// words edited where they show. Its caption's words are the image block's caption, written back where they are (put.mjs).
 
 const SIDES = new Set(["left", "center", "right"]);
 const MOST = 4000; // a longer block is no one picture
@@ -35,8 +42,17 @@ const allowed = (map, names) => [...map.keys()].every((name) => names.includes(n
  * one changed reads and writes the same), side ("left", "center", "right": a bare picture GitHub puts at the left), href
  * (its link's, or null), linkTitle (its link's title, or null), wrapper ("p", "div", or null for a bare picture), aligned
  * (the wrapper's align as written, or null), written (the picture's own text as the file has it, its link with it), oneLine
- * (the block written on one line) }.
+ * (the block written on one line), figure (whether it stands in a <figure>), caption (its <figcaption>'s words as HTML
+ * reads them, "" for an empty one, null for none), captionAt ([start, end) of those words in `html`), captionWritten (them
+ * as written there) }.
  */
+/** The attributes of the one `<img>` an HTML node of Markdown's is (its `{ name, value }`s as parse5 reads them), or null.
+ * A table cell's picture (052-md-table-cells: render.mjs cellPictureOf). */
+export function imgAttributes(html) {
+  const img = parseFragment(String(html ?? "")).childNodes[0];
+  return img?.tagName === "img" ? img.attrs : null;
+}
+
 export function htmlPicture(html) {
   const text = String(html ?? "");
   if (text.length > MOST || !/<img\b/i.test(text)) return null;
@@ -59,6 +75,25 @@ export function htmlPicture(html) {
     held = only(top);
     if (!held) return null;
   }
+  // A figure: the picture, then its caption (none, or words alone on one line), no attribute, each closed as written.
+  let figure = false;
+  let caption = null;
+  let captionAt = null;
+  if (held.tagName === "figure") {
+    if ((held.attrs ?? []).length || !closed(held) || !blank(held)) return null;
+    const [pictured, captioned, ...more] = elementsOf(held);
+    if (!pictured || more.length) return null;
+    if (captioned) {
+      if (captioned.tagName !== "figcaption" || (captioned.attrs ?? []).length || !closed(captioned)) return null;
+      const kids = captioned.childNodes ?? [];
+      if (kids.some((kid) => kid.nodeName !== "#text")) return null;
+      caption = kids.map((kid) => kid.value).join("");
+      if (/[\r\n\t]/.test(caption)) return null;
+      captionAt = [captioned.sourceCodeLocation.startTag.endOffset, captioned.sourceCodeLocation.endTag.startOffset];
+    }
+    figure = true;
+    held = pictured;
+  }
   let href = null;
   let linkTitle = null;
   let img = held;
@@ -77,12 +112,20 @@ export function htmlPicture(html) {
   const read = width === null ? null : shareOfWidth(width);
   if (width !== null && read === null) return null;
   const share = read === null ? null : writtenShare(read);
-  if (share !== null && Number(share) < SPAN_SIZE.min) return null;
-  const side = aligned === null ? "left" : aligned.trim().toLowerCase();
+  if (share !== null && Number(share) < SPAN_SIZE.min && !figure) return null; // (a figure's is a picture block's, however narrow)
+  const side = aligned === null ? (figure && wrapper === null ? "center" : "left") : aligned.trim().toLowerCase();
   const at = held.sourceCodeLocation;
   const written = at && typeof at.endOffset === "number" ? text.slice(at.startOffset, at.endOffset) : null;
-  return { src: picture.get("src").trim(), alt: picture.get("alt") ?? "", title: picture.get("title") ?? null, width, share, side, href, linkTitle, wrapper, aligned, written, oneLine: !/[\r\n]/.test(text.trim()) };
+  return {
+    src: picture.get("src").trim(), alt: picture.get("alt") ?? "", title: picture.get("title") ?? null, width, share, side, href, linkTitle, wrapper, aligned, written, oneLine: !/[\r\n]/.test(text.trim()),
+    figure, caption, captionAt, captionWritten: captionAt ? text.slice(captionAt[0], captionAt[1]) : null,
+  };
 }
+
+// An element closed by its own end tag as written (parse5's, none for one it closed itself).
+const closed = (node) => Boolean(node.sourceCodeLocation?.startTag && node.sourceCodeLocation.endTag);
+// An element holding elements and white space alone.
+const blank = (node) => (node.childNodes ?? []).every((child) => child.tagName || (child.nodeName === "#text" && !/[^ \t\r\n\f]/.test(child.value)));
 
 /**
  * The lines of a picture written as HTML (an image block whose width or side Markdown's `![alt](src)` cannot say): `picture`
@@ -91,8 +134,12 @@ export function htmlPicture(html) {
  * tag; one line, or a line each for its wrapper's tags and its picture), and whose picture's own text stays while its
  * address, words, titles, link and width are the same (only its side changed: one line of the file, or the wrapper's part
  * of the one line).
+ * `caption` (its words, plain; "" or null for none): a figure (052-md-image), the picture's line and its caption's between
+ * `<figure>` and `</figure>`, centred bare, at a side in `<div align>` (a figure of the file's in a div stays in it); the
+ * caption's words as the file wrote them while they are the same (its escapes kept). A figure the file had of no caption stays
+ * one (its empty `<figcaption>` too). One whose caption went is no figure (blocks.mjs writes it as a picture of none).
  */
-export function htmlPictureLines({ src, alt, title = null, share, side, href, linkTitle = null }, was = null) {
+export function htmlPictureLines({ src, alt, title = null, share, side, href, linkTitle = null, caption = null }, was = null) {
   const width = share === null || share === undefined ? null
     : was?.width && was.share !== null && Number(was.share) === Number(share) ? was.width : widthOfShare(share);
   const oneLine = (value) => String(value ?? "").replace(/[\r\n]+/g, " ");
@@ -102,6 +149,16 @@ export function htmlPictureLines({ src, alt, title = null, share, side, href, li
     && (was.href ?? null) === (href ?? null) && (was.linkTitle ?? null) === (linkTitle ?? null) && (was.width ?? null) === width;
   const linked = href ? `<a href="${escapeAttribute(href)}"${linkTitle !== null && linkTitle !== undefined ? ` title="${escapeAttribute(oneLine(linkTitle))}"` : ""}>${img}</a>` : img;
   const picture = same ? was.written : linked;
+  const told = caption ? oneLine(caption) : "";
+  if (told || (was?.figure && !was.caption)) {
+    const shown = told && was?.figure && was.caption === told ? was.captionWritten : escapeTyped(told);
+    const parts = [picture, ...(told || was?.caption === "" ? [`<figcaption>${shown}</figcaption>`] : [])];
+    const wrapped = side !== "center" || Boolean(was?.figure && was.wrapper);
+    const align = side === "left" && was?.figure && was.wrapper && was.aligned === null ? "" : ` align="${side}"`;
+    if (was?.figure && was.oneLine) return [`${wrapped ? `<div${align}>` : ""}<figure>${parts.join("")}</figure>${wrapped ? "</div>" : ""}`];
+    if (!wrapped) return ["<figure>", ...parts.map((part) => `  ${part}`), "</figure>"];
+    return [`<div${align}>`, "  <figure>", ...parts.map((part) => `    ${part}`), "  </figure>", "</div>"];
+  }
   if (side === "left" && !href && !was?.wrapper) return [picture];
   const tag = was?.wrapper ?? "p";
   const align = side === "left" && was?.wrapper && was.aligned === null ? "" : ` align="${side}"`;

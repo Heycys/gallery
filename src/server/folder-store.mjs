@@ -35,6 +35,9 @@ export const sameLoose = (asked, now) => Boolean(asked && now) && asked.top === 
 
 // A file of a picture's type, as a pasted picture is written (image-<hash>.<extension>).
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
+// A file block's file or an embed's that Gallery keeps for a Markdown page (052-md-links: ./folder-runtime.mjs cardUpload), named
+// by its bytes as an upload is (src/core/resources.mjs uploadName): in the place a picture of the page goes, as a picture.
+const CARD_FILE = /^(?:file|embed)-[0-9a-f]{12}(?:\.[a-z0-9]{1,10})?$/i;
 /** The folders Gallery made in a folder (新建文件夹), in its data folder: { version: 1, dirs: [relative paths] }. */
 export const MADE_FILE = "made.json";
 
@@ -88,6 +91,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
   } catch {}
   // The folders Gallery made (新建文件夹, stage P4b), listed while they are there though they hold no document yet.
   const dirs = new Set(Array.isArray(stored?.dirs) ? stored.dirs.filter((dir) => typeof dir === "string" && dir && !dir.split("/").some((part) => !part || part === "." || part === "..")) : []);
+  let madeAt = 0; // how many times `dirs` changed (madeVersion: the tree's index reads them again only then)
   const creating = new Set(); // relativeKey of a document being made (新建)
   const expecting = new Map(); // relativeKey of a file Gallery renames itself -> where to (expectMove)
   const arriving = new Map(); // relativeKey of a path Gallery brings a document back to -> its id (expectArrival)
@@ -116,17 +120,17 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
      * What the folder holds now taken in (`present`: a Map of relative path, posix, to its format's id), by the FileRegistry's
      * rules (./file-registry.mjs reconcile: the same file at its path, a file moved told by its evidence, a new one, one gone
      * kept "missing"), a move Gallery said it makes (expectMove) taken as said. `touched`, `full`, `partial`, `statOf`,
-     * `readOf`, `explicit` (the paths there only because they were opened by their path, A3), `heard` (C1): reconcile's.
+     * `readOf`, `explicit` (the paths there only because they were opened by their path, A3), `heard` (C1), `defer` (③): reconcile's.
      * Resolves to { moved: [{ docId, from, to }], made: [relative paths of new documents], lost: [relative paths of documents
-     * gone] }.
+     * gone], deferred: [relative paths left for a later reconcile: `defer`] }.
      */
-    async reconcile(present, { touched = new Set(), full = false, partial = [], statOf = (relative) => evidenceAt(path.join(root, ...relative.split("/"))), readOf = null, explicit = null, heard = undefined } = {}) {
+    async reconcile(present, { touched = new Set(), full = false, partial = [], statOf = (relative) => evidenceAt(path.join(root, ...relative.split("/"))), readOf = null, explicit = null, heard = undefined, defer = false } = {}) {
       const done = await registry.reconcile(folderId, present, {
-        touched, full, partial, statOf, readOf, explicit, heard, expected: (relative) => store.expected(relative),
+        touched, full, partial, statOf, readOf, explicit, heard, defer, expected: (relative) => store.expected(relative),
         arriving: (relative) => arriving.get(relativeKey(relative, platform)) ?? null, skip: (relative) => creating.has(relativeKey(relative, platform)),
       });
       // A document come from another folder (3p: taken across shards by its inode) says the folder it came from (`fromFolder`): its `from` is that folder's path.
-      return { moved: done.moved.map(({ fileId, from, to, fromFolder }) => ({ docId: fileId, from, to, ...(fromFolder !== undefined ? { fromFolder } : {}) })), made: done.made, lost: done.lost.map((each) => each.path) };
+      return { moved: done.moved.map(({ fileId, from, to, fromFolder }) => ({ docId: fileId, from, to, ...(fromFolder !== undefined ? { fromFolder } : {}) })), made: done.made, lost: done.lost.map((each) => each.path), deferred: done.deferred ?? [] };
     },
     /** made.json written when a folder Gallery made was added or forgotten (in the folder's data: through the fence like any write). */
     async save() {
@@ -167,6 +171,11 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
      * `explicit`: true, those opened by their path where its scan does not reach too (A3: explicit records, a `.claude/plan.md`),
      * which no list of the folder's shows.
      */
+    /**
+     * How many times the folder's records changed (the registry's structure: ② of the file tree's plan), or null where the
+     * registry does not count them (a reader reads list() each time).
+     */
+    structure: () => registry.structure?.(folderId) ?? null,
     list: ({ explicit = false } = {}) => registry.records(folderId).filter((record) => isPresent(record) && (explicit || !record.explicit)).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" })),
     /** The documents there now that were opened by their path where the folder's scan does not reach (A3): [{ id, path, format }]. */
     explicit: () => registry.records(folderId).filter((record) => isPresent(record) && record.explicit).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" })),
@@ -300,9 +309,13 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     // ---------- stage P4b: folders, renames, Gallery's trash (docs/folders.md "Files and folders") ----------
     /** The folders Gallery made that made.json keeps (relative paths): listed while they are there, though empty. */
     madeDirs: () => [...dirs],
+    /** How many times the folders Gallery made changed (addDir, dropDirs, moveDirs). */
+    madeVersion: () => madeAt,
     /** Folder `relative` made by Gallery (新建文件夹): kept in made.json (save()). */
     addDir(relative) {
-      dirs.add(relative.split(/[\\/]+/).filter(Boolean).join("/"));
+      const dir = relative.split(/[\\/]+/).filter(Boolean).join("/");
+      if (!dirs.has(dir)) madeAt++;
+      dirs.add(dir);
       dirty = true;
     },
     /** The folders Gallery made at or under `relative` (or those `keep` says no to) forgotten. */
@@ -312,6 +325,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
         const own = relativeKey(dir, platform);
         if ((key !== null && (own === key || own.startsWith(`${key}/`))) || (keep && !keep(dir))) {
           dirs.delete(dir);
+          madeAt++;
           dirty = true;
         }
       }
@@ -324,6 +338,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
         if (own !== key && !own.startsWith(`${key}/`)) continue;
         dirs.delete(dir);
         dirs.add(`${toRelative}${dir.slice(fromRelative.length)}`);
+        madeAt++;
         dirty = true;
       }
     },
@@ -486,8 +501,8 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
       const { attachments } = folderSettingsIn(state);
       if (attachments && folderKey(parent, platform) === folderKey(path.resolve(root, attachments), platform)) return true;
       // A picture right in the place a document's pasted pictures go (./folder-attachments.mjs: the settings', an
-      // Obsidian vault's attachments folder, assets/ beside it).
-      if (PICTURE.test(absolute)) {
+      // Obsidian vault's attachments folder, assets/ beside it); a Markdown page's file block's file or embed's there too.
+      if (PICTURE.test(absolute) || CARD_FILE.test(path.basename(absolute))) {
         const where = relativeOf(parent) ?? (folderKey(parent, platform) === rootKey ? "" : null);
         if (where !== null) {
           const dirs = attachmentDirs({ docPaths: store.list({ explicit: true }).map((doc) => doc.path), settings: folderSettingsIn(state), app: obsidianApp(root) });

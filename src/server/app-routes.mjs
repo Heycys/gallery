@@ -57,6 +57,8 @@ import { createFileList, packageStamps, stampOf } from "./stamps.mjs";
 import { createChartSandbox } from "./chart-sandbox.mjs";
 import { opaqueOrigin } from "./request-guard.mjs";
 import { webFrame, workbenchPolicy } from "./web-frame.mjs";
+import { createIconThemes } from "./icon-themes.mjs";
+import { ICON_THEMES_FOLDER, themePicture } from "../shared/icon-themes.mjs";
 import { NONCE_MARK, nonceKeeper, nonced, readOwnPage, trustOwnPage, trustedDoor, trustedPageFolders, trustView } from "./trusted-page.mjs";
 import { createRequestCheck, hostAllowed } from "./request-check.mjs";
 
@@ -92,8 +94,9 @@ const sourceDirectory = browserDirectory;
 // (never a component's file.mjs nor components/files.mjs, which are the server's) and src/shared/
 // with the kit's component descriptions (src/shared/components/), the emoji module
 // (src/shared/emoji/, whose data its modules fetch: emojiData), the UI's language
-// (src/shared/i18n/), a table's core (src/shared/grid/) and the scrollbar the kit draws (src/shared/scrollbar/: a data
-// file's table and a workbook's sheet draw it too). Nothing else is served. They are read from src/ (the release's copy of these
+// (src/shared/i18n/), a table's core (src/shared/grid/), the scrollbar the kit draws (src/shared/scrollbar/: a data
+// file's table and a workbook's sheet draw it too) and the visual block's (src/shared/visual/: an AI answer's cards a paste
+// converts, cards.mjs). Nothing else is served. They are read from src/ (the release's copy of these
 // files alone: browser/, paths.mjs browserDirectory).
 // A page imports them under the stamp of them all (/__gallery/edit/v/<stamp>/src/<path>: ./stamps.mjs,
 // read from the files as the page is served; the release's from its release.json), and the browser
@@ -103,7 +106,7 @@ const sourceDirectory = browserDirectory;
 // for under a stamp that is no longer theirs (a page served a moment before the save) is answered as
 // it is now: no page is served under that stamp again. By their path alone (a page served before the
 // stamps) they are never kept.
-export const browserModule = /^\/__gallery\/edit\/(v\/[a-f0-9]{16}\/)?src\/((?:shared(?:\/components|\/emoji|\/i18n|\/grid|\/scrollbar)?\/|editor\/(?:page|components)(?:\/[a-z]+(?:-[a-z]+)*){0,2}\/(?!files?\.mjs))[a-z]+(?:-[a-z]+)*\.mjs)$/;
+export const browserModule = /^\/__gallery\/edit\/(v\/[a-f0-9]{16}\/)?src\/((?:shared(?:\/components|\/emoji|\/i18n|\/grid|\/scrollbar|\/visual)?\/|editor\/(?:page|components)(?:\/[a-z]+(?:-[a-z]+)*){0,2}\/(?!files?\.mjs))[a-z]+(?:-[a-z]+)*\.mjs)$/;
 export const emojiData = /^\/__gallery\/edit\/(?:v\/[a-f0-9]{16}\/)?src\/(shared\/emoji\/data\/[a-z]+(?:-[a-z]+)*\.(json|bin))$/;
 /** The folders of the editor's browser modules (the dev server watches them: a module saved is a new stamp, and its pages are told). */
 export const browserDirectories = [path.join(sourceDirectory, "editor", "page"), path.join(sourceDirectory, "editor", "components"), path.join(sourceDirectory, "shared")];
@@ -126,8 +129,8 @@ const eventsRoute = "/__gallery/events";
 // A4: the most 「全部文件」 levels an "entries" event names (more: none named, every one listed read again).
 const ENTRIES_NAMED = 64;
 // The routes of files read alone (handle: a GET or a HEAD, any other method refused): a page's asset, a block's file, a picture of
-// the emoji library, the editor's modules, mhchem, the emoji data (the kit's files by ASSETS).
-const STATIC_READS = [/^\/pages\/[^/]+\/assets\/[^/]+$/, /^\/__gallery\/components\//, /^\/__gallery\/edit\/emoji-library\/[^/]+$/, browserModule, /^\/__gallery\/edit\/mhchem\.js$/, emojiData];
+// the emoji library, a file icon theme's picture, the editor's modules, mhchem, the emoji data (the kit's files by ASSETS).
+const STATIC_READS = [/^\/pages\/[^/]+\/assets\/[^/]+$/, /^\/__gallery\/components\//, /^\/__gallery\/edit\/emoji-library\/[^/]+$/, /^\/__gallery\/icon-themes\//, browserModule, /^\/__gallery\/edit\/mhchem\.js$/, emojiData];
 const slugText = slugPattern.source.slice(1, -1);
 const customPageRoute = new RegExp(`^/pages/(${slugText})$`);
 const pageServiceRoute = new RegExp(`^/__gallery/pages/(${slugText})/(cards|library|hint|picture)$`);
@@ -344,6 +347,7 @@ export function createAppRoutes({
     // formatOf: the files POST external-editor opens are the ones of a format the folders list (src/formats/registry.mjs).
     folders: { preview: previewFolder, pick: pickFolder, preparePick: prepareFolderPicker, defaultFolder: () => defaultFolderFacts(), formatOf, ...(favoriteFiles ? { favorites: favoriteFiles } : {}) },
     oldColumns,
+    iconThemes: createIconThemes(() => global),
   });
   // 导入's upload (/__gallery/transfer/upload) alone: a folder's runtime takes the file by its id (/__gallery/folder/import).
   const transfer = createTransferService({ edits });
@@ -456,6 +460,17 @@ ${nonceKeeper}
       if (libraryFile) {
         const image = await media.readEmoji(libraryFile);
         return serveFound(response, image?.body, { type: image?.type, headers: { ...servingHeaders("asset", libraryFile), "Cache-Control": "no-cache" } });
+      }
+      // A picture of an imported file icon theme (the asset folder's icon-themes/<id>/icons/…: shared/icon-themes.mjs themePicture), as
+      // an emoji of the library is served (an image, sandboxed, never sniffed); kept for good by the theme's stamp (?v=) it is asked with.
+      const [, themeId, themeFile] = pathname.match(/^\/__gallery\/icon-themes\/([^/]+)\/(.+)$/) ?? [];
+      if (themeId) {
+        let file = null;
+        try {
+          file = themePicture(decodeURIComponent(themeId), themeFile.split("/").map(decodeURIComponent).join("/"), global);
+        } catch {}
+        const body = file ? await fs.readFile(file).catch(() => null) : null;
+        return serveFound(response, body, { headers: { ...servingHeaders("asset", file ?? "none.svg"), ...(url.searchParams.has("v") ? forGood : { "Cache-Control": "no-cache" }) } });
       }
       const transferCommand = pathname.match(/^\/__gallery\/transfer\/([a-z]+)$/)?.[1];
       if (transferCommand) return transferCommand === "upload" ? transfer.handle(request, response, "upload") : sendJson(response, 404, { ok: false, reason: "unknown" });
@@ -573,6 +588,8 @@ ${nonceKeeper}
       if (relative === EXTENSIONS_FOLDER) return void extensionNews(SIDEBAR_FILE);
       // (Of preferences/ its files alone: 写作偏好's list.)
       if (/^preferences(?:\/[^/.][^/]*)?$/.test(relative)) workspaceChanged();
+      // (Of icon-themes/ a theme's folder or its theme.json: 设置 › 组件列表 › 文件图标's list and the theme the sidebar draws.)
+      if (new RegExp(`^${ICON_THEMES_FOLDER}(?:/[^/.][^/]*(?:/theme\\.json)?)?$`).test(relative)) workspaceChanged();
       const change = assetChangeOf(global.assets, file);
       if (change?.page) {
         const { page, name } = change;

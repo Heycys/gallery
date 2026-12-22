@@ -11,7 +11,7 @@ import { createFormatBar } from "./bar.mjs";
 import { brushed, currentEffects, describeEffects, effectChanges, hasMark, noteEffects } from "./brush.mjs";
 import { useColor } from "./colors.mjs";
 import { FROM_SELECTION, firstBoldOf, isLead, takesFormula } from "../../components/registry.mjs";
-import { allows, offers } from "../profile.mjs";
+import { allows, offers, pageProfile } from "../profile.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 
 // Inline formatting (docs/editor.md, "Inline formatting"): the bar over selected text (bar.mjs: by
@@ -288,8 +288,9 @@ export function createFormatting({ active, say, recordStep, struct, convert, cro
   }
 
   // The buttons the page has: 复制为富文本 where it copies, 批注 where it has them, the blocks made of selected text its profile offers.
-  // (高亮 alone where the page has highlights but no colors: a vault's Markdown; the colors' panel has them elsewhere.)
-  const has = (id) => (id === "rich" ? Boolean(richCopy) : id === "annotate" ? notes : id === "highlight" ? allows("highlight") && !allows("color") : FROM_SELECTION.some(({ type }) => type === id) ? offers(id) : true);
+  // (高亮 where the page has a highlight at one click: a vault's Markdown, its ==…==; a Gallery document has it in the colors' panel alone.)
+  // (文字颜色 and 下划线 where the page has them: every page since 052-md-marks, a Markdown page's in its 更多.)
+  const has = (id) => (id === "rich" ? Boolean(richCopy) : id === "annotate" ? notes : id === "highlight" ? allows("highlight") && Boolean(pageProfile()) : id === "color" || id === "underline" ? allows(id) : FROM_SELECTION.some(({ type }) => type === id) ? offers(id) : true);
   const bar = createFormatBar(run, { has, say });
 
   // The bar follows the selection, once what changed it is done.

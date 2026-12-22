@@ -25,8 +25,12 @@ import { createWorkspaceService } from "../../src/workbench/service.mjs";
 // writes the arguments it got), and POST external-editor of the workbench's service: a file of a registered folder of a format Gallery
 // lists, nothing of a program in the request, the Host, Origin and token checks, a sandbox refused.
 
-const kept = process.env.GALLERY_NO_BROWSER;
-delete process.env.GALLERY_NO_BROWSER; // the matrix below says its own env; the real starts say theirs
+// GALLERY_NO_SYSTEM_OPEN (the tests', tests/unit/workspace-env.mjs) taken away: the matrix below says its own env, the real starts
+// theirs. GALLERY_NO_BROWSER set the whole file, as a desktop app's server has it: it holds back no editor (src/workbench/reveal.mjs).
+const kept = process.env.GALLERY_NO_SYSTEM_OPEN;
+const keptBrowser = process.env.GALLERY_NO_BROWSER;
+delete process.env.GALLERY_NO_SYSTEM_OPEN;
+process.env.GALLERY_NO_BROWSER = "1";
 const base = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-external-editor-")));
 const win = process.platform === "win32";
 const quote = (file) => `"${file}"`;
@@ -64,9 +68,9 @@ const posix = (platform) => ({ platform, env: { DISPLAY: ":0" } });
   }
   assert.ok(editorCommand("/home/me/a.md", { platform: "linux", env: {} }).skip, "Linux with no display: skipped");
   // A file of a format opened by the configured program alone (its row's open.external "configured": what a system would run): never
-  // the system's own program, on any platform, GALLERY_NO_BROWSER set or not; the configured program as ever. Another word: refused.
+  // the system's own program, on any platform, GALLERY_NO_SYSTEM_OPEN set or not; the configured program as ever. Another word: refused.
   for (const [platform, file] of [["win32", "C:\\w\\run.js"], ["darwin", "/Users/me/run.js"], ["linux", "/home/me/run.js"]]) {
-    for (const env of [{ DISPLAY: ":0", SystemRoot: "C:\\Windows" }, { DISPLAY: ":0", GALLERY_NO_BROWSER: "1" }]) {
+    for (const env of [{ DISPLAY: ":0", SystemRoot: "C:\\Windows" }, { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "1" }]) {
       const refused = editorCommand(file, { platform, env, external: "configured" });
       assert.ok(refused.refuse && !refused.command, `${platform}: no config, a configured format's file refused`);
       // What to do said whole (the LaTeX acceptance's fourth finding, 2026-12-15): the place of external-editor.json and a line of it.
@@ -85,7 +89,9 @@ const posix = (platform) => ({ platform, env: { DISPLAY: ":0" } });
   assert.deepEqual(editorCommand("/Users/me/a.pdf", { ...posix("darwin"), external: "own", config: { command: "code" } }), { command: "open", args: ["/Users/me/a.pdf"], watch: true }, "macOS: open, its default program");
   assert.deepEqual(editorCommand("/home/me/a.mp4", { ...posix("linux"), external: "own", config: { command: "code" } }), { command: "xdg-open", args: ["/home/me/a.mp4"], watch: true }, "Linux: xdg-open");
   assert.ok(editorCommand("/home/me/a.mp4", { platform: "linux", env: {}, external: "own" }).skip, "no display: skipped");
-  assert.ok(editorCommand("C:\\w\\shot.png", { platform: "win32", env: { SystemRoot: "C:\\Windows", GALLERY_NO_BROWSER: "1" }, external: "own" }).skip, "GALLERY_NO_BROWSER: skipped");
+  assert.equal(editorCommand("/home/me/a.mp4", { platform: "linux", env: {}, external: "own" }).text, "这台电脑没有图形界面，打不开系统的默认程序", "said in the reader's words");
+  assert.ok(editorCommand("C:\\w\\shot.png", { platform: "win32", env: { SystemRoot: "C:\\Windows", GALLERY_NO_SYSTEM_OPEN: "1" }, external: "own" }).skip, "GALLERY_NO_SYSTEM_OPEN: skipped");
+  assert.ok(editorCommand("C:\\w\\shot.png", { platform: "win32", env: { SystemRoot: "C:\\Windows", GALLERY_NO_BROWSER: "1" }, external: "own" }).command.endsWith("explorer.exe"), "GALLERY_NO_BROWSER: opened all the same (a click, not a browser opened by itself)");
   assert.ok(editorCommand("C:\\w\\shot.png", { ...win32, external: "own", config: { command: "cmd.exe" } }).command.endsWith("explorer.exe"), "a config that would be refused is not even read");
   // A launcher hands the file to the system's own program (explorer.exe, rundll32 url.dll,FileProtocolHandler, open, xdg-open, gio open,
   // wslview, cygstart…), and a configured format's file is one that program would run: as external-editor.json's program it is refused
@@ -104,7 +110,7 @@ const posix = (platform) => ({ platform, env: { DISPLAY: ":0" } });
     const refused = editorCommand(file, { platform, env, external: "configured", config: { command, args } });
     assert.ok(refused.refuse && !refused.command, `${JSON.stringify(command)} ${JSON.stringify(args ?? [])} on ${platform}: a launcher is not the configured program of a configured format's file`);
     assert.equal(told(refused.refuse), `外部编辑器（${command.trim()}）会把文件交给系统的默认程序：这种文件只交给编辑器本身打开，请直接指向编辑器的程序`, "the message names it");
-    assert.ok(editorCommand(file, { platform, env: { ...env, GALLERY_NO_BROWSER: "1" }, external: "configured", config: { command, args } }).refuse, `${command}: a refusal whether or not the start is skipped`);
+    assert.ok(editorCommand(file, { platform, env: { ...env, GALLERY_NO_SYSTEM_OPEN: "1" }, external: "configured", config: { command, args } }).refuse, `${command}: a refusal whether or not the start is skipped`);
     const plainFile = platform === "win32" ? "C:\\w\\a.md" : "/home/me/a.md";
     assert.equal(editorCommand(plainFile, { platform, env, config: { command, args } }).command, command.trim(), `${command} on ${platform}: a "system" format's file by it as ever`);
   }
@@ -140,13 +146,15 @@ const posix = (platform) => ({ platform, env: { DISPLAY: ":0" } });
   for (const [platform, command] of [["win32", "C:\\tools\\explorer++.exe"], ["win32", "C:\\tools\\opener.exe"], ["linux", "/usr/bin/openscad"], ["linux", "/usr/bin/gedit"], ["linux", "/usr/bin/xdg-open-editor"], ["darwin", "/usr/local/bin/code"], ["win32", "C:\\Windows\\explorer\\code.exe"], ["linux", "/usr/bin/seed"], ["linux", "/usr/bin/kate"]]) {
     assert.ok(editorCommand(platform === "win32" ? "C:\\w\\run.bat" : "/home/me/run.sh", { platform, env: {}, external: "configured", config: { command } }).command, `${command} is a program of its own`);
   }
-  // GALLERY_NO_BROWSER: nothing to start, on every platform and whatever the program would be; "" and "0" are not set.
+  // GALLERY_NO_SYSTEM_OPEN: nothing to start, on every platform and whatever the program would be, said in the reader's words; "" and
+  // "0" are not set. GALLERY_NO_BROWSER (a desktop app's server has it, 0.5.1's 4.1) holds back nothing: an editor opened is a click.
   for (const [platform, file] of [["win32", "C:\\a.md"], ["darwin", "/a.md"], ["linux", "/a.md"]]) {
-    assert.deepEqual(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_BROWSER: "1" } }), { skip: "GALLERY_NO_BROWSER is set" }, platform);
-    assert.ok(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_BROWSER: "0" } }).command, `${platform}: "0" is not set`);
-    assert.ok(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_BROWSER: "" } }).command, `${platform}: "" is not set`);
+    assert.deepEqual(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "1" } }), { skip: "GALLERY_NO_SYSTEM_OPEN is set", message: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", text: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", values: [] }, platform);
+    assert.ok(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "0" } }).command, `${platform}: "0" is not set`);
+    assert.ok(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "" } }).command, `${platform}: "" is not set`);
+    assert.ok(editorCommand(file, { platform, env: { DISPLAY: ":0", GALLERY_NO_BROWSER: "1" } }).command, `${platform}: GALLERY_NO_BROWSER starts it all the same`);
   }
-  assert.ok(editorCommand("/a.md", { platform: "linux", env: { DISPLAY: ":0", GALLERY_NO_BROWSER: "1" }, config: { command: "code" } }).skip, "the config's program is skipped too");
+  assert.ok(editorCommand("/a.md", { platform: "linux", env: { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "1" }, config: { command: "code" } }).skip, "the config's program is skipped too");
   // Nothing but `config` names a program: the old place (a settings.json's member) and what is not an option are not read.
   for (const [platform, file, env] of [["win32", "C:\\a.md", { SystemRoot: "C:\\Windows" }], ["darwin", "/a.md", {}], ["linux", "/a.md", { DISPLAY: ":0" }]]) {
     const how = editorCommand(file, { platform, env, settings: { externalEditor: { command: "calc" } }, externalEditor: { command: "calc" }, command: "calc", args: ["x"] });
@@ -185,7 +193,7 @@ const posix = (platform) => ({ platform, env: { DISPLAY: ":0" } });
   }
   assert.ok(editorCommand("/a.md", { platform: "linux", env: {}, config: of("/opt/x.cmd") }).command, "a file called .cmd is a file elsewhere");
   assert.ok(editorCommand("C:\\a.md", { platform: "win32", env: {}, config: of("C:\\Programs\\code.exe") }).command, "an .exe is fine");
-  assert.ok(editorCommand("C:\\a.md", { platform: "win32", env: { GALLERY_NO_BROWSER: "1" }, config: of("code.cmd") }).refuse, "a refusal is a refusal whether or not the start is skipped");
+  assert.ok(editorCommand("C:\\a.md", { platform: "win32", env: { GALLERY_NO_SYSTEM_OPEN: "1" }, config: of("code.cmd") }).refuse, "a refusal is a refusal whether or not the start is skipped");
   // A command interpreter reads the file's name as a command, and a launcher hands its arguments to one (wt cmd /c <file>, wsl <file>,
   // conhost --headless cmd /c <file>, forfiles /c <file>).
   const interpreters = [["win32", "cmd.exe"], ["win32", "C:\\Windows\\System32\\cmd.EXE"], ["win32", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"], ["win32", "pwsh"], ["win32", "wscript.exe"], ["win32", "cscript"], ["win32", "mshta.exe"],
@@ -475,10 +483,11 @@ const editor = (out, ...args) => ({ command: process.execPath, args: [recorder, 
   assert.equal(bad.why, "refused");
   assert.match(bad.message, /external-editor\.json/);
   const none = recording("no-browser");
-  const skipped = await openInEditor(path.join(folder, "a&b.md"), { env: { ...process.env, GALLERY_NO_BROWSER: "1" }, config: editor(none) });
-  assert.deepEqual(skipped, { opened: false, why: "GALLERY_NO_BROWSER is set" });
+  const skipped = await openInEditor(path.join(folder, "a&b.md"), { env: { ...process.env, GALLERY_NO_SYSTEM_OPEN: "1" }, config: editor(none) });
+  assert.deepEqual(skipped, { opened: false, why: "GALLERY_NO_SYSTEM_OPEN is set", message: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", text: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", values: [] });
+  assert.equal(told(skipped), "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", "what the reader is told: no name of a variable");
   await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(!existsSync(none), "GALLERY_NO_BROWSER: no process was started");
+  assert.ok(!existsSync(none), "GALLERY_NO_SYSTEM_OPEN: no process was started");
   const none2 = recording("no-browser-refused");
   const skippedFile = await openInEditor("relative.md", { config: editor(none2) });
   assert.ok(skippedFile.opened === false && !existsSync(none2), "a path that is not absolute: nothing started");
@@ -607,7 +616,7 @@ const junction = await linked(outside, "away", "junction");
 
 // ---------- the service's route ----------
 {
-  process.env.GALLERY_NO_BROWSER = "1";
+  process.env.GALLERY_NO_SYSTEM_OPEN = "1";
   const added = await addFolder(root);
   const folder = added.id;
   const token = "external-editor-test-token";
@@ -635,16 +644,17 @@ const junction = await linked(outside, "away", "junction");
   const scripted = await serve(createWorkspaceService({ edits: createRequestCheck({ token }), folders: { ...hooks, formatOf: (name) => (/\.js$/i.test(name) ? { open: { external: "configured" } } : formatOf(name)) } }));
   try {
     const real = await fs.realpath(root);
-    // Skipped (GALLERY_NO_BROWSER): the answer says the file it would open, as reveal says its target; nothing started.
+    // Skipped (GALLERY_NO_SYSTEM_OPEN): the answer says the file it would open, as reveal says its target; nothing started.
     const marker = recording("route-skipped");
     await fs.writeFile(globalPlaces().externalEditor, `${JSON.stringify(editor(marker))}\n`);
     const skipped = await service.ask({ folder, path: "a&b/空 格.md" });
-    assert.deepEqual([skipped.status, skipped.body], [200, { ok: true, path: path.join(real, "a&b", "空 格.md"), opened: false, why: "GALLERY_NO_BROWSER is set" }]);
+    assert.deepEqual([skipped.status, skipped.body], [200, { ok: true, path: path.join(real, "a&b", "空 格.md"), opened: false, why: "GALLERY_NO_SYSTEM_OPEN is set", message: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", text: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", values: [] }]);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    assert.ok(!existsSync(marker), "no process under GALLERY_NO_BROWSER");
+    assert.ok(!existsSync(marker), "no process under GALLERY_NO_SYSTEM_OPEN");
     // Started: the program external-editor.json names, with the arguments it writes, the file the request names; the request's own program and
-    // arguments are nobody's (a body's command, args, shell, editor are never read).
-    delete process.env.GALLERY_NO_BROWSER;
+    // arguments are nobody's (a body's command, args, shell, editor are never read). GALLERY_NO_BROWSER still set: a desktop app's server
+    // starts it as gallery open's does (0.5.1's 4.1).
+    delete process.env.GALLERY_NO_SYSTEM_OPEN;
     const out = recording("route-start");
     await fs.writeFile(globalPlaces().externalEditor, `${JSON.stringify(editor(out, "--goto", "{file}:{line}"))}\n`);
     const started = await service.ask({ folder, path: "sub/b.csv", line: 7, command: process.execPath, args: [recorder, "elsewhere"], shell: true, editor: { command: "calc" }, externalEditor: { command: "calc" } });
@@ -700,10 +710,10 @@ const junction = await linked(outside, "away", "junction");
     await refused({ folder, path: path.join(outside, "secret.md") }, 400, "path");
     await refused({ folder, path: "x.exe" }, 400, "format");
     await refused({ folder, path: "photo.heic" }, 400, "format"); // a picture no browser decodes: no preview, no format
-    process.env.GALLERY_NO_BROWSER = "1";
+    process.env.GALLERY_NO_SYSTEM_OPEN = "1";
     const picture = await service.ask({ folder, path: "shot.PNG" });
-    assert.deepEqual([picture.status, picture.body], [200, { ok: true, path: path.join(real, "shot.PNG"), opened: false, why: "GALLERY_NO_BROWSER is set" }], "a preview's file: its default program (skipped here)");
-    delete process.env.GALLERY_NO_BROWSER;
+    assert.deepEqual([picture.status, picture.body], [200, { ok: true, path: path.join(real, "shot.PNG"), opened: false, why: "GALLERY_NO_SYSTEM_OPEN is set", message: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", text: "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）", values: [] }], "a preview's file: its default program (skipped here)");
+    delete process.env.GALLERY_NO_SYSTEM_OPEN;
     await refused({ folder, path: "nope.md" }, 404, "missing");
     await refused({ folder, path: "" }, 400, "path");
     await refused({ folder }, 400, "path");
@@ -734,13 +744,15 @@ const junction = await linked(outside, "away", "junction");
     assert.ok(!existsSync(marker2), "nothing started by a request that was refused");
   } finally {
     await Promise.all([service.close(), sandboxed.close(), bare.close(), scripted.close()]);
-    delete process.env.GALLERY_NO_BROWSER;
+    delete process.env.GALLERY_NO_SYSTEM_OPEN;
   }
 }
 
-if (kept === undefined) delete process.env.GALLERY_NO_BROWSER;
-else process.env.GALLERY_NO_BROWSER = kept;
+if (kept === undefined) delete process.env.GALLERY_NO_SYSTEM_OPEN;
+else process.env.GALLERY_NO_SYSTEM_OPEN = kept;
+if (keptBrowser === undefined) delete process.env.GALLERY_NO_BROWSER;
+else process.env.GALLERY_NO_BROWSER = keptBrowser;
 await fs.rm(base, { recursive: true, force: true }).catch(() => {});
 const skippedChecks = [links ? "" : "symbolic links of files", junction ? "" : "junctions", aliased ? "" : "a link to an interpreter", shorts || !win ? "" : "8.3 short names"].filter(Boolean);
 if (skippedChecks.length) console.log(`(${skippedChecks.join(" and ")} could not be made here: the checks of them were skipped)`);
-console.log("Checked 在外部编辑器中打开: the command by platform (external-editor.json's program, explorer.exe with the path in quotes whole and rundll32 for a web page with it as it is, open -t, xdg-open and none for a .html), a file's name always one argument (spaces, & ^ % , = quotes, Chinese, a leading dash: absolute paths), the config in a file of its own that no settings.json member can stand for and Gallery never writes, .cmd, .bat, command interpreters and launchers refused (by the name without trailing dots, spaces and a :stream, and by the real one), a program that hands a file to the system's own (explorer, rundll32, open, xdg-open…) refused for a configured format's file, a config that does not do refused, SAFE_EXTENSIONS paired with the registry, the program really started with the arguments it should get and its refusals told, GALLERY_NO_BROWSER starting nothing, which files a request may name (no .., links out, formats Gallery does not list or has not looked over), and POST external-editor: nothing of a program from the request, the Host, Origin and token checks, a sandbox refused.");
+console.log("Checked 在外部编辑器中打开: the command by platform (external-editor.json's program, explorer.exe with the path in quotes whole and rundll32 for a web page with it as it is, open -t, xdg-open and none for a .html), a file's name always one argument (spaces, & ^ % , = quotes, Chinese, a leading dash: absolute paths), the config in a file of its own that no settings.json member can stand for and Gallery never writes, .cmd, .bat, command interpreters and launchers refused (by the name without trailing dots, spaces and a :stream, and by the real one), a program that hands a file to the system's own (explorer, rundll32, open, xdg-open…) refused for a configured format's file, a config that does not do refused, SAFE_EXTENSIONS paired with the registry, the program really started with the arguments it should get and its refusals told, GALLERY_NO_SYSTEM_OPEN starting nothing and GALLERY_NO_BROWSER holding nothing back, which files a request may name (no .., links out, formats Gallery does not list or has not looked over), and POST external-editor: nothing of a program from the request, the Host, Origin and token checks, a sandbox refused.");

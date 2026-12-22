@@ -1,15 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { addByCommand } from "./folder-sidebar.mjs";
+import { moreState, pageUnderBar, toastsSeen, watchToasts } from "./doc-notices.mjs";
 
 // A4 of the workbench plan (docs/folders.md "All files", docs/workbench.md "Local folder columns"), in the real browser.
 // sidebarAllFiles: a local folder's column in 文档 as before (no empty folder, no dot folder, no picture), then 显示全部文件 from its
 // menu: every folder and file of the disk, folders first, real names with their extensions, an empty folder, .github as any, .git and
-// node_modules grey (opened all the same: one level read), the heading's 全部文件 tag; a picture opened into its file view
+// node_modules grey (opened all the same: one level read), the foot of the column saying 隐藏文件 (no tag on the heading); a picture opened into its file view
 // (scenarios/file-view.mjs holds the view itself), a binary file into the information page (its facts, 复制路径 and 在文件夹中显示, no
 // external editor), the page and the scope kept through a reload; a code file of no row opened by its path (A3's locate) and its row then a document's; files and a folder made by another program
 // shown in their level; an unlisted folder's menu (复制路径, 在文件夹中显示 alone); a listed folder's 移到回收站 saying the whole folder goes,
-// with the files the sidebar does not list (the folder in the bin, its binary file with it); the tag back to 文档.
+// with the files the sidebar does not list (the folder in the bin, its binary file with it); 隐藏文件 back to 文档, the open code file
+// then not in the column: why said once at the bottom and at the foot of the top bar's ··· (docs/workbench.md "A document's notices";
+// nothing said of it in 全部文件).
 // GALLERY_A4_SHOTS=<folder> takes the pictures (light and dark).
 
 const SHOTS = process.env.GALLERY_A4_SHOTS ?? "";
@@ -61,17 +64,22 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   const folder = { root, id: null };
   t.check((await addByCommand(t, workbenchPost, folder)).status === 200, "a folder");
   await openHome(t);
+  await watchToasts(t);
+  // How many toasts said words holding `part`.
+  const saidTimes = async (part) => (await toastsSeen(t)).filter((one) => one.text.includes(part)).length;
   const section = `.section[data-folder="${folder.id}"]`;
   const row = (relative) => `${section} .row[data-path="${relative}"]`;
   const has = (selector) => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), selector);
   const classOf = (selector) => t.page.evaluate((selector) => document.querySelector(selector)?.className ?? null, selector);
   t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="README.md"]`), 10000), "文档: the README's row");
 
-  // 文档, as before: no empty folder, no dot folder, nothing Gallery does not open; no tag on the heading.
+  // 文档, as before: no empty folder, no dot folder, nothing Gallery does not open; no tag on the heading, 其他文件 at the foot (what 全部文件 lists more: .github, node_modules, pic.png…).
   const listedNow = () => t.page.evaluate((section) => [...document.querySelectorAll(`${section} .row[data-path]`)].map((node) => node.dataset.path), section);
   const docsRows = await listedNow();
   t.check(JSON.stringify(docsRows) === JSON.stringify(["papers", "README.md"]), "文档: the folders holding documents, then the documents", JSON.stringify(docsRows));
   t.check(!(await has(`${section} .sec-scope`)) && !(await has(`${section} .row.entry-dir`)), "文档: no 全部文件 tag, no row of all files");
+  const foot = () => t.page.evaluate((section) => { const node = document.querySelector(`${section} .sb-extras`); return node ? { text: node.textContent, mode: node.dataset.extras } : null; }, section);
+  t.check(await waitFor(t, async () => (await foot())?.text === "其他文件", 8000), "文档: 其他文件 at the foot of the column", JSON.stringify(await foot()));
   await shot(t, "1-docs");
 
   // 显示全部文件, from the column's menu (a switch, off).
@@ -103,12 +111,17 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   const readme = await t.page.evaluate((selector) => { const node = document.querySelector(selector); return node ? { doc: node.classList.contains("folder-doc"), title: node.querySelector(".row-title")?.textContent, ext: node.querySelector(".row-ext")?.textContent } : null; }, row("README.md"));
   t.check(readme?.doc && readme.title === "README.md" && readme.ext === ".md", "a registered file: its document row, the real name with its extension", JSON.stringify(readme));
   const tag = await t.page.evaluate((section) => document.querySelector(`${section} .sec-scope`)?.textContent ?? null, section);
-  t.check(tag === "全部文件", "the heading says 全部文件", String(tag));
+  t.check(tag === null && (await foot())?.text === "隐藏文件", "the heading has no tag; the foot of the column says 隐藏文件", JSON.stringify({ tag, foot: await foot() }));
 
   // Folders opened: the empty one (nothing under it, no error), .github as any, .git grey with what it holds grey too.
   for (const relative of ["empty", ".github", ".git", "node_modules"]) await t.page.click(row(relative));
   t.check(await waitFor(t, () => has(row(".github/workflows")) && has(row(".git/config")) && has(row("node_modules/alpha")), 8000), "a level read as each opens");
-  t.check(await t.page.evaluate((selector) => document.querySelector(selector)?.getAttribute("aria-expanded") === "true" && !document.querySelector(`${selector} ~ .kids .row, ${selector} ~ .kids .sb-note`), row("empty")), "the empty folder open: nothing under it");
+  // (The column one flat list, docs/workbench.md "Local folder columns": what is under a row is the rows after it further in.)
+  t.check(await t.page.evaluate((selector) => {
+    const open = document.querySelector(selector);
+    const next = open?.closest(".row-slot")?.nextElementSibling?.firstElementChild; // (each row in its .row-slot, 0.5.2 file tree ⑤)
+    return open?.getAttribute("aria-expanded") === "true" && (!next || (next.matches(".row") && Number(next.dataset.depth) <= Number(open.dataset.depth)));
+  }, row("empty")), "the empty folder open: nothing under it");
   t.check((await classOf(row(".git/config")))?.includes("entry-dim") && (await classOf(row("node_modules/alpha")))?.includes("entry-dim") && !(await classOf(row(".github/workflows")))?.includes("entry-dim"), "under .git and node_modules grey, under .github not");
   t.check((await t.page.evaluate((selector) => document.querySelector(selector)?.getAttribute("data-tip") ?? "", row(".git"))).includes("版本库"), ".git's tip says what it is");
   await t.page.click(row("node_modules"));
@@ -120,10 +133,11 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   await t.page.click(row("node_modules"));
 
   // A listed file needs no sidebar explanation. Read-only protection still has its own indicator.
-  const sidebarNote = ".main .unlisted-note[data-unlisted]";
   await t.page.click(row(".git/config"));
   t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelector(".tb-readonly")?.getAttribute("data-tip")?.includes("版本库") ?? false), 10000), "全部文件: .git/config keeps its read-only indicator");
-  t.check(!(await has(sidebarNote)), "no hidden-folder banner for a visible .git/config");
+  await t.sleep(500);
+  const gitMore = await moreState(t);
+  t.check((await saidTimes("侧栏不列")) === 0 && gitMore?.state === null && (await pageUnderBar(t)), "nothing said of the column for a visible .git/config", JSON.stringify({ toasts: await toastsSeen(t), gitMore }));
 
   // A picture: its file view (the view itself: scenarios/file-view.mjs), never the information page.
   await t.page.click(row("pic.png"));
@@ -170,7 +184,9 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="src/main.ts"]`), 10000), "opened by its path: its row a document's now");
   t.check(await waitFor(t, () => t.page.evaluate((id) => history.state?.slug?.startsWith(`~${id}/`) && !document.querySelector(".file-info"), folder.id), 10000), "its page open, no information page");
 
-  t.check(!(await has(sidebarNote)), "全部文件: no unlisted banner for src/main.ts");
+  await t.sleep(500);
+  const mainMore = await moreState(t);
+  t.check((await saidTimes("侧栏不列")) === 0 && mainMore?.state === null, "全部文件: nothing said of the column for src/main.ts", JSON.stringify({ toasts: await toastsSeen(t), mainMore }));
 
   // Made by another program: shown in their level.
   await t.page.click(row("papers"));
@@ -204,9 +220,11 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   t.check(bin.some((name) => name.split(/[\\/]/).includes("raw.bin")), "raw.bin in the bin", JSON.stringify(bin.slice(0, 12)));
   await shot(t, "4-after-trash");
 
-  // The tag: back to 文档.
-  await t.page.click(`${section} .sec-scope`);
-  t.check(await waitFor(t, async () => !(await has(row("empty"))) && (await has(`${section} .row.folder-doc[data-path="README.md"]`)), 8000), "the tag: 文档 again");
-  t.check(!(await has(`${section} .sec-scope`)), "no tag");
-  t.check(await waitFor(t, () => has(`${sidebarNote}[data-unlisted="open"]`), 5000), "文档: the open code file is now absent from the column");
+  // 隐藏文件: back to 文档.
+  await t.page.click(`${section} .sb-extras`);
+  t.check(await waitFor(t, async () => !(await has(row("empty"))) && (await has(`${section} .row.folder-doc[data-path="README.md"]`)), 8000), "隐藏文件: 文档 again");
+  t.check(await waitFor(t, async () => (await foot())?.text === "其他文件", 8000), "the foot says 其他文件 again", JSON.stringify(await foot()));
+  const absent = "侧栏不列这类文件，按路径打开时才显示。";
+  t.check(await waitFor(t, async () => (await saidTimes(absent)) === 1, 5000), "文档: the open code file now absent from the column, said once", JSON.stringify(await toastsSeen(t)));
+  t.check((await moreState(t))?.state === absent && (await pageUnderBar(t)), "…at the foot of its ··· too, no line over its page");
 }

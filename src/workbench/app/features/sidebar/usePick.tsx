@@ -24,26 +24,25 @@ export function usePick(column: string | null, pick: string | null, path: string
   /** 一次单击：多选接了答 true（那一行就别再打开、展开） */
   const click = (e: MouseEvent<HTMLElement>): boolean => {
     if (!on) return false;
-    if (e.shiftKey) { if (!secondClick(e)) pickRange(e.currentTarget); return true; }
+    if (e.shiftKey) { if (!secondClick(e)) pickRange(column, pick); return true; }
     if (!pickingIn(column)) return false;
-    if (!secondClick(e) && !coveredIn(column, path)) togglePick(e.currentTarget);
+    if (!secondClick(e) && !coveredIn(column, path)) togglePick(column, pick);
     return true;
   };
 
   /** 焦点在这一行本身上时的一个键：多选接了答 true */
   const key = (e: KeyboardEvent<HTMLElement>): boolean => {
     if (!on || e.target !== e.currentTarget) return false;
-    const row = e.currentTarget;
     const mod = e.ctrlKey || e.metaKey;
     const inMode = pickingIn(column);
-    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); pickAll(row); return true; }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); pickAll(column); return true; }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && !e.altKey && (inMode || e.shiftKey)) {
       e.preventDefault();
-      moveFocus(row, e.key === 'ArrowDown' ? 1 : -1, e.shiftKey);
+      moveFocus(column, pick, e.key === 'ArrowDown' ? 1 : -1, e.shiftKey);
       return true;
     }
     if (!inMode) return false;
-    if (e.key === ' ' && !mod && !e.altKey) { e.preventDefault(); if (!coveredIn(column, path)) togglePick(row); return true; }
+    if (e.key === ' ' && !mod && !e.altKey) { e.preventDefault(); if (!coveredIn(column, path)) togglePick(column, pick); return true; }
     const trashKey = e.key === 'Delete' || (e.key === 'Backspace' && (IS_MAC ? e.metaKey : !mod));
     if (trashKey && selectionStore.get().set.has(pick)) { e.preventDefault(); trashPicked(); return true; }
     return false;

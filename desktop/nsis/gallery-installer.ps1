@@ -109,7 +109,8 @@ function ExePath([bool]$mustExist) {
 }
 
 # The list (desktop/main/file-types.json): each entry an extension (a dot, lower case letters and digits), the identifier the build
-# makes of it and a name in each language. To add (`$required`), a list that is missing or not that is refused before anything is
+# makes of it, a name in each language and, if any, the name of its document icon (lower case letters, digits and dashes: the
+# resources\doc-icons\<name>.ico beside the app). To add (`$required`), a list that is missing or not that is refused before anything is
 # written; to remove, it is only one of the two places the extensions come from, and a bad one is said and left out. Returns
 # @{ types; why } (a function's output is its value: what it says is said by the caller).
 function ReadTypes([bool]$required) {
@@ -127,6 +128,7 @@ function ReadTypes([bool]$required) {
       if ($ext -cnotmatch '^\.[a-z0-9]{1,16}$') { $why = "not an extension in the list: '$ext'"; break }
       if ([string]$type.progId -cne ($Prefix + $ext.Substring(1))) { $why = "${ext}: its identifier is not $Prefix$($ext.Substring(1))"; break }
       if (-not ([string]$type.names.zh) -or -not ([string]$type.names.en)) { $why = "${ext}: no name in each language"; break }
+      if ($null -ne $type.icon -and [string]$type.icon -cnotmatch '^[a-z0-9-]{0,32}$') { $why = "${ext}: not the name of a document icon: '$([string]$type.icon)'"; break }
       if ($seen.ContainsKey($ext)) { $why = "${ext}: twice in the list"; break }
       $seen[$ext] = 1
       $types += $type
@@ -323,6 +325,8 @@ switch ($Action) {
     # without a byte order mark in the system's code page).
     $description = if ($zh) { [regex]::Unescape('\u67e5\u770b\u548c\u7f16\u8f91 Markdown\u3001\u7f51\u9875\u3001\u8868\u683c\u548c\u6570\u636e\u6587\u4ef6') } else { 'View and edit Markdown, web pages, tables and data files' }
     $capabilities = "$root\$AppKey\Capabilities"
+    # Each type's document icon: the one of its format the installer put beside the app (resources\doc-icons\<name>.ico), else the app's own.
+    $icons = Join-Path (Split-Path -Parent $exe) 'resources\doc-icons'
     $wanted = @{}
     foreach ($type in $types) { $wanted[[string]$type.ext] = [string]$type.progId }
 
@@ -356,7 +360,13 @@ switch ($Action) {
         if ($there) { $there.Close() }
         try {
           SetValues "$root\Classes\$id" @{ '' = $name; 'FriendlyTypeName' = $name; 'AppUserModelID' = $AppUserModel }
-          SetValues "$root\Classes\$id\DefaultIcon" @{ '' = ('"' + $exe + '",0') }
+          $icon = '"' + $exe + '",0'
+          $named = [string]$type.icon
+          if ($named) {
+            $file = Join-Path $icons ($named + '.ico')
+            if ([IO.File]::Exists($file)) { $icon = '"' + $file + '",0' } else { Say "associations: ${ext}: no $file, the app's icon instead" }
+          }
+          SetValues "$root\Classes\$id\DefaultIcon" @{ '' = $icon }
           SetValues "$root\Classes\$id\shell\open\command" @{ '' = ('"' + $exe + '" -- "%1"') }
           SetValues "$root\Classes\$id\Application" @{ 'ApplicationName' = 'Gallery'; 'ApplicationDescription' = $description; 'ApplicationIcon' = ($exe + ',0'); 'AppUserModelId' = $AppUserModel }
           $with = $Hkcu.OpenSubKey("$root\Classes\$ext\OpenWithProgids")

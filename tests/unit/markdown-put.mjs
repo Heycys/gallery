@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 import { captureLayout, mergeWithPrevious, newFormula, newHost, prepareBlock, splitBlock } from "../../src/editor/page/core.mjs";
 import { convertBlock, convertContainer } from "../../src/editor/page/convert.mjs";
 import { indentItem, outdentItem } from "../../src/editor/components/list/page.mjs";
+import { newCode } from "../../src/editor/components/code/page.mjs";
 import { setProfile } from "../../src/editor/page/profile.mjs";
 import { formatRange, rangeAt } from "../../src/editor/page/marks.mjs";
 import { createCommits } from "../../src/editor/page/commit.mjs";
@@ -263,6 +264,54 @@ const split = (s, words, offset) => {
   change(MD, (s) => { s.host("code").textContent = "code\nmore"; }, MD.replace("code\n```", "code\nmore\n```"), "a code block's new line");
   change(MD, (s) => s.document.querySelector(".doc-code").setAttribute("data-language", "ts"), MD.replace("```js", "```ts"), "a code block's language");
   change("```js title=\"a.js\"\nx\n```\n", (s) => s.document.querySelector(".doc-code").setAttribute("data-language", "ts"), "```ts title=\"a.js\"\nx\n```\n", "only the info string's first word");
+  // A code block's title, 显示标题 and wrapping in its fence's info string (0.5.2, notes 6.4: src/shared/code-fence.mjs): each
+  // change the bytes it changes, every other attribute as it was.
+  const box = (s) => s.document.querySelector(".doc-code");
+  const titleOf = (s) => s.document.querySelector(".doc-code > .doc-code-title");
+  change("```python title=\"demo.py\" {1,3} wrap=false\nx\n```\n", (s) => { titleOf(s).textContent = "main.py"; }, "```python title=\"main.py\" {1,3} wrap=false\nx\n```\n", "a code title typed: the inside of its quotes alone");
+  change("```python title='a \"b\"'\nx\n```\n", (s) => { titleOf(s).textContent = "a \"c\""; }, "```python title='a \"c\"'\nx\n```\n", "a title in single quotes keeps them");
+  change("```js title=\"a.js\" showLineNumbers\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "``` title=\"a.js\" showLineNumbers\nx\n```\n", "the language cleared: its attributes stay");
+  change("``` title=\"a.js\"\nx\n```\n", (s) => box(s).setAttribute("data-language", "js"), "```js title=\"a.js\"\nx\n```\n", "a language put in before the attributes");
+  // 自动识别 on a fence whose language another tool's word follows: that word goes too (else it reads as the language and the
+  // check refuses the write: the review of 2026-12-20), the attributes stay.
+  change("```js {1,3}\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "```\nx\n```\n", "the language cleared before another tool's word");
+  change("```js showLineNumbers title=\"a\"\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "``` title=\"a\"\nx\n```\n", "the language cleared: the words up to the first attribute");
+  change("```js title=\"a.js\"\nx\n```\n", (s) => box(s).classList.add("doc-code--notitle"), "```js title=\"a.js\" showtitle=false\nx\n```\n", "显示标题 off: showtitle=false, the title kept");
+  change("```js title=\"a.js\" showtitle=false\nx\n```\n", (s) => box(s).classList.remove("doc-code--notitle"), "```js title=\"a.js\"\nx\n```\n", "显示标题 on again: showtitle=false taken out");
+  change("```js\nx\n```\n", (s) => box(s).classList.remove("doc-code--notitle"), "```js title=\"\"\nx\n```\n", "显示标题 on a fence of no title: title=\"\"");
+  change("```js title=\"\"\nx\n```\n", (s) => box(s).classList.add("doc-code--notitle"), "```js\nx\n```\n", "显示标题 off of no words: the fence of no title again");
+  change("```js title=\"\"\nx\n```\n", (s) => { titleOf(s).textContent = "app.js"; }, "```js title=\"app.js\"\nx\n```\n", "an empty title typed in");
+  change("```js\nx\n```\n", (s) => { box(s).classList.remove("doc-code--notitle"); titleOf(s).textContent = "app.js"; }, "```js title=\"app.js\"\nx\n```\n", "shown and named at once");
+  change("```js\nx\n```\n", (s) => { box(s).classList.add("doc-code--nowrap"); }, "```js wrap=false\nx\n```\n", "its author's wrapping: wrap=false");
+  change("```js wrap=false\nx\n```\n", (s) => { box(s).classList.remove("doc-code--nowrap"); }, "```js\nx\n```\n", "wrap=false taken out");
+  change("    x\n", (s) => { box(s).classList.remove("doc-code--notitle"); titleOf(s).textContent = "a"; }, "``` title=\"a\"\nx\n```\n", "an indented block's title: written again fenced");
+  {
+    // Both kinds of quote: refused (the page lets neither be typed).
+    const s = studio("```js title=\"a\"\nx\n```\n");
+    titleOf(s).textContent = "a\"b'c";
+    const out = s.commit();
+    assert.ok(out?.written.refused, "a title of both kinds of quote refused");
+  }
+  {
+    // A new code block as the page makes one (newCode, a Markdown page's profile): its title row shown (the reader's default
+    // for a new one), title=""; hidden, the fence of no title; its title and wrapping as a copy brings them.
+    const made = (options, expected, label) => {
+      try {
+        change("a\n", (s) => {
+          globalThis.document = s.document;
+          setProfile("markdown");
+          s.host("a").closest("[data-ge-unit]").after(newCode(s.document, "x", options.title ?? "", "python", null, options));
+        }, expected, label);
+      } finally {
+        setProfile(null);
+        delete globalThis.document;
+      }
+    };
+    made({}, "a\n\n```python title=\"\"\nx\n```\n", "a new code block: title=\"\"");
+    made({ showTitle: false }, "a\n\n```python\nx\n```\n", "a new code block of no title row: a plain fence");
+    made({ title: "demo.py", wrap: false }, "a\n\n```python title=\"demo.py\" wrap=false\nx\n```\n", "a copy's title and wrapping");
+    made({ title: "a`b" }, "a\n\n~~~python title=\"a`b\"\nx\n~~~\n", "a new block's title of a backtick: a fence of tildes");
+  }
   change("```\nx\n```\n", (s) => { s.host("x").textContent = "x\n```\ny"; }, "````\nx\n```\ny\n````\n", "fences longer than a fence the code holds");
   change("one two\nthree\n\nfour five\nsix\n", (s) => mergeWithPrevious(s.host("four")), "one two\nthreefour five\nsix\n", "joined hard-wrapped paragraphs: the lines after the join as they were");
   change("one two\nthree four\nfive six\n", (s) => split(s, "one", 14), "one two\nthree\n\nfour\nfive six\n", "a hard-wrapped paragraph split: the rest keeps its lines");
@@ -381,6 +430,16 @@ const split = (s, words, offset) => {
     }
   }, "| a | b |\n|:-:|--:|\n| 1 | 2 |\n", "a column centred: its delimiter cell :-:");
   change("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n", (s) => s.document.querySelectorAll("tbody tr")[0].remove(), "| a | b |\n|---|---|\n| 3 | 4 |\n", "a row deleted");
+  // Merged cells and the header row off (052-md-table-merge; the plan's 4.3): a sentence edited outside a table of merged
+  // cells, or in its merged cell, that sentence's bytes alone; the table's own tools (merge, split, 标题行) through the page.
+  const MERGED = "# 评测\n\n前言一句。\n\n| 项目 |  | 备注 |\n| :-: | --- | --- |\n| a | b | 跨两行 |\n| c | d |  |\n\n结论一句。\n\n<!-- gallery\n{\"table\":1,\"head\":[\"项目\",\"\",\"备注\"],\"merged\":{\"0,0\":[1,2],\"1,2\":[2,1]}}\n-->\n";
+  const { mergeCells, setHeaderRow, splitCell } = await import("../../src/editor/components/table/page.mjs");
+  const tableUnit = (s) => s.document.querySelector("main .doc-table-wrap");
+  change(MERGED, (s) => { s.host("结论一句。").textContent = "结论改了一句。"; }, MERGED.replace("结论一句。", "结论改了一句。"), "a sentence after a table of merged cells: its bytes alone");
+  change(MERGED, (s) => { s.host("跨两行").textContent = "跨两行，改了"; }, MERGED.replace("| 跨两行 |", "| 跨两行，改了 |"), "a merged cell's words: its bytes alone");
+  change(MERGED, (s) => assert.ok(mergeCells(tableUnit(s), { r0: 2, r1: 2, c0: 0, c1: 1 })), MERGED.replace("| c | d |  |", "| c<br>d |  |  |").replace('"1,2":[2,1]}', '"1,2":[2,1],"2,0":[1,2]}'), "two cells merged on the page: the covered one empty, the merge in the note");
+  change(MERGED, (s) => assert.ok(splitCell(tableUnit(s), s.host("跨两行"))), MERGED.replace(',"1,2":[2,1]', ""), "a merged cell made separate: the note alone");
+  change(MERGED, (s) => assert.ok(setHeaderRow(tableUnit(s), false)), MERGED.replace('[2,1]}}', '[2,1]},"headerRow":false}'), "the header row off on the page: the note alone");
   // The title from the front matter: its value alone, written as the property table writes a value (in double quotes
   // when YAML must); TOML's as a string.
   change("---\ntitle: Old\ntags: x\n---\n\nText.\n", (s) => { s.document.querySelector(".doc-title").textContent = "New: title"; }, "---\ntitle: \"New: title\"\ntags: x\n---\n\nText.\n", "the front matter's title");
@@ -477,7 +536,9 @@ const split = (s, words, offset) => {
   emptied("> q\n>\n> 字\n\nb\n", "字", "> q\n\nb\n", "a quote's second paragraph, the > line before it with it", { typed: "> q\n>\n> 新\n\nb\n" });
   emptied("> 字\n>\n> q\n\nb\n", "字", "> q\n\nb\n", "a quote's first", { typed: "> 新\n>\n> q\n\nb\n" });
   emptied("> 字\n\nb\n", "字", "b\n", "a quote's only paragraph: the quote with it (an empty quote is none of the page's)", { typed: "> 新\n\nb\n" });
-  emptied("> [!NOTE]\n> 字\n\nb\n", "字", "b\n", "a GitHub alert's only paragraph: the alert with it (it needs words)", { typed: "> [!NOTE]\n> 新\n\nb\n" });
+  // A callout's (0.5.2: the page's 提示块, which holds one): the callout stays, its line alone, read back as the empty callout it is.
+  emptied("> [!NOTE]\n> 字\n\nb\n", "字", "> [!NOTE]\n\nb\n", "a callout of a type's only paragraph: its line alone", { typed: "> [!NOTE]\n> 新\n\nb\n" });
+  emptied("> [!callout]\n> 字\n\nb\n", "字", "> [!callout]\n\nb\n", "one of no type's", { typed: "> [!callout]\n> 新\n\nb\n" });
   emptied("> [!note] Title\n> 字\n\nb\n", "字", "> [!note] Title\n\nb\n", "an Obsidian callout's only paragraph: its title stays", { dialect: { obsidian: true }, typed: "> [!note] Title\n> 新\n\nb\n" });
   emptied("A[^1].\n\n[^1]: x\n\n    字\n", "字", "A[^1].\n\n[^1]: x\n", "a footnote's second paragraph", { typed: "A[^1].\n\n[^1]: x\n\n    新\n" });
   // Held empty by Markdown: written so, the block the file's still.
@@ -576,16 +637,17 @@ const split = (s, words, offset) => {
   // A to-do list turned bullets or numbers: its ticks go (the page keeps them, to turn back).
   change("- [x] done\n- [ ] open\n", (s) => convertContainer(s.host("done").closest("ul"), "bullets"), "- done\n- open\n", "a to-do list turned bullets: no tick left");
   change("- [x] done\n- [ ] open\n", (s) => convertContainer(s.host("done").closest("ul"), "numbers"), "1. done\n2. open\n", "a to-do list turned numbers: no tick left");
-  // A format Markdown has not: its words stay, as they were (nothing to write).
+  // A format Markdown has not: its words stay, as they were (nothing to write). An underline and a color of words it has since
+  // 052-md-marks (<u>, <span style>: tests/unit/markdown-marks.mjs), a block's color none.
   const underline = studio("a b\n");
   underline.host("a b").innerHTML = "a <u>b</u>";
   const kept = underline.commit();
   assert.ok(!kept.written.refused, "an underline: no refusal");
-  assert.equal(kept.written.file, "a b\n", "an underline: the file as it was");
+  assert.equal(kept.written.file, "a <u>b</u>\n", "an underline: written <u>");
   const colored = studio("Words here.\n");
   colored.host("Words").innerHTML = 'Words <span class="doc-text-red">here</span>.';
   colored.host("Words").classList.add("doc-highlight-blue");
-  assert.equal(colored.commit().written.file, "Words here.\n", "a color on words and on the block: the file as it was");
+  assert.equal(colored.commit().written.file, 'Words <span style="color: #cf5148">here</span>.\n', "a color on words written, on the block none: the file as it was");
   const both = studio("Words here.\n");
   both.host("Words").innerHTML = 'Words <sup>2</sup> <strong>bold</strong> here.';
   assert.equal(both.commit().written.file, "Words 2 **bold** here.\n", "a superscript's words kept, bold written");
@@ -600,11 +662,11 @@ const split = (s, words, offset) => {
     assert.equal(out.written.file, expected, label);
     return out;
   };
-  const quoted = degraded("Intro.\n\nOne.\n", (s) => convertBlock(s.host("One."), "callout"), "Intro.\n\n> [!NOTE]\n> One.\n", "a callout: GitHub's alert (stage P2e)");
+  const quoted = degraded("Intro.\n\nOne.\n", (s) => convertBlock(s.host("One."), "callout"), "Intro.\n\n> [!callout]\n> One.\n", "a callout: itself, `[!callout]` (0.5.2; stage P2e: GitHub's alert)");
   const callout = new JSDOM(quoted.receipt.text).window.document.querySelector(".doc-callout");
-  assert.equal(new JSDOM(quoted.written.view.text).window.document.querySelector("blockquote")?.getAttribute("data-block-id"), callout.getAttribute("data-block-id"), "the quote carries the callout's id");
+  assert.equal(new JSDOM(quoted.written.view.text).window.document.querySelector(".doc-callout")?.getAttribute("data-block-id"), callout.getAttribute("data-block-id"), "its id kept");
   degraded("Intro.\n\nOne.\n", (s) => convertBlock(s.host("One."), "highlight"), "Intro.\n\n> [!highlight] 💡\n> One.\n", "a highlight block: itself, `> [!highlight] 💡` (md-highlight)");
-  degraded("Intro.\n\nOne.\n", (s) => convertBlock(s.host("One."), "details"), "Intro.\n\n- One.\n", "a disclosure of no title: a list of one item, its first paragraph its words");
+  degraded("Intro.\n\nOne.\n", (s) => convertBlock(s.host("One."), "details"), "Intro.\n\n<details><summary></summary>\n\nOne.\n\n</details>\n", "a disclosure of no title: itself (0.5.2's notes 6.5: GitHub's `<details>`), its paragraph in it, an empty summary");
   // (The page turning a to-do list into another kind takes its tasks' marks off, list/page.mjs retagList, its ticks kept.)
   degraded("- [x] done\n", (s) => { const li = s.host("done").closest("li"); li.closest("ul").classList.remove("doc-todo"); li.removeAttribute("data-md-task"); }, "- done\n", "an item's tick in a list no longer a to-do list (the page keeps it)");
 }

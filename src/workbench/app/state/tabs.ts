@@ -132,8 +132,8 @@ const CONTROLS = /[\u0000-\u001f\u007f]+/g;
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
-/** 一个标题：去掉控制字符，最多 MOST_TITLE 个字（按字，不切开代理对），长了末尾一个省略号 */
-function titleOf(value: unknown) {
+/** 一个标题：去掉控制字符，最多 MOST_TITLE 个字（按字，不切开代理对），长了末尾一个省略号（跨窗口交接的记录也照它：state/windowHandoff.ts） */
+export function titleOf(value: unknown) {
   if (typeof value !== 'string') return '';
   const chars = Array.from(value.replace(CONTROLS, ' ').trim());
   return chars.length > MOST_TITLE ? `${chars.slice(0, MOST_TITLE - 1).join('')}…` : chars.join('');
@@ -152,8 +152,8 @@ export function viewOf(value: unknown): TabView | null {
   }
 }
 
-/** 一个标签存下来的样子读成 target：种类认得、键是字符串、不太长、没有控制字符、形状对；不是的 null */
-function targetOf(value: unknown): TabTarget | null {
+/** 一个标签存下来的样子读成 target：种类认得、键是字符串、不太长、没有控制字符、形状对；不是的 null（跨窗口交接的记录也照它：state/windowHandoff.ts） */
+export function targetOf(value: unknown): TabTarget | null {
   if (!value || typeof value !== 'object') return null;
   const { kind, slug } = value as { kind?: unknown; slug?: unknown };
   if (typeof kind !== 'string' || !KINDS.includes(kind as TabKind) || typeof slug !== 'string') return null;

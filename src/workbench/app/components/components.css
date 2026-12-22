@@ -163,7 +163,7 @@ body:has(.pref-overlay, .xf-overlay, .settings-overlay) .dialog-overlay { backgr
 .dialog[role="alertdialog"] { display: flex; flex-direction: column; }
 .dialog[role="alertdialog"] > :not(.dialog-list) { flex: none; }
 .dialog-title { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--texPri); overflow-wrap: anywhere; }
-.dialog-message { margin-top: 8px; font-size: 14px; line-height: 1.6; color: var(--wb-muted); overflow-wrap: anywhere; }
+.dialog-message { margin-top: 8px; font-size: 14px; line-height: 1.6; color: var(--wb-muted); overflow-wrap: anywhere; white-space: pre-line; }
 .dialog-input { display: block; margin-top: 12px; }
 /* 说明下面的条目（转换为 › 有损时会丢的东西，MF-18a）：小一号的灰字，前面一个圆点，多了在框里滚动 */
 .dialog-list { margin: 8px 0 0; padding: 0 0 0 18px; max-height: min(40dvh, max(70px, 100dvh - 265px)); overflow-y: auto; font-size: 13px; line-height: 1.6; color: var(--wb-muted); list-style: disc; overflow-wrap: anywhere; }

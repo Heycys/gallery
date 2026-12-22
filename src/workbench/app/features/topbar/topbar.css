@@ -116,6 +116,26 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
 .look-apply { padding: 0 8px; }
 .look-apply-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* JSON 树的「展开层级 ›」（JsonLevels.tsx，0.5.2）：三行，没有图标（字和菜单里没有图标的一行对齐）。第一行「展开到」，右边是 ＋、数字、－，
+   照文本页「显示」卡片里字体大小那一行（text-view/reading.mjs .tv-size-row）：行高 28，两个按钮是 28 见方的图标按钮，没有边框、平时没有底色，
+   指针在上面灰（--fill），按下深一点，到头的淡下去；数字 13px、等宽数字、至少 34 宽；右边留 7（− 的线头和下面一行的字的右边差不多齐）。
+   第二、三行是菜单里的普通一行（.menu-item），中间一条分隔线 */
+.menu.json-levels-menu { width: 200px; max-width: none; }
+.json-level-row { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 7px 0 9px; }
+.json-level-words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.json-step { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-ctl); color: var(--icoPri); }
+.json-step svg { display: block; width: 20px; height: 20px; stroke-width: 1.25; }
+.json-step:not([aria-disabled="true"]):hover, .json-step:not([aria-disabled="true"]):focus-visible { outline: none; background: var(--fill); }
+.json-step:not([aria-disabled="true"]):active { background: var(--fillStrong); }
+.json-step[aria-disabled="true"] { opacity: var(--off); cursor: default; }
+.json-step[aria-disabled="true"]:focus-visible { outline: none; background: var(--fill); }
+.json-level-number { flex: none; min-width: 34px; text-align: center; color: var(--texPri); font-size: 13px; font-variant-numeric: tabular-nums; }
+.json-level-item { width: 100%; }
+.json-level-item:focus-visible { outline: none; background: var(--fill); }
+.json-level-item[aria-disabled="true"] { cursor: default; }
+.json-level-item[aria-disabled="true"] .mi-label { opacity: var(--off); }
+.menu:not(.controlled) .json-level-item[aria-disabled="true"]:hover { background: none; }
+
 
 /* 本地文件夹里的 CSV、JSONL（DataBar.tsx）：查看器交给顶栏的视图和工具。视图是两个带字的小按钮（扁平，悬停灰底，当前的那个灰底常显），
    工具是顶栏的图标按钮，开着的（有筛选、排序、搜索）图标是蓝色；视图和工具之间一条细竖线。统计在「更多」的底部，灰色小字 */
@@ -148,6 +168,10 @@ body:not(.dragging) .tb-source-chip.on:not(.busy):active { background: linear-gr
 .tb-right .icon-btn.tb-data-tool.has-badge { width: auto; gap: 3px; padding: 0 7px 0 5px; color: var(--warnTex); }
 .tb-data-badge { font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; }
 .tb-data-facts { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--texTer); white-space: nowrap; }
+/* 「···」最底下说这篇状态的一行（0.5.2，features/report/DocNotice.tsx FileStateLine：单独打开时旁边的文件没显示、侧栏不列它的原因；原来是顶栏下面常驻的一行）：
+   文件信息的字号，颜色深一档（是要知道的事），前面一个圆圈 i；不撑宽菜单，长的折行 */
+.tb-file-state { display: flex; align-items: flex-start; gap: 6px; max-width: 260px; font-size: 12px; line-height: 17px; color: var(--texSec); white-space: normal; overflow-wrap: anywhere; }
+.tb-file-state svg { flex: none; width: 14px; height: 14px; margin-top: 1.5px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; color: var(--icoSec); }
 @media (max-width: 720px) {
   .tb-view-label { display: none; }
   .tb-data-view { padding: 0 6px; }
@@ -167,4 +191,18 @@ body:not(.dragging) .tb-source-chip.on:not(.busy):active { background: linear-gr
 @container topbar (max-width: 480px) {
   .topbar.tb-split .tb-view-label { display: none; } .topbar.tb-split .tb-data-view { padding: 0 6px; }
   .topbar.tb-split .tb-source-chip { padding: 0 4px 0 9px; }
+}
+/* 「N 个引用」（features/backlinks/BacklinksButton.tsx，0.5.2 双链）：「批注」左边（文件视图在「···」左边）一个淡色的小按钮，链接图标加「3 个引用」，
+   12px、--texTer（图标同色）；平时没有底色，悬停灰底（同别的图标按钮），列表开着时是按下的灰底（同 .annot-open），无边框、不是胶囊、不用蓝。
+   第一次问到时淡入（bl-fresh：换到记着答案的一篇不淡入，不闪） */
+.tb-right .icon-btn.bl-btn { width: auto; gap: 4px; padding: 0 7px 0 5px; color: var(--texTer); font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-right .icon-btn.bl-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
+.tb-right .icon-btn.bl-btn.bl-open, .tb-right .icon-btn.bl-btn.bl-open:hover { background: var(--bacTerTra); }
+.bl-btn.bl-fresh { animation: fade-in 160ms ease-out; }
+.bl-btn .bl-number { display: none; }
+/* 窄的时候只留图标加数字：单栏的窗口不到 720px（同视图切换的字），分屏这一栏的顶栏不到 480px（同上一条） */
+@media (max-width: 720px) { .bl-btn .bl-words { display: none; } .bl-btn .bl-number { display: inline; } .tb-right .icon-btn.bl-btn { gap: 3px; padding: 0 6px 0 5px; } }
+@container topbar (max-width: 480px) {
+  .topbar.tb-split .bl-btn .bl-words { display: none; } .topbar.tb-split .bl-btn .bl-number { display: inline; }
+  .topbar.tb-split .tb-right .icon-btn.bl-btn { gap: 3px; padding: 0 6px 0 5px; }
 }

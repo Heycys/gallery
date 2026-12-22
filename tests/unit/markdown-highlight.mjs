@@ -267,7 +267,7 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
   const vault = profileOf("markdown", { obsidian: true });
   assert.ok(offersBlock(markdown, "highlight"), "a Markdown page offers the highlight block");
   assert.ok(!offersBlock(vault, "highlight"), "a vault does not: its callout");
-  assert.ok(hasFeature(markdown, "highlightColor") && !hasFeature(markdown, "color"), "its background alone of the colors");
+  assert.ok(hasFeature(markdown, "highlightColor") && !hasFeature(markdown, "blockColor"), "its background alone of the colors");
   assert.ok(!hasFeature(vault, "highlightColor"));
   const pasted = [{ type: "highlight", color: "doc-highlight-yellow doc-text-red", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "字" }] }];
   assert.deepEqual(degradeBlocks(pasted, markdown).blocks, [{ type: "highlight", color: "doc-highlight-yellow", blocks: [{ type: "icon", icon: "💡" }, { type: "paragraph", html: "字" }] }], "kept, its background alone");
@@ -303,11 +303,11 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
     assert.equal(plain.lossless, true, `highlight blocks of emoji and backgrounds: lossless (${JSON.stringify(plain.counts)})`);
     assert.ok(plain.text.includes("> [!highlight|yellow] 💡\n> 重点\n\n> [!highlight]\n> 没有图标\n\n> [!highlight]\n> 开头概括\n"), plain.text);
     const glyph = await convert("gallery-html", "markdown", gallery('<div class="doc-panel doc-text-red"><div class="doc-icon" data-icon="/icons/airplane_blue.svg"></div><p>字</p></div>\n<div class="doc-callout"><p>提示</p></div>'), "周报.html");
-    assert.deepEqual(chinese(glyph.counts), ["callout", "highlight-icon", "looks"], `an icon of the 图标 tab, a text color, the callout: ${JSON.stringify(glyph.counts)}`);
-    assert.ok(glyph.text.includes("> [!highlight]\n> 字\n\n> [!NOTE]\n> 提示\n"), glyph.text);
+    assert.deepEqual(chinese(glyph.counts), ["highlight-icon", "looks"], `an icon of the 图标 tab, a text color; the callout none (0.5.2: \`[!callout]\`): ${JSON.stringify(glyph.counts)}`);
+    assert.ok(glyph.text.includes("> [!highlight]\n> 字\n\n> [!callout]\n> 提示\n"), glyph.text);
     const vault = await convert("gallery-html", "markdown", gallery('<div class="doc-panel"><div class="doc-icon">💡</div><p>字</p></div>\n<div class="doc-callout"><p>提示</p></div>'), "周报.html", { obsidian: true, wikilinks: true, breaks: true });
     assert.deepEqual(chinese(vault.counts), ["callout-vault", "highlight-vault"], `in a vault: ${JSON.stringify(vault.counts)}`);
-    assert.ok(vault.text.includes("> [!highlight] 💡\n> 字\n\n> [!note]\n> 提示\n"), vault.text);
+    assert.ok(vault.text.includes("> [!highlight] 💡\n> 字\n\n> [!callout]\n> 提示\n"), vault.text);
     // A Markdown file of a plain folder into a Gallery document: its highlight blocks the view's, as they are.
     const back = await convert("markdown", "gallery-html", "# 周报\n\n> [!highlight|green] ✅\n> 字\n>\n> - 项\n\n> [!highlight]\n> 二\n", "周报.md");
     assert.equal(back.lossless, true, `lossless: ${JSON.stringify(back.counts)}`);
@@ -339,7 +339,7 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
   delete globalThis.document;
 }
 
-// ---------- 转换为 › Markdown: a callout's words escaped as a quote's (md-highlight's review), in a vault said written [!note] ----------
+// ---------- 转换为 › Markdown: a callout's words escaped as a quote's (md-highlight's review), in a vault said shown as a Callout ----------
 {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-highlight-"));
   try {
@@ -351,12 +351,12 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
     };
     const gallery = (body) => `<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="gallery:format" content="1">\n<meta name="gallery:id" content="11111111-2222-4333-8444-555555555555">\n<title>周报</title>\n</head>\n<body>\n<main class="doc-page" data-doc-id="11111111-2222-4333-8444-555555555555">\n<header class="doc-header"><h1 class="doc-title">周报</h1></header>\n${body}\n</main>\n</body>\n</html>\n`;
     const written = await convert("gallery-html", "markdown", gallery('<div class="doc-callout"><p># 不是标题</p><p>**星** 和 ===</p></div><div class="doc-callout"><p>===</p></div>'), "周报.html");
-    assert.ok(written.text.includes("> [!NOTE]\n> \\# 不是标题\n>\n> \\*\\*星\\*\\* 和 ===\n\n> [!NOTE]\n> \\===\n"), written.text);
+    assert.ok(written.text.includes("> [!callout]\n> \\# 不是标题\n>\n> \\*\\*星\\*\\* 和 ===\n\n> [!callout]\n> \\===\n"), written.text);
     const back = await convert("markdown", "gallery-html", written.text, "周报.md");
-    const notes = [...back.text.matchAll(/<blockquote data-md-alert="note"[^>]*>([\s\S]*?)<\/blockquote>/g)].map((found) => found[1].replace(/<[^>]+>/g, "|").replace(/\s+/g, "").replace(/\|+/g, "|"));
-    assert.deepEqual(notes, ["|#不是标题|**星**和===|", "|===|"], `read back: two notes of those words (${back.text.slice(back.text.indexOf("<main"))})`);
+    const notes = [...back.text.matchAll(/<div class="doc-callout"[^>]*>([\s\S]*?)<\/div>/g)].map((found) => found[1].replace(/<[^>]+>/g, "|").replace(/\s+/g, "").replace(/\|+/g, "|"));
+    assert.deepEqual(notes, ["|#不是标题|**星**和===|", "|===|"], `read back: two callouts of those words (${back.text.slice(back.text.indexOf("<main"))})`);
     const vault = await convert("gallery-html", "markdown", gallery('<div class="doc-callout"><p>提示</p></div>'), "周报.html", { obsidian: true, wikilinks: true, breaks: true });
-    assert.deepEqual(inLanguage("zh", () => (vault.counts ?? []).map(([key]) => key)), ["callout-vault"], `in a vault the callout said written [!note]: ${JSON.stringify(vault.counts)}`);
+    assert.deepEqual(inLanguage("zh", () => (vault.counts ?? []).map(([key]) => key)), ["callout-vault"], `in a vault the callout of no type said shown as a Callout: ${JSON.stringify(vault.counts)}`);
     // The one-line form converted into a Gallery document: a highlight block, its first paragraph those words, lossless.
     const one = await convert("markdown", "gallery-html", "# 周报\n\n> [!highlight|green] ✅ 一行写完\n> 续行\n", "一行.md");
     assert.equal(one.lossless, true, `the one-line form: lossless (${JSON.stringify(one.counts)})`);

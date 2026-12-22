@@ -454,7 +454,7 @@ import path from "node:path";
 const [root, shape, kb] = process.argv.slice(1);
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "md-bounded-page-"));
 for (const [name, dir] of Object.entries({ GALLERY_DATA_DIR: "data", GALLERY_ASSETS_DIR: "assets", GALLERY_DEFAULT_WORKSPACE: "home", GALLERY_SYSTEM_TRASH: "trash" })) process.env[name] = path.join(tmp, dir);
-Object.assign(process.env, { GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1" });
+Object.assign(process.env, { GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_NO_WELCOME: "1" });
 const { markdownOfSize } = await import(new URL("tests/fixtures/formats/generate.mjs", root).href);
 const n = Number(kb) * 1024;
 const lines = (make) => { const out = []; let length = 0; for (let i = 0; length + 200 < n; i++) { const line = make(i); out.push(line); length += line.length + 1; } return out.join("\\n") + "\\n"; };

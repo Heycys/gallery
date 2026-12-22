@@ -101,6 +101,9 @@ export default {
           const img = imageOf(unit);
           return img ? { img, label: img.getAttribute("alt") || captionOf(unit)?.textContent.replace(/\s+/g, " ").trim() || "" } : null;
         },
+        // What a writer of Markdown asks of it (src/transfer/markdown.mjs, documents.mjs markdownLossCounts; 052-md-image): its
+        // picture, its caption's words, its crop and an embed's source (pictureOf).
+        written: (unit) => pictureOf(unit),
         // What a copy of it says to other programs (writers.mjs): its picture where this page serves it, and its words.
         said: (block, how) => (block.src ? { src: refs().file(block.src, "picture") ? how.served("asset", block.src) : block.src, label: block.alt || how.plain(block.caption ?? "") || block.src.split("/").pop() } : null),
       },
@@ -125,6 +128,22 @@ export function cropOf(value) {
   if (numbers.length !== 4 || numbers.some((number) => !Number.isFinite(number))) return null;
   const [x, y, width, height] = numbers;
   return x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 100.01 && y + height <= 100.01 ? { x, y, width, height } : null;
+}
+
+/**
+ * What an image block of a document opened as a report (no marks of the editor's) says of its picture to a writer of Markdown
+ * (src/transfer/markdown.mjs, documents.mjs markdownLossCounts; 052-md-image): { src, caption (its words, white space one
+ * space), original and crop (where it was cropped: cropOf's), embed (an embed's source as its Markdown file wrote it,
+ * data-md-src, or null) }, or null where it has no picture.
+ */
+function pictureOf(figure) {
+  const img = figure.querySelector(":scope > img, :scope > a > img");
+  const src = img?.getAttribute("src");
+  if (!src) return null;
+  const original = img.getAttribute("data-original");
+  const crop = img.getAttribute("data-crop");
+  const caption = (figure.querySelector(":scope > figcaption")?.textContent ?? "").replace(/\s+/g, " ").trim();
+  return { src, caption, ...(original && cropOf(crop) ? { original, crop } : {}), embed: figure.querySelector(":scope > img[data-md-src]")?.getAttribute("data-md-src") ?? null };
 }
 
 // What a new image is written with: its picture (the file, not where the preview serves it), its

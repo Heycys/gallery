@@ -10,11 +10,13 @@ import { withOutlineLock } from "../shared/outline.mjs";
 import { WORKSPACE_ID, bareFolderId } from "../shared/project-id.mjs";
 import { processRuns } from "../shared/preview-server.mjs";
 import { recordHolds } from "../shared/server-record.mjs";
+import { openedRecentAll } from "../shared/recent-files.mjs";
 import { checkConversion, convertDocument, isGalleryFile } from "./convert.mjs";
 import { lockKeysOf, workspaceId, workspaceKey } from "./legacy-ids.mjs";
 import { updateRegistry, withLock } from "./legacy-registry.mjs";
 import { TEMP_MARK, applyGlobal, backupOnlyOfGlobal } from "./globals.mjs";
 import { GALLERY_FOLDER, exists, filesUnder, fromPosix, sha256Of, stateOf, toPosix } from "./legacy.mjs";
+import { writeLeftoverList } from "./leftovers.mjs";
 import { blockersOf, digestOf, factsFor, workspaceRemovals } from "./plan.mjs";
 import { HOLD_BEAT, beating, claimRun, holdLives, idsOfSource, journal, markMigrated, readJournal, readMigration, rootsOfSource, runHeld, unmarkMigrated, workFolder, writeMigration } from "./store.mjs";
 import { weblinksMarkdown } from "./weblinks.mjs";
@@ -1165,6 +1167,10 @@ async function stepKeep(record, ctx) {
       map.push({ old: fromPosix(source.root, doc.html), slug: doc.slug, workspace: source.workspaceId, path: fromPosix(source.root, doc.target), folder, fileId: fileOf(doc.key) ?? told[doc.key] ?? null, nativeId: doc.nativeId, title: doc.title, ...(doc.loose && !folder ? { loose: true } : {}) });
     }
   }
+  // The documents registered by themselves (their folder not added): first in the sidebar's 临时文件 (src/shared/recent-files.mjs),
+  // as a file the user opens is, so that they are found there after the migration as before 0.5.2 (the list names only what is opened).
+  const looseIds = map.filter((each) => each.loose && each.fileId).map((each) => each.fileId);
+  if (looseIds.length) await openedRecentAll(looseIds, { data: record.places.data }).catch(() => {});
   const linkNames = {};
   for (const source of record.sources) for (const [slug, name] of Object.entries(source.linkNames ?? {})) {
     const hit = map.find((each) => each.slug === slug && each.workspace === source.workspaceId);
@@ -1254,6 +1260,10 @@ async function stepKeep(record, ctx) {
     places: { assets: record.places.assets, data: record.places.data },
     oneDrive: process.platform === "win32",
   };
+  // What it left where it was (./leftovers.mjs, docs/folders.md "What the migration left"): the list written in its work folder,
+  // how many of each old workspace's in the result. Optional: one that cannot be written is none (the folder's card then makes it
+  // again from this record, as for a migration of before the list), never a reason to stop the run.
+  record.result.leftovers = await writeLeftoverList(record).catch(() => []);
   delete record.ids;
   await fs.rm(path.join(workFolder(record.places.data, record.id), "staging"), { recursive: true, force: true }).catch(() => {});
 }

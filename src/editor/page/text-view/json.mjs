@@ -1,4 +1,5 @@
-import { t } from "../../../shared/i18n/index.mjs";
+import { t, told } from "../../../shared/i18n/index.mjs";
+import { jsonDepthOf, jsonLevel, jsonLevelOf, levelOpens } from "../../../shared/json-level.mjs";
 import { invertJsonOp, jsonOpUnits, leafNode, placeOf, planAgain, sameNode, wireOp } from "../../../shared/json-edits.mjs";
 import { jsonPathSaid } from "../../../shared/line-reference.mjs";
 import { bigInteger, compactOf, editWords, keysAt, nodeAt, parseJson, typedNode } from "../../../shared/json-tree.mjs";
@@ -37,11 +38,24 @@ import { brokenSaid, tooLarge, treeRefusalSaid } from "./json-said.mjs";
 //   - Switching: the tree to the text once nothing of the tree's waits (else said, the tree kept), the editor given the file's
 //     text; the text to the tree once its batches are in the file (else said: nothing of the reader's is dropped) and it reads as
 //     JSON, the tree opened down to where the caret was.
+//   - 展开层级 (0.5.2; ../../../shared/json-level.mjs): the tree opens to a level (the root's entries the first, "all" every one),
+//     the top bar's 更多 › 展开层级 choosing it (the page's bar says it, `levels`; the command json-level), kept for the file in Gallery's
+//     data folder (POST /__gallery/folder/json-level, never the file) and its other tabs told ("json-level <level>"), 应用到全部 making it
+//     every JSON's (POST /__gallery/folder/json-levels). Three things apart (03 §4): the level (which objects and arrays open, the
+//     reader's arrows over it until the level is chosen again), each one's batches (TREE_PAGE at a time, TREE_LEVEL_MOST at most,
+//     as before), and how many rows a level opens before it stops (LEVEL_ROWS, then 继续展开): 全部展开 of a large file never
+//     draws tens of thousands of rows at once.
 
 /** How many entries of an object or array the tree shows at first, and each 再显示 adds (D5). */
 export const TREE_PAGE = 100;
 /** How many entries of one level the tree shows at most (D5): past them, the text view. */
 export const TREE_LEVEL_MOST = 10_000;
+/**
+ * How many rows a level opens objects and arrays into, at most, before it stops (a row saying so, 继续展开 for as many again): the
+ * tree draws every row it shows, so that a level of a large file (全部展开 of a hundred records each of a hundred points) is never
+ * tens of thousands of rows at once. The reader's own arrows are not counted against it.
+ */
+export const LEVEL_ROWS = 2000;
 const RETRY = [400, 800, 1600, 3200, 5000];
 // A refusal of the version the page holds (a rename since, the folder's grant): its text read again, sent again if the same.
 const STALE = new Set(["moved", "interpretation", "grant"]);
@@ -233,7 +247,8 @@ const STYLE = `
  * toast; `tell()` the session's state changed; `onChange()` what it has unsaved or whether it is stuck may have changed (the page
  * keeps it in this browser: MF-7's recheck #6); `keep(entry)` kept in this browser (the kept card: false when the browser would
  * not keep it). Returns { mode, views(), show(view, { path }), sync(), typed(), flags(), settled(ms), unsaved({ field }),
- * unkeptLeft(), locked(said, treeSaid), redraw(), start(handed), now() }. `copyRef(options)`: 复制引用给 Agent of a node's place in the
+ * unkeptLeft(), locked(said, treeSaid), redraw(), start(handed), now(), levels(), level({ level, apply }), toldLevel(level) }
+ * (展开层级: `config.levels` the level it opens at, the server's jsonLevelOfDoc). `copyRef(options)`: 复制引用给 Agent of a node's place in the
  * text (./line-ref.mjs copyRanges), the row menu's; none: no such row.
  */
 export function createJsonView({ root, host, config, post, saver, surface, surfaceModule, writable = () => true, textEdits = () => true, notice = () => {}, tell = () => {}, onChange = () => {}, keep = () => false, copyRef = null, id = randomId }) {
@@ -270,7 +285,17 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
   // never opened again; finish({ gone: true }): off the page, nothing put (MF-7's recheck #2, #3).
   let editing = null;
   let adding = null; // { path, at, object, words, keys }: a row being put in (`keys` the holder's as it began)
-  const opened = new Map([["", TREE_PAGE]]); // path key -> how many entries of it show
+  // 展开层级 (above): the level shown (jsonLevelOf's), what the server said last of it, the choices of this page sent and not answered
+  // (one after the other) and the last level told meanwhile; the reader's arrows over the level (path key -> open or not) until it
+  // is chosen again; how many entries of each object or array show (path key -> count, TREE_PAGE when none); how many rows the
+  // level opens into (LEVEL_ROWS, each 继续展开 as many again).
+  let level = jsonLevel(config.levels?.level);
+  let levelSending = 0;
+  let levelSends = Promise.resolve();
+  let toldMeanwhile = null;
+  const toggles = new Map();
+  const counts = new Map();
+  let levelRows = LEVEL_ROWS;
   let rows = [];
   let undos = []; // [{ op, before, after, edits, said }]: an edit written (`op` of `before`'s tree, `edits` the units it made)
   let redos = []; // [{ op, before, after, edits, said, left }]: one taken back, `left` the text its undo left
@@ -294,9 +319,11 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
       made.push({ kind: "node", node: tree, path: [], depth: 0, key: null, index: null, dup: false });
       return made;
     }
+    // The level stops opening once its rows reach levelRows (a row saying so, once, after the first it left closed).
+    let stopped = false;
     const walk = (node, path, depth) => {
       const count = node[1].length;
-      const shown = Math.min(count, opened.get(keyOf(path)) ?? TREE_PAGE, TREE_LEVEL_MOST);
+      const shown = Math.min(count, counts.get(keyOf(path)) ?? TREE_PAGE, TREE_LEVEL_MOST);
       const object = node[0] === "o";
       const seen = object ? new Set() : null;
       const there = adding && keyOf(adding.path) === keyOf(path) ? adding : null;
@@ -304,10 +331,23 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
         if (there && there.at === at) made.push({ kind: "adding", path, depth, object });
         const [key, value] = object ? node[1][at] : [null, node[1][at]];
         const child = [...path, at];
-        made.push({ kind: "node", node: value, path: child, depth, key, index: object ? null : at, dup: object && seen.has(key) });
+        const place = keyOf(child);
+        const holder = isHolder(value);
+        // Open: the reader's arrow, else the level (one that holds something, while its rows are under levelRows).
+        let open = holder ? toggles.get(place) : false;
+        let stopsHere = false;
+        if (open === undefined) {
+          open = false;
+          if (value[1].length && levelOpens(level, child.length)) {
+            if (made.length < levelRows) open = true;
+            else if (!stopped) stopsHere = stopped = true;
+          }
+        }
+        made.push({ kind: "node", node: value, path: child, depth, key, index: object ? null : at, dup: object && seen.has(key), open });
         if (object) seen.add(key);
+        if (stopsHere) made.push({ kind: "stop", path: child, depth, rows: levelRows });
         // An empty one walked too while a row is being put into it (its 加一个键).
-        if (isHolder(value) && opened.has(keyOf(child)) && (value[1].length || keyOf(adding?.path ?? [-1]) === keyOf(child))) walk(value, child, depth + 1);
+        if (holder && open && (value[1].length || keyOf(adding?.path ?? [-1]) === place)) walk(value, child, depth + 1);
       }
       if (there && there.at >= shown) made.push({ kind: "adding", path, depth, object, end: there.at > shown });
       if (count > shown) made.push({ kind: shown >= TREE_LEVEL_MOST ? "most" : "more", path, depth, count, shown });
@@ -353,7 +393,7 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
         caret.type = "button";
         caret.innerHTML = ICONS.caret;
         caret.setAttribute("aria-label", t("展开或收起"));
-        caret.setAttribute("aria-expanded", String(opened.has(keyOf(row.path))));
+        caret.setAttribute("aria-expanded", String(Boolean(row.open)));
         line.append(caret);
       } else line.append(el("span", "jv-gap"));
       const words = el("span", "jv-words");
@@ -392,6 +432,13 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
       button.type = "button";
       button.dataset.act = "more";
       line.append(button, el("span", "jv-note", t("已显示 {0} / {1}", countSaid(row.shown), countSaid(row.count))));
+    } else if (row.kind === "stop") {
+      // The level stopped opening here (LEVEL_ROWS): what follows shows closed, 继续展开 opening as many rows again.
+      line.append(el("span", "jv-note", t("展开的行已经超过 {0} 行，后面的先收着。", countSaid(row.rows))));
+      const button = el("button", "jv-act", t("继续展开"));
+      button.type = "button";
+      button.dataset.act = "deeper";
+      line.append(button);
     } else if (row.kind === "most") {
       line.append(el("span", "jv-note", t("这一层有 {0} 项，树里最多显示 {1} 项。", countSaid(row.count), countSaid(TREE_LEVEL_MOST))));
       const button = el("button", "jv-act", t("在文本里看其余的"));
@@ -512,23 +559,25 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
     if (stale) render();
     sync();
   }
-  // The opened levels kept where they are as an entry is put in or taken out before them.
+  // The reader's arrows and each one's batches kept where they are as an entry is put in or taken out before them.
   function shiftOpened(op) {
     if (op.kind !== "add" && op.kind !== "delete") return;
     const holder = op.kind === "add" ? op.path : op.path.slice(0, -1);
     const place = op.kind === "add" ? op.at ?? Infinity : op.path.at(-1);
-    const next = [];
-    for (const [key, count] of opened) {
-      const path = key === "" ? [] : key.split("/").map(Number);
-      if (path.length > holder.length && holder.every((step, at) => path[at] === step)) {
-        const step = path[holder.length];
-        if (op.kind === "delete" && step === place) continue;
-        if (step >= place) path[holder.length] = step + (op.kind === "add" ? 1 : -1);
+    for (const kept of [toggles, counts]) {
+      const next = [];
+      for (const [key, value] of kept) {
+        const path = key === "" ? [] : key.split("/").map(Number);
+        if (path.length > holder.length && holder.every((step, at) => path[at] === step)) {
+          const step = path[holder.length];
+          if (op.kind === "delete" && step === place) continue;
+          if (step >= place) path[holder.length] = step + (op.kind === "add" ? 1 : -1);
+        }
+        next.push([keyOf(path), value]);
       }
-      next.push([keyOf(path), count]);
+      kept.clear();
+      for (const [key, value] of next) kept.set(key, value);
     }
-    opened.clear();
-    for (const [key, count] of next) opened.set(key, count);
   }
   // A field may not open on words it would not give back as they are (review #1): said.
   function unsafeSaid(words) {
@@ -610,7 +659,7 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
     if (editing || !writable() || paused) return;
     const holder = nodeAtPath(tree, path);
     if (!isHolder(holder)) return;
-    opened.set(keyOf(path), opened.get(keyOf(path)) ?? TREE_PAGE);
+    toggles.set(keyOf(path), true);
     adding = { path, at, object: holder[0] === "o", words: "", keys, base: tree };
     render();
   }
@@ -689,7 +738,8 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
         const next = converted(node, type);
         if (sameNode(next, node)) return;
         if (!edit({ kind: "value", path, keys, was: node, node: next }) && isHolder(next)) {
-          opened.set(keyOf(path), TREE_PAGE);
+          toggles.set(keyOf(path), true);
+          counts.delete(keyOf(path));
           render();
         }
       } })) });
@@ -733,15 +783,20 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
     if (!row) return;
     const target = event.target;
     if (target.closest(".jv-caret")) {
+      // The reader's arrow, over the level until it is chosen again; closed, its batches shown again from the first.
       const key = keyOf(row.path);
-      if (opened.has(key)) opened.delete(key);
-      else opened.set(key, TREE_PAGE);
+      toggles.set(key, !row.open);
+      if (row.open) counts.delete(key);
       return render();
     }
     if (target.closest(".jv-menu")) return rowMenu(target.closest(".jv-menu"), row);
     const act = target.closest("[data-act]")?.dataset.act;
     if (act === "more") {
-      opened.set(keyOf(row.path), Math.min(row.shown + TREE_PAGE, TREE_LEVEL_MOST));
+      counts.set(keyOf(row.path), Math.min(row.shown + TREE_PAGE, TREE_LEVEL_MOST));
+      return render();
+    }
+    if (act === "deeper") {
+      levelRows += LEVEL_ROWS;
       return render();
     }
     if (act === "text") return void show("text", { path: [...row.path, row.shown] });
@@ -1102,6 +1157,55 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
     sync();
   }
 
+  // ---------- 展开层级 ----------
+  // Level `next` shown (chosen here, another tab's, 应用到全部): the reader's arrows forgotten, each one's batches kept, the rows a
+  // level opens into LEVEL_ROWS again; the workbench told (the bar's `levels`).
+  function showLevel(next) {
+    level = next;
+    toggles.clear();
+    levelRows = LEVEL_ROWS;
+    render();
+    tell();
+  }
+  // A level chosen in the top bar's 更多 › 展开层级 (＋, −, 全部展开, 全部折叠): shown at once, the same one again too (the arrows
+  // forgotten), then kept for the file (one request after another). Not kept (the server away…): said, the tree left as chosen.
+  function chooseLevel(value) {
+    const next = jsonLevelOf(value);
+    if (next === null) return { ok: false, reason: "level" };
+    showLevel(next);
+    levelSending++;
+    levelSends = levelSends.then(async () => {
+      const answer = await post("/__gallery/folder/json-level", { level: next });
+      levelSending--;
+      if (!answer?.ok) notice(told(answer) ? t("展开层级没有记住：{0}", told(answer)) : t("展开层级没有记住"), "error");
+      // A level told while this page's were on their way: the last one told is the server's newest (its own echoed, or another
+      // tab's after it).
+      if (!levelSending && toldMeanwhile !== null) {
+        const last = toldMeanwhile;
+        toldMeanwhile = null;
+        if (last !== level) showLevel(last);
+      }
+    });
+    return { ok: true, level: next };
+  }
+  // 应用到全部: the level shown made every JSON's (the other pages told by the server, the ones opened later given it), after the
+  // choices of this page on their way.
+  function applyLevels() {
+    const chosen = level;
+    levelSends = levelSends.then(async () => {
+      const answer = await post("/__gallery/folder/json-levels", { level: chosen });
+      notice(answer?.ok ? t("所有 JSON 文件都会按这个层级展开") : told(answer) ? t("没有应用到全部：{0}", told(answer)) : t("没有应用到全部"), answer?.ok ? "info" : "error");
+    });
+    return { ok: true, level: chosen };
+  }
+  /** The level the server says the file opens to now (its stream's "json-level <level>"): shown unless a choice of this page is on its way. */
+  function toldLevel(value) {
+    const next = jsonLevelOf(value);
+    if (next === null) return;
+    if (levelSending) toldMeanwhile = next;
+    else if (next !== level) showLevel(next);
+  }
+
   // ---------- the views ----------
   function layout() {
     view.hidden = mode !== "tree";
@@ -1134,7 +1238,8 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
       const step = path[depth];
       const key = keyOf(path.slice(0, depth));
       if (step >= TREE_LEVEL_MOST) return render();
-      opened.set(key, Math.max(opened.get(key) ?? TREE_PAGE, Math.ceil((step + 1) / TREE_PAGE) * TREE_PAGE));
+      toggles.set(key, true);
+      counts.set(key, Math.max(counts.get(key) ?? TREE_PAGE, Math.ceil((step + 1) / TREE_PAGE) * TREE_PAGE));
     }
     render();
     const line = nodeRow(path);
@@ -1346,5 +1451,13 @@ export function createJsonView({ root, host, config, post, saver, surface, surfa
     },
     /** Where the reader is, for the view handed on (kept-view's). */
     now: () => ({ view: mode }),
+    /**
+     * 展开层级 for the top bar's 更多 (the session's bar): { level (jsonLevelOf's), deepest (the least level that opens every one:
+     * json-level.mjs jsonDepthOf) } while the tree shows an object or an array, else null.
+     */
+    levels: () => (mode === "tree" && isHolder(tree) ? { level, deepest: jsonDepthOf(tree) } : null),
+    /** The command json-level: `level` chosen for this file, or (`apply`) the one shown made every JSON's. */
+    level: ({ level: value = null, apply = false } = {}) => (apply ? applyLevels() : chooseLevel(value)),
+    toldLevel,
   };
 }

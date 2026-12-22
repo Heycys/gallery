@@ -56,6 +56,8 @@ export const ICONS = {
   folderDoc: '<svg viewBox="0 0 24 24" class="lu"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.68-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M8 12.5h8"/><path d="M8 16h5"/></svg>',
   // 只读（顶栏里旧版 Gallery 文档、普通网页的那一小块，2b）：Lucide 的 eye
   eye: '<svg viewBox="0 0 24 24" class="lu"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></svg>',
+  // 隐藏临时文件（「临时文件」栏标题的右键菜单，SidebarLoose.tsx）：Lucide 的 eye-off，和上面的 eye（显示临时文件）一对
+  eyeOff: '<svg viewBox="0 0 24 24" class="lu"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>',
   // 在外部编辑器中打开（侧栏行菜单、顶栏「更多」）：Lucide 的 file-pen，一页纸上一支笔
   filePen: '<svg viewBox="0 0 24 24" class="lu"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>',
   folder: '<svg viewBox="0 0 24 24" class="lu"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
@@ -167,6 +169,8 @@ export const ICONS = {
   minusLg: '<svg viewBox="0 0 20 20"><path d="M4.25 10h11.5"/></svg>',
   findUp: svgOf("arrowUp"),
   findDown: svgOf("arrowDown"),
+  // 桌面版小窗口顶栏左头的返回箭头（「在主窗口中打开」，Topbar.tsx，0.5.2）：和上面查找条的箭头同一种画法，向左
+  arrowLeft: svgOf("arrowLeft"),
   laser: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5" fill="currentColor" stroke="none"/><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5.05 5.05l1.4 1.4M13.55 13.55l1.4 1.4M5.05 14.95l1.4-1.4M13.55 6.45l1.4-1.4"/></svg>',
   pen: '<svg viewBox="0 0 20 20"><path d="M12.75 4.25 15.75 7.25 7.5 15.5l-3.75.75.75-3.75z"/><path d="m11 6 3 3"/></svg>',
   marker: '<svg viewBox="0 0 20 20"><path d="m11.25 4 4.75 4.75-6.5 6.5H7.25l-1.5-1.5v-2.25z"/><path d="M5.75 13.75 3.75 16.25h4"/><path d="m9.25 6 4.75 4.75"/></svg>',

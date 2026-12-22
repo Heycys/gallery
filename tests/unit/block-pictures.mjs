@@ -101,7 +101,7 @@ const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 const gallery = async (...args) => {
   try {
-    const { stdout } = await run(process.execPath, [bin, "block", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_LANGUAGE: "zh" }, maxBuffer: 1 << 24 });
+    const { stdout } = await run(process.execPath, [bin, "block", ...args], { cwd: root, env: { ...process.env, GALLERY_DEFAULT_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_LANGUAGE: "zh" }, maxBuffer: 1 << 24 });
     return { code: 0, stdout };
   } catch (error) {
     if (typeof error.code !== "number") throw error;

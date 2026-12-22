@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Icon, PageIcon } from '../../components/Icon';
+import { FileIcon, Icon, PageIcon, parentName } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu } from '../../components/Popover';
 import { useRowDrag } from '../../lib/rowDrag';
@@ -8,9 +8,10 @@ import { cls } from '../../lib/util';
 import { closeOtherTabs, closeTab, extensionEntry, fileParts, moveTab, switchTab } from '../../state/navigation';
 import { groupOf, paneOfTab, splitStore, type PaneId, type SplitState } from '../../state/split';
 import { closeSide, openToSide, swapSides, toSide, unsplit } from '../../state/splitNav';
-import { desktopWindow, openInWindow } from '../../state/tabOpen';
+import { desktopWindow } from '../../state/tabOpen';
 import { docTabs, tabKey, tabsStore, type Tab } from '../../state/tabs';
 import { closingStore } from '../../state/tabGuard';
+import { movingStore, moveToWindow, openBrowserTab, openNewWindow } from '../../state/windowHandoff';
 import { tabFilesStore } from '../../state/tabFiles';
 import type { TabFile } from '../../workspace/types';
 import { updatesStore } from '../../state/updates';
@@ -46,15 +47,21 @@ import './tab-bar.css';
  *   它浮起来、只在这一行里横着跟着指针走（两头最多越过 6px），经过的让位，松开各自滑到位；顺序改在标签里（state/navigation.ts moveTab），
  *   活动的不变，Ctrl+Tab 的循环、留到下一次的标签（state/tabSession.ts）跟着新顺序；拖过之后的那一下点击不换标签，Esc 取消、滑回原位；
  *   放不下、横着滚时拖到两头自动滚。按在 × 上、正在改名的那一个上不拖；中键、× 关闭照旧。
+ * - 拖出窗口（0.5.2，排查记录 5.4「将标签拖出当前窗口独立打开」）：拖着出了窗口，别的标签滑回原位、拿起的那个回到自己的位置淡下去（[data-leaving]），
+ *   回到窗口里照常排序；在窗口外松开，标签移到另一个窗口（state/windowHandoff.ts moveToWindow：先存进文件，新窗口接管了才从这里关掉；交不出、没开成时
+ *   留在这里，提示条说为什么）：桌面版是外壳在松开的那一点新开的一个主窗口（openNewWindow，小窗口里拖出来的也是主窗口），浏览器版是浏览器的新标签页
+ *   （openBrowserTab；浏览器拦了时提示条带「在新标签页打开」）。拖到另一个 Gallery 窗口上松开也是新开一个，不并进那个窗口。分屏时一栏只剩一个标签也能拖出去。
  * - 桌面版的标题栏（desktop-frame.css）：标签不拖窗口，标签之间、标签条右边空着的地方照旧拖窗口；按着一个标签时（起拖前那几像素也算，
  *   到松开以后各自滑到位）整条标题栏不拖窗口（body.row-held），拖着标签移过标签之间、标签条右边的空白时窗口一点不动。
  * - 分屏（docs/workbench.md「Split view, the top bars」；用户 2026-12-18 第 88 条：“左右分屏的时候就是把顶栏也左右分屏了……每一个屏都没有多标签页的时候，就是正常的那种显示状态”）：
- *   两栏并排时每栏一条顶栏，各有各的标签条（pane：那一栏自己的标签，state/split.ts groupOf），那一栏有两个以上标签时才有，它显示着的那个是 .active（两栏各一个，样子一样，
+ *   两栏并排时每栏一条顶栏，各有各的标签条（pane：那一栏自己的标签，state/split.ts groupOf），两栏都有、只剩一个标签也有 ×（0.5.2，排查记录 5.3：原来第 88 条只有一个标签时是单栏的样子，
+ *   那一栏没法直接关；关掉一栏的最后一个标签就退出分屏、另一栏占满），它显示着的那个是 .active（两栏各一个，样子一样，
  *   不给焦点栏另加记号）。折叠成一栏时看得见的只有焦点栏那一条，它照旧列出所有标签、标签条一直在：另一栏显示的是 .aside（常显淡淡的底，比 .active 浅一档；
  *   提示里说「显示在右侧」「显示在左侧」），不然藏着的那一栏的标签没处点。右键一个标签是 Gallery 的菜单卡片：在右侧打开（这个标签没显示在哪一栏时；
  *   分屏时开在不是焦点的那一栏，它在左边就说「在左侧打开」）、焦点栏的那个标签有「在右侧打开源码」这类（同一个文件的另一种视图并排，SV6：./sideFaces.ts）、
  *   交换两侧、关闭这一侧（它显示在某一栏时）、取消分屏（分屏时）、关闭标签页、关闭其他标签页、在新窗口中打开（只在桌面版；浏览器版原来的「在新标签页打开」，
- *   浏览器的新标签页，用户 2026-12-17 第 54 条以后拿掉了：网页版的新标签页指这个窗口的标签）。
+ *   浏览器的新标签页，用户 2026-12-17 第 54 条以后拿掉了：网页版的新标签页指这个窗口的标签）。「在新窗口中打开」和拖出窗口是同一件事（0.5.2）：
+ *   标签移过去（moveToWindow），不再两个窗口各开一份；最大化、全屏的窗口在一块屏幕上拖不出窗口外，靠它。「全部文件」里的文件（file）也有（hashOf 认它）。
  * - 找不到的（TB7，state/tabFiles.ts）：图标换成缺失的那一个、名字灰着；文档的名字和上级目录照服务器上次说的（重名照样分得开），提示里说为什么
  *   （在回收站里、文件夹从侧栏移除了……）。换到它时文档区说明（features/report/TabMissing.tsx）。
  */
@@ -73,14 +80,15 @@ function useOwnTabs(pane: PaneId | undefined): string[] | null {
 }
 
 /**
- * 顶栏换成标签条了没有（桌面版、浏览器版一样）：单栏时开着两个以上标签；两栏并排时（pane：这一条顶栏那一栏）那一栏自己有两个以上标签（第 88 条：
- * 只有一个时就是单栏的样子）；折叠成一栏时一直是（看得见的那一条要列出藏着的那一栏的标签）
+ * 顶栏换成标签条了没有（桌面版、浏览器版一样）：单栏时开着两个以上标签；两栏并排时（pane：这一条顶栏那一栏）两栏都是，不论那一栏有几个标签
+ * （0.5.2：每一栏只剩一个标签也要有 ×，不然那一栏只能经右键菜单关；第 88 条原来只有一个标签时是单栏的样子）；折叠成一栏时一直是
+ * （看得见的那一条要列出藏着的那一栏的标签）
  */
 export function useTabbed(pane?: PaneId) {
   const many = useStore(tabsStore, state => state.tabs.length > 1);
   const split = useStore(splitStore, state => state.other !== null);
   const own = useOwnTabs(pane);
-  if (own) return own.length > 1;
+  if (own) return true;
   return many || split;
 }
 
@@ -142,10 +150,10 @@ function describe(tab: Tab, ws: WorkspaceState, live: string | null | undefined,
     if (isPreviewGrantId(id)) {
       const grant = ws.previews?.find(each => each.id === id);
       const parent = grant?.root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
-      return { tab, name: stem, ext, icon: <Icon name={grant ? iconOfFile(rel) : 'fileMissing'} />, path: grant?.file ?? '', dirs: parent ? [parent] : [], missing: !grant };
+      return { tab, name: stem, ext, icon: grant ? <FileIcon fallback={iconOfFile(rel)} file={{ name: rel.slice(rel.lastIndexOf('/') + 1), parent }} /> : <Icon name="fileMissing" />, path: grant?.file ?? '', dirs: parent ? [parent] : [], missing: !grant };
     }
     const folder = ws.folders[id];
-    return { tab, name: stem, ext, icon: <Icon name={iconOfFile(rel.slice(rel.lastIndexOf('/') + 1))} />, path: pathOf(ws, id, rel), dirs: [...rel.split('/').slice(0, -1).reverse(), ...(folder ? [folder.name] : [])], missing: !folder?.there };
+    return { tab, name: stem, ext, icon: <FileIcon fallback={iconOfFile(rel.slice(rel.lastIndexOf('/') + 1))} file={{ name: rel.slice(rel.lastIndexOf('/') + 1), parent: parentName(rel) }} />, path: pathOf(ws, id, rel), dirs: [...rel.split('/').slice(0, -1).reverse(), ...(folder ? [folder.name] : [])], missing: !folder?.there };
   }
   const report = ws.reports[slug];
   // 找不到的文档（TB7）：服务器说了它上次的样子时照它（名字、上级目录、路径，为什么），图标是缺失的那一个。文件夹找不到了（盘没接上）的，列表里还有它
@@ -168,7 +176,7 @@ function describe(tab: Tab, ws: WorkspaceState, live: string | null | undefined,
   const picture = value?.startsWith('assets/') && report.workspace && file
     ? (format === 'gallery-html' ? `${projectBase(report.workspace)}${folderPictureUrl(file, value)}` : `${projectBase(report.workspace)}/__gallery/folder/icon?value=${encodeURIComponent(value)}`)
     : null;
-  const icon = picture ? <img className="page-icon" src={picture} alt="" draggable={false} /> : <PageIcon icon={value ?? undefined} fallback={FORMAT_ICONS[format] ?? 'page'} />;
+  const icon = picture ? <img className="page-icon" src={picture} alt="" draggable={false} /> : <FileIcon icon={value ?? undefined} fallback={FORMAT_ICONS[format] ?? 'page'} file={{ name, parent: parentName(report.rel) }} />;
   const folder = report.workspace ? ws.folders[report.workspace] : undefined;
   const dirs = [...(report.rel ?? '').split('/').slice(0, -1).reverse(), ...(folder && !folder.loose ? [folder.name] : [])];
   return { tab, name: stem || reportTitle(report), ext, icon, path: pathOf(ws, report.workspace, report.rel), dirs, missing: false };
@@ -227,6 +235,8 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
   const files = useStore(tabFilesStore);
   // 正在关的（等页面交出修改、等读者回答：state/tabGuard.ts）：画淡，× 不再接
   const closing = useStore(closingStore);
+  // 正在移到另一个窗口的（等它交出修改、等新窗口接管：state/windowHandoff.ts）：和正在关的一样画淡
+  const moving = useStore(movingStore);
   // 折叠成一栏时：藏着的另一栏显示的标签（.aside）和那一栏在左边还是右边；没分屏、每栏一条标签条时都是 null
   const asideTab = useStore(splitStore, state => state.other?.tab ?? null);
   const asideSide = useStore(splitStore, state => (state.other ? (state.left === state.other.pane ? 'left' : 'right') : null));
@@ -305,13 +315,17 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
     },
     keyOf: el => el.dataset.tab ?? '',
     drop: (id, before) => { moveTab(id, before); },
+    // 在窗口外松开：移到另一个窗口（桌面版外壳在松开的那一点开一个主窗口，浏览器版是浏览器的新标签页）
+    out: (id, at) => { void moveToWindow(id, { open: desktopWindow() ? openNewWindow({ x: at.screenX, y: at.screenY }) : openBrowserTab() }); },
   });
 
   const go = (tab: Tab) => {
     if (tab.id === active) onCurrent?.();
     else void switchTab(tab.id);
   };
-  const close = (tab: Tab) => void closeTab(tab.id);
+  // 窗口里只有这一个标签、两栏并排（同一个文件的两种视图，每栏各显示它）：closeTab 不关最后一个标签，× 关的是这一栏（退出分屏，另一栏占满），
+  // 和只剩一个标签时 Ctrl/⌘+W 一样（desktop.ts）
+  const close = (tab: Tab) => void (own && pane && all.tabs.length < 2 ? closeSide(pane) : closeTab(tab.id));
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = tabs.findIndex(tab => tab.id === focus);
     if (at < 0 || (e.target as Element).closest('input, .row-rename')) return;
@@ -344,10 +358,10 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
       ...(side.length ? [{ kind: 'sep' as const }] : []),
       { icon: 'close', label: t('关闭标签页'), onSelect: () => close(tab) },
       { icon: 'stackMinus', label: t('关闭其他标签页'), disabled: tabs.length < 2, onSelect: () => void closeOtherTabs(tab.id) },
-      // 桌面版：在新窗口中打开（外壳开一个新的 Gallery 窗口）。浏览器版没有这一项：原来是「在新标签页打开」（浏览器的新标签页），
+      // 桌面版：在新窗口中打开（0.5.2：和拖出窗口一样，标签移到外壳新开的一个主窗口，moveToWindow）。浏览器版没有这一项：原来是「在新标签页打开」（浏览器的新标签页），
       // 可网页版的“新标签页”已经是这个窗口的标签（Ctrl/⌘+点、中键、双击），同一个词在这里指浏览器的，对不上；用户 2026-12-17 第 54 条：
-      // 彻底删掉网页版菜单里的「在新标签页打开」（2026-12-17 的视觉检查）
-      ...(tab.target.kind === 'file' || !desktopWindow() ? [] : [{ kind: 'sep' as const }, { icon: 'external' as const, label: t('在新窗口中打开'), onSelect: () => openInWindow(tab.target) }]),
+      // 彻底删掉网页版菜单里的「在新标签页打开」（2026-12-17 的视觉检查）；拖出窗口时浏览器拦了新标签页，提示条上有「在新标签页打开」
+      ...(!desktopWindow() ? [] : [{ kind: 'sep' as const }, { icon: 'external' as const, label: t('在新窗口中打开'), onSelect: () => void moveToWindow(tab.id, { open: openNewWindow() }) }]),
     ];
   };
   const onContextMenu = (e: MouseEvent<HTMLDivElement>, tab: Tab) => {
@@ -372,10 +386,10 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
           return (
             <div
               key={tab.id}
-              className={cls('doc-tab', on && 'active', aside && 'aside', one.missing && 'missing', Boolean(editing) && on && 'editing', closing.has(tab.id) && 'closing')}
+              className={cls('doc-tab', on && 'active', aside && 'aside', one.missing && 'missing', Boolean(editing) && on && 'editing', (closing.has(tab.id) || moving === tab.id) && 'closing')}
               role="tab"
               aria-selected={on}
-              aria-busy={closing.has(tab.id) || undefined}
+              aria-busy={closing.has(tab.id) || moving === tab.id || undefined}
               aria-label={said ? `${title}（${said}）` : title}
               tabIndex={tab.id === focus ? 0 : -1}
               data-tab={tab.id}

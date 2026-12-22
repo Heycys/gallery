@@ -3,7 +3,7 @@ import { constants, createReadStream, existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { newNativeId } from "../core/ids.mjs";
-import { linkPlan } from "../core/resources.mjs";
+import { UPLOAD_FOLDER, linkPlan } from "../core/resources.mjs";
 import { makePlace } from "../core/documents/place.mjs";
 import { keepVersionIn, listVersionsIn } from "../editor/history.mjs";
 import { EXTENSION_OF, converts, sameFormatByName, targetExtensions, typedName } from "../shared/conversions.mjs";
@@ -22,7 +22,7 @@ import { contentEvidence, evidenceAt } from "./file-registry.mjs";
 import { folderEntryKey, moveReferences, referencesTo } from "./file-references.mjs";
 import { freeName } from "./folder-attachments.mjs";
 import { inVersionStore } from "./folder-scan.mjs";
-import { beyondRoots, mentionsOf, movesOf, referencesTo as markdownReferences, relinkHtml, relinkMarkdown } from "./folder-relink.mjs";
+import { beyondRoots, mentionsOf, movesOf, referencesTo as markdownReferences, relinkAcross, relinkHtml, relinkMarkdown } from "./folder-relink.mjs";
 import { galleryStarter } from "./gallery-starter.mjs";
 import { headSplices, verdict, withSplices } from "../formats/gallery-html/index.mjs";
 import { PUT_MANY_MOST, putEach, systemTrash } from "./system-trash.mjs";
@@ -2098,21 +2098,239 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     return { targets, refs: [...targets].map(toRef) };
   }
 
+  // ---------- links across folders (052-across-links; docs/folders.md "Moved into another folder") ----------
+  // The roots of the registered folders (the registry's, through each side's library), the two of a move among them.
+  async function rootsOf(...sides) {
+    const found = await Promise.all(sides.map((side) => Promise.resolve(side.registeredRoots?.() ?? []).catch(() => [])));
+    return [...new Set([...sides.map((side) => side.root), ...found.flat()].filter(Boolean))];
+  }
+  // `moves` ([{ from, to }]: a path of `source`, where it goes in `target`; a folder's moves what it holds) as a function of an
+  // absolute path: where it is after them, or null for one that stays.
+  function movedAcross(source, target, moves) {
+    const api = (source.platform ?? process.platform) === "win32" ? path.win32 : path.posix;
+    const list = moves.map(({ from, to }) => ({ from: absolute(source, from), to: absolute(target, to) }));
+    return (file) => {
+      for (const { from, to } of list) {
+        const rest = api.relative(from, file);
+        if (rest === "") return to;
+        if (rest !== ".." && !rest.startsWith(`..${api.sep}`) && !api.isAbsolute(rest)) return api.join(to, rest);
+      }
+      return null;
+    };
+  }
+  // What a document's text is written by in a move across folders: "markdown", "gallery-html" (an .html not opened yet that
+  // declares itself one too: its opening would say so, 6.3), or null (a plain page: never written).
+  const acrossFormat = (format, text) => (format === "markdown" || format === "gallery-html" ? format : format === "web-html" && verdict(text).gallery ? "gallery-html" : null);
+  /**
+   * What a move across folders does to links (docs/folders.md "Moved into another folder"): `inside` [{ docId, from, to, format }]
+   * the documents that go from `source` into `target` (their paths there and here), `moves` [{ from, to }] the items (a folder's path
+   * for what it holds). Every Markdown and Gallery document of the two folders whose text may name what moves (mentionsOf) read once
+   * (relinkAcross): those that stay, what of them leads to what moves (the old folder's, by their relative links; the new folder's,
+   * by the ones that leave it for the old folder); what moves, its links to pages (`only` "pages": what it takes along is copied
+   * and written by moveAcross itself). `done`: the moves made already (a batch's, looked at once all are across): what moved read
+   * where it is now, `before` the old folder's documents as they were before.
+   * Returns { entries: [{ side, docId, from (its path, where it is read), own, change(text) (relinkOne's), last: { wikis } (as last
+   * written), record (its record's format), left?, leftOnly?, page? }], left: { pages, props, embeds, pictures, drives } (all of
+   * them), othersLeft (the same of the documents that stay), wikis (the others'),
+   * sample ({ name, before, after }: the others' first change of an address), outbound (pages of the old folder what moves leads to),
+   * breaking ([{ docId, name, count }]: each document that stays and how many of its links lead to what moves, written or not) }.
+   * A plain page that leads to what moves is an entry `page: true` (counted, never written: relinkAll's rule).
+   */
+  async function acrossPlan(source, target, { moves, inside, done = false, before = null }) {
+    const platform = source.platform ?? process.platform;
+    const roots = await rootsOf(source, target);
+    const moved = movedAcross(source, target, moves);
+    const ownOf = new Map(inside.map((each) => [each.docId, each]));
+    const sourceBefore = before ?? source.store.list();
+    const targetBefore = target.store.list().filter((doc) => !ownOf.has(doc.id));
+    const targetAfter = [...targetBefore, ...inside.map((each) => ({ id: each.docId, path: each.to, format: each.format }))];
+    // A path of the old folder there before the moves: what moved is where it went once it has (a batch's, `done`; and a single
+    // move's entries, whose `change` is run again after the move: a vault's link read from its root where the file beside it is
+    // gone would otherwise lead elsewhere).
+    const existed = (relative) => {
+      if (existsSync(absolute(source, relative))) return true;
+      const at = moved(absolute(source, relative));
+      return at !== null && existsSync(at);
+    };
+    // The names a document that stays may name what moves by: each move's, and each document a folder takes along (a vault's
+    // `[[a]]` to 项目/a.md never says 项目, and leads nowhere once 项目 is in another folder).
+    const mentioned = mentionsOf([...moves.map(({ from }) => nameOf(from)), ...inside.map((each) => nameOf(each.from))].map((name) => name.replace(MARKDOWN, "")));
+    const entries = [];
+    const left = { pages: 0, props: 0, embeds: 0, pictures: 0, drives: 0 };
+    const othersLeft = { pages: 0, props: 0, embeds: 0, pictures: 0, drives: 0 };
+    let wikis = 0;
+    let sample = null;
+    let outbound = 0;
+    const breaking = []; // [{ docId, name, count }]: each document that stays, how many of its links lead to what moves
+    const linksIn = (out) => out.changes.filter((change) => !change.label && !change.note).length + Object.values(out.left).reduce((sum, count) => sum + count, 0);
+    const add = (to, from) => {
+      for (const [kind, count] of Object.entries(from ?? {})) to[kind] = (to[kind] ?? 0) + count;
+    };
+    const textOf = async (side, docId) => {
+      const got = await side.textOf(docId).catch(() => null);
+      return got && !got.problem ? got.text : null;
+    };
+    const entryOf = (side, doc, context, out, own) => {
+      const last = { wikis: out.wikis };
+      const props = out.left.props ?? 0;
+      return {
+        side, docId: doc.id, from: doc.path, own, record: doc.format, last,
+        change: (text) => {
+          const again = relinkAcross(text, context);
+          last.wikis = again.wikis;
+          return splicedOf(again);
+        },
+        ...(props ? { left: props, ...(out.changes.length ? {} : { leftOnly: true }) } : {}),
+      };
+    };
+    for (const each of inside) {
+      const text = await textOf(done ? target : source, each.docId);
+      const format = text === null ? null : acrossFormat(each.format, text);
+      if (!format) continue;
+      const context = { format, was: { root: source.root, path: each.from }, now: { root: target.root, path: each.to }, moved, roots, read: { dialect: source.linking(), docs: sourceBefore, exists: existed }, write: { dialect: target.linking(), docs: targetAfter }, only: "pages", html: true, found: existsSync, platform };
+      const out = relinkAcross(text, context);
+      add(left, out.left);
+      outbound += out.away;
+      if (out.changes.length || out.left.props) entries.push(entryOf(target, { id: each.docId, path: each.to, format: each.format }, context, out, true));
+    }
+    for (const side of [source, target]) {
+      const docs = side === source ? sourceBefore : targetBefore;
+      for (const doc of docs) {
+        if (ownOf.has(doc.id) || (doc.format !== "markdown" && doc.format !== "gallery-html" && doc.format !== "web-html")) continue;
+        const text = await textOf(side, doc.id);
+        if (text === null || !mentioned(text, { html: doc.format !== "markdown" })) continue;
+        const format = acrossFormat(doc.format, text);
+        const context = { format: format ?? "gallery-html", was: { root: side.root, path: doc.path }, moved, roots, read: { dialect: side.linking(), docs, exists: side === source ? existed : (relative) => existsSync(absolute(target, relative)) }, platform };
+        const out = relinkAcross(text, context);
+        if (linksIn(out)) breaking.push({ docId: doc.id, name: nameOf(doc.path), count: linksIn(out) });
+        if (!format) {
+          // A plain page: what of it leads to what moves counted (its pictures and links alike), never written.
+          if (out.changes.length || out.left.pictures || out.left.drives) {
+            entries.push({ side, docId: doc.id, from: doc.path, own: false, page: true, record: doc.format });
+            left.pages++;
+            othersLeft.pages++;
+          }
+          continue;
+        }
+        add(left, out.left);
+        add(othersLeft, out.left);
+        wikis += out.wikis;
+        if (!out.changes.length && !out.left.props) continue;
+        entries.push(entryOf(side, doc, context, out, false));
+        if (!sample) {
+          const first = out.changes.find((change) => !change.label && !change.note && !change.front && !change.wiki) ?? out.changes.find((change) => change.wiki);
+          if (first) sample = { name: nameOf(doc.path), before: first.before, after: first.after };
+        }
+      }
+    }
+    return { entries, left, othersLeft, wikis, sample, outbound, breaking };
+  }
+  // The question of a move across folders (6.4 of the plan; the workbench's askLinks): asked where documents that stay have links to
+  // write, or where links will lead nowhere and nothing writes them (`left`). count, names, more, pages, props, propsOnly: the
+  // documents that stay, as a move in one folder counts them; inbound, outbound as before 052-across-links (the old folder's documents
+  // that lead to what moves, the pages of the old folder what moves leads to).
+  const acrossAsked = (plan, source) => {
+    const others = plan.entries.filter((entry) => !entry.own);
+    const names = [...new Set(others.map((entry) => nameOf(entry.from)))];
+    const pages = others.filter((entry) => entry.page).length;
+    const props = others.filter((entry) => entry.left).length;
+    const propsOnly = others.filter((entry) => entry.leftOnly).length;
+    const left = Object.fromEntries(Object.entries(plan.left).filter(([, count]) => count > 0));
+    return {
+      ok: true, ask: true, broken: true, inbound: others.filter((entry) => entry.side === source).length, outbound: plan.outbound, count: others.length, names: names.slice(0, 5), more: names.length > 5,
+      ...(pages ? { pages } : {}), ...(props ? { props, propsOnly } : {}), ...(plan.wikis ? { wikis: plan.wikis } : {}), ...(Object.keys(left).length ? { left } : {}), ...(plan.sample ? { sample: plan.sample } : {}),
+    };
+  };
+  const acrossAsks = (plan) => plan.entries.some((entry) => !entry.own) || Object.values(plan.left).some((count) => count > 0);
+  /**
+   * The entries of an across plan written (relinkOne): with `own` what moved (in the new folder), with `others` the others (一并更新).
+   * A plain page never (its name in `missed`, as relinkAll says one); an .html of the old folder not opened yet that declares itself a
+   * Gallery document said for sure first (side.detect: its record a Gallery document's, so that its engine writes it), one that is
+   * not after all a plain page. Resolves to { updated (the others written), missed, propsLeft, wikis, own (what moved written) }.
+   */
+  async function acrossWritten(plan, { own: mine = true, others = false } = {}) {
+    let updated = 0;
+    let wikis = 0;
+    const own = [];
+    const missed = [];
+    const propsLeft = [];
+    for (const entry of plan.entries) {
+      if (entry.own ? !mine : !others) continue;
+      if (entry.page) {
+        missed.push(nameOf(entry.from));
+        continue;
+      }
+      if (entry.side.store.recordOf(entry.docId)?.format === "web-html") {
+        await entry.side.detect?.(entry.docId).catch(() => {});
+        // Not said one after all (what moved too: its record's engine, the Markdown one, would write it): a plain page, never written.
+        if (entry.side.store.recordOf(entry.docId)?.format !== "gallery-html") {
+          missed.push(nameOf(entry.from));
+          continue;
+        }
+      }
+      const done = await relinkOne(entry.side, entry);
+      if (done.ok && entry.left) propsLeft.push(nameOf(entry.from));
+      if (done.ok && done.wrote) {
+        wikis += entry.last.wikis;
+        if (entry.own) own.push(entry.docId);
+        else updated++;
+      } else if (!done.ok) missed.push(nameOf(entry.from));
+    }
+    return { updated, missed, propsLeft, wikis, own };
+  }
+  /**
+   * A batch across (./folder-batch-across.mjs) once its items are across: the links of what moved to pages, and with `links`
+   * "update" those of the documents that stay, written for where everything is now (one look at the two folders, held: their
+   * documents whose links it may write). `moves` [{ from, to }] the items that did move, `inside` the documents they took, `before`
+   * the old folder's documents before the batch, `asked` the documents the question before the run was about. Resolves to
+   * acrossWritten's, with `left` (what was left as written: relinkAcross's kinds and the plain pages) and `unasked` ([{ docId, name,
+   * count }]: the documents that stay whose links lead to what moved, left as written, that no question named).
+   */
+  async function relinkMovedAcross(source, target, { moves = [], inside = [], before = null, links = null, asked = [] } = {}) {
+    if (!moves.length) return { updated: 0, missed: [], propsLeft: [], wikis: 0, own: [], left: {}, unasked: [] };
+    return held([source, target], [...linkers(source), ...linkers(target)], async () => {
+      const plan = await acrossPlan(source, target, { moves, inside, done: true, before });
+      const written = await acrossWritten(plan, { others: links === "update" });
+      // Left as written and never asked about (the batch stopped or failed half way: one that stayed links to one that went):
+      // the documents the question before the run did not name.
+      const named = new Set(asked);
+      const unasked = links === "update" ? [] : plan.breaking.filter((each) => !named.has(each.docId));
+      return { ...written, left: Object.fromEntries(Object.entries(plan.left).filter(([, count]) => count > 0)), unasked };
+    });
+  }
+  /**
+   * The question of a batch across before anything moves (acrossAsked's, or null when there is nothing to ask), read only, no hold;
+   * `asked` the documents it is about (their ids: relinkMovedAcross's, never said to the workbench).
+   */
+  async function acrossQuestion(source, target, { moves = [], inside = [] } = {}) {
+    if (!moves.length) return null;
+    const plan = await acrossPlan(source, target, { moves, inside });
+    return acrossAsks(plan) ? { ...acrossAsked(plan, source), asked: plan.breaking.map((each) => each.docId) } : null;
+  }
+
   /**
    * A document's file (`fileId`) or a folder (`dir`) of side `from` moved into folder `dir` of side `to` (another registered
    * folder: 6.8's 文件夹栏, "拖动就是移动磁盘文件"). Its name kept (409 taken where that folder has it). What it holds of the old
    * folder that is no page (a picture, a file a page draws from) and is outside what moves is copied into assets/ beside it in
    * the new folder and its references written to it (linkPlan, 6.4: "跨文件夹根移动时，要么把资源一起复制过去，要么拒绝"); a
-   * link to a page of the old folder (it cannot reach it from there), a file whose real path leaves the folder or names a
-   * secret, two files of one name, or a name taken in the new assets/: refused, each said (409 refs, `refusals`), nothing
-   * moved. Other documents of the old folder that link to it will lead nowhere: asked first (`links` absent: { ask, count,
-   * names, broken: true }; "keep" moves on, their links left). On one volume the file (or the folder) is renamed across (its
+   * file whose real path leaves the folder or names a secret, two files of one name, or a name taken in the new assets/ by
+   * another file: refused, each said (409 refs, `refusals`), nothing moved; one there already that holds the same bytes (it moved
+   * back where it came from: 4.4 of 052-across-links) used as it is, never copied over, never taken away by a failure.
+   * Links (052-across-links, docs/folders.md "Moved into another folder"): its own links to pages are always written for where it
+   * goes (a relative path into the old folder, `../旧/笔记.md`; relinkAcross), as a move in one folder writes them; the links
+   * of the two folders' other documents that lead to it (the old folder's; the new folder's that leave it for the old one) are
+   * asked about first (`links` absent: acrossAsked's question, nothing done; also where links will lead nowhere that nothing
+   * writes, `left`), "keep" leaves them, "update" writes them too. `pages: false` (a batch's item, a page's folder moved back by
+   * one): its links to pages left as written (the batch writes them once all are across: relinkMovedAcross), no question.
+   * On one volume the file (or the folder) is renamed across (its
    * inode the same); across volumes copied whole under a hidden temp name beside its new name, checked, renamed to its name,
    * and only then the original taken away (a copy cut short taken away: the original as it was). Its record moves into the new
    * folder's shard (its file id, and what is kept of it, the same; the registry told first: the new folder's store keeps the
    * path for it, creating), its favorites renamed (moveReferences); `from.hooks.left(inside, info)`, `to.hooks.came(inside,
-   * info)`. Resolves to { ok, moved, kind, inside: [{ docId, from, to }], copied: [paths in the new folder], updated, missed,
-   * across (copied across volumes), kept (true: the original could not be taken away, said) }.
+   * info)`. Resolves to { ok, moved, kind, inside: [{ docId, from, to }], copied: [paths in the new folder], updated (the other
+   * documents written), missed (the documents whose links could not be written, a plain page's name too), propsLeft, wikis (the
+   * wikilinks written as Markdown links), left (what was left as written, by kind), broken (links that lead nowhere now), across
+   * (copied across volumes), kept (true: the original could not be taken away, said) }.
    * batch-across (./folder-batch-across.mjs, an item of a selection moved across): `seen` the item as the batch's plan saw it,
    * looked at again under the hold before anything is done (asSeen: a document at the path it had, a folder holding what it
    * held; else 404 `missing`, 409 `renamed` or `changed`). `batch` what of the batch is across already: `arrived(relative)`
@@ -2121,10 +2339,10 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * (copyKey) the file each is a copy of. A reference to a file that went ahead is written to where it is now (left as written
    * where that still leads there), never copied; a picture two of the batch's documents use is copied once, the second's
    * reference written to that copy while it still holds the same bytes as the original (another's file at its name refuses the
-   * move as ever: `refs`). The links of the old folder's other documents are not looked for (`broken` 0: the batch asked about
-   * them as a whole).
+   * move as ever: `refs`). The links of the two folders' other documents are not looked for, nor its own links to pages written
+   * (`pages` false: the batch asked about them as a whole, and writes them once all are across).
    */
-  async function moveAcross(source, target, { fileId = null, dir = null, to = "", links = null, seen = null, batch = null } = {}) {
+  async function moveAcross(source, target, { fileId = null, dir = null, to = "", links = null, seen = null, batch = null, pages: linksToPages = batch === null } = {}) {
     if (source.folderId === target.folderId) return move(source, { fileId, dir, to, links });
     const under = (relative, folder) => source.nameKey(relative) === source.nameKey(folder) || source.nameKey(relative).startsWith(`${source.nameKey(folder)}/`);
     let from;
@@ -2145,7 +2363,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     if (readonly) return readonly;
     const kind = fileId !== null ? "doc" : "dir";
     const dest = joinPath(to, nameOf(from));
-    return held([source, target], [...ids, ...linkers(source)], async () => {
+    return held([source, target], [...ids, ...linkers(source), ...(linksToPages ? linkers(target) : [])], async () => {
       const unseen = seen === null ? null : await asSeen(source, { fileId, from, seen });
       if (unseen) return unseen;
       const arrivedAt = (relative) => {
@@ -2157,40 +2375,29 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (to && !existsSync(absolute(target, to))) return refusal(404, "dir", "找不到要移到的文件夹");
       const inside = kind === "doc" ? [{ docId: fileId, from, to: dest, format: source.store.recordOf(fileId).format }] : source.store.list().filter((doc) => under(doc.path, dir)).map((doc) => ({ docId: doc.id, from: doc.path, to: `${dest}${doc.path.slice(dir.length)}`, format: doc.format }));
       if (movedOut(target, dest, kind, inside)) return refusal(409, "passed", said("移到「{0}」以后，侧栏不再列出「{1}」（那里的 .gitignore 写了它，或者文件夹设置排除了它）：换个地方", where, nameOf(from)));
-      const movedIds = new Set(inside.map((each) => each.docId));
-      // The plan: each moving document's references leaving what moves (linkPlan across roots: copies, rewrites, refusals),
-      // and the documents of the old folder that link into what moves (they will lead nowhere).
+      // The plan: each moving document's references to what is no page (linkPlan across roots: copies, rewrites, refusals); its
+      // links to pages, and the two folders' other documents' links to it, by acrossPlan (below).
       const sourceDocs = source.store.list();
       const texts = new Map();
       // Each document's text, and what it is read as: an .html not opened yet (its record a plain page's) that declares itself a
       // Gallery document (an Agent's, written and never opened) is one (6.3: its opening would say so); a plain page moves as a
       // file, nothing of it written.
       const kinds = new Map(); // doc id -> "markdown" | "gallery-html"
-      // A plain page that stays (batch-ui, the note trash-many left): what of it leads into what moves (an <img>'s src, an <a>'s
-      // href) counted with `inbound`, as a move in one folder counts it (relinkPlan's `page`), never written. doc id -> its text.
-      const plain = new Map();
-      for (const doc of sourceDocs) {
-        if (doc.format !== "markdown" && doc.format !== "gallery-html" && doc.format !== "web-html") continue;
-        if (batch && !movedIds.has(doc.id)) continue;
-        const got = await source.textOf(doc.id);
+      for (const each of inside) {
+        if (each.format !== "markdown" && each.format !== "gallery-html" && each.format !== "web-html") continue;
+        const got = await source.textOf(each.docId);
         if (!got || got.problem) continue;
-        const kind2 = doc.format === "web-html" ? (verdict(got.text).gallery ? "gallery-html" : null) : doc.format;
-        if (!kind2 && !movedIds.has(doc.id)) plain.set(doc.id, got.text);
-        if (!kind2) continue;
-        texts.set(doc.id, got.text);
-        kinds.set(doc.id, kind2);
+        const format = acrossFormat(each.format, got.text);
+        if (!format) continue;
+        texts.set(each.docId, got.text);
+        kinds.set(each.docId, format);
       }
       for (const each of inside) if (kinds.has(each.docId)) each.format = kinds.get(each.docId);
       const placeOf = (side, relative, id) => makePlace({ fileId: id, folderId: side.folderId, sourcePath: absolute(side, relative), baseDir: path.dirname(absolute(side, relative)), resourceRoot: side.root, locationRevision: "plan", relativePath: relative });
       const refusals = [];
       const copies = new Map(); // destination (absolute) -> source (absolute)
-      const rewrites = new Map(); // doc id -> Map(old target relative -> new target relative, in the new folder)
-      const outbound = []; // [{ docId, from, target }]: a moving document's link to a page of the old folder (it will lead nowhere)
+      const rewrites = new Map(); // doc id -> Map(old target's nameKey -> new target relative, in the new folder)
       const bare = new Map(); // doc id -> barePictures (an embed's picture by its name: where the old folder finds it)
-      // Where a path of what moves is in the new folder (a folder's: what it holds goes with it), null for one that stays.
-      const carried = (relative) => (kind === "dir" && under(relative, dir) ? `${dest}${relative.slice(dir.length)}` : null);
-      const docsThen = [...target.store.list(), ...inside.map((each) => ({ path: each.to }))];
-      const hereNow = (relative) => existsSync(absolute(source, relative)) || arrivedAt(relative) !== null;
       for (const each of inside) {
         const text = texts.get(each.docId);
         if (text === undefined) continue;
@@ -2198,53 +2405,48 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         const named = each.format === "markdown" ? await barePictures(source, each.docId, text) : null;
         if (named) bare.set(each.docId, named);
         const { targets } = staticRefs(source, doc, text, arrivedAt, named ? (name) => named.get(name) ?? null : null);
-        const leaving = [...targets].filter((relative) => !(kind === "dir" && under(relative, dir)) && relative !== each.from);
-        // A link to a page of the old folder (a document: Markdown, HTML) is no file to carry: it will lead nowhere from the new
-        // folder, asked about with the links into what moves (below), never a refusal; the rest (pictures, files) are copied.
-        const pages = leaving.filter((relative) => PAGE.test(relative));
-        for (const relative of pages) outbound.push({ docId: each.docId, from: each.from, target: relative });
-        // In a folder moved whole, what a Markdown file of it names from the root (`/资料/图.png`, a vault's `资料/图.png`,
-        // `![[资料/图.png]]`) reads otherwise once the folder lies deeper or higher (the review of batch-across, 2026-12-15): a
-        // picture or a file is written to where it went with the folder (`within`), a page leads nowhere (asked, never written: no
-        // link between pages is). Found as a rename finds them (relinkMarkdown: one that still leads there as written is no change).
-        const within = new Map();
-        if (kind === "dir" && each.format === "markdown") {
-          const seen = new Set();
-          const { changes } = relinkMarkdown(text, { from: each.from, to: each.to, moved: carried, dialect: target.linking(), docsBefore: sourceDocs, docsAfter: docsThen, exists: hereNow, named: named ? (name) => named.get(name) ?? null : null });
-          for (const change of changes) {
-            if (carried(change.target) === null) continue;
-            if (!PAGE.test(change.target)) within.set(change.target, change.to);
-            else if (!seen.has(change.target)) {
-              seen.add(change.target);
-              outbound.push({ docId: each.docId, from: each.from, target: change.target });
-            }
-          }
+        // A link to a page (a document: Markdown, HTML) is no file to carry: written for the new place by acrossPlan's rules; what
+        // a folder moved whole holds goes with it (a link to it written where it went: relinkAcross); the rest (pictures, files) copied.
+        const leaving = [...targets].filter((relative) => !(kind === "dir" && under(relative, dir)) && relative !== each.from && !PAGE.test(relative));
+        const ahead = leaving.filter((relative) => arrivedAt(relative) !== null);
+        const files2 = leaving.filter((relative) => !ahead.includes(relative) && existsSync(absolute(source, relative)));
+        // 4.4 of 052-across-links: a file at a copy's name in the new folder already that holds the same bytes as the one it would be
+        // a copy of (a document moved back where it came from, its picture there still) is used as it is: never copied over, never
+        // this move's (not in `copies`, so no failure takes it away: `made` is what this move made).
+        const reused = new Map(); // copyKey of the file there -> its path in the new folder
+        for (const relative of files2) {
+          const there = path.join(placeOf(target, each.to, each.docId).baseDir, UPLOAD_FOLDER, path.basename(absolute(source, relative)));
+          if (!(await fs.lstat(there).catch(() => null))?.isFile()) continue;
+          const bytes = await treeDigest(there);
+          if (bytes !== null && bytes === (await treeDigest(absolute(source, relative)))) reused.set(copyKey(there), path.relative(target.root, there).split(path.sep).join("/"));
         }
-        const ahead = leaving.filter((relative) => !PAGE.test(relative) && arrivedAt(relative) !== null);
-        const files2 = leaving.filter((relative) => !PAGE.test(relative) && !ahead.includes(relative) && existsSync(absolute(source, relative)));
         const refs = files2.map((relative) => referenceOf(path.posix.relative(parentOf(each.from) || ".", relative)));
         const plan = linkPlan(placeOf(source, each.from, each.docId), placeOf(target, each.to, each.docId), [{ place: placeOf(source, each.from, each.docId), references: refs }], {
           files: diskFiles,
-          taken: (file) => existsSync(file) && !copies.has(file) && !batch?.copies.has(copyKey(file)),
+          taken: (file) => existsSync(file) && !copies.has(file) && !batch?.copies.has(copyKey(file)) && !reused.has(copyKey(file)),
         });
         if (plan.refused) for (const why of plan.refused.split("; ")) refusals.push(planRefusal(nameOf(each.from), why));
-        const map = new Map([...within, ...ahead.map((relative) => [relative, arrivedAt(relative)])]);
+        const map = new Map(ahead.map((relative) => [source.nameKey(relative), arrivedAt(relative)]));
         for (const relative of files2) {
           const file = absolute(source, relative);
           const copyOf = plan.copies.find((copy) => path.resolve(copy.from).toLowerCase() === path.resolve(file).toLowerCase()) ?? plan.copies.find((copy) => path.basename(copy.to).toLowerCase() === path.basename(file).toLowerCase());
           if (!copyOf) continue;
+          if (reused.has(copyKey(copyOf.to)) && !copies.has(copyOf.to)) {
+            map.set(source.nameKey(relative), reused.get(copyKey(copyOf.to)));
+            continue;
+          }
           // A copy another document of the batch took along: the same file, its bytes still the original's, used as it is.
           const shared = existsSync(copyOf.to) ? batch?.copies.get(copyKey(copyOf.to)) : undefined;
           if (shared !== undefined) {
             const same = copyKey(shared) === copyKey(copyOf.from) ? await treeDigest(copyOf.from) : null;
-            if (same !== null && same === (await treeDigest(copyOf.to))) map.set(relative, path.relative(target.root, copyOf.to).split(path.sep).join("/"));
+            if (same !== null && same === (await treeDigest(copyOf.to))) map.set(source.nameKey(relative), path.relative(target.root, copyOf.to).split(path.sep).join("/"));
             else refusals.push(said("「{0}」的附件 {1} 在新文件夹里已经有同名的了，不会覆盖", nameOf(each.from), path.relative(target.root, copyOf.to).split(path.sep).join("/")).message);
             continue;
           }
           const already = copies.get(copyOf.to);
           if (already && path.resolve(already).toLowerCase() !== path.resolve(copyOf.from).toLowerCase()) refusals.push(said("两个附件都叫 {0}，放进同一个 assets/ 会互相覆盖", path.basename(copyOf.to)).message);
           copies.set(copyOf.to, copyOf.from);
-          map.set(relative, path.relative(target.root, copyOf.to).split(path.sep).join("/"));
+          map.set(source.nameKey(relative), path.relative(target.root, copyOf.to).split(path.sep).join("/"));
         }
         rewrites.set(each.docId, map);
       }
@@ -2252,24 +2454,11 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         const list = [...new Set(refusals)];
         return refusal(409, "refs", said("没有移动：{0}", list.join("；")), { refusals: list });
       }
-      const inbound = [];
-      for (const doc of sourceDocs) {
-        if (movedIds.has(doc.id) || !texts.has(doc.id)) continue;
-        const { targets } = staticRefs(source, { ...doc, format: kinds.get(doc.id) }, texts.get(doc.id));
-        if ([...targets].some((relative) => inside.some((each) => source.nameKey(each.from) === source.nameKey(relative)) || (kind === "dir" && under(relative, dir)))) inbound.push({ docId: doc.id, from: doc.path });
-      }
-      for (const [docId, text] of plain) {
-        const doc = sourceDocs.find((one) => one.id === docId);
-        const { targets } = staticRefs(source, { ...doc, format: "gallery-html" }, text); // its attributes, as a Gallery document's are read
-        if ([...targets].some((relative) => inside.some((each) => source.nameKey(each.from) === source.nameKey(relative)) || (kind === "dir" && under(relative, dir)))) inbound.push({ docId, from: doc.path, page: true });
-      }
-      // Links that will lead nowhere (other documents of the old folder linking into what moves; what moves linking to a page
-      // of the old folder): asked first (`links` absent), never written (no relative path reaches across folders).
-      if ((inbound.length || outbound.length) && links !== "keep" && links !== "update") {
-        const names = [...new Set([...inbound.map(({ from: was }) => nameOf(was)), ...outbound.map(({ target: page }) => nameOf(page))])];
-        const pages = inbound.filter((each) => each.page).length;
-        return { ok: true, ask: true, broken: true, inbound: inbound.length, outbound: outbound.length, count: inbound.length + outbound.length, names: names.slice(0, 5), more: names.length > 5, ...(pages ? { pages } : {}) };
-      }
+      // The links of the two folders (acrossPlan): asked first where documents that stay lead to what moves, or where links will
+      // lead nowhere and nothing writes them (`links` absent); a batch's item none (`pages` false: the batch asked as a whole).
+      const moves = [{ from, to: dest }];
+      const linking = linksToPages ? await acrossPlan(source, target, { moves, inside }) : null;
+      if (linking && acrossAsks(linking) && links !== "keep" && links !== "update") return acrossAsked(linking, source);
 
       // Carried out (the review's M1, M2): a document's pictures copied first beside where it goes (new files there, never over
       // one), then the document; a folder first, then its documents' pictures into it (their assets/ are inside it). The move
@@ -2440,33 +2629,75 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       await moveReferences(new Map(inside.map((each) => [folderEntryKey(source.id, each.docId), folderEntryKey(target.id, each.docId)])), { data }).catch((error) => logger.warn?.(`[gallery] favorites not followed: ${error.message}`));
       await source.hooks?.left?.(inside, { kind, from, dest, target: target.id });
       await target.hooks?.came?.(inside, { kind, from, dest, source: source.id });
-      // Their own references to what was copied: written in the new folder (from where each stands now).
+      // Its own links (052-across-links): to what it took along (the copies, what went ahead of it in a batch), to what a folder
+      // moved whole holds (where it went with it), and (`pages`) to pages, written for where each document stands now
+      // (relinkAcross); then, with `links` "update", the other documents' (acrossPlan's, asked about above).
+      const roots = await rootsOf(source, target);
+      const movedAll = movedAcross(source, target, moves);
+      const carried = (relative) => (kind === "dir" && under(relative, dir) ? `${dest}${relative.slice(dir.length)}` : null);
+      // What it names in a folder moved whole is read where it went (it is no longer where it was).
+      const there = (relative) => existsSync(absolute(source, relative)) || arrivedAt(relative) !== null || (carried(relative) !== null && existsSync(absolute(target, carried(relative))));
+      const inSource = (file) => {
+        const rest = path.relative(source.root, file);
+        return rest && rest !== ".." && !rest.startsWith(`..${path.sep}`) && !path.isAbsolute(rest) ? rest.split(path.sep).join("/") : null;
+      };
       const own = [];
       const missed = [];
+      const propsLeft = [];
+      const leftAs = {}; // what of the links was left as written, by kind (relinkAcross's)
+      let wikis = 0;
       for (const each of inside) {
-        const map = rewrites.get(each.docId);
-        if (!map?.size) continue;
-        const moved = (relative) => map.get(relative) ?? null;
+        const format = kinds.get(each.docId);
+        if (!format) continue; // a plain page: nothing of it written
+        const map = rewrites.get(each.docId) ?? new Map();
+        // An .html that declares itself a Gallery document, not opened yet: said for sure first, so that its engine writes it.
+        // One not said so after all: its record's engine (the Markdown one) would write it, so it is not written (`missed`).
+        if (format === "gallery-html" && target.store.recordOf(each.docId)?.format === "web-html") {
+          await target.detect?.(each.docId).catch(() => {});
+          if (target.store.recordOf(each.docId)?.format !== "gallery-html") {
+            missed.push(nameOf(each.to));
+            continue;
+          }
+        }
         // An embed of a picture by its name that the new vault finds by it too (the copy's, or the one that went ahead, the one file
-        // of that name there): left as written; else written as its path from the root, as an embed with a path is.
+        // of that name there): left as written; else written as its path from the root, as an embed with a path is. A folder that
+        // reads no wikilink finds none by its name (its own lookup by name would: wikiPicture's): a Markdown picture there (relinkAcross).
         const named = bare.get(each.docId);
         const found = new Set();
+        const embedsThere = Boolean(target.linking().wikilinks);
         for (const [name, was] of named ?? []) {
-          const now = map.get(was);
-          const real = now ? await target.wikiPicture?.(each.docId, name).catch(() => null) : null;
+          const now = map.get(source.nameKey(was));
+          const real = now && embedsThere ? await target.wikiPicture?.(each.docId, name).catch(() => null) : null;
           if (real && copyKey(real) === copyKey(absolute(target, now))) found.add(name);
         }
         const byName = named ? (name) => (found.has(name) ? null : named.get(name) ?? null) : null;
-        // What it names in a folder moved whole is read where it went (it is no longer where it was).
-        const there = (relative) => existsSync(absolute(source, relative)) || arrivedAt(relative) !== null || (carried(relative) !== null && existsSync(absolute(target, carried(relative))));
-        const change = each.format === "gallery-html"
-          ? (text) => onlyCopies(text, relinkHtml(text, { from: each.from, to: each.to, moved: (relative) => moved(relative) ?? keep(each, relative) }), map)
-          : (text) => onlyCopies(text, relinkMarkdown(text, { from: each.from, to: each.to, moved: (relative) => moved(relative) ?? keep(each, relative), dialect: target.linking(), docsBefore: sourceDocs, docsAfter: target.store.list(), exists: there, named: byName, html: true }), map);
-        const done = await relinkOne(target, { docId: each.docId, change });
-        if (done.ok && done.wrote) own.push(each.docId);
-        else if (!done.ok) missed.push(nameOf(each.to));
+        const context = {
+          format, was: { root: source.root, path: each.from }, now: { root: target.root, path: each.to }, roots,
+          moved: (file) => {
+            const relative = inSource(file);
+            const copy = relative === null ? undefined : map.get(source.nameKey(relative));
+            return copy !== undefined ? absolute(target, copy) : movedAll(file);
+          },
+          read: { dialect: source.linking(), docs: sourceDocs, exists: there, named: byName }, write: { dialect: target.linking(), docs: target.store.list() },
+          only: linksToPages ? null : "files", html: true, found: existsSync, platform: source.platform ?? process.platform,
+        };
+        let out = null;
+        const done = await relinkOne(target, { docId: each.docId, change: (text) => splicedOf((out = relinkAcross(text, context))) });
+        if (done.ok && done.wrote) {
+          own.push(each.docId);
+          wikis += out?.wikis ?? 0;
+        } else if (!done.ok) missed.push(nameOf(each.to));
+        if (done.ok && out?.left?.props) propsLeft.push(nameOf(each.to));
+        for (const [what, count] of Object.entries(out?.left ?? {})) leftAs[what] = (leftAs[what] ?? 0) + count;
       }
-      return { ok: true, moved: true, kind, from, dest, inside: inside.map(({ docId, from: was, to: now }) => ({ docId, from: was, to: now })), copied: [...copies.keys()].map((file) => path.relative(target.root, file).split(path.sep).join("/")), updated: own.length, broken: inbound.length, missed, across, kept };
+      const others = linking && links === "update" ? await acrossWritten(linking, { own: false, others: true }) : null;
+      for (const [what, count] of Object.entries(linking?.othersLeft ?? {})) if (count) leftAs[what] = (leftAs[what] ?? 0) + count;
+      const otherEntries = linking ? linking.entries.filter((entry) => !entry.own).length : 0;
+      return {
+        ok: true, moved: true, kind, from, dest, inside: inside.map(({ docId, from: was, to: now }) => ({ docId, from: was, to: now })), copied: [...copies.keys()].map((file) => path.relative(target.root, file).split(path.sep).join("/")),
+        updated: others?.updated ?? 0, missed: [...missed, ...(others?.missed ?? [])], propsLeft: [...propsLeft, ...(others?.propsLeft ?? [])], wikis: wikis + (others?.wikis ?? 0), left: leftAs,
+        broken: others ? others.missed.length : otherEntries, across, kept,
+      };
     });
   }
   // Where a copy stands, or the file it is of, as a key (a disk that tells no case or Unicode form apart takes two for one).
@@ -2484,27 +2715,6 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     if (!now) return refusal(404, "missing", NO_DIR);
     return sameWhole(seen, now) ? null : refusal(409, "changed", said("「{0}」在选中以后有了变化（里面多了或少了东西，或者被换掉了），没有动它，可以重试", nameOf(from)));
   }
-  // The changes of a relink (`out`: relinkHtml's or relinkMarkdown's, its offsets of `text`) to the references of what was copied
-  // alone (`map`'s targets), as splices: every other reference stays as it is written (one inside a folder moved whole, a link to a
-  // page of the old folder, a file that is not there), never written for another place.
-  const onlyCopies = (text, out, map) => {
-    const changes = out.changes.filter((change) => map.has(change.target)).sort((a, b) => a.start - b.start);
-    if (!changes.length) return null;
-    let file = "";
-    let at = 0;
-    for (const change of changes) {
-      file += text.slice(at, change.start) + change.after;
-      at = change.end;
-    }
-    return { file: file + text.slice(at), splices: changes.map(({ start, end, after }) => ({ start, end, after })) };
-  };
-  // A reference that is not copied (one inside what moves: a folder moved whole keeps them as they are): the path it has after
-  // the move as it is written, so that the relink leaves it (its path from the old place joined to the new one).
-  const keep = (each, relative) => {
-    const rest = path.posix.relative(parentOf(each.from) || ".", relative);
-    const joined = path.posix.normalize(path.posix.join(parentOf(each.to) || ".", rest));
-    return joined.startsWith("..") ? null : joined;
-  };
 
   // ---------- deleted ----------
   /**
@@ -3216,6 +3426,8 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
 
   return {
     create, duplicate, makeFolder, rename, retitle, move, moveMany, moveFile, moveAcross, remove, removeMany, removeFile, restore, convert, unconvert, relinkPlan, relinkAll, referencesOf, referencesOfMany,
+    /** A batch across (./folder-batch-across.mjs): its question before anything moves (acrossQuestion), its links written once all are across (relinkMovedAcross). */
+    acrossQuestion, relinkMovedAcross,
     /** Files and folders of the system's dropped into a folder (tree-drop): copied in, never over anything (dropIn). */
     dropIn,
     /** A page's subpages' folder (docs/folders.md "Subpages"): pageFolder's answer, the tests' and the runtime's. */

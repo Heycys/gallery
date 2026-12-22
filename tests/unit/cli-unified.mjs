@@ -47,7 +47,7 @@ await fs.mkdir(temp, { recursive: true });
 const [low] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4400]).slice(1).map(Number);
 const env = {
   ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(base, "trash"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_PORT: String(low + 30), TMPDIR: temp, TEMP: temp, TMP: temp,
 };
 // GALLERY_NO_DEFAULT_HOME too: npm run kit:check's ./workspace-env.mjs sets it for the process, and this file runs the commands as a user does (the server makes the default home page, which it asks for below).

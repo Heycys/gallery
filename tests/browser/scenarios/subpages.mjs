@@ -189,6 +189,15 @@ export async function subpagesTree(t, context) {
   }
   t.check(await chooseMenu(t, "全部展开"), "全部展开 offered", JSON.stringify(await menuLabels(t)));
   t.check(await waitFor(t, async () => Boolean(await t.page.$(docRow(folder, "方案/调研/访谈记录.md"))) && await expanded(t, docRow(folder, "笔记.md")) && await expanded(t, docRow(folder, "资料.md")), 8000), "全部展开 goes into pages");
+  // The column's row model (state/treeModel.ts, src/shared/tree-rows.mjs: what choosing, dragging and finding a row read): pages' subpages
+  // under them, two levels deep, in the order the page draws them.
+  const order = () => t.page.evaluate(async (id, column) => ({
+    model: [...(await import("/src/workbench/app/state/treeModel.ts")).columnModel(id).picks()],
+    page: [...document.querySelectorAll(`${column} .row[data-pick]`)].map((node) => node.dataset.pick),
+  }), folder.id, column);
+  await waitFor(t, async () => { const both = await order(); return JSON.stringify(both.model) === JSON.stringify(both.page); }, 3000);
+  const both = await order();
+  t.check(both.page.length > 8 && JSON.stringify(both.model) === JSON.stringify(both.page), "the row model's order is the page's, every page open", JSON.stringify(both));
   await t.press("Escape");
   await t.sleep(250);
   // 显示全部文件: the disk as it is (the folder its own row, beside its page); back to 文档.
@@ -693,7 +702,8 @@ export async function subpagesPageBlock(t, context) {
 }
 
 /**
- * subpagesMarkdownSlash (S4b): a local folder's Markdown page's "/" menu offers 子页面 (and no 页面); its gray 子页面 asks a title,
+ * subpagesMarkdownSlash (S4b): a local folder's Markdown page's "/" menu offers 子页面, first for "/子页面", and 页面 after it (a page
+ * block, `[标题](地址)<!-- gallery:mention -->`, since 0.5.2 a Markdown page's too); its gray 子页面 asks a title,
  * Enter makes 周报/<title>.md (its title its heading, the folder made first) and puts a Markdown link to it where the "/" was: the
  * file one paragraph more, the link, every other byte as it was; the sidebar opens the page's row on it. Esc takes the gray 子页面
  * away, nothing made. In a vault (.obsidian/), the vault's way: [[name]].
@@ -713,7 +723,8 @@ export async function subpagesMarkdownSlash(t, context) {
   await t.page.keyboard.type("/子页面");
   await t.sleep(400);
   const labels = await frameMenu(frame);
-  t.check(labels[0] === "子页面" && !labels.includes("页面"), "the menu's 子页面, no 页面", JSON.stringify(labels));
+  // 页面 among them since 0.5.2 (the profile's `mentions`: a Markdown page has page blocks), after 子页面, whose name is what is typed.
+  t.check(labels[0] === "子页面" && labels[1] === "页面", "the menu's 子页面 first, 页面 (a page block) after it", JSON.stringify(labels));
   await momentShots(t, "3-markdown-slash-menu");
   await t.page.keyboard.press("Enter");
   await frame.waitForSelector(".ge-link input", { visible: true, timeout: 5000 });

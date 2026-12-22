@@ -389,7 +389,7 @@ const port = await freePort();
 // The commands as a user runs them, each folder of theirs in this test's temporary folder.
 const env = {
   ...process.env, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_DATA_DIR: data, GALLERY_ASSETS_DIR: path.join(root, "assets"), GALLERY_SYSTEM_TRASH: path.join(root, "trash"),
-  GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_PORT: String(port),
+  GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_PORT: String(port),
 };
 for (const name of ["GALLERY_SANDBOX", "GALLERY_NO_PREVIEW"]) delete env[name];
 const gallery = async (args, extra = {}) => {

@@ -266,7 +266,7 @@ try {
     const [low, high] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4200, 4260]).slice(1).map(Number);
     let port = null;
     for (let candidate = high; candidate >= low && port === null; candidate--) if (await portIsFree(candidate)) port = candidate;
-    const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "home"), GALLERY_ASSETS_DIR: path.join(temporary, "assets"), GALLERY_SYSTEM_TRASH: path.join(temporary, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_PORT: String(port) };
+    const env = { GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(temporary, "home"), GALLERY_ASSETS_DIR: path.join(temporary, "assets"), GALLERY_SYSTEM_TRASH: path.join(temporary, "trash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", GALLERY_PORT: String(port) };
     closers.push(async () => {
       const announced = JSON.parse(await fs.readFile(path.join(data, "server.json"), "utf8").catch(() => "null"));
       if (Number.isInteger(announced?.pid)) started.add(announced.pid);

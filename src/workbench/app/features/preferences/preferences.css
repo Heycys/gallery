@@ -70,6 +70,30 @@ button.comp-opt:enabled:active { background: var(--fillStrong); }
 .comp-opt .mi-switch { margin: 0; }
 .comp-opt[aria-disabled="true"] { cursor: default; opacity: var(--off); }
 .comp-opt[aria-disabled="true"]:hover { background: none; }
+/* 新建块的默认值（NewBlockSettings.tsx）：内置块开头一行「自动记忆新建偏好」；提示块、高亮块、代码块三行像自定义块一样点开，
+   展开后每项一行，左边名字和一句说明，右边是它的控件（菜单按钮、色块、图标按钮、开关），扁平：没有框线，光标移入灰色填充 */
+.comp-remember { margin: 0 -8px 4px; }
+.comp-row.comp-block.comp-more { display: block; padding: 0; }
+.comp-new-value { flex: none; display: flex; align-items: center; gap: 4px; }
+.comp-new-current { display: flex; align-items: center; gap: 6px; }
+.comp-new-svg { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; }
+.comp-new-svg svg { width: 16px; height: 16px; margin: 0; }
+.comp-new-menu .comp-new-svg svg { stroke-width: 2; }
+.comp-swatches { display: grid; grid-template-columns: repeat(5, 28px); gap: 2px; }
+.comp-swatch { display: block; width: 28px; height: 28px; padding: 2px; border-radius: var(--r-ctl); background: transparent; cursor: pointer; }
+.comp-swatch > span { display: block; width: 24px; height: 24px; border-radius: 6px; background: var(--sw-fill); box-shadow: inset 0 0 0 1px var(--sw-ring); }
+.comp-swatch:hover > span { box-shadow: inset 0 0 0 2px var(--sw-ring); }
+.comp-swatch[aria-pressed="true"] > span { box-shadow: inset 0 0 0 2px var(--sw-ring-strong); }
+.comp-swatch:focus-visible { outline: none; background: var(--bacTerTra); }
+.comp-new-icon, .comp-new-clear { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: var(--r-ctl); background: none; font: inherit; font-size: 13px; color: var(--texSec); cursor: pointer; }
+.comp-new-icon { font-size: 18px; color: var(--icoPri); }
+.comp-new-icon .page-icon { display: block; width: 20px; height: 20px; object-fit: cover; border-radius: 3px; }
+.comp-new-icon .glyph-icon { display: block; width: 20px; height: 20px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.comp-new-icon .comp-new-none { font-size: 13px; color: var(--texSec); }
+.comp-new-icon:hover, .comp-new-clear:enabled:hover { background: var(--bacIntTra); }
+.comp-new-icon:active, .comp-new-clear:enabled:active { background: var(--bacPre); }
+.comp-new-clear:disabled { cursor: default; color: var(--texTer); }
+@media (max-width: 520px) { .comp-new { flex-wrap: wrap; } }
 /* 开关：设置菜单里那个（.mi-switch）；按不动的淡一些 */
 .comp-packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 4px 0 8px; }
 .comp-pack { position: relative; display: flex; align-items: center; gap: 8px; min-height: 64px; padding: 0 12px 0 0; border-radius: 10px; background: transparent; border: 1px solid var(--borPriTra); }
@@ -115,3 +139,19 @@ button.comp-opt:enabled:active { background: var(--fillStrong); }
 .extension-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; }
 .extension-setting p { margin: 6px 0; }
 .extension-setting small { overflow-wrap: anywhere; opacity: .65; }
+
+/* 文件图标（IconThemes.tsx，组件列表的最后一组）：一套主题一行，和自定义块那一行一样（点开展开，右边一个开关）；
+   展开后一排样子（文件夹、展开的文件夹、几种文件，16px，和侧栏一样大），导入的有「移除」；最后一行「导入主题」 */
+.comp-themes { display: flex; flex-direction: column; }
+.comp-theme-samples { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.comp-theme-sample { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-ctl); background: var(--fillQuiet); }
+.comp-theme-sample .pg-icon svg.lu { width: 16px; height: 16px; }
+.comp-theme-remove { align-self: flex-start; height: 24px; margin: 4px -6px 0; padding: 0 6px; border-radius: var(--r-ctl); font: inherit; font-size: 13px; color: var(--btnDanTex); background: none; cursor: pointer; }
+.comp-theme-remove:hover { background: var(--btnDanBg); }
+.comp-theme-remove:active { background: var(--btnDanBgPre); }
+.comp-theme-add { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 -8px; padding: 2px 8px; border-top: 1px solid var(--borSec); border-radius: var(--r-ctl); font: inherit; font-size: 14px; color: var(--texSec); background: none; cursor: pointer; text-align: left; }
+.comp-theme-add .comp-icon { color: var(--texSec); }
+.comp-theme-add .comp-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
+.comp-theme-add:hover { background: var(--bacIntTra); }
+.comp-theme-add:active, .comp-theme-add[aria-expanded="true"] { background: var(--bacTerTra); }
+.comp-theme-import { margin-top: 6px; }

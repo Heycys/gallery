@@ -1,9 +1,10 @@
 import { realpathSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { TEXT_FORMATS, previewFolder, scanFolder } from "../server/folder-scan.mjs";
+import { SCAN_FOLDERS, TEXT_FORMATS, coverageOf, previewFolder, scanFolder } from "../server/folder-scan.mjs";
 import { migrateAlone } from "../server/state-migration.mjs";
-import { DEFAULT_SETTINGS, addFolder, folderFacts, folderId, folderKey, folderRefusal, folderRoot, folderSettings, foldersEnabled, forgetFolder, readFolders } from "../shared/folders.mjs";
+import { DEFAULT_SETTINGS, addFolder, folderFacts, folderId, folderKey, folderRefusal, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, forgetFolder, readFolders } from "../shared/folders.mjs";
+import { readLeftovers } from "../server/folder-leftovers.mjs";
 import { bareFolderId, folderProjectId, isFolderId } from "../shared/project-id.mjs";
 import { createHtmlDetection, hintedFormats } from "../server/html-detect.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
@@ -59,14 +60,48 @@ const kindsOf = (docs) => {
   const formats = [...docs.values()];
   return { html: formats.filter((format) => format === "web-html").length, gallery: formats.filter((format) => format === "gallery-html").length, data: formats.filter((format) => format === "csv" || format === "jsonl").length, legacy: formats.filter((format) => format === "gallery-legacy").length, text: formats.filter((format) => TEXT_FORMATS.has(format)).length };
 };
-/** `shown` (a folder's documents by their formats) but those of a format folder `id`'s settings hide (MF-1: 显示哪些格式), as its column lists them. */
+/**
+ * `shown` (a folder's documents by their formats) but those of a format folder `id`'s settings hide (MF-1: 显示哪些格式), and the
+ * files a migration left there that the reader folded away (收起来: ../server/folder-leftovers.mjs), as its column lists them.
+ */
 const listedOf = (id, shown) => {
   const hidden = new Set(folderSettings(id).hidden ?? []);
-  return hidden.size ? new Map([...shown].filter(([, format]) => !hidden.has(format))) : shown;
+  const said = readLeftovers(folderStateDirectory(id));
+  const key = (relative) => (process.platform === "win32" || process.platform === "darwin" ? relative.toLowerCase() : relative).normalize("NFC");
+  const folded = new Set(said.state === "hidden" ? said.files.map(key) : []);
+  return hidden.size || folded.size ? new Map([...shown].filter(([relative, format]) => !hidden.has(format) && !folded.has(key(relative)))) : shown;
 };
 
+/** How many paths of each kind of gap gapsSaid names (the rest said by 等). */
+const GAPS_NAMED = 5;
+/**
+ * ① of the file tree's plan (docs/folders.md "What a read did not reach"): the folders a read of a folder did not reach, in the user's
+ * words (`coverage`: folder-scan.mjs coverageOf's), "" for none: 2 个文件夹没有读（文件夹太多，超过了 20000 个）：Z、A/19998；1 个文件夹没有
+ * 权限读取：private. Its root not read: 没有权限读取这个文件夹 or 这个文件夹读不出来.
+ */
+export function gapsSaid(coverage) {
+  if (coverage?.state !== "partial") return "";
+  const gaps = coverage.gaps ?? [];
+  const root = gaps.find((gap) => gap.path === "");
+  if (root) return root.reason === "denied" ? "没有权限读取这个文件夹" : "这个文件夹读不出来";
+  const kinds = [
+    ["budget", (n) => `${n} 个文件夹没有读（文件夹太多，超过了 ${SCAN_FOLDERS} 个）`],
+    ["denied", (n) => `${n} 个文件夹没有权限读取`],
+    ["other", (n) => `${n} 个文件夹读不出来`],
+  ];
+  const kindOf = (reason) => (reason === "budget" || reason === "denied" ? reason : "other");
+  const parts = [];
+  for (const [kind, said] of kinds) {
+    const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => kindOf(reason) === kind).reduce((sum, [, n]) => sum + n, 0);
+    if (!count) continue;
+    const named = gaps.filter((gap) => kindOf(gap.reason) === kind).slice(0, GAPS_NAMED).map((gap) => gap.path);
+    parts.push(`${said(count)}：${named.join("、")}${count > named.length ? " 等" : ""}`);
+  }
+  return parts.join("；");
+}
+
 /** What the card's preview says of a folder (FolderForm.tsx's words; the kinds as 添加文件夹…'s card names them: 表格, 网页): 找到 312 篇 Markdown，分在 41 个文件夹里；… */
-export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, folders, gitignored, obsidian, cut, workspaces = 0 }) {
+export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, folders, gitignored, obsidian, cut, coverage = null, workspaces = 0 }) {
   // previewFolder's `html` every .html (the card's count, by their names), `gallery` the Gallery documents of them.
   const parts = [documents ? `找到 ${countSaid(documents, html - gallery, data, legacy, gallery, text)}，分在 ${folders ?? 0} 个文件夹里` : "这个文件夹里还没有 Markdown 文件"];
   if (legacy) parts.push("旧版 Gallery 文档只能看，可以让 Agent 用 gallery migrate 迁移成单个 .html");
@@ -74,7 +109,10 @@ export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy
   if (workspaces) parts.push(`有 ${workspaces} 个旧版 Gallery 工作区没有计入，可以让 Agent 用 gallery migrate 迁移`);
   if (gitignored) parts.push(`按 .gitignore 跳过了 ${gitignored} 个`);
   if (obsidian) parts.push("看起来是 Obsidian 库");
-  if (cut) parts.push("文件夹太多，只数了一部分");
+  // ①: what it did not read, by the folders' paths (coverage), and that the count is of what it read alone.
+  const gaps = gapsSaid(coverage);
+  if (gaps) parts.push(`${gaps}，这些没有数进去`);
+  else if (cut) parts.push("文件夹太多，只数了一部分");
   return parts.join("；");
 }
 
@@ -156,23 +194,29 @@ async function remove(target) {
 }
 
 /** How many documents folder `root` (id `id`) holds as its column lists them, read now (null when it is not there). */
+// ①: `coverage`, what of it the read reached (coverageOf's; the folders not read named, 200 at most).
 async function countOf(id, root) {
   if (!there(root)) return null;
-  const { docs, cut } = await scanFolder(root, { settings: folderSettings(id) });
+  const { docs, cut, gaps } = await scanFolder(root, { settings: folderSettings(id) });
   const listed = listedOf(id, await hintedFormats(root, docs));
-  return { documents: listed.size, ...kindsOf(listed), cut };
+  return { documents: listed.size, ...kindsOf(listed), cut, coverage: coverageOf(gaps, { most: GAPS_JSON }) };
 }
+/** How many of the folders a read did not reach a command's --json names at most (`coverage.count` says how many there are). */
+const GAPS_JSON = 200;
 
 async function list({ json }) {
   const facts = namedAsShown(folderFacts(readFolders()));
-  const rows = await Promise.all(Object.entries(facts).map(async ([id, { name, root, there: here }]) => ({ id, name, root, there: here, ...(here ? await countOf(id, root) : { documents: null, cut: false }) })));
-  if (json) return void console.log(JSON.stringify({ enabled: foldersEnabled(), folders: rows.map(({ id, name, root, there: here, documents, cut }) => ({ id, name, path: root, there: here, documents, ...(cut ? { cut } : {}) })) }, null, 2));
+  const rows = await Promise.all(Object.entries(facts).map(async ([id, { name, root, there: here }]) => ({ id, name, root, there: here, ...(here ? await countOf(id, root) : { documents: null, cut: false, coverage: { state: "unknown" } }) })));
+  // ①: `coverage` of each (`complete`, or `partial` with the folders not read and why; `unknown` for one not there), `cut` as before.
+  if (json) return void console.log(JSON.stringify({ enabled: foldersEnabled(), folders: rows.map(({ id, name, root, there: here, documents, cut, coverage }) => ({ id, name, path: root, there: here, documents, ...(cut ? { cut } : {}), coverage })) }, null, 2));
   if (!rows.length) return void console.log("还没有添加本地文件夹（用户要时：gallery folder add <文件夹>）。");
   console.log(`本地文件夹 ${rows.length} 个（侧栏里各占一栏）：`);
   for (const row of rows) {
     console.log(`${row.name}  ${row.id}`);
     console.log(`  路径：${row.root}`);
-    console.log(row.there ? `  文档：${countSaid(row.documents, row.html, row.data, row.legacy, row.gallery, row.text)}${row.cut ? "（文件夹太多，只数了一部分）" : ""}` : "  不在了（移走了，或者所在的盘没接上）：登记还留着，回来了就照常显示");
+    console.log(row.there ? `  文档：${countSaid(row.documents, row.html, row.data, row.legacy, row.gallery, row.text)}${row.coverage?.state === "partial" ? "（只数了读到的）" : ""}` : "  不在了（移走了，或者所在的盘没接上）：登记还留着，回来了就照常显示");
+    // ①: the folders it did not read, by their paths.
+    if (row.there && row.coverage?.state === "partial") console.log(`  没读到：${gapsSaid(row.coverage)}`);
   }
   console.log("提示：gallery list --folder <路径或编号> 列出一个文件夹里的每篇文档（相对路径）。");
 }
@@ -268,7 +312,8 @@ const when = (ms) => {
  * The documents of each local folder (`only`: the one an id or a path names; `words`: those whose path holds any of
  * them, case alike), as gallery list says them: [{ id, name, root, there, documents: [{ path, file, doc (its file id, the
  * FileRegistry's: the folder read and taken in as its runtime takes it), edited }] (the
- * one edited last first), total }], or { refused } when `only` names no added folder. Read now: the folder's files (no
+ * one edited last first), total, coverage (①: what of it the read reached, coverageOf's; "unknown" for one not there or replaced),
+ * totalExact (whether `total` is all it holds: the read reached every folder) }], or { refused } when `only` names no added folder. Read now: the folder's files (no
  * file read whole: a synced drive would download each), the FileRegistry for each one's id.
  */
 // The default folder called as its column is (我的文档: docs/folders.md "One entry"), not by its folder's name.
@@ -290,9 +335,10 @@ export async function folderDocuments({ only = null, words = "" } = {}) {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
   return Promise.all(ids.map(async (id) => {
     const { name, root, there: here } = facts[id];
-    if (!here) return { id, name, root, there: false, documents: [], total: 0 };
-    if (facts[id].replaced) return { id, name, root, there: true, replaced: true, documents: [], total: 0 };
-    const [{ docs, partial }, known] = await Promise.all([scanFolder(root, { settings: folderSettings(id) }), knownDocs(id)]);
+    const unknown = { coverage: { state: "unknown" }, totalExact: false };
+    if (!here) return { id, name, root, there: false, documents: [], total: 0, ...unknown };
+    if (facts[id].replaced) return { id, name, root, there: true, replaced: true, documents: [], total: 0, ...unknown };
+    const [{ docs, partial, gaps }, known] = await Promise.all([scanFolder(root, { settings: folderSettings(id) }), knownDocs(id)]);
     // Each one's id: the FileRegistry's, the folder read taken in as its runtime takes it (scannedDocs: reconcile; the
     // subfolders a scan did not read whole give none of their documents up).
     const taken = await scannedDocs(id, root, known, docs, partial);
@@ -318,7 +364,7 @@ export async function folderDocuments({ only = null, words = "" } = {}) {
       return { path: relative, file, doc: byPath.get(relative) ?? null, format: shown.get(relative) ?? null, edited: stat?.mtimeMs ?? 0, ...(parents.has(relative) ? { parent: parents.get(relative) } : {}) };
     }));
     documents.sort((a, b) => b.edited - a.edited || a.path.localeCompare(b.path));
-    return { id, name, root, there: true, documents, total: all.length, ...kindsOf(shown) };
+    return { id, name, root, there: true, documents, total: all.length, ...kindsOf(shown), coverage: coverageOf(gaps, { most: GAPS_JSON }), totalExact: !gaps.length };
   }));
 }
 
@@ -337,9 +383,16 @@ export function folderSections(folders, { most = Infinity, words = "" } = {}) {
       lines.push(`本地文件夹「${folder.name}」：${folder.root}（${folder.id}）现在是另一个文件夹了，不是当初添加的那个（在侧边栏那一栏里选「接回」或「重新添加」）`);
       continue;
     }
-    if (words && !folder.documents.length) continue;
+    // ①: the folders its read did not reach (their files listed nowhere here), said under its head, or alone where words found nothing.
+    const gaps = gapsSaid(folder.coverage);
+    const unread = gaps && `  没读到：${gaps}（这些文件夹里的文件没有列出；知道路径的照样能用：gallery read <路径>）`;
+    if (words && !folder.documents.length) {
+      if (unread) lines.push(`本地文件夹「${folder.name}」：${folder.root}（${folder.id}）里读到的文件没有路径含有这些字的`, unread);
+      continue;
+    }
     const count = words ? `${folder.documents.length} / ${folder.total} 篇的路径里有这些字` : `${countSaid(folder.total, folder.html, folder.data, folder.legacy, folder.gallery, folder.text)}，最近改的在前`;
     lines.push(`本地文件夹「${folder.name}」：${folder.root}（${folder.id}）· ${count}：`);
+    if (unread) lines.push(unread);
     // A plain text file (MF-1) by its path, as every file: every command takes it since MF-16c (its folder's address it had here before,
     // for the commands that took none by its path, is gone: markdown-docs.mjs namesFile).
     for (const document of folder.documents.slice(0, most)) lines.push(`  ${document.path}${KIND_SAID[document.format] ? `（${KIND_SAID[document.format]}）` : ""}  上次编辑：${when(document.edited)}`);

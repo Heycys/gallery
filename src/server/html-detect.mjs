@@ -140,6 +140,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
   const entries = new Map(); // file id -> { format, size, mtimeMs, stale }
   const writes = new Map(); // file id -> the hash ("h:…", a version's source) of the bytes Gallery wrote (never kept on disk)
   let loaded = null;
+  let changes = 0; // how many times what formatOf says changed (version: the tree's index reads the formats again only then)
   let timer = null;
   let saving = Promise.resolve();
   const load = () => (loaded ??= (async () => {
@@ -148,6 +149,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
       const stored = JSON.parse(await fs.readFile(file, "utf8"));
       for (const [id, entry] of Object.entries(stored?.files ?? {})) if (FORMATS.has(entry?.format)) entries.set(id, { format: entry.format, size: Number(entry.size) || 0, mtimeMs: Number(entry.mtimeMs) || 0, stale: entry.stale === true });
     } catch {}
+    changes++;
   })());
   const save = () => {
     if (!file) return;
@@ -164,6 +166,10 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
   const same = (entry, stat) => Boolean(entry && stat && entry.size === stat.size && Math.abs(entry.mtimeMs - stat.mtimeMs) < 1);
   return {
     ready: load,
+    /** How many times what formatOf says of a file may have changed (② of the file tree's plan: the column's formats read again). */
+    get version() {
+      return changes;
+    },
     /** The format file `id` was last detected as (a hint while stale), or null for none known: its name's then. */
     formatOf: (id) => entries.get(id)?.format ?? null,
     /** Whether file `id`'s detection is sure for the file as it is (`stat`: its size and mtimeMs now). */
@@ -182,6 +188,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
       const before = entries.get(id);
       const entry = { format, size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, stale: false };
       if (before && before.format === entry.format && same(before, entry) && !before.stale) return;
+      if (before?.format !== entry.format) changes++;
       entries.set(id, entry);
       save();
     },
@@ -220,7 +227,10 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
     /** File `id`'s detection forgotten (it is gone for good). */
     forget(id) {
       writes.delete(id);
-      if (entries.delete(id)) save();
+      if (entries.delete(id)) {
+        changes++;
+        save();
+      }
     },
     /** Resolves once what was remembered is on disk. */
     async flush() {

@@ -56,7 +56,7 @@ async function environment(name, { latest = null, off = true } = {}) {
 // No workspace, no --workspace (gallery.mjs retires it, and doctor notes a GALLERY_WORKSPACE set): the commands below name none,
 // their environment holds none.
 const gallery = async (args, env, { cwd = root } = {}) => {
-  const all = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", ...env };
+  const all = { ...process.env, GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PREVIEW: "1", ...env };
   if (!Object.hasOwn(env, "GALLERY_WORKSPACE")) delete all.GALLERY_WORKSPACE;
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd, timeout: 60000, env: all });

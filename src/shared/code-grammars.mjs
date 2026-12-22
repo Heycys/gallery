@@ -7,7 +7,7 @@
 // reader's 导出当前视图副本 (kit/ui.js, which asks code.js of the page's blocks: DocCode.grammarsUsed) alike, by
 // the rules here. A language with no grammar here is plain text, in an export as on the page; so is one whose
 // grammar a file does not carry. Pure data, as the kit imports it too.
-import { guessLanguage, knownLanguage, languageId } from "./code-languages.mjs";
+import { guessLanguage, knownLanguage, languageId, visualLanguage } from "./code-languages.mjs";
 import { attr, elementsOf, hasClass, walk } from "./html-tree.mjs";
 import { ZWSP } from "./inline-spacing.mjs";
 
@@ -20,10 +20,15 @@ export const GRAMMARS = {
   shellscript: [], sql: [], yaml: [], markdown: [],
 };
 
-/** The grammar a language (any of its names) is colored with: its id's, Bash's shellscript; null for one the kit does not color. */
+// Languages colored with another's grammar: Bash with Shiki's shellscript; a visual block (gallery, 0.5.2) with HTML's, its
+// code being HTML, CSS and SVG; a ChatGPT card kept as it came (gallery-card: no language of the menu's, a paste's fence) with
+// JSX's, the shape that writing has.
+const GRAMMAR_OF = { bash: "shellscript", gallery: "html", "gallery-card": "jsx" };
+
+/** The grammar a language (any of its names) is colored with: its id's, or the one it borrows (GRAMMAR_OF); null for one the kit does not color. */
 export function grammarOf(language) {
   const id = languageId(language);
-  const name = id === "bash" ? "shellscript" : id;
+  const name = Object.hasOwn(GRAMMAR_OF, id) ? GRAMMAR_OF[id] : id;
   return Object.hasOwn(GRAMMARS, name) ? name : null;
 }
 
@@ -34,7 +39,8 @@ export function grammarOf(language) {
  */
 export function autoLanguage(title, text) {
   const extension = /\.([\w-]+)$/.exec(String(title ?? "").trim())?.[1];
-  if (extension && knownLanguage(extension)) return languageId(extension);
+  // A visual block is only ever one by its own data-language (a title of x.gallery says nothing of it).
+  if (extension && knownLanguage(extension) && !visualLanguage(extension)) return languageId(extension);
   return guessLanguage(typeof text === "function" ? text() : text) ?? undefined;
 }
 

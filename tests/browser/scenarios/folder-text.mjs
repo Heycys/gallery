@@ -179,7 +179,7 @@ export async function folderTextFormats(t, { openHome, waitFor, workbenchPost, s
   await t.page.waitForSelector(".folder-settings-formats .folder-format[data-format]", { timeout: 8000 });
   const formats = () => t.page.evaluate(() => [...document.querySelectorAll(".folder-settings-formats .folder-format[data-format]")].map((node) => [node.dataset.format, node.getAttribute("aria-checked"), node.dataset.tip]));
   const shown = await formats();
-  t.check(JSON.stringify(shown.map(([format, on]) => [format, on])) === JSON.stringify([["markdown", "true"], ["web-html", "true"], ["csv", "true"], ["jsonl", "true"], ["xlsx", "true"], ["text", "true"], ["json", "true"], ["yaml", "true"], ["latex", "true"]]), "a block a format, all ticked", JSON.stringify(shown));
+  t.check(JSON.stringify(shown.map(([format, on]) => [format, on])) === JSON.stringify([["markdown", "true"], ["web-html", "true"], ["csv", "true"], ["jsonl", "true"], ["xlsx", "true"], ["text", "true"], ["json", "true"], ["yaml", "true"], ["latex", "true"]]), "a block a format, all ticked (LaTeX the last: no example VSIX, 0.5.2)", JSON.stringify(shown));
   t.check(shown.every(([, , tip]) => tip && tip.startsWith(".")), "each its extensions in its tip", JSON.stringify(shown));
   await t.page.evaluate(() => document.querySelector('.folder-settings-formats .folder-format[data-format="json"]').click());
   const stored = async () => JSON.parse(await fs.readFile(path.join(folder.state, "settings.json"), "utf8").catch(() => "{}"));

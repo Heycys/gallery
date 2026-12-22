@@ -50,7 +50,7 @@ try {
     const assets = path.join(root, "uassets");
     const layout = { server: path.join(data, "server.json"), lastPort: path.join(data, "last-port"), log: path.join(data, "logs", "server.log") };
     const childEnv = (extra = {}) => {
-      const env = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "utrash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", ...extra };
+      const env = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "utrash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", ...extra };
       delete env.GALLERY_UNIFIED;
       delete env.GALLERY_WORKSPACE;
       return env;

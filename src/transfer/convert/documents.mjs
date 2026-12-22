@@ -1,3 +1,4 @@
+import { embedTakes } from "../../shared/markdown-cards.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -8,13 +9,18 @@ import { galleryTextOf } from "../folder-import.mjs";
 import { fillReport, importMarkdown } from "../import.mjs";
 import { VIEWS, markdownText, nodesOf, openForReading, viewOf, wholeReadings } from "../read-view.mjs";
 import { KEPT_KEY, OWN_TEXT_BLOCK, descriptionOf, frontMatterLines, headerlessTableLines, htmlBlockLines, ownAttributes, ownParagraphLines, placeIn } from "../markdown.mjs";
-import { MATH } from "../../editor/components/kit.mjs";
+import { CODE, MATH } from "../../editor/components/kit.mjs";
 import { HIGHLIGHT_COLORS, MARKDOWN_ATOM, MARKDOWN_RAW } from "../../shared/components/markdown.mjs";
+import { calloutKindOf, calloutNested } from "../../shared/components/callout.mjs";
 import { iconValueOf, oneEmoji } from "../../shared/emoji/icon-value.mjs";
 import { LOSS_KEYS } from "./losses.mjs";
 import { isInkClass } from "../../editor/page/marks.mjs";
-import { isLead } from "../../editor/components/registry.mjs";
-import { parse } from "parse5";
+import { clipboardOf, isLead } from "../../editor/components/registry.mjs";
+import { parse, parseFragment } from "parse5";
+import { tableLooks } from "../../formats/markdown/table-looks.mjs";
+import { inksOfClasses } from "../../formats/markdown/ink.mjs";
+import { HIGHLIGHT_EMOJI } from "../../formats/markdown/obsidian-marks.mjs";
+import { readFenceInfo } from "../../shared/code-fence.mjs";
 
 // The converters that read a document as Gallery's page does (MF-18a; docs/folders.md "Converting"), run in the conversion
 // worker (./index.mjs, ../worker.mjs's `convert`: they want jsdom and the editor's modules, as the import and the export do).
@@ -42,12 +48,15 @@ import { parse } from "parse5";
 
 // The kinds of block Markdown writes as they are (a page's icon is the page's: pageCounts); `column`, `tab` and `step` are parts
 // of a block counted by itself.
-// A disclosure (<details>) and the footnotes are written as they are too (an Obsidian callout is a quote), and a highlight block
-// (`> [!highlight] 💡`, md-highlight: its icon where it is an emoji, its background color; PANEL, its kind).
+// A disclosure (<details>) and the footnotes are written as they are too (an Obsidian callout is a quote), a highlight block
+// (`> [!highlight] 💡`, md-highlight: its icon where it is an emoji, its background color; PANEL, its kind) and a callout
+// (`> [!WARNING]`, `> [!callout]`, 0.5.2: its type; its color a look, lost; in a vault one of no type `callout-vault`; CALLOUT,
+// its kind).
 const PANEL = "highlight";
-const MARKDOWN_KEEPS = new Set(["paragraph", "heading", "list", "item", "table", "code", "quote", "rule", "image", "math", "section", "file", "icon", "column", "tab", "step", "details", "mdFootnotes", "mdFootnote", PANEL]);
+const CALLOUT = "callout";
+const MARKDOWN_KEEPS = new Set(["paragraph", "heading", "list", "item", "table", "code", "quote", "rule", "image", "math", "section", "file", "icon", "column", "tab", "step", "details", "mdFootnotes", "mdFootnote", PANEL, CALLOUT]);
 // The keys of ./losses.mjs a kind's `lost` names, by its first word.
-const LOST_KEYS = { 网页书签: "bookmark", 提示块: "callout", 分栏: "columns", 多维表格: "database", 详情卡片: "dialog", 嵌入: "embed", 图表: "chart", 图: "figure", 图片的宽度: "width", 自定义块: "installed", 小字: "note", 选项卡区块: "sheets", 合并单元格的表格: "merged", 整体块: "widget" };
+const LOST_KEYS = { 网页书签: "bookmark", 分栏: "columns", 多维表格: "database", 详情卡片: "dialog", 嵌入: "embed", 图表: "chart", 图: "figure", 图片的宽度: "width", 自定义块: "installed", 小字: "note", 选项卡区块: "sheets", 合并单元格的表格: "merged", 整体块: "widget" };
 // What a kind of no `lost` is said as, when Markdown has no way to write it (none but "other" now: a highlight block is written).
 const OTHER_KEYS = {};
 // The kinds of block a plain text keeps as a block of its own words, and what each other kind loses there.
@@ -59,16 +68,17 @@ const ancestors = function* (node) {
   for (let at = node.parent; at; at = at.parent) yield at;
 };
 // The kinds whose words Markdown writes as Markdown's, escaped so (asMarkdownWords) and looked for after (keptWords): those it
-// keeps, and those whose definition's `read` says `quoted` (a callout, written as GitHub's alert, `> [!NOTE]`, an Obsidian
-// vault's `> [!note]`: src/transfer/markdown.mjs, its blocks under it as a quote's, its color its loss alone; md-highlight's
+// keeps, and those whose definition's `read` says `quoted` (a callout, `> [!WARNING]`, `> [!callout]`, an Obsidian vault's
+// `> [!warning]`: src/transfer/markdown.mjs, its blocks under it as a quote's, its color its loss alone; md-highlight's
 // review: a first paragraph `===` under its mark made that line a heading's, `# x` a heading, `**星**` bold, none of it counted).
 const wordsKept = (kind) => MARKDOWN_KEEPS.has(kind) || Boolean(VIEWS[kind]?.quoted);
 // A block whose words Markdown writes as Markdown's, in none it does not.
 const keptAll = (node) => isUnit(node) && wordsKept(node.kind) && [...ancestors(node)].every((each) => !isUnit(each) || wordsKept(each.kind));
 
 // ---------- a Gallery document as Markdown: its words as words ----------
-// What the words of these are written as they are (code and formulas: no escape is read there; what shows no words).
-const LITERAL = `pre, code, kbd:not([${KEPT_KEY}]), samp, script, style, template, textarea, ${MATH.inline}, ${MATH.block}`;
+// What the words of these are written as they are (code and formulas: no escape is read there; what shows no words; a code
+// block's title, its fence's title="…", read as it is written: src/shared/code-fence.mjs).
+const LITERAL = `pre, code, ${CODE.match} > ${CODE.title.replace(/^:scope\s*>\s*/, "")}, kbd:not([${KEPT_KEY}]), samp, script, style, template, textarea, ${MATH.inline}, ${MATH.block}`;
 // A disclosure's title, written as HTML in its <summary> (src/transfer/markdown.mjs), where Markdown reads no escape; and what
 // is written as a Markdown file's own source (data-md-src), whatever its words.
 const AS_HTML = `details > summary, .${MARKDOWN_ATOM}, .${MARKDOWN_RAW}`;
@@ -270,6 +280,11 @@ function keptKeys(source) {
   return out;
 }
 
+// A vault's ==highlight== marks as the page reads them after the syntax tree: the == either side, the emoji of a colour of
+// Obsidian's after the opening one (==🔴…==, since 052-md-marks a conversion's too: src/formats/markdown/ink.mjs inkWords); 🟡 none,
+// the conversion keeps it among a yellow highlight's words (markdown-gallery.mjs readVault).
+const VAULT_MARKS = new RegExp(`==(?:${Object.entries(HIGHLIGHT_EMOJI).filter(([name]) => name !== "yellow").map(([, emoji]) => emoji).join("|")})?`, "gu");
+
 /**
  * How many blocks of words `expected` (keptWords') the Markdown `markdown` does not show, read as the Markdown page reads it;
  * `obsidian`, in a vault (whose ==highlight== the page reads after the syntax tree: its marks no words).
@@ -277,11 +292,13 @@ function keptKeys(source) {
 export const misreadCount = (expected, markdown, { obsidian = false } = {}) => {
   const leaves = [];
   for (const [node] of walk(parseTree(markdown))) {
+    // A code block's title its fence's title="…" (0.5.2's notes 6.4: src/shared/code-fence.mjs), before its code.
+    if (node.type === "code") leaves.push(readFenceInfo(`${node.lang ?? ""} ${node.meta ?? ""}`).title ?? "");
     if (LEAVES.has(node.type)) leaves.push(node.value ?? "");
     else if (node.type === "html") leaves.push(htmlWords(node.value ?? ""));
   }
   if (!obsidian) return notFound(expected, squeezed(leaves.join("")));
-  return notFound(expected.map((words) => words.replaceAll("==", "")), squeezed(leaves.join("")).replaceAll("==", ""));
+  return notFound(expected.map((words) => words.replace(VAULT_MARKS, "")), squeezed(leaves.join("")).replace(VAULT_MARKS, ""));
 };
 
 /**
@@ -291,14 +308,6 @@ export const misreadCount = (expected, markdown, { obsidian = false } = {}) => {
  */
 async function galleryMarkdown(source, { place, targets, root, stem, dialect = null, counted = true }) {
   let counts = [];
-  if (counted) {
-    const opened = await openForReading(keptKeys(source));
-    try {
-      counts = markdownLossCounts(opened, nodesOf(opened), { obsidian: Boolean(dialect?.obsidian) });
-    } finally {
-      opened.close();
-    }
-  }
   const linking = dialect && typeof dialect === "object" ? { obsidian: Boolean(dialect.obsidian), breaks: Boolean(dialect.breaks) } : null;
   // The page as wholeReadings writes its Markdown (its page blocks by the titles they show).
   const { drawPageChips, targetsOf } = await import("../../render/page-chips.mjs");
@@ -317,7 +326,22 @@ async function galleryMarkdown(source, { place, targets, root, stem, dialect = n
     const title = words || stem;
     const expected = counted ? keptWords(model) : [];
     asMarkdownWords(drawn, model, { breaks: Boolean(linking?.breaks) });
-    const markdown = hardBreaks(await markdownText(drawn, { title: markdownWords(title), plainTitle: words, nodes: null, place, full: true, dialect: linking, stem, escape: markdownWords }));
+    // Where each paragraph and heading written in a run's <div> stands in the text (its alignment and indent kept, 052-md-align).
+    const wrapped = new Set();
+    const aligned = (unit) => {
+      const at = drawn.placeOf?.(unit);
+      if (typeof at?.start === "number") wrapped.add(at.start);
+    };
+    const markdown = hardBreaks(await markdownText(drawn, { title: markdownWords(title), plainTitle: words, nodes: null, place, full: true, dialect: linking, stem, escape: markdownWords, aligned }));
+    if (counted) {
+      // (The same text read again: its elements stand where the drawn page's do.)
+      const opened = await openForReading(keptKeys(source));
+      try {
+        counts = markdownLossCounts(opened, nodesOf(opened), { obsidian: Boolean(dialect?.obsidian), alignKept: (node) => wrapped.has(node.start) });
+      } finally {
+        opened.close();
+      }
+    }
     const misread = counted ? misreadCount(expected, markdown, { obsidian: Boolean(linking?.obsidian) }) : 0;
     if (misread) counts.push(["misread", misread]);
     return { text: `${markdown.trimEnd()}\n`, counts };
@@ -328,6 +352,9 @@ async function galleryMarkdown(source, { place, targets, root, stem, dialect = n
 // The elements a text block holds of its own (none of a block inside it).
 const ownElements = (node) => [...node.el.getElementsByTagName("*")].filter((each) => each.closest("[data-ge-unit]") === node.el);
 const looked = (node) => /(?:^|\s)doc-(?:text|highlight|align|indent)-/.test(node.el.getAttribute("class") ?? "");
+// A look the Markdown does not keep: a color; an alignment or an indent but of a paragraph or a heading written in a run's <div>
+// (`kept`: markdown.mjs markdownWriter's `aligned`, 052-md-align).
+const lostLook = (node, kept) => (node.el.getAttribute("class") ?? "").split(/\s+/).some((name) => /^doc-(?:text|highlight)-/.test(name) || (/^doc-(?:align|indent)-/.test(name) && !kept(node)));
 // A highlight block's looks the Markdown does not write: all but one background color (`[!highlight|yellow]`).
 const panelLooked = (node) => {
   const looks = (node.el.getAttribute("class") ?? "").split(/\s+/).filter((name) => /^doc-(?:text|highlight|align|indent)-/.test(name));
@@ -336,10 +363,10 @@ const panelLooked = (node) => {
 // A highlight block's icon (its lead) the Markdown does not write: one that is no emoji (of the 图标 tab, a picture).
 const panelIcon = (node) => node.parent?.kind === PANEL && isLead(PANEL, node.kind) && !oneEmoji(node.el.getAttribute("data-ge-icon") ?? iconValueOf(node.el.outerHTML));
 const inked = (node) => ownElements(node).some((each) => each.localName === "u" || [...each.classList].some(isInkClass));
-// The Markdown keeps (src/transfer/markdown.mjs `full`) an underline (<u>) and the yellow highlight (==x== or <mark>): what
-// it does not, the other colors.
-const YELLOW = "doc-highlight-yellow";
-const inkedLost = (node) => ownElements(node).some((each) => each.localName !== "u" && [...each.classList].some((name) => isInkClass(name) && !(name === YELLOW && each.localName === "span" && each.classList.length === 1)));
+// The Markdown keeps (src/transfer/markdown.mjs `full`) an underline (<u>) and, since 052-md-marks, the colors of words (a span of
+// the kit's classes alone, at most a text color and a background: <span style>, <mark>, ==…==): what it does not, a color
+// on anything else.
+const inkedLost = (node) => ownElements(node).some((each) => each.localName !== "u" && [...each.classList].some(isInkClass) && !(each.localName === "span" && ownAttributes(each).length === 0 && inksOfClasses([...each.classList])));
 
 /**
  * What a Gallery page says of itself that neither Markdown nor plain text carries: its icon, description, properties, look, own
@@ -361,11 +388,13 @@ function pageCounts(opened, model, add, { description = true, properties = true 
 /**
  * What the Markdown of a Gallery page (`model`: nodesOf's) does not keep: [key, n] pairs. Written as it can be (markdown.mjs
  * `full`): a whole block of the page's own HTML whose source can stand in Markdown (htmlBlockLines) is kept as it is, a
- * picture's width where it has no caption (written as HTML), sup and sub, an underline and the yellow highlight, the
- * description; a link to a place of the page that is no heading (nor a detail card, whose words it keeps) is lost (`anchors`:
- * it is written as it is, and nothing in the Markdown is called so).
+ * picture's width (written as HTML; with its caption, a figure: 052-md-image), sup and sub, an underline and the yellow highlight, the
+ * description, a table's merged cells and its header row switched off (the note of its tables' looks, where the note can
+ * say the table: `noted`), a paragraph's and a heading's alignment and indent where the writer put it in a run's <div>
+ * (`alignKept(node)`: 052-md-align); a link to a place of the page that is no heading (nor a detail card, whose words it
+ * keeps) is lost (`anchors`: it is written as it is, and nothing in the Markdown is called so).
  */
-export function markdownLossCounts(opened, model, { obsidian = false } = {}) {
+export function markdownLossCounts(opened, model, { obsidian = false, alignKept = () => false } = {}) {
   const counts = new Map();
   const add = (key, n = 1) => counts.set(key, (counts.get(key) ?? 0) + n);
   const sourceOf = (element) => {
@@ -373,7 +402,26 @@ export function markdownLossCounts(opened, model, { obsidian = false } = {}) {
     return at && typeof at.start === "number" && typeof at.end === "number" ? opened.text.slice(at.start, at.end) : null;
   };
   const keptAsHtml = (node) => node.kind === "block" && !node.el.querySelector("[data-ge-unit]") && htmlBlockLines(node.el, sourceOf(node.el)) !== null;
-  const pictured = (node) => node.kind === "image" && !node.el.querySelector(":scope > figcaption")?.textContent.trim() && Boolean(node.el.querySelector(":scope > img, :scope > a > img"));
+  // (A picture of an embed with a caption, in a vault, written as Obsidian's embed of no width: its caption a paragraph after it.)
+  const pictured = (node) => {
+    const shown = node.kind === "image" ? clipboardOf(node.kind).written?.(node.el) ?? null : null;
+    return Boolean(shown) && !(obsidian && shown.caption && shown.embed !== null);
+  };
+  // A table whose merged cells the Markdown's note of its tables says (src/transfer/markdown.mjs tableLooksOf: what a Markdown
+  // page's table holds, table-looks.mjs; 052-md-table-merge): its covered slots written empty, the merge in the note.
+  const noted = (node) => {
+    const source = sourceOf(node.el);
+    if (typeof source !== "string") return false;
+    try {
+      const wrap = parseFragment(source).childNodes.find((each) => each.tagName);
+      return wrap?.tagName === "div" && tableLooks(wrap).ok;
+    } catch {
+      return false;
+    }
+  };
+  // An embed the Markdown writes as a Markdown page's (052-md-links: [演示](演示.html)<!-- gallery:embed -->, writers.mjs cardLines):
+  // an embed again, not its address alone (its size a look).
+  const framed = (node) => embedTakes(node.el.querySelector(":scope > iframe.doc-embed-frame")?.getAttribute("src") ?? "");
   for (const node of model.all) {
     if (node.type === "loose") continue;
     const phrase = VIEWS[node.kind]?.lost?.(node);
@@ -381,14 +429,19 @@ export function markdownLossCounts(opened, model, { obsidian = false } = {}) {
     // In an Obsidian vault a loss of its own words where the table has them (`<key>-vault`: a callout written Obsidian's, a
     // note, `> [!note]`; md-highlight's check).
     const key = obsidian && LOSS_KEYS.includes(`${named}-vault`) ? `${named}-vault` : named;
-    if (phrase && !(key === "widget" && keptAsHtml(node)) && !(key === "width" && pictured(node))) add(key);
+    if (phrase && !(key === "widget" && keptAsHtml(node)) && !(key === "width" && pictured(node)) && !(key === "merged" && noted(node)) && !(key === "embed" && framed(node))) add(key);
     else if (!phrase && isUnit(node) && !MARKDOWN_KEEPS.has(node.kind) && !VIEWS[node.kind]?.lost) add(OTHER_KEYS[node.kind] ?? "other");
     if (!isUnit(node)) continue;
     // A highlight block: its icon of no emoji; in an Obsidian vault the block itself, Obsidian's callout of type highlight there.
     if (panelIcon(node)) add("highlight-icon");
     if (obsidian && node.kind === PANEL) add("highlight-vault");
+    // A callout of no type in a vault: Obsidian's of type callout, which Obsidian draws as a note, its title "Callout".
+    if (obsidian && node.kind === CALLOUT && !calloutKindOf(node.el)) add("callout-vault");
+    // A callout of a type where GitHub reads no alert (in a list item, a quote…), out of a vault: written of none, `[!callout]`
+    // (writers.mjs), its type lost.
+    if (!obsidian && node.kind === CALLOUT && calloutKindOf(node.el) && calloutNested(node.el)) add("callout-nested");
     // A look of the kit's; a paragraph of an attribute Markdown cannot write, where it is not written as its own HTML.
-    if ((node.kind === PANEL ? panelLooked(node) : looked(node)) || (OWN_TEXT_BLOCK.test(node.el.localName) && !node.el.closest("header") && ownAttributes(node.el).length > 0 && !ownParagraphLines(node.el, sourceOf(node.el)))) add("looks");
+    if ((node.kind === PANEL ? panelLooked(node) : lostLook(node, alignKept)) || (OWN_TEXT_BLOCK.test(node.el.localName) && !node.el.closest("header") && ownAttributes(node.el).length > 0 && !ownParagraphLines(node.el, sourceOf(node.el)))) add("looks");
     if (!node.el.hasAttribute("data-ge-block")) continue;
     if (inkedLost(node)) add("inked");
     const own = ownElements(node);

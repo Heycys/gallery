@@ -45,7 +45,8 @@ const INLINE = {
   "inline:formula": { label: t("公式"), icon: FORMULA_ICON, words: "公式 行内公式 gongshi hangneigongshi gs hngs equation inline math latex tex $" },
   "inline:link": { label: t("链接"), icon: LINK_ICON, words: "链接 超链接 lianjie chaolianjie lj link url href" },
   "inline:page": { label: t("页面"), icon: PAGE_ICON, words: "页面 页面块 子页面 yemian yemiankuai ziyemian ym zym page subpage mention" },
-  // A local folder's Markdown page's (which has no page block): a new note under it, its link where the "/" was (S4b of the subpages').
+  // A local folder's Markdown page's: a new note under it, its link where the "/" was (S4b of the subpages'); its 页面 (a page block,
+  // `<!-- gallery:mention -->` after a link) since 0.5.2 beside it.
   "inline:subpage": { label: t("子页面"), icon: PAGE_ICON, words: "子页面 新建子页面 页面 ziyemian xinjianziyemian yemian zym ym subpage page new" },
 };
 // The rows the components' page objects offer among those (`inline`: [{ key, label, icon, words, takes(host), run(host,

@@ -946,7 +946,8 @@ export function createTableEditing({ active, struct, look, selectBlock, resizeTa
   // opens two of its parts to run alone, 自动调整列宽 and 识别数字列 (the user's, 2026-11-07).
   function toolRows(unit) {
     const state = tableState(unit);
-    // Each where the page has it (profile.mjs: a Markdown document's header row is always on, so no 标题行 there).
+    // Each where the page has it (profile.mjs; a Markdown document has them all since 052-md-table-merge: its header row off,
+    // its widths and the rest kept in the note of its tables' looks).
     return [
       ...(allows("tableHeaderRow") ? [{ label: t("标题行"), icon: ICONS.headerRow, checked: state.headerRow, run: () => headerRow(unit, state) }] : []),
       ...(allows("tableHeaderColumn") ? [{ label: t("标题列"), icon: ICONS.headerColumn, checked: state.headerColumn, run: () => change(unit, () => setHeaderColumn(unit, !state.headerColumn), state.headerColumn ? t("已取消标题列") : t("已设为标题列")) }] : []),

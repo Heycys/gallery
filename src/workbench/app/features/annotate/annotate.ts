@@ -1,7 +1,7 @@
 import { toast } from '../../components/Toast';
 import { can } from '../../session/sessionStore';
 import { paneFrame } from '../../session/frames';
-import { bindFocused, bindPane, focusedPane, panesShown, paneState } from '../../session/panes';
+import { bindFocused, bindPane, focusedPane, panesShown, paneState, type PaneHandle } from '../../session/panes';
 import { editToken, restoreAnnotationsDraft } from '../../workspace/api';
 import { draftParts } from '../../workspace/store';
 import { annotationsMarkdown } from '../../../../shared/annotations.mjs';
@@ -48,9 +48,12 @@ export interface AnnotationRow {
   /** 这些行是文件另一版的（文件后来改过），或文件只能看原文：行号可能已经过期 */ stale?: boolean;
 }
 
-/** 这一页的批注，按页面顺序（报告页没回答时是空的） */
-export async function listAnnotations(): Promise<AnnotationRow[]> {
-  const answer = await bindFocused().command('annotations', { action: 'list' });
+/** 一行批注在列表的哪一栏：页面说的状态；旧数据里的「待你确认」（review）和 0.4 的 done 都算已完成（shared/note-status.mjs statusOf） */
+export const noteStatus = (row: AnnotationRow): NoteStatus => (row.status === 'open' ? 'open' : row.status === 'resolved' || (row.status as string | undefined) === 'review' || row.done ? 'resolved' : 'open');
+
+/** 这一页的批注，按页面顺序（报告页没回答时是空的）；here：哪一栏的页面（不给是焦点栏） */
+export async function listAnnotations(here: PaneHandle = bindFocused()): Promise<AnnotationRow[]> {
+  const answer = await here.command('annotations', { action: 'list' });
   return answer.ok ? (answer.items as AnnotationRow[]) : [];
 }
 
@@ -268,31 +271,47 @@ const webWords = () => ({
   'kind:element': t('元素'),
 });
 
+/** 复制给 Agent 的那段字（annotationsText）：Markdown、几条、写进去的批注 id（页面顺序） */
+export interface AnnotationsText { text: string; count: number; ids: string[] }
+
 /**
- * 复制批注（id：只复制这一条，列表里一行的「复制这一条给 Agent」，W6）：报告页先存好还在打的字，dev:local 对着底稿查过一遍（字已经删掉的批注不复制），按页面顺序写成给本地 Agent 的 Markdown
- * （说明、标题、底稿路径，每条的位置、块的 id、原文和建议）。和复制页面内容一样，在点菜单的那一刻就开始写剪贴板。提示总会显示（减少通知时也显示）。
+ * 给本地 Agent 的那段 Markdown（复制批注、复制这一条给 Agent、发送给 Agent… 都用它）：发起的那一栏 here 的报告页先存好还在打的字，
+ * dev:local 对着底稿查过一遍（字已经删掉的批注不写），按页面顺序写成说明、标题、底稿路径，每条的位置、块的 id、原文和建议，用界面的语言。
+ * ids 不给：未处理的全部（页面的 copy）；只有一个：那一条，不管它的状态（copyOne）；几个：未处理的里按这些 id 挑出来再写，开头的“共 N 条”跟着变
+ * （发送给 Agent 的勾选，0.5.2）。每问一次服务记一次“复制过”，下次的“我已经直接改过的”从这一刻算，所以一次复制、一次发送只问一次。
+ * 页面不答、还有没存上的批注时抛出读者看的话
  */
-export function copyAnnotations(id?: string) {
-  const here = bindFocused(); // 页面回答之前读者点进了另一栏：复制的、说的还是这一栏的（SV8）
+export async function annotationsText(here: PaneHandle, ids?: string[]): Promise<AnnotationsText> {
+  const one = ids?.length === 1 ? ids[0] : null;
+  const answer = await here.command('annotations', one ? { action: 'copyOne', note: one } : { action: 'copy' }, 30000);
+  // 普通网页还有批注没存上（W1）：这次不复制，说有几条，剪贴板不动
+  if (!answer.ok && answer.reason === 'unsaved') throw new Error(t('有 {0} 条批注还没存上，先在卡片里重试', answer.count as number));
+  if (!answer.ok) throw new Error(answer.reason === 'offline' ? t('没有连上本地服务') : answer.reason === 'gone' ? t('页面换了，没有读到批注') : t('没有读到批注'));
+  const whole = answer.data as CopyData | WebCopyData | MdCopyData;
+  const wanted = ids && !one ? new Set(ids) : null;
+  const data = (wanted ? { ...whole, items: (whole.items as { id?: string }[]).filter(item => typeof item.id === 'string' && wanted.has(item.id)) } : whole) as CopyData | WebCopyData | MdCopyData;
+  const count = data.items.length;
+  const listed = (data.items as { id?: string }[]).flatMap(item => (typeof item.id === 'string' ? [item.id] : []));
+  if ('kind' in data && data.kind === 'web') return { text: webNotesMarkdown(data, webWords()), count, ids: listed };
+  if ('kind' in data && data.kind === 'markdown') return { text: mdNotesMarkdown(data, mdWords()), count, ids: listed };
+  return { text: annotationsMarkdown(data as CopyData, words(count)), count, ids: listed };
+}
+
+/**
+ * 复制批注（id：只复制这一条，列表里一行的「复制这一条给 Agent」，W6；ids：发送给 Agent… 里勾着的那几条，它的「复制」）：写的是 annotationsText 那段。
+ * 和复制页面内容一样，在点的那一刻就开始写剪贴板。提示总会显示（减少通知时也显示）。here：发起的那一栏（不给是焦点栏）
+ */
+export function copyAnnotations(id?: string, { here = bindFocused(), ids }: { here?: PaneHandle; ids?: string[] } = {}) {
+  // 页面回答之前读者点进了另一栏：复制的、说的还是这一栏的（SV8）
   let failed: Error | null = null;
   let count = 0;
-  const text = (async () => {
-    const answer = await here.command('annotations', id ? { action: 'copyOne', note: id } : { action: 'copy' }, 30000);
-    // 普通网页还有批注没存上（W1）：这次不复制，说有几条，剪贴板不动
-    if (!answer.ok && answer.reason === 'unsaved') throw new Error(t('有 {0} 条批注还没存上，先在卡片里重试', answer.count as number));
-    if (!answer.ok) throw new Error(answer.reason === 'offline' ? t('没有连上本地服务') : answer.reason === 'gone' ? t('页面换了，没有读到批注') : t('没有读到批注'));
-    const data = answer.data as CopyData | WebCopyData | MdCopyData;
-    count = data.items.length;
-    if ('kind' in data && data.kind === 'web') return webNotesMarkdown(data, webWords());
-    if ('kind' in data && data.kind === 'markdown') return mdNotesMarkdown(data, mdWords());
-    return annotationsMarkdown(data as CopyData, words(data.items.length));
-  })().catch((error: Error) => { failed = error; throw error; });
+  const text = annotationsText(here, id ? [id] : ids).then(made => { count = made.count; return made.text; }).catch((error: Error) => { failed = error; throw error; });
   const written = typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write
     ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })) })])
     : text.then(value => navigator.clipboard.writeText(value));
-  written.then(
-    () => toast(count === 1 ? t('已复制 1 条批注') : t('已复制 {0} 条批注', count), { pane: here.pane }),
-    (error: Error) => toast(t('没有复制：{0}', (failed ?? error).message), { tone: 'error', duration: 5000, pane: here.pane }),
+  return written.then(
+    () => { toast(count === 1 ? t('已复制 1 条批注') : t('已复制 {0} 条批注', count), { pane: here.pane }); return true; },
+    (error: Error) => { toast(t('没有复制：{0}', (failed ?? error).message), { tone: 'error', duration: 5000, pane: here.pane }); return false; },
   );
 }
 

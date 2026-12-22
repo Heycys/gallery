@@ -2,6 +2,7 @@ import { workerData } from "node:worker_threads";
 import { getHeapStatistics } from "node:v8";
 import { afterLargePage, deferPageCollection } from "../../shared/released-heap.mjs";
 import { JOBS, releasePage } from "./bounded-jobs.mjs";
+import { MARKDOWN_REFS, setRefs } from "../../shared/document-refs.mjs";
 
 // The worker a Markdown file is read and written in (docs/folders.md "A file too costly to read"): ./bounded.mjs starts it, sends
 // each job on its own port ({ id, op, args }) and waits for the answer on the flag they share, so that the caller's code stays as
@@ -11,6 +12,9 @@ import { JOBS, releasePage } from "./bounded-jobs.mjs";
 //   flag[0]  the serial of the job last answered (the caller waits for its own)
 //   flag[1]  1 once this module and the jobs' have loaded (the caller gives a worker that has not its time to start)
 
+// Every job of it a Markdown file's: its steps under a Markdown document's tests of its references (a picture in a cell's, 052-md-table-cells:
+// shared/document-refs.mjs MARKDOWN_REFS), as the service's of the same file are, so that the scans it makes are theirs.
+setRefs(MARKDOWN_REFS);
 const { port, flag } = workerData;
 Atomics.store(flag, 1, 1);
 Atomics.notify(flag, 1);

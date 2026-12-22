@@ -19,9 +19,11 @@ import { sizeSaid } from "../../../src/shared/media.mjs";
 //   修改于 its time; the size said as a CSV's and a Markdown's are (KB, MB: shared/media.mjs sizeSaid, the 2026-12-17 look check: it
 //   was KiB here, KB beside it), and the same on the file's information page (大小);
 // - full screen: the view's own row over the window (the tools moved there), none after it, the tools back in the top bar;
-// - two panes (a picture and a PDF): each pane its own top bar (the user's 2026-12-18 item 88), both bars' bottoms at one height, each
+// - two panes (a picture and a PDF): each pane its own top bar (the user's 2026-12-18 item 88), each its strip of its own tabs, the
+//   PDF's one tab too with its name and × (0.5.2, the report's 5.3: no crumbs in a split pane's bar), both bars' bottoms at one height, each
 //   pane's top at its bar's bottom, no line drawn over either (no ::before); each bar the tools of its own pane's file, both at once;
 //   a press in the other pane, Ctrl+2 and Ctrl+1, the divider dragged: the focus moves, the tools stay on their bars, still no line;
+//   a 360px PDF pane: its tab's name, its page and zoom clear of the window's buttons;
 //   a Markdown document in the focus pane: its bar a document's (no file tools), the file pane's bar still the PDF's;
 // - a narrow window: the picture's tools fold (the backdrops, − and ＋ gone), nothing of the top bar past its edge;
 // - a long name at 960 and 700 wide (the visual check of 2026-12-16): the folder's crumb whole, the file's name cut with its ellipsis;
@@ -323,8 +325,9 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
   t.check(await t.page.evaluate(async (target) => (await import("/src/workbench/app/state/splitNav.ts")).openToSide(target), { kind: "file", slug: slug("docs/report.pdf") }), "the PDF beside the picture");
   t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelectorAll(".report-pane .file-view").length === 2), 8000) && await readyIn(kinds[1]), "two panes, each a file view");
   const paneOf = (relative) => t.page.evaluate((relative) => document.querySelector(`.report-pane .file-view[data-file="${relative}"]`)?.closest(".report-pane")?.dataset.pane ?? null, relative);
-  // The pane of `relative` focused; each bar its own pane's tools (the picture's and the PDF's at once), the picture with the other media tabs, the PDF alone, each
-  // pane's top at its bar's bottom, the two bottoms one, no line over either.
+  // The pane of `relative` focused; each bar its own pane's tools (the picture's and the PDF's at once), the picture with the other media tabs, the PDF's strip its
+  // one tab (since 0.5.2 a pane's bar is its strip of tabs however many, with the ×, no crumbs), each pane's top at its bar's bottom, the two bottoms one, no line
+  // over either.
   const followed = async (relative, toolsClass) => {
     const pane = await paneOf(relative);
     const at = await layout(t, ".image-view, .pdf-view");
@@ -334,12 +337,18 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
       ok: at.panes.find((each) => each.pane === pane)?.focused === true && shownTools(at).includes(toolsClass)
         && image?.tools.join(" ").includes("image-view-zoom") && pdf?.tools.join(" ").includes("pdf-page")
         && image.tabs.join() === ["pics/sunset.png", "media/tone.mp3", "media/clip.mp4"].map(slug).join()
-        && pdf.tabs.length === 0 && at.panes.every((each) => each.line === "none" && near(each.top, each.barBottom) && near(each.barBottom, at.bar.bottom)) && at.headers === 2 && at.heads === 0,
+        && pdf.tabs.join() === slug("docs/report.pdf") && at.crumbs.length === 0
+        && at.panes.every((each) => each.line === "none" && near(each.top, each.barBottom) && near(each.barBottom, at.bar.bottom)) && at.headers === 2 && at.heads === 0,
       at,
     };
   };
   let split = await followed("docs/report.pdf", "pdf-page");
-  t.check(split.ok, "split, the PDF's pane focused: each pane its own bar with its own file's tools, both tops at their bars' bottoms, no line over either", JSON.stringify(split.at));
+  t.check(split.ok, "split, the PDF's pane focused: each pane its own bar with its own file's tools and its own tabs (the PDF's one too), both tops at their bars' bottoms, no line over either", JSON.stringify(split.at));
+  const lastTab = await t.page.evaluate(() => {
+    const tab = document.querySelector('.report-pane:has(.pdf-view) > header.topbar .doc-tab');
+    return tab ? { active: tab.classList.contains("active"), name: tab.querySelector(".doc-tab-name")?.textContent ?? null, close: Boolean(tab.querySelector(".doc-tab-close")) } : null;
+  });
+  t.check(lastTab?.active && lastTab.name === "report.pdf" && lastTab.close, "…the PDF's one tab its name and its ×", JSON.stringify(lastTab));
   await shoot("split-focus-pdf");
   // A press in the picture's pane.
   const middleOf = (relative) => t.page.evaluate((relative) => { const box = document.querySelector(`.report-pane .file-view[data-file="${relative}"] .file-view-body`).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }, relative);
@@ -369,20 +378,29 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
   await t.sleep(200);
   const dragged = await followed("pics/sunset.png", "image-view-zoom");
   t.check(dragging.ok && dragged.ok, "the divider dragged: each bar's tools still its own, no line while and after", JSON.stringify({ dragging: dragging.at, dragged: dragged.at }));
-  // A 360px PDF pane on Windows has to leave room for the three system buttons as well.
+  // A 360px PDF pane on Windows has to leave room for the three system buttons as well. Its name is its one tab's (the pane's strip, 0.5.2):
+  // the tab keeps its icon and its ×, so the name is cut to its first letter and the ellipsis (about 15px; the crumb's was 40 and more
+  // before 0.5.2), its whole name in the tab's tip; the tab whole inside the bar, clear of the page and the zoom.
   const resize = ratio => t.page.evaluate(async ratio => (await import("/src/workbench/app/state/splitNav.ts")).setRatio(ratio), ratio);
   await resize(0.95);
   const pdfRoom = () => t.page.evaluate(() => {
     const bar = document.querySelector('.report-pane:has(.pdf-view) > header.topbar');
     const right = bar.querySelector('.tb-right').getBoundingClientRect();
-    const name = bar.querySelector('.crumb[data-current]').getBoundingClientRect();
+    const tab = bar.querySelector('.doc-tab.active');
+    if (!tab) return null;
+    const box = tab.getBoundingClientRect();
+    const name = tab.querySelector('.doc-tab-name').getBoundingClientRect();
+    const close = tab.querySelector('.doc-tab-close');
     const left = bar.getBoundingClientRect().left;
-    return { space: innerWidth - right.right, clear: name.right <= right.left, width: name.width, pane: innerWidth - left };
+    return {
+      space: innerWidth - right.right, clear: box.right <= right.left + 0.5, inside: box.left >= left - 0.5, width: name.width, pane: innerWidth - left,
+      close: Boolean(close?.getClientRects().length) && getComputedStyle(close).visibility === "visible", tip: tab.dataset.tip ?? null,
+    };
   });
   t.check(await waitFor(t, async () => {
     const box = await pdfRoom();
-    return near(box.pane, 360, 2) && box.space >= 137 && box.width >= 40 && box.clear;
-  }, 3000), "360px: the PDF name, page and zoom beside the window buttons", JSON.stringify(await pdfRoom()));
+    return box && near(box.pane, 360, 2) && box.space >= 137 && box.width >= 12 && box.clear && box.inside && box.close && box.tip === "report.pdf";
+  }, 3000), "360px: the PDF's tab (its first letter, its ×, its whole name in its tip), page and zoom beside the window buttons", JSON.stringify(await pdfRoom()));
   await t.page.click('.report-pane:has(.pdf-view) > header.topbar .tb-right > button[aria-haspopup="menu"]');
   await t.page.waitForSelector(".menu .menu-item");
   const folded = await t.page.evaluate(() => [...document.querySelectorAll(".menu .mi-label")].map(label => label.textContent));
@@ -416,8 +434,8 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
   await t.page.keyboard.up("Control");
   t.check(await waitFor(t, async () => {
     const at = await layout(t, ".pdf-view");
-    return at.panes.find(each => each.pane === pdfPane)?.focused && at.headers === 2 && shownTools(at).includes("pdf-page") && at.tabs === 0;
-  }, 5000), "the PDF's pane focused again: its tools on its bar", JSON.stringify(await layout(t, ".pdf-view")));
+    return at.panes.find(each => each.pane === pdfPane)?.focused && at.headers === 2 && shownTools(at).includes("pdf-page") && at.tabs === 1 && at.active === slug("docs/report.pdf");
+  }, 5000), "the PDF's pane focused again: its tools on its bar, its one tab", JSON.stringify(await layout(t, ".pdf-view")));
   await t.page.evaluate(async () => (await import("/src/workbench/app/state/splitNav.ts")).unsplit());
   await t.sleep(500);
 

@@ -11,7 +11,7 @@
 import { BLOCK_SECTIONS, PAGE_SECTIONS, overviewUsage, subUsage, wholeUsage } from "./usage-sections.mjs";
 
 /** The commands help lists. */
-export const COMMANDS = ["new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "read", "set", "extension", "block", "page", "skill", "duplicate", "favorite", "notes", "status", "history", "revert", "update", "doctor", "emoji", "folder", "migrate", "host"];
+export const COMMANDS = ["new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "read", "set", "extension", "block", "page", "skill", "duplicate", "favorite", "notes", "status", "history", "revert", "update", "doctor", "emoji", "icon-theme", "folder", "migrate", "host"];
 /** The commands of the old workspaces, gone in 0.5.0 (5a): what each says instead, one line (exit 1). */
 export const RETIRED = {
   init: "gallery init 在 0.5.0 去掉了：没有工作区了，文档就是文件。",
@@ -31,7 +31,8 @@ export const ALIASES = { component: "block" };
 
 // How every command that takes a document names it (5a: no slug, no workspace).
 const FILE_NAMED = `A file is named by its path (from here, or whole) or by a local folder's address as the sidebar has it (~fp-<id>/<link>,
-alone or in a whole address: http://127.0.0.1:8080/#~fp-<id>/<link>). A slug, an address of Gallery 0.4's workspaces (#~ws…,
+alone or in a whole address: http://127.0.0.1:8080/#~fp-<id>/<link>); a file opened by itself also by ~fp-<its file id>/<its file id>
+(the ref an extension's resolve gives it; refused once it is in the trash or not there). A slug, an address of Gallery 0.4's workspaces (#~ws…,
 /generated/…) and an old document's doc.html (its .json of the same name beside it, or in an old workspace) are refused in one line (exit 1):
 gallery migrate <path> makes them files. A doc.html or report.html alone, with no gallery:format, is a plain page like any.`;
 
@@ -80,7 +81,7 @@ gallery:id, the hint line at the start of <body>: keep both; its lang and its wo
 GALLERY_LANGUAGE=zh|en), never over a file, made by the running Gallery server (found or started: it runs on after this command)
 so that the sidebar knows it at once. gallery new <file.md> makes a Markdown file the same way (# <title>, or empty).
 In a folder of the sidebar (我的文档, the default folder: ~/Documents/Gallery or the folder GALLERY_DEFAULT_WORKSPACE names; or a
-folder gallery folder add added) it is that folder's document; in none, Gallery opens that one file by itself (单独打开的文件:
+folder gallery folder add added) it is that folder's document; in none, Gallery opens that one file by itself (the sidebar's 临时文件:
 itself and the assets/ beside it, nothing else of its folder) and says how to add the folder (gallery folder add <dir>), which
 --add-folder does first.
 A subpage (a page's subpages are the files of the folder beside it of its name: 方案.html and 方案/, 笔记.md and 笔记/):
@@ -138,7 +139,7 @@ until it answers, and opens the default browser at the workbench's home, or at t
 GALLERY_NO_BROWSER=1, opens none). --settings extensions (with no file) opens the extension list in Settings.
 <file> is a file by its path (any file Gallery shows: a Gallery document that is one .html, a .md, a .csv or .tsv, a .jsonl, a
 plain page shown as it is, a .txt, .log, .json, .yaml or .yml, a LaTeX source: .tex, .bib, .sty, .cls…) or a local folder's address (~fp-<id>/<link>): its folder's in the
-sidebar (a file its folder's scan has not reached yet is found at once), or the file opened by itself (单独打开的文件: itself and
+sidebar (a file its folder's scan has not reached yet is found at once), or the file opened by itself (the sidebar's 临时文件: itself and
 the assets/ beside it), with a line on how to add its folder (gallery folder add <dir>, or --add-folder first). A link is opened
 as its target. A file of a folder its column does not list opens all the same, by its path: one in a dot folder (.claude), in
 node_modules or another folder of a build's output or of packages, one .gitignore or the folder's settings exclude, a lockfile,
@@ -150,7 +151,7 @@ An Excel workbook (.xlsx, .xlsm) opens in its sheets' view, read only; --cell �
 the user (its ?at= says the cell), a sheet that is not there, a hidden one, a chart sheet or a word that is no cell is refused (exit 1) before
 anything starts, and the page says a row or column the file hides. --line, --heading and --block are refused for it.
 A picture, a PDF, a sound or a video (.png .jpg .gif .webp .svg …, .pdf, .mp3 .wav …, .mp4 .webm …) opens in its file view, only
-looked at, never changed: its folder's, or, in no folder added, that one file by itself (单独打开的文件; nothing else of its folder);
+looked at, never changed: its folder's, or, in no folder added, that one file by itself (the sidebar's 临时文件; nothing else of its folder);
 --line, --heading and --block are refused for it. --json says its kind (preview) and no format.
 --present (with a Gallery document) opens it in the workbench's 演示视图 (full-screen show, no editor): the address to give the
 user is the workbench's with ?present before the #; the workbench shows the document that way once it has opened it, and takes
@@ -778,6 +779,33 @@ list prints the emoji (name and file); --json prints one object, { "library": <i
 Exits 1 when the image is not there, is not an image or is over 2 MB, the address gives none, or the name is taken; 2 for a name it
 does not take.`,
 
+  "icon-theme": `Usage: gallery icon-theme list [--json]
+       gallery icon-theme import <file.vsix> [--use]
+       gallery icon-theme use <theme>
+       gallery icon-theme off
+       gallery icon-theme remove <theme>
+The file icons of the sidebar and the tabs (设置 › 组件列表 › 文件图标): Gallery 原生 (id gallery), Gallery's own icons, and the file
+icon themes imported from VS Code extensions, kept in ~/.gallery/icon-themes/ (GALLERY_ASSETS_DIR names another folder for
+~/.gallery). One theme is in use at a time (the data folder's settings.json says which); a file's own icon (gallery set <file>
+--icon) is always shown over the theme's. The system's icons of files (Explorer, Finder) are not changed. Gallery ships one
+theme, Material Icon Theme (id material-icon-theme), which the first start of a Gallery server imports, not in use; removed, it
+is not put back.
+list prints each theme (its id, its name, where it came from) and which is in use; --json prints one object, { "folder", "themes":
+[ { "id", "label", "builtin", "version", "extension", "source", "imported", "icons", "uncovered" } ], "current", "stamp",
+"missing"? (a theme the settings name that is gone: Gallery 原生 is used) }; the fields are only ever added to.
+import reads a VS Code extension's file icon themes: a .vsix (as the Marketplace or Open VSX downloads it), a zip of an
+extension's folder, or the folder itself (~/.vscode/extensions/<publisher>.<name>-<version>). Only its resources are read, never
+its code: package.json's contributes.iconThemes, each theme's JSON (iconDefinitions; file, folder, folderExpanded, folderNames,
+folderNamesExpanded, fileExtensions, fileNames, languageIds; its light and highContrast sections) and the pictures it names (SVG,
+PNG, JPEG, GIF, WebP). It says what is not covered: icons drawn with a font character or a mask, pictures not in the package, and
+a theme whose JSON the extension writes as it runs (not imported: Gallery runs no extension code). A theme imported again is
+replaced and keeps its id. The theme in use stays as it was; --use uses the new one.
+use <theme> uses a theme (its id or its name, in any case); off goes back to Gallery 原生; remove <theme> takes an imported theme
+away (Gallery 原生 is used in its place where it was in use). Each goes through the running Gallery when there is one, whose
+sidebar, tabs and settings follow at once.
+Exits 1 when a theme is not there, a package holds no file icon theme Gallery can show, or the settings cannot be written; 2 for a
+mistake in the command line.`,
+
   skill: `Usage: gallery skill install [--agent claude|codex] [--project] [--dir <path>]
 Writes the Gallery skill that matches this gallery command (what an Agent reads to write documents
 with it: SKILL.md, references/, sdk/) where the Agent reads skills:
@@ -838,7 +866,7 @@ Every command names a document by its path (a plain text file's too), or by a lo
 (~fp-<id>/<link>, alone or in a whole address); a command with nothing for a file's format (no notes of a .txt, no export of
 a .md) says so in one line (exit 1).
 The sidebar's columns are folders: 我的文档 (the default folder: ~/Documents/Gallery, or the folder GALLERY_DEFAULT_WORKSPACE
-names), and each folder gallery folder add adds; a file in none is opened by itself (单独打开的文件). Your own blocks, pages,
+names), and each folder gallery folder add adds; a file in none is opened by itself (listed under 临时文件). Your own blocks, pages,
 extensions, writing preferences and emoji are in ~/.gallery (GALLERY_ASSETS_DIR names another), what Gallery keeps of each
 document (its history, its notes) in its data folder.
 The workspaces of Gallery 0.4 (gallery.json, a folder a document: <slug>/doc.html) are made single .html files by
@@ -871,6 +899,7 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery update [--check] [--npm] [--json]          check or update Gallery and installed user skills
   gallery doctor [--json]                            check Node, Gallery, the skill, 我的文档 and the browser
   gallery emoji add <name> <image> | list            your own emoji (自定义表情)
+  gallery icon-theme list | import <vsix> | use <theme> | off  file icons of the sidebar and tabs (文件图标)
   gallery folder add <path> | list | remove          a folder of yours in the sidebar (本地文件夹)
   gallery host add <name> | list | remove | grants   the programs that show your documents in windows of theirs (宿主)
   gallery host revoke <host> | supports <file>       withdraw a host's grants; what a panel can do with a file

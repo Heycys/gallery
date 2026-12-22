@@ -108,6 +108,11 @@ export interface DataBar {
   /** 原文降级（A6）：Markdown 因 large、encoding、slow、heavy 不当作文档读，文档页就是它的原文；顶栏照源码视图画、没有视图开关 */ fallback?: string;
   /** 说这一栏的是文件的哪种视图（源码视图的文本页说 source、raw；文档视图不说）：换视图时工作台认得出挂着的会话是不是显示着的那一种（Topbar.tsx ownBar） */ face?: 'source' | 'raw';
   /** 普通网页的 <title> 能在这里改（hi-title：服务的标题查询说能改时才有）：「···」里有「修改网页标题」，面包屑原地变成改名框，按 Enter 发 retitle { value, from } */ title?: { editable: true };
+  /**
+   * JSON 显示着树的时候（0.5.2，text-view/json.mjs levels）：树展开到第几层（level：1 起的数，顶层的键是第 1 层；'all' 是全部展开）和
+   * 全部展开要到第几层（deepest）。「···」里「复制路径」下面有「展开层级 ›」（JsonLevels.tsx），点了发 json-level { level } 或 { apply: true }
+   */
+  levels?: { level: number | 'all'; deepest: number };
 }
 /**
  * on：开着（蓝色：有筛选、排序、搜索的字，查找条开着，用户 2026-12-16 的「搜索按钮点击显示后变成蓝色的激活状态」）；

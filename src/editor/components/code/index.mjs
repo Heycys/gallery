@@ -1,10 +1,16 @@
 import { escapeText } from "../../../shared/escape.mjs";
 import { FOLD_ARROW } from "../../../shared/code-folds.mjs";
-import { FOLDED_LINES, LINE_START, NOWRAP, lineStart, validFolded } from "../../../shared/code-lines.mjs";
+import { FOLDED_LINES, LINE_START, NOTITLE, NOWRAP, lineStart, validFolded } from "../../../shared/code-lines.mjs";
+import { VIEW_ATTRIBUTES, codeFileOf, codeFoldedNow, codeHeightNow, codeLinesNow, codeViewOf, codeWrapsNow, fitCodeView, setCodeView } from "../../../shared/code-view.mjs";
+import { keyWords, shortHash } from "../../../shared/view-keys.mjs";
 import { ZWSP } from "../../../shared/inline-spacing.mjs";
-import { CODE_ICON } from "../icons.mjs";
+import { CODE_ICON, svg } from "../icons.mjs";
 import { CODE } from "../kit.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
+import { titleRefusal } from "../../../shared/code-fence.mjs";
+import { VISUAL_LANGUAGE, visualLanguage } from "../../../shared/code-languages.mjs";
+import { isVisualSource } from "../../../shared/visual/safe.mjs";
+import { pageProfile } from "../../page/profile.mjs";
 import { fenced, labeled } from "../read-rows.mjs";
 
 // 代码块: div.doc-code, a header (its title, .doc-code-title, a text block of plain text; the
@@ -13,8 +19,10 @@ import { fenced, labeled } from "../read-rows.mjs";
 // (code.js) by its data-language, the language the reader picks in the header's menu, else by the
 // one it looks like (自动识别: its title's file extension, else its code); folded
 // (doc-code--folded) it shows its header alone, and its long lines wrap unless it has
-// doc-code--nowrap: classes the reader switches with the header's buttons. Its frame's height is
-// a size, past which the code scrolls. Its lines are numbered from its data-line-start (an Agent's
+// doc-code--nowrap; with doc-code--notitle its title row is hidden (0.5.2: 显示标题 in its toolbar's "…", one undo step,
+// saved; its code then always shown, never folded). Its frame's height is a size, past which the code scrolls. Those and its folded
+// lines are where it starts, as its author wrote them; on the page that edits, the reader's folding,
+// wrapping and height are reading state of their own, never saved (src/shared/code-view.mjs). Its lines are numbered from its data-line-start (an Agent's
 // excerpt numbered as in its file; 1 without one), on the page as by the kit: the editor keeps the
 // attribute and never sets it. This module is what it is and its text model, which the save engine
 // needs too: what code a code block's text block holds, its line numbers while edited. page.mjs:
@@ -24,7 +32,7 @@ import { fenced, labeled } from "../read-rows.mjs";
 // (Enter, Tab, typing, a paste, a press on it, the arrow keys reaching it, undo: page.mjs `keys`, `typed`, `type`, `press`, `openAt`, `afterText`), convert.mjs (a block turned into
 // code, "```": page.mjs `create`), editor.mjs (a new one highlighted: `onCreated`; Enter on one
 // selected: `activate`), core.mjs (its code in a save: `inner`, nodeOf, convertedUnits), clipboard/own/
-// (copying it: `clipboard`, and `build` in page.mjs), resize/ (its height: the bottom edge) and page.mjs (its block menu row 显示全部代码),
+// (copying it: `clipboard`, and `build` in page.mjs), resize/ (its height, the reader's: the bottom edge) and page.mjs (its block menu row 显示全部代码),
 // hints/ (`readOnly`: an unopened one counts as editable), ../source/ (finding its title and its text: codeBlock;
 // LEAVES, leafHtml).
 // Its look: the kit's styles/code.css, highlighted by code.js (src/render/kit/).
@@ -36,7 +44,10 @@ export const LANGUAGE = "data-language";
 const LANGUAGE_NAME = /^[a-z][\w+#.-]{0,23}$/i;
 /** Whether a value is a language name as code.js knows them (data-language). */
 export const validLanguage = (value) => typeof value === "string" && LANGUAGE_NAME.test(value);
-export { FOLDED_LINES, NOWRAP, validFolded };
+export { FOLDED_LINES, NOTITLE, NOWRAP, validFolded };
+
+/** 可视化块's mark (the "/" menu's row): a card holding a ring and two bars, what its code draws. */
+export const VISUAL_ICON = svg('<rect x="3.25" y="3.25" width="13.5" height="13.5" rx="2.5"/><circle cx="8" cy="10" r="2.25"/><path d="M12.5 8v4.25M14.5 9.75v2.5"/>');
 
 // What its text and its title can do: stay empty, hold plain text only.
 const CODE_CAPS = () => ["empty", "plain"];
@@ -47,9 +58,57 @@ function readCode(unit, { plain }) {
   return { title: plain(unit.querySelector(":scope > .doc-code-title")), language: unit.getAttribute(LANGUAGE) ?? "", lines: (code?.textContent ?? "").replace(/\n$/, "").split("\n") };
 }
 
+/** How much of a code block of no title its key of reading state reads (its first characters, hashed). */
+const HASHED = 2048;
+
+/**
+ * A code block's code as text, read the same however the page holds it: opened for editing (its text block, codeText), drawn by the
+ * kit (a line a row), or as served; a zero-width space never, a no-break space a space, its last line break not its code.
+ */
+export function codeTextOf(block) {
+  const pre = block.querySelector(":scope > pre");
+  if (!pre) return "";
+  const host = pre.querySelector(':scope > code[data-ge-kind="code"]');
+  let text;
+  if (host) text = codeText(host);
+  else {
+    const rows = pre.querySelectorAll(":scope > code.doc-code-lines > .doc-code-line > .doc-code-content");
+    if (rows.length > 0) text = [...rows].map((row) => row.textContent).join("\n");
+    else {
+      const copy = pre.cloneNode(true);
+      copy.querySelectorAll("[data-doc-dev]").forEach((node) => node.remove());
+      text = copy.textContent;
+    }
+  }
+  return text.replace(/\u200b/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+}
+
 export default {
   name: "code",
   listed: () => t("代码块"),
+  // Its reading state (0.5.2, page/view-state.mjs): folded, wrapped, its lines folded, its frame's height, the reader's over its
+  // file's (src/shared/code-view.mjs); keyed by its title, or of none (a Markdown fence) by the first 2,048 characters of its code.
+  reading: [{
+    match: ".doc-code",
+    says(element) {
+      const title = keyWords(element.querySelector(":scope > .doc-code-title"));
+      return title ? `c:${title}` : `c:~${shortHash(codeTextOf(element).slice(0, HASHED))}`;
+    },
+    file: (element) => codeFileOf(element),
+    own: (element) => codeViewOf(element),
+    apply(element, state) {
+      const fit = fitCodeView(state);
+      if (!fit) return;
+      setCodeView(element, fit);
+      // The kit's header and lines as they say now (a block drawn already; one not yet reads them as it draws).
+      const kit = globalThis.DocCode;
+      if (kit && element.querySelector(":scope > .doc-code-fold")) {
+        kit.decorate(element);
+        kit.fold(element);
+      }
+    },
+    attributes: VIEW_ATTRIBUTES,
+  }],
   readOnly: [
     { rank: 10, at: "pre[data-ge-code], pre[data-ge-open], .doc-code-fold, .doc-code-range, .doc-code-tools", says: null }, // its code opens on a click; its header's buttons work, its range of lines is the kit's (code.js)
     { rank: 20, at: '.doc-code:has(code[contenteditable="true"])', says: null }, // one made on the page or pasted: its code is edited where it is
@@ -60,14 +119,22 @@ export default {
       name: t("代码块"),
       match: [{ rank: 100, class: "doc-code" }],
       boxed: true,
-      resizable: ".doc-code:is([data-ge-unit], [data-ge-new])", // its bottom edge, also while it is new
+      resizable: ".doc-code:is([data-ge-unit], [data-ge-new])", // its bottom edge, also while it is new: the reader's height (resize/)
       removedEmpty: "anywhere", // from its title or its code
       colors: ["background"],
-      sizes: { [CODE_HEIGHT]: { min: 40, max: 4000, px: true, height: true } }, // past it the code scrolls in its frame
-      toggles: [FOLDED, NOWRAP], // folded to its header, its long lines scrolled: the header's buttons
+      // 下载为图片 (the block menu's, registry.mjs pictured) for a 可视化块 alone: its picture (named 可视化块, its page object's nameOf).
+      picture: { of: (element) => isVisualBlock(element) },
+      // Its frame's height, past which the code scrolls, its folding to its header and its long lines scrolled, and (below) its
+      // folded lines: as its file writes them (an Agent's), where it starts. The page never changes them (the reader's are
+      // reading state: src/shared/code-view.mjs); a block made or pasted carries none.
+      sizes: { [CODE_HEIGHT]: { min: 40, max: 4000, px: true, height: true } },
+      // Its height dragged is the reader's (0.5.2: reading state, page/view-state.mjs), on every page (a Markdown document's too):
+      // resize/ draws it over its file's, no undo step and nothing saved. hidden: folded to its header, no edge to drag.
+      readerHeight: { now: (element) => codeHeightNow(element) || null, set: (element, value) => setCodeView(element, { height: value ?? "" }), hidden: codeFoldedNow },
+      toggles: [FOLDED, NOWRAP, NOTITLE],
       attributes: {
         [LANGUAGE]: validLanguage, // its language, picked in the header's menu
-        [FOLDED_LINES]: validFolded, // the lines whose structure is folded, by the arrows left of their numbers
+        [FOLDED_LINES]: validFolded, // the lines whose structure is folded
       },
       // gallery read (../read-rows.mjs): a ── row of its language, title and lines, then its code fenced as it is.
       read: {
@@ -90,7 +157,9 @@ export default {
   placeholders: { title: t("请输入代码块名称") }, // what an empty title says while edited
   hosts: {
     code: { name: t("代码块"), caps: CODE_CAPS, opensBefore: false, textFilters: false, closed: true, keepsSpaces: true, inner: (element) => escapeText(codeText(element)) }, // Enter stays inside its code, including at the start
-    codeTitle: { name: t("代码块标题"), caps: CODE_CAPS, parts: [["code", "title"]] }, // one line; empty, the kit shows 代码块
+    // One line; empty, the kit shows 代码块. On a Markdown page its words are its fence's title="…": what that cannot hold is refused
+    // (`refuses`, read by the paste into a field of plain text, page/clipboard/index.mjs; typing it, page.mjs).
+    codeTitle: { name: t("代码块标题"), caps: CODE_CAPS, parts: [["code", "title"]], refuses: (words) => titleRefused(words) },
   },
   types: {
     code: { // its text block is the code element in its pre; its title another
@@ -101,11 +170,15 @@ export default {
       // Copied with its title, its language when one was picked (not 自动识别) and the number its first
       // line shows, an excerpt numbered as in its file; a page export writes its title too. Its page.mjs
       // makes it again.
+      // Its title row shown or not (showTitle: false for doc-code--notitle or a block of no title) and its long lines
+      // scrolled (wrap: false for its file's doc-code--nowrap, never the reader's) go with it: a Markdown fence's
+      // showtitle=false and wrap=false (src/shared/code-fence.mjs).
       clipboard: {
         kind: "code", claims: ".doc-code",
         read(unit, { plain }) {
           const code = unit.querySelector("pre code") ?? unit.querySelector("pre");
-          return { title: plain(unit.querySelector(":scope > .doc-code-title")), language: unit.getAttribute(LANGUAGE) ?? "", lines: (code?.textContent ?? "").replace(/\n$/, "").split("\n") };
+          const title = unit.querySelector(":scope > .doc-code-title");
+          return { title: plain(title), language: unit.getAttribute(LANGUAGE) ?? "", lines: (code?.textContent ?? "").replace(/\n$/, "").split("\n"), showTitle: Boolean(title) && !unit.classList.contains(NOTITLE), wrap: !unit.classList.contains(NOWRAP) };
         },
         describe(node, { page, plain }) {
           if (!node.matches(".doc-code")) return undefined;
@@ -113,10 +186,13 @@ export default {
           const title = plain(node.querySelector(":scope > .doc-code-title"));
           const language = codeLanguage(node);
           const first = lineStart(node.getAttribute(LINE_START));
-          return text === null ? null : { type: "code", text, ...(title ? { title } : {}), ...(language ? { language } : {}), ...(first ? { lineStart: first } : {}) };
+          const shown = Boolean(node.querySelector(":scope > .doc-code-title")) && !node.classList.contains(NOTITLE);
+          return text === null ? null : { type: "code", text, ...(title ? { title } : {}), ...(language ? { language } : {}), ...(first ? { lineStart: first } : {}),
+            ...(shown ? {} : { showTitle: false }), ...(node.classList.contains(NOWRAP) ? { wrap: false } : {}) };
         },
         check: (block, { string }) => string(block.text) && (block.title === undefined || string(block.title, 200)) && (block.language === undefined || (string(block.language) && COPIED_LANGUAGE.test(block.language)))
-          && (block.lineStart === undefined || (Number.isInteger(block.lineStart) && lineStart(String(block.lineStart)) === block.lineStart)),
+          && (block.lineStart === undefined || (Number.isInteger(block.lineStart) && lineStart(String(block.lineStart)) === block.lineStart))
+          && (block.showTitle === undefined || block.showTitle === false) && (block.wrap === undefined || block.wrap === false),
         text: (block) => block.text.split("\n").map(escapeText),
       },
       // What the save engines need of it (core.mjs nodeOf, convertedUnits): its text (the code
@@ -140,8 +216,36 @@ export default {
       hint: "```", markdown: [{ match: /^```$/, alone: true }], words: "代码块 代码 daimakuai daima dmk dm code pre",
       glance: { row: 7, name: "代码块", write: "`<pre data-title=\"…\"><code class=\"language-…\">`", after: "`div.doc-code[data-language]`", rule: "Text and lists" },
     },
+    // 可视化块 (0.5.2, md-visual-blocks §4.3): a code block of the language gallery, made by the "/" menu and 在下方新建 as an
+    // empty block standing for an empty one (fresh: no text carried in), right after 代码块 among 高级区块. No type of its own in the
+    // file or the save: its page.mjs `make` makes a code block (data-ge-type="code") of data-language="gallery", its source shown
+    // (VIEW_VISUAL) and the caret in its code; a Markdown page writes it ```gallery. The kit draws what its code says
+    // (src/render/kit/visual.js); `isVisualBlock` below tells one.
+    visual: {
+      menu: ["advanced", 17.5], fresh: 3.5,
+      tag: "div", className: "doc-code", kind: "code", inside: "code",
+      empty: true,
+      label: t("可视化块"), icon: VISUAL_ICON, words: "可视化块 可视化 keshihuakuai keshihua kshk ksh visual gallery html svg",
+    },
   },
 };
+
+// ---------- 可视化块 ----------
+
+// The language of a 可视化块 (0.5.2): its data-language, any case (a Markdown fence's word as written): src/shared/code-languages.mjs.
+export { VISUAL_LANGUAGE };
+
+/** Whether a code block's language is a 可视化块's (whatever its code says). */
+export const visualLanguageOf = (block) => visualLanguage(block?.getAttribute?.(LANGUAGE) ?? "");
+
+/**
+ * Whether a block is a 可视化块: a code block (div.doc-code) of the language gallery whose code is one to draw (empty, or its first
+ * character but white space "<": src/shared/visual/safe.mjs isVisualSource, which the kit reads too; anything else, say another
+ * tool's YAML in a ```gallery fence, stays code), its code
+ * read however the page holds it (codeTextOf: opened for editing, drawn by the kit, or as served). The kit's DocCode.isVisual says the
+ * same of a block whose code is not open.
+ */
+export const isVisualBlock = (block) => Boolean(block?.matches?.(".doc-code")) && visualLanguageOf(block) && isVisualSource(codeTextOf(block));
 
 // ---------- the text model ----------
 // A code block's text block is plain text with its line breaks. While edited it ends with one
@@ -199,7 +303,8 @@ export const linesOf = (host) => [...host.children].filter((node) => node.classL
  * column under the block's own fold arrow for the arrows of the lines that start a structure
  * (ge-code-fold). Its numbers start where the block says (data-line-start, as the kit's: an
  * excerpt numbered as in its file), else at 1. The block's folded lines (data-folded-lines, counted
- * in the block from 1) follow its lines'. No numbers when the block hides them (the column stays).
+ * in the block from 1) follow its lines': the reader's (code-view.mjs data-ge-view-lines, never the file's data-folded-lines,
+ * which a block keeps as its author wrote it). No numbers when the block hides them (the column stays).
  * Kept in step as the code's width changes (a window, a column resized).
  */
 export function syncGutter(host) {
@@ -212,7 +317,7 @@ export function syncGutter(host) {
   const lines = linesOf(host);
   if (block && lines.length > 0) {
     const folded = lines.flatMap((line, index) => line.classList.contains(`${LINE}--folded`) ? [index + 1] : []).join(" ");
-    if ((block.getAttribute(FOLDED_LINES) ?? "") !== folded) folded ? block.setAttribute(FOLDED_LINES, folded) : block.removeAttribute(FOLDED_LINES);
+    if (codeLinesNow(block) !== folded) setCodeView(block, { lines: folded });
   }
   let gutter = pre.querySelector(":scope > .ge-code-gutter");
   if (!gutter) {
@@ -221,7 +326,7 @@ export function syncGutter(host) {
     for (const [name, value] of [["aria-hidden", "true"], ["contenteditable", "false"], ["data-doc-dev", ""]]) gutter.setAttribute(name, value);
     pre.prepend(gutter);
   }
-  const wraps = !block?.classList.contains(NOWRAP);
+  const wraps = !block || codeWrapsNow(block);
   const height = lineHeight(host);
   let rows;
   if (lines.length > 0) {
@@ -348,3 +453,15 @@ export function codeFolded(node) {
 export const isCode = (host) => host?.getAttribute("data-ge-kind") === "code";
 export const codePre = (block) => block?.querySelector(CODE.pre) ?? null;
 export const codeTitle = (block) => block?.querySelector(CODE.title) ?? null;
+
+/**
+ * What the status line says of a code block's title of `words` on this page, or null: on a Markdown page what its fence's
+ * title="…" cannot hold (src/shared/code-fence.mjs titleRefusal), typed (page.mjs) or pasted (the host's `refuses`).
+ */
+export function titleRefused(words) {
+  if (pageProfile()?.name !== "markdown") return null;
+  const why = titleRefusal(words);
+  if (why === "backtick") return t("Markdown 的代码块标题里不能有反引号");
+  if (why === "quotes") return t("Markdown 的代码块标题里不能同时有单引号和双引号");
+  return null;
+}

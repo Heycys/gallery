@@ -109,7 +109,7 @@ try {
   assert.ok(port, `a free port in ${low}-${high}`);
   const mine = path.join(root, "我的文档"), data = path.join(root, "data folder");
   const childEnv = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: path.join(root, "assets"), GALLERY_SYSTEM_TRASH: path.join(root, "trash"), GALLERY_CACHE_DIR: path.join(root, "cache"),
-    GALLERY_NO_BROWSER: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_PORT: String(port) };
+    GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_PORT: String(port) };
   const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
   const gallery = async (...args) => {
     try {

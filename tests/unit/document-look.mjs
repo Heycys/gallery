@@ -196,7 +196,7 @@ for (const size of LOOK.size.slice(1)) {
 assert.ok(css.includes(`:root[data-doc-font="serif"] { --doc-sans-font: ${values.get("--doc-font")}; --doc-font: ${SERIF_FONT}; }`), "衬线体: the serif, the sans kept as --doc-sans-font");
 assert.ok(css.includes(`:root[data-doc-font="mixed"] { --doc-heading-font: ${SERIF_FONT}; }`));
 assert.ok(tokensCss.includes(':root[data-doc-font="serif"] :is(.doc-display, .doc-code-language, .doc-diff-stats) { --doc-font: var(--doc-sans-font); font-family: var(--doc-font); }'), "the kit's controls keep the sans");
-assert.ok(tokensCss.includes(':where(:root[data-doc-font="mixed"] :is(.doc-title, h1, h2, h3, h4)) { font-family: var(--doc-heading-font); }'), "混合体's headings, of no weight");
+assert.ok(tokensCss.includes(':where(:root[data-doc-font="mixed"] :is(.doc-title, h1, h2, h3, h4, [data-md-page] h5, [data-md-page] h6)) { font-family: var(--doc-heading-font); }'), "混合体's headings (a Markdown page's fifth and sixth levels too), of no weight");
 assert.ok(!/@import|url\(/.test(SERIF_FONT), "the serif is the system's: nothing to download");
 assert.ok(!css.includes("data-doc-width"), "全宽 has no rule of the look's: the kit's own (page.css) is the one way to be wide");
 const pageCss = fs.readFileSync(path.join(projectRoot, "src/render/kit/styles/page.css"), "utf8");

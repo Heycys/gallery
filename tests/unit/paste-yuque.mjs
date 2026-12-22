@@ -134,7 +134,8 @@ assert.equal(find(toolbar, "常规文字").html, find(selectAll, "常规文字")
 assert.deepEqual(toolbar.find((b) => b.type === "callout"), selectAll.find((b) => b.type === "callout"), ":::info a callout as ⌘A ⌘C's");
 assert.equal(find(toolbar, "行内公式").html, find(selectAll, "行内公式").html, "$ … $ with spaces inside a formula");
 assert.deepEqual(toolbar.find((b) => b.type === "math"), selectAll.find((b) => b.type === "math"), "one alone on its line a formula block");
-assert.deepEqual(toolbar.filter((b) => b.type === "code"), codes, "fenced code as ⌘A ⌘C's");
+assert.deepEqual(toolbar.filter((b) => b.type === "code"), codes.map((block) => ({ ...block, showTitle: false })),
+  "the same code and language as ⌘A ⌘C, with the title row hidden for a Markdown fence without a title");
 const [mdTable, mdMerged] = toolbar.filter((b) => b.type === "table");
 assert.deepEqual([mdTable.rows, mdTable.looks], [table.rows, table.looks], "a | written in a cell kept in it (the row's cells past the header's joined), the delimiter row's alignments");
 assert.deepEqual(mdMerged.rows, [["<strong>两天采样记录</strong>", "", "备注"], ["窗边", "周一", "晴<br>下午有风"], ["", "周二", "阴"]], "merged cells as its Markdown has them: empty cells, <br/> a line break");

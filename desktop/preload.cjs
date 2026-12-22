@@ -186,17 +186,20 @@ const windowTabs = {
   },
 };
 
-// ---- FA5: 设置 › 默认打开方式… (desktop/main/assoc.cjs; docs/desktop.md "Opening files from the system") ---------------------------------
-// What the system offers Gallery for, and a way to its settings page where the person makes it the default. Added alongside apiVersion 1
-// (the workbench asks for each by name). Nothing the page sends is more than the language its card speaks; the main process checks who asks.
+// ---- FA5, 0.5.2: 设置 › 文件关联 (desktop/main/assoc.cjs; docs/desktop.md "Opening files from the system") ---------------------------------
+// What the system opens Gallery's kinds of files with now, whether it offers Gallery for them, and a way to its settings page where the
+// person makes Gallery the default. Added alongside apiVersion 1 (the workbench asks for each by name). Nothing the page sends is more
+// than the language its page speaks and the file its active tab shows; the main process checks who asks.
 const fileAssociation = {
   /**
-   * Resolves to { platform, registered: true | false | null, types: [{ ext, name }], canOpenSettings }: whether this app is among the
-   * programs the system offers for Gallery's files (the installer's registration on Windows, the package's Info.plist on macOS; false
-   * for an app run from source), the files, each type named in `language` ("zh" or "en"), and whether there is a settings page to open.
-   * Only reads. Null when the main process does not answer.
+   * Resolves to { platform, registered: true | false | null, types: [{ ext, name, icon }], canOpenSettings, defaults }: whether this app
+   * is among the programs the system offers for Gallery's files (the installer's registration on Windows, the package's Info.plist on
+   * macOS; false for an app run from source), the files, each type named in `language` ("zh" or "en"), whether there is a settings
+   * page to open, and what the system opens each extension with now (`defaults`: { ok, exts: { [ext]: { type, app: { name, gallery } |
+   * null, offered } }, file }, null where nothing is asked). `file`, a whole path (macOS only: the app that opens that very file, which
+   * may be its own choice). Only reads. Null when the main process does not answer.
    */
-  fileTypes: (language) => ipcRenderer.invoke("desktop:file-types", typeof language === "string" ? language.slice(0, 16) : "").then((answer) => (answer && typeof answer === "object" ? answer : null), () => null),
+  fileTypes: (language, file) => ipcRenderer.invoke("desktop:file-types", typeof language === "string" ? language.slice(0, 16) : "", typeof file === "string" ? file.slice(0, 4096) : null).then((answer) => (answer && typeof answer === "object" ? answer : null), () => null),
   /**
    * Opens the system's Settings page that lists Gallery's file types (Windows: 设置 › 应用 › 默认应用 for Gallery), where the person
    * makes Gallery the default for any of them; Gallery changes no default itself. Resolves to whether the page was handed over (false:
@@ -221,6 +224,61 @@ const importPaths = {
   },
 };
 
+// ---- 0.5.2: the small window, a tab moved to another window (desktop/main/windows.cjs; docs/desktop.md "The small window") -------
+// Added with apiVersion 3, alongside the rest (nothing above changed; the workbench asks for each by name, and does as before where
+// one is missing). The window's kind is the main process's, given as it made the window (--gallery-window): the page cannot change it.
+// An address the page gives is the workbench's own on the server or nothing (the main process checks it: rules.cjs workbenchAddress).
+const asAddress = (address) => (typeof address === "string" ? address.slice(0, 8193) : "");
+const asPoint = (at) => (at && typeof at === "object" ? { x: Number(at.x), y: Number(at.y) } : null);
+const windowKinds = {
+  /** "main" (a window with the sidebar) or "mini" (the small window the system's files open in when 设置 says so). */
+  windowKind: said("gallery-window") === "mini" ? "mini" : "main",
+  /**
+   * Opens a main window of its own on `address` (the workbench's own on the server: its origin, the path /, its ?… and #…), made by
+   * the app with nothing of this page's (no opener, an empty session storage). `at` ({ x, y }: the page's screenX and screenY, a tab let
+   * go there) is where it opens (on a screen whatever the point); without it, as a window a page opens. Resolves to whether it was made
+   * (false: another address, asked again within half a second, or 20 Gallery windows open).
+   */
+  openWindow: (address, at) => ipcRenderer.invoke("desktop:open-window", asAddress(address), asPoint(at)).then((answer) => answer === true, () => false),
+  /**
+   * Shows `address` (as openWindow's) in the main window: the one most recently used; none open, the last one closed opened again with
+   * its tabs, else a new one; given as a file is (a tab where the workbench listens, onOpenAddress), the window brought forward.
+   * Resolves to whether it was given.
+   */
+  toMainWindow: (address) => ipcRenderer.invoke("desktop:to-main", asAddress(address)).then((answer) => answer === true, () => false),
+  /** Closes this window as its close button does (the page is asked first: onPrepareClose). */
+  closeWindow: () => {
+    ipcRenderer.send("desktop:close-window");
+  },
+  /** Resolves to where the files the system hands over open: "tab" (a tab of the main window) or "mini" (the small window). */
+  openedFiles: () => ipcRenderer.invoke("desktop:opened-files").then((answer) => (answer === "mini" ? "mini" : "tab"), () => "tab"),
+  /** Sets it ("tab" or "mini"; anything else is refused), kept by the app for its next starts. Resolves to whether it was set. */
+  setOpenedFiles: (way) => ipcRenderer.invoke("desktop:set-opened-files", way === "mini" || way === "tab" ? way : "").then((answer) => answer === true, () => false),
+};
+
+// ---- 0.5.2: files dragged out of the window (desktop/main/drag-out.cjs; docs/desktop.md "Dragging files out") ---------------------
+// Added with apiVersion 4, alongside the rest (nothing above changed; the workbench asks for both by name and, where one is missing,
+// does as in a browser: a row dragged out of the window fades and nothing leaves). The page gives paths alone; the main process
+// checks each against the registered folders and starts the system's drag only while the left button is held in this window.
+const MOST_DRAGGED = 500;
+const fileDrags = {
+  /**
+   * As a drag of the sidebar starts: the whole paths of what it carries (at most 500, each at most 4096 characters) checked for a drag
+   * out of the window. Resolves to { id, paths } (the real paths the system's drag will carry, kept 60 s) or { refused, name? }
+   * (why, and the last name of the path refused); null when the main process does not answer.
+   */
+  prepareFileDrag: (paths) => {
+    const given = Array.isArray(paths) ? paths.slice(0, MOST_DRAGGED + 1).map((each) => (typeof each === "string" ? each.slice(0, 4097) : "")) : [];
+    return ipcRenderer.invoke("desktop:prepare-file-drag", given).then((answer) => (answer && typeof answer === "object" ? answer : null), () => null);
+  },
+  /**
+   * As the pointer leaves the window with the button held: the system's drag of what prepareFileDrag checked (its `id`). Resolves to
+   * { ended: true } once it is over (Windows), { started: true } as it starts (macOS), or { refused } when it did not start; null when
+   * the main process does not answer.
+   */
+  startFileDrag: (id) => ipcRenderer.invoke("desktop:start-file-drag", typeof id === "string" ? id.slice(0, 64) : "").then((answer) => (answer && typeof answer === "object" ? answer : null), () => null),
+};
+
 if (!opaque) contextBridge.exposeInMainWorld("galleryDesktop", {
   ...desktopFiles, // D5
   ...importPaths, // import-pictures
@@ -228,8 +286,10 @@ if (!opaque) contextBridge.exposeInMainWorld("galleryDesktop", {
   ...frame, // the title bar
   ...windowTabs, // TB8
   ...fileAssociation, // FA5
-  /** The shape of this interface: 1 is the first (0.5.0). Only ever raised, as functions are added. */
-  apiVersion: 2,
+  ...windowKinds, // 0.5.2's windows
+  ...fileDrags, // 0.5.2's drag out
+  /** The shape of this interface: 1 is the first (0.5.0), 2 added skillCommand, 3 the windows' six (0.5.2), 4 the drag out's two (0.5.2). Only ever raised, as functions are added. */
+  apiVersion: 4,
   /** The installed app supplies a command string for the clipboard, never a shell execution API. */
   skillCommand: () => ipcRenderer.invoke("desktop:skill-command").then(value => typeof value === "string" ? value : null, () => null),
   /** The desktop app's own version (the server's may be newer: GET /__gallery/about says that one). */

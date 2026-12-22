@@ -2,7 +2,7 @@ import { showAlternate } from "../menu-alternate.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { addByCommand } from "./folder-sidebar.mjs";
-import { askedOf, bySide, doc, keysIn, move, opened, origin, panes, pressAtEnd, say, shots, state } from "./split-view-nav.mjs";
+import { askedOf, bySide, doc, keysIn, move, opened, origin, panes, pressAtEnd, pressClose, say, shots, state } from "./split-view-nav.mjs";
 
 // One file in two panes (SV6 of the split view's plan: src/workbench/app/state/splitNav.ts openToSide, navigation.ts goTo's
 // sideBySide and ownIntent, split.ts reconcile, features/topbar/sideFaces.ts, state/splitHand.ts; the pages' side: text-view/gate.mjs,
@@ -10,7 +10,7 @@ import { askedOf, bySide, doc, keysIn, move, opened, origin, panes, pressAtEnd, 
 // file twice", "Split view, the writer follows the focus"). A browser told it is the desktop app's window (split-view-nav.mjs fakeDesktop).
 // splitSameFileGate:
 //   - a Markdown document, 更多 › 在右侧打开源码: its source in the right pane, the focus there; the document view's page stays (not
-//     loaded again, never asked to leave), a plain bar in each pane; the source writes (`edit`, can be typed in), the document view
+//     loaded again, never asked to leave), a strip of the one tab in each pane's bar (plain bars until 0.5.2); the source writes (`edit`, can be typed in), the document view
 //     follows (its root's data-split-role), no line on either page; words typed in the document view are in the file and the source shows
 //     them (it follows now);
 //   - another file opened in the focus pane: its own tab, source dismissed, the original view retained in the previous tab;
@@ -131,6 +131,42 @@ export async function splitSourceClose(t, helpers) {
   t.check(Boolean(await faceFrame(t, waitFor, "b", id)) && (await state(t)).other?.slug === second && await origin(secondFrame) === secondOrigin, "exit keeps the unrelated pane intact");
 }
 
+// splitCloseLastSame (排查记录 5.3, 0.5.2): one file in both panes (the document view and its source, one tab in the window): each pane's top bar
+// is a strip of that one tab with its ×, and the × closes that side, as 关闭这一侧 does (the window keeps its one tab: closeTab never closes the last
+// one). The source's ×: the source goes, the document view alone (its page the same, not asked to leave, the address no longer the source's); again
+// with the × of the document view's side: the split ended, one pane, the tab kept.
+export async function splitCloseLastSame(t, helpers) {
+  const { waitFor } = helpers;
+  const f = await opened(t, helpers, "close-last-same", { "甲.md": doc("甲", "原文。") });
+  if (!f) return;
+  const id = f.ids["甲.md"], slug = f.entries["甲.md"];
+  const original = await origin(f.a);
+  const pair = async (label) => {
+    t.check(await move(t, "openToSide", { kind: "document", slug, face: "source" }), `${label}: the source opened to the side`);
+    const source = await faceFrame(t, waitFor, "b", id, "source");
+    t.check(Boolean(source), `${label}: the source shown in b`);
+    const now = await state(t);
+    t.check(now.other?.slug === slug && say(now.tabs) === say([slug]) && now.bars.length === 2 && now.bars.every((bar) => !bar.plain && bar.tabs.length === 1 && bar.close),
+      `${label}: one tab, a strip of it with its × in each pane's bar`, say(now));
+    return source;
+  };
+  if (!(await pair("first"))) return;
+  t.check(await pressClose(t, "b"), "the × of the source's strip pressed");
+  t.check(await waitFor(t, async () => {
+    const now = await state(t);
+    return !now.other && say(now.tabs) === say([slug]) && now.current === slug && !now.hash.includes("?view=") && (await panes(t)).length === 1;
+  }, 8000), "the split ended: the document view alone, the one tab kept, the address the document's", say(await state(t)));
+  t.check((await origin(f.a)) === original, "the document view's page the same one, not loaded again", say({ original, now: await origin(f.a), asked: await askedOf(f.a) }));
+  t.check((await state(t)).bars.every((bar) => bar.plain), "one pane with one tab: the plain bar again", say((await state(t)).bars));
+
+  if (!(await pair("second"))) return;
+  t.check(await pressClose(t, "a"), "the × of the document view's strip pressed");
+  t.check(await waitFor(t, async () => {
+    const now = await state(t);
+    return !now.other && now.tabs.length === 1 && (await panes(t)).length === 1;
+  }, 8000), "the split ended: one pane, the tab kept", say(await state(t)));
+}
+
 export async function splitSameFileGate(t, helpers) {
   const { waitFor } = helpers;
   const people = "名字,年龄\n甲,30\n乙,40\n";
@@ -153,7 +189,7 @@ export async function splitSameFileGate(t, helpers) {
   const source = await faceFrame(t, waitFor, "b", f.ids["甲.md"], "source");
   if (!source) return void t.check(false, "甲's source shown in pane b");
   let now = await state(t);
-  t.check(now.focus === "b" && now.other?.pane === "a" && now.other.slug === 甲 && now.current === 甲 && say(now.tabs) === say([甲]) && now.drawn.length === 0 && now.bars.length === 2 && now.bars.every(bar => bar.plain), "the source the focus pane, the document view the other, one tab with two plain bars", say(now));
+  t.check(now.focus === "b" && now.other?.pane === "a" && now.other.slug === 甲 && now.current === 甲 && say(now.tabs) === say([甲]) && now.drawn.length === 2 && now.bars.length === 2 && now.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close), "the source the focus pane, the document view the other, one tab with a strip of it in each bar", say(now));
   t.check(/\?view=source/.test(now.hash), "the address the source's", now.hash);
   t.check(await waitFor(t, async () => (await gateOf(source)) === "edit" && (await roleOf(source)) === "write", 6000), "the source writes: the focus is there", say([await gateOf(source), await roleOf(source)]));
   t.check(await waitFor(t, async () => (await roleOf(f.a)) === "follow", 6000), "the document view follows", String(await roleOf(f.a)));

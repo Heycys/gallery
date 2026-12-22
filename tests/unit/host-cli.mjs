@@ -36,7 +36,7 @@ try {
   const assets = path.join(root, "uassets");
   const mine = path.join(root, "我的文档");
   const childEnv = (extra = {}) => {
-    const env = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "utrash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", ...extra };
+    const env = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, "utrash"), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PREVIEW: "", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_LANGUAGE: "zh", ...extra };
     delete env.GALLERY_UNIFIED;
     delete env.GALLERY_WORKSPACE;
     return env;

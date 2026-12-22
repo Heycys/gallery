@@ -121,8 +121,9 @@ function checkFile(file, { platform = process.platform, lstat = fs.lstatSync, re
 }
 
 /**
- * The opener: `server` (server.cjs's: ensure, run), `serverOrigin()`, `show(address, window, { first })` (the window that shows the
- * address a file opened at, `first` the first of the batch: index.cjs), `tell(lines, window)` (says what was not opened), `words`, `log`.
+ * The opener: `server` (server.cjs's: ensure, run), `serverOrigin()`, `show(address, window, { first, fileId, find, how })` (the window
+ * that shows the address a file opened at, `first` the first of the batch, `how` the way it came, which decides for the system's files
+ * whether they go to the small window: index.cjs, windows.cjs routeOf), `tell(lines, window)` (says what was not opened), `words`, `log`.
  * open(paths, { window, how }): each path checked and opened, in turn, one batch after another.
  */
 function createOpener({ server, serverOrigin, show, tell, words, log, platform = process.platform, check = (file) => checkFile(file, { platform }) }) {
@@ -177,7 +178,7 @@ function createOpener({ server, serverOrigin, show, tell, words, log, platform =
       log(`open (${how}): ${file} opened (${opened.format ?? "?"}) in ${Date.now() - t} ms`);
       // All in the window they came to (the one dropped on, else the one in front): as tabs where its page opens addresses as tabs
       // (TB8), else the first as the window's address and each other in a window of its own (index.cjs showAddress).
-      show(opened.address, window, { first, fileId: opened.fileId, find });
+      show(opened.address, window, { first, fileId: opened.fileId, find, how });
       first = false;
     }
     if (lines.length) tell(lines, window);

@@ -8,9 +8,11 @@ import { choose, type DialogAction } from '../../components/Dialog';
 import { openMenu } from '../../components/Popover';
 import type { MenuEntry } from '../../components/Menu';
 import { createStore } from '../../lib/store';
+import { documentsApi, routeDocument, type DocumentRoute } from './documents';
 
 type Slot = 'topbar-end' | 'sidebar-footer';
-export interface ExtensionRoute { kind: string; ws: string | null; slug: string | null; link: string; title: string }
+/** document（0.5.2）：打开的是本地文件夹里的文档、单独打开的文件时，它的引用（documents.ts routeDocument），别的是 null */
+export interface ExtensionRoute { kind: string; ws: string | null; slug: string | null; link: string; title: string; document: DocumentRoute | null }
 /** A setting an extension.json declares (shared/extension-settings.mjs): only `boolean` is a type yet. */
 export interface ExtensionSetting { key: string; type: string; label: string; help?: string; default?: unknown }
 export type ExtensionSettingValues = Readonly<Record<string, unknown>>;
@@ -25,6 +27,8 @@ export interface ExtensionCapability {
 // What activate(api) receives: the only way an extension's script reaches the workbench (there is no
 // global; a module that exports no activate is an extension error, reported as any other).
 interface ExtensionAPI {
+  /** 2 from 0.5.2 (documents, notes, selection below); absent before. */
+  readonly version: number;
   slot(name: Slot): HTMLElement;
   onRoute(callback: (route: ExtensionRoute) => void): () => void;
   token(): Promise<string>;
@@ -39,6 +43,10 @@ interface ExtensionAPI {
   toast(message: string, options?: { tone?: 'info' | 'error'; action?: { label: string; run: () => void } }): void;
   confirm(options: { title: string; message?: string; actions: DialogAction[]; cancelId?: string }): Promise<string>;
   menu(anchor: HTMLElement, entries: MenuEntry[]): void;
+  /** 0.5.2 (documents.ts): what a reference names, the documents listed, an export; a document's notes; the focused pane's selection. */
+  readonly documents: ReturnType<typeof documentsApi>['documents'];
+  readonly notes: ReturnType<typeof documentsApi>['notes'];
+  readonly selection: ReturnType<typeof documentsApi>['selection'];
 }
 
 const slots = new Map<Slot, HTMLElement>();
@@ -57,7 +65,8 @@ const route = (): ExtensionRoute => {
   const owner = current ? projectItem(current.slug) : null;
   const title = !current ? '' : current.kind === 'page' ? ws.pages.find(page => page.slug === current.slug)?.title
     : current.kind === 'extension' ? extensionEntry(current.slug)?.entry.title : ws.reports[current.slug]?.title;
-  return { kind: current?.kind ?? 'home', ws: owner?.ws ?? null, slug: owner?.slug ?? current?.slug ?? null, link: location.href, title: title ?? '' };
+  const document = current?.kind === 'document' ? routeDocument(current.slug, ws.reports[current.slug]?.format) : null;
+  return { kind: current?.kind ?? 'home', ws: owner?.ws ?? null, slug: owner?.slug ?? current?.slug ?? null, link: location.href, title: title ?? '', document };
 };
 function onRoute(callback: (value: ExtensionRoute) => void) {
   let previous = '';
@@ -139,7 +148,10 @@ function load(item: ExtensionCapability) {
   if (!workbench || imports.has(item.id)) return;
   const entry: Loaded = { revision: item.manifest!.revision, style: null, owners: new Map(), cleanups: new Set(), active: true, settings: valuesOf(item), hearing: new Set() };
   const backend = new URL(`/__gallery/extensions/${encodeURIComponent(item.id)}/api/`, location.origin).href;
-  const api: ExtensionAPI = Object.freeze({ ...shared, backend,
+  // 0.5.2: its documents, notes and selection (documents.ts); a callback's error the extension's, an onChange cancelled with it.
+  const reads = documentsApi({ current: () => route().document, report: error => reportError(item.id, entry.revision, error),
+    hold: off => { if (!entry.active) { off(); return () => {}; } const cancel = () => { off(); entry.cleanups.delete(cancel); }; entry.cleanups.add(cancel); return cancel; } });
+  const api: ExtensionAPI = Object.freeze({ ...shared, ...reads, version: 2, backend,
     async fetch(path: string, init: RequestInit = {}) {
       const url = backendURL(backend, path), headers = new Headers(init.headers);
       headers.set('X-Gallery-Token', await editToken());

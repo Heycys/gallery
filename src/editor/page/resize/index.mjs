@@ -1,7 +1,7 @@
 import { Z } from "../../../shared/layers.mjs";
 import { SPAN } from "../../../shared/media.mjs";
 import { CENTERED } from "../../components/figure/index.mjs";
-import { RESIZABLE, RESIZABLE_AT, SIZES, UNIT_FEATURES } from "../../components/registry.mjs";
+import { READER_HEIGHTS, RESIZABLE, RESIZABLE_AT, SIZES, UNIT_FEATURES } from "../../components/registry.mjs";
 import { scrollHeight } from "../../components/table/index.mjs";
 import { areaOf, inBody, wideTable } from "../../../shared/table-across.mjs";
 import { cancelOnEscape, endsGesture, gestureLock } from "../gesture.mjs";
@@ -27,7 +27,9 @@ import { allows } from "../profile.mjs";
 // are resized by the gaps between them: columns/.)
 // A table of a dozen rows or fewer has no bottom edge to drag. A code block's bottom edge sets the
 // height of its frame: shorter than its code, the code scrolls inside it, and the edge snaps to the
-// height that shows all of it (no height of its own). Letting go where the drag started changes
+// height that shows all of it (no height of its own). That height is the reader's (0.5.2, 03 §4: a
+// reading state, its unit's `readerHeight`, src/shared/code-view.mjs): no undo step, never saved, on
+// every page (a Markdown document's too), over a height its file sets, which stays as it is. Letting go where the drag started changes
 // nothing. Anything that ends the press another way (the capture lost, the window losing the
 // focus, the page hidden) cancels it; the lines belong to the drag (overlays.mjs), and the notice it
 // put up goes with it. Snapping takes the edge within SNAP (6px) of a place, little enough that a
@@ -82,7 +84,9 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
     return [...(scope?.querySelectorAll(RESIZABLE_AT) ?? [])];
   });
   // One of them the reader can reach now: visible, of a kind that resizes, not folded or inert.
-  const reachable = (node) => RESIZABLE.has(kindOf(node)) && node.getClientRects().length > 0 && !node.closest("[inert]") && !node.matches(".doc-code--folded");
+  const reachable = (node) => RESIZABLE.has(kindOf(node)) && node.getClientRects().length > 0 && !node.closest("[inert]") && !READER_HEIGHTS[kindOf(node)]?.hidden(node);
+  // A block's height as it is now: the reader's over its file's where it is the reader's (a code block's: `readerHeight`), else its size.
+  const heightNow = (node, kind) => (READER_HEIGHTS[kind] ? READER_HEIGHTS[kind].now(node) : sizeOf(node, heightOf(kind)));
 
   // Which edge of which block the pointer is on: the right one of a card or table, or the bottom
   // one of a table, a card with a chart or a code block that is (or may be) shorter than its code.
@@ -93,12 +97,12 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
       const near = x >= Math.min(rect.left, rect.right - GRAB.inside) && x <= rect.right + GRAB.outside && y >= Math.min(rect.top, rect.bottom - GRAB.inside) && y <= rect.bottom + GRAB.outside;
       if (!near || !reachable(node)) continue;
       const kind = kindOf(node);
-      if (!allows(UNIT_FEATURES[kind]?.sizes ?? "sizes")) continue; // no size set by dragging where the page's profile has none (a Markdown document's: a table's alone, by its own feature)
+      if (!READER_HEIGHTS[kind] && !allows(UNIT_FEATURES[kind]?.sizes ?? "sizes")) continue; // no size set by dragging where the page's profile has none (a Markdown document's: a table's alone, by its own feature); a height of the reader's is on every page
       if (kind !== "code" && !(kind === "table" && owns(node)) && y >= rect.top && y <= rect.bottom && x >= rect.right - GRAB.inside && x <= rect.right + GRAB.outside) return { node, axis: "x" };
       if (!(x >= rect.left && x <= rect.right && y >= rect.bottom - GRAB.inside && y <= rect.bottom + GRAB.outside)) continue;
       const code = kind === "code" ? codeOf(node) : null;
       const tall = kind === "table" ? !owns(node) && node.querySelectorAll(":scope > table > tbody > tr").length > SHORT
-        : kind === "code" ? Boolean(code) && (code.scrollHeight > heightRange(kind).min * 2 || sizeOf(node, heightOf(kind)) !== null) : plot(node);
+        : kind === "code" ? Boolean(code) && (code.scrollHeight > heightRange(kind).min * 2 || heightNow(node, kind) !== null) : plot(node);
       if (tall) return { node, axis: "y" };
     }
     return null;
@@ -249,7 +253,7 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
   function start(event, { node, axis }) {
     const kind = kindOf(node);
     const name = axis === "x" ? SPAN : heightOf(kind);
-    const before = sizeOf(node, name);
+    const before = axis === "y" ? heightNow(node, kind) : sizeOf(node, name);
     const rect = node.getBoundingClientRect();
     drag = {
       node, axis, kind, name, before, rect,
@@ -312,7 +316,9 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
     lines.forEach((line) => line.remove());
     if (told) settle(); // the size dragged to: what is said next (or nothing) replaces it
     setHover(null);
-    if (commit && result && look(node, { sizes: { [name]: result.value } }, null)) {
+    if (commit && result && READER_HEIGHTS[kind]) {
+      if (READER_HEIGHTS[kind].set(node, result.value)) say(t("已调整{0}{1}：{2}", ...what(kind, axis), result.label));
+    } else if (commit && result && look(node, { sizes: { [name]: result.value } }, null)) {
       say(t("已调整{0}{1}：{2} · Ctrl+Z 撤销", ...what(kind, axis), result.label));
       // Scrolled to its end, a table stays so: its new end shows at the frame's edge, ready for the
       // next drag (after tables.js has laid it out again, on the next frame).

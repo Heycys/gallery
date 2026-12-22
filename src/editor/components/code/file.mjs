@@ -4,7 +4,7 @@ import { hasClass } from "../../../shared/html-tree.mjs";
 import { CODE_HEIGHT, FOLDED_LINES, validFolded, validLanguage } from "./index.mjs";
 
 // 代码块 in report.html (the server's, source/): a code block made or converted on the page is
-// written as <div class="doc-code" data-language="…"><div class="doc-code-title">…</div><pre>
+// written as <div class="doc-code" data-language="…"> (its switches after the class: doc-code--notitle, --nowrap)<div class="doc-code-title">…</div><pre>
 // <code>…</code></pre></div>, its title plain text (empty: the kit shows 代码块), its code as it is
 // (escaped), its language (highlighting), the number its first line shows (a pasted copy of an
 // excerpt), the lines it has folded and its height (a frame it scrolls in) on the div.
@@ -56,7 +56,8 @@ export default {
   code: {
     fields: ["language", "folded", "height", "title", "lineStart"],
     check: validCode,
-    leaf: (spec, node, id) => codeHtml(spec, node.html, node.language, node.height, id, node.title, node.folded, node.lineStart),
+    // Its switches after the kit's class (TOGGLES: its title row hidden, its lines scrolled, folded), as a text block's color.
+    leaf: (spec, node, id) => codeHtml({ ...spec, className: [spec.className, ...(node.classes ?? [])].join(" ") }, node.html, node.language, node.height, id, node.title, node.folded, node.lineStart),
     written: writtenCode,
     attribute: codeAttribute,
   },

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
+import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // A local folder's Markdown edited on its page (docs/folders.md "Editing", stage P2a-1): the page is the editor's, its
@@ -533,6 +535,186 @@ export async function folderEditDeletedWhileHeld(t, context) {
   t.check((await cards()).length === 0 && (await t.state()) === "saved", "no card left, saved", `${JSON.stringify(await cards())} ${await t.state()}`);
 }
 
+// A paragraph the reader made and saved, deleted outside by a write after one that emptied the aligned run beside it (the
+// Markdown fuzz's seed 6 of 0.5.2, once its notes had 可视化块 in them): the page held by a card (the reader and a write outside
+// changing the same words of another paragraph, 同时改了同一处) takes neither write in. The first deletes the run's one
+// paragraph and leaves its two tags, `<div align="center">` and `</div>`, which the file's view reads as two HTML blocks the
+// page does not show yet; the revert check answers about it, the reader's paragraph standing beside them. The second deletes
+// the reader's paragraph: a card, 外部修改删掉了你这次新建的这一块, as for any block the page made that a write outside took out.
+// The two blocks stood beside it in the version the page last knew (its `seen`), no blocks that write put in its place
+// (source/commit.mjs replacedHere: before the fix they were taken for its replacement, no card, its words on the page alone
+// and in neither the file nor a card). 恢复我的: back in the file where it stood; 用文件里的 on the other card: the file's words
+// there, no card left, the page as the file.
+export async function folderEditDeletedBesideEmptied(t, context) {
+  const md = "# 计划\n\n第一段在这里。\n\n## 标题\n\n<div align=\"center\">\n\n居中的一段。\n\n</div>\n\n后面一段。\n";
+  const { file, root } = await openNotes(t, context, md);
+  const target = path.join(root, "edit.md");
+  const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((card) => card.firstChild?.textContent ?? ""));
+  const answer = (words, label) => t.page.evaluate(([words, label]) => {
+    const card = [...document.querySelectorAll(".ge-conflict")].find((each) => each.textContent.includes(words));
+    [...(card?.querySelectorAll("button") ?? [])].find((button) => button.textContent === label)?.click();
+  }, [words, label]);
+  await t.caret("标题", { where: "end" });
+  await t.press("Enter");
+  await t.type("读者新的一段");
+  await t.settle();
+  const saved = md.replace("## 标题\n\n", "## 标题\n\n读者新的一段\n\n");
+  t.check((await file()) === saved, "the reader's paragraph saved", await file());
+  // The reader and a write outside changing the same words: its card holds the page.
+  await t.offline();
+  await t.caret("第一段", { after: "在" });
+  await t.type("读者");
+  const changed = saved.replace("在这里", "在外面");
+  await fs.writeFile(target, changed);
+  await t.offline(false);
+  await t.combo("Control", "s");
+  await t.settle("held");
+  await t.sleep(1000); // every card the write raises, its checks done
+  t.check(JSON.stringify(await cards()) === JSON.stringify(["这一段你和外部修改同时改了同一处。"]), "one card: both changed the same words", JSON.stringify(await cards()));
+  // The run emptied: its paragraph deleted outside, its two tags left; the revert check answers about it.
+  const emptied = changed.replace("居中的一段。\n\n", "");
+  const asked = t.page.waitForResponse((response) => response.url().includes("/__gallery/edit/reverted"), { timeout: 15000 }).catch(() => null);
+  await fs.writeFile(target, emptied);
+  t.check((await asked) !== null, "the revert check asked of the write");
+  await t.sleep(1000);
+  t.check((await cards()).length === 1, "no card for the run's paragraph: the file's, the writer's to delete", JSON.stringify(await cards()));
+  // The reader's paragraph deleted outside: its card, its words on it.
+  const deleted = emptied.replace("读者新的一段\n\n", "");
+  await fs.writeFile(target, deleted);
+  await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length > 1, { timeout: 15000 }).catch(() => {});
+  t.check((await cards()).includes("外部修改删掉了你这次新建的这一块。"), "a card: the paragraph the reader made, deleted outside", JSON.stringify(await cards()));
+  t.check(await t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].some((card) => card.textContent.includes("读者新的一段"))), "its words on the card");
+  // 恢复我的 on it: back where it stood; 用文件里的 on the other.
+  await answer("读者新的一段", "恢复我的");
+  await t.settle("held");
+  t.check((await file()) === deleted.replace("## 标题\n\n", "## 标题\n\n读者新的一段\n\n"), "恢复我的: the reader's paragraph back where it stood", await file());
+  await answer("同时改了同一处", "用文件里的");
+  await t.settle();
+  await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length === 0 && document.querySelectorAll(".doc-md-raw").length === 2, { timeout: 15000 }).catch(() => {});
+  t.check((await file()) === deleted.replace("## 标题\n\n", "## 标题\n\n读者新的一段\n\n"), "用文件里的: the file's words kept", await file());
+  t.check((await cards()).length === 0, "no card left", JSON.stringify(await cards()));
+  const shown = await t.page.evaluate(() => [...document.querySelectorAll("main p, main h2, main .doc-md-raw")].map((node) => node.textContent.trim()).join("|"));
+  t.check(shown === "第一段在外面。|标题|读者新的一段|<div align=\"center\">|</div>|后面一段。", "the page as the file: the run's two tags shown", shown);
+}
+
+// The two writes of folderEditDeletedBesideEmptied, the page held as there, the reader typing on between them (052-md-align-loss's
+// review): two commits after the check of the emptying write, the first going over it (a check answers about its result), the
+// second not (the page's `seen` that commit's version, which the server never keeps). The paragraph the reader made is asked of
+// with the version the check last answered held it (autosave.mjs `keptWith`), never `seen`: the write from a fresh read that
+// deletes it, the reader's typing kept, raises its card (before, a version not kept, the page's place, no card). Then a write that
+// changes nothing of the reader's (a paragraph at the end): the card stays (before, the check after the card asked with the
+// version without the paragraph, its place the page's again, taken for replaced: the card withdrawn, the words nowhere once the
+// other card was answered). 恢复我的: back where it stood, the other write's paragraph kept; 用文件里的 on the other: no card left.
+export async function folderEditDeletedBesideEmptiedTyped(t, context) {
+  const md = "# 计划\n\n第一段在这里。\n\n## 标题\n\n<div align=\"center\">\n\n居中的一段。\n\n</div>\n\n后面一段。\n";
+  const { file, root } = await openNotes(t, context, md);
+  const target = path.join(root, "edit.md");
+  const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((card) => card.firstChild?.textContent ?? ""));
+  const answer = (words, label) => t.page.evaluate(([words, label]) => {
+    const card = [...document.querySelectorAll(".ge-conflict")].find((each) => each.textContent.includes(words));
+    [...(card?.querySelectorAll("button") ?? [])].find((button) => button.textContent === label)?.click();
+  }, [words, label]);
+  const checked = () => t.page.waitForResponse((response) => response.url().includes("/__gallery/edit/reverted"), { timeout: 15000 }).catch(() => null);
+  await t.caret("标题", { where: "end" });
+  await t.press("Enter");
+  await t.type("读者新的一段");
+  await t.settle();
+  const saved = md.replace("## 标题\n\n", "## 标题\n\n读者新的一段\n\n");
+  t.check((await file()) === saved, "the reader's paragraph saved", await file());
+  await t.offline();
+  await t.caret("第一段", { after: "在" });
+  await t.type("读者");
+  const changed = saved.replace("在这里", "在外面");
+  await fs.writeFile(target, changed);
+  await t.offline(false);
+  await t.combo("Control", "s");
+  await t.settle("held");
+  await t.sleep(1000);
+  t.check(JSON.stringify(await cards()) === JSON.stringify(["这一段你和外部修改同时改了同一处。"]), "one card: both changed the same words", JSON.stringify(await cards()));
+  const emptying = checked();
+  await fs.writeFile(target, changed.replace("居中的一段。\n\n", ""));
+  t.check((await emptying) !== null, "the revert check asked of the emptying write");
+  await t.sleep(1000);
+  // The reader types on: two commits.
+  await t.caret("后面一段", { where: "end" });
+  await t.type("甲");
+  await t.settle("held");
+  await t.sleep(1000);
+  await t.type("乙");
+  await t.settle("held");
+  await t.sleep(1000);
+  const typed = await file();
+  t.check(typed === changed.replace("居中的一段。\n\n", "").replace("后面一段。", "后面一段。甲乙"), "the reader's typing saved", typed);
+  // A write from a fresh read deletes the reader's paragraph: its card.
+  const deleted = typed.replace("读者新的一段\n\n", "");
+  await fs.writeFile(target, deleted);
+  await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length > 1, { timeout: 15000 }).catch(() => {});
+  t.check((await cards()).includes("外部修改删掉了你这次新建的这一块。"), "a card: the paragraph the reader made, deleted outside", JSON.stringify(await cards()));
+  // A write of nothing of the reader's: the card stays.
+  const added = `${deleted}\n末尾新加的一段。\n`;
+  const later = checked();
+  await fs.writeFile(target, added);
+  t.check((await later) !== null, "the revert check asked of the later write");
+  await t.sleep(1500);
+  t.check((await cards()).includes("外部修改删掉了你这次新建的这一块。"), "the card stays through a write of nothing of the reader's", JSON.stringify(await cards()));
+  t.check(await t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].some((card) => card.textContent.includes("读者新的一段"))), "its words on the card");
+  await answer("读者新的一段", "恢复我的");
+  await t.settle("held");
+  const back = `${typed}\n末尾新加的一段。\n`;
+  t.check((await file()) === back, "恢复我的: the reader's paragraph back where it stood, the later write's paragraph kept", await file());
+  await answer("同时改了同一处", "用文件里的");
+  await t.settle();
+  await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length === 0, { timeout: 15000 }).catch(() => {});
+  t.check((await cards()).length === 0, "no card left", JSON.stringify(await cards()));
+  t.check((await file()) === back, "用文件里的: the file as it was", await file());
+}
+
+// A paragraph the reader makes while the page is held (folderEditDeletedBesideEmptied's card), beside the run a write emptied, after
+// that write's check and another commit of the reader's (052-md-align-loss's review): the commit that makes it is not foreign, and
+// its version the server never keeps. A block placed while someone else's write is not taken in is asked of at once (autosave.mjs:
+// the check after such a commit), so a version a check answered about holds it (`keptWith`): the write from a fresh read that
+// deletes it raises its card (before, no card: the run's two tags new to the page where it stood). 恢复我的: back where it stood.
+export async function folderEditMadeBesideEmptied(t, context) {
+  const md = "# 计划\n\n第一段在这里。\n\n## 标题\n\n<div align=\"center\">\n\n居中的一段。\n\n</div>\n\n后面一段。\n";
+  const { file, root } = await openNotes(t, context, md);
+  const target = path.join(root, "edit.md");
+  const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".ge-conflict")].map((card) => card.firstChild?.textContent ?? ""));
+  await t.offline();
+  await t.caret("第一段", { after: "在" });
+  await t.type("读者");
+  const changed = md.replace("在这里", "在外面");
+  await fs.writeFile(target, changed);
+  await t.offline(false);
+  await t.combo("Control", "s");
+  await t.settle("held");
+  await t.sleep(1000);
+  t.check(JSON.stringify(await cards()) === JSON.stringify(["这一段你和外部修改同时改了同一处。"]), "one card: both changed the same words", JSON.stringify(await cards()));
+  const emptying = t.page.waitForResponse((response) => response.url().includes("/__gallery/edit/reverted"), { timeout: 15000 }).catch(() => null);
+  await fs.writeFile(target, changed.replace("居中的一段。\n\n", ""));
+  await emptying;
+  await t.sleep(1000);
+  await t.caret("后面一段", { where: "end" });
+  await t.type("甲");
+  await t.settle("held");
+  await t.sleep(1000);
+  await t.caret("标题", { where: "end" });
+  await t.press("Enter");
+  await t.type("读者新的一段");
+  await t.settle("held");
+  await t.sleep(1500);
+  const made = await file();
+  t.check(made === changed.replace("居中的一段。\n\n", "").replace("后面一段。", "后面一段。甲").replace("## 标题\n\n", "## 标题\n\n读者新的一段\n\n"), "the reader's paragraph saved under the heading", made);
+  await fs.writeFile(target, made.replace("读者新的一段\n\n", ""));
+  await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length > 1, { timeout: 15000 }).catch(() => {});
+  t.check((await cards()).includes("外部修改删掉了你这次新建的这一块。"), "a card: the paragraph the reader made, deleted outside", JSON.stringify(await cards()));
+  await t.page.evaluate(() => {
+    const card = [...document.querySelectorAll(".ge-conflict")].find((each) => each.textContent.includes("读者新的一段"));
+    [...(card?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "恢复我的")?.click();
+  });
+  await t.settle("held");
+  t.check((await file()) === made, "恢复我的: the reader's paragraph back where it stood", await file());
+}
+
 // An item Backspace at its start made a paragraph, the reader's words typed in it with that (one commit: the unit converted
 // whole, its words in what replaced it, never sent as a text), saved; an old copy puts the item back with its words of
 // before: a card holds the reader's saved words (the commits take a converted unit's text for one committed, commit.mjs
@@ -592,7 +774,8 @@ export async function folderEditCodeOldCopy(t, context) {
   await t.page.keyboard.press("Escape");
   await t.page.keyboard.press("Escape");
   await t.settle();
-  t.check((await file()) === "# 计划\n\n```\n文字一。甲\n文字二。乙\n```\n\n后面一段。\n", "one code block of the two, saved", await file());
+  // (A new code block shows its title row, empty: `title=""`, 0.5.2's notes 6.4.)
+  t.check((await file()) === "# 计划\n\n``` title=\"\"\n文字一。甲\n文字二。乙\n```\n\n后面一段。\n", "one code block of the two, saved", await file());
   await fs.writeFile(path.join(t.root, "notes", "edit.md"), md);
   await t.page.waitForFunction(() => document.querySelectorAll(".ge-conflict").length > 0, { timeout: 15000 }).catch(() => {});
   await t.sleep(1500); // every card the write raises
@@ -1236,11 +1419,13 @@ export async function folderMarkdownLooks(t, context) {
   const code = await page.evaluate(() => {
     const block = document.querySelector(".doc-code");
     const first = block.querySelector("pre").getBoundingClientRect();
-    return { title: Boolean(block.querySelector(".doc-code-title")), gap: Math.round(first.top - block.getBoundingClientRect().top) };
+    // Its title element there, hidden (doc-code--notitle: a fence of no title, 0.5.2's notes 6.4).
+    const title = block.querySelector(".doc-code-title");
+    return { title: Boolean(title) && getComputedStyle(title).display !== "none", gap: Math.round(first.top - block.getBoundingClientRect().top) };
   });
   t.check(!code.title && code.gap === 0, "no title: its code from its top edge", JSON.stringify(code));
-  // A GitHub alert: its handle by its title's line; its first paragraph's own by that paragraph.
-  const alert = await page.evaluate(() => { const node = document.querySelector("blockquote[data-md-alert]"); const rect = node.getBoundingClientRect(); const first = node.querySelector("p").getBoundingClientRect(); return { left: rect.left, top: rect.top, title: rect.top + 8 + 8, paragraph: (first.top + first.bottom) / 2 }; });
+  // A GitHub alert (a 提示块 of its type, 0.5.2): its handle by its title's line; its first paragraph's own by that paragraph.
+  const alert = await page.evaluate(() => { const node = document.querySelector(".doc-callout[data-callout]"); const rect = node.getBoundingClientRect(); const first = node.querySelector("p").getBoundingClientRect(); return { left: rect.left, top: rect.top, title: rect.top + 8 + 8, paragraph: (first.top + first.bottom) / 2 }; });
   const grip = () => page.evaluate(() => { const rect = document.querySelector(".ge-grip")?.getBoundingClientRect(); return rect?.height ? (rect.top + rect.bottom) / 2 : null; });
   await page.mouse.move(alert.left + 40, alert.top + 6);
   await t.sleep(300);
@@ -1252,7 +1437,7 @@ export async function folderMarkdownLooks(t, context) {
   t.check(onParagraph !== null && Math.abs(onParagraph - alert.paragraph) <= 2, "its first paragraph's own handle by that paragraph", JSON.stringify({ onParagraph, alert }));
   // What a quote and an alert hold: as close as a paragraph's lines (--doc-quote-gap: 4px), the title's line too.
   const gaps = await page.evaluate(() => {
-    const [alertNode, quote] = document.querySelectorAll("main > blockquote");
+    const [alertNode, quote] = document.querySelectorAll("main > .doc-callout, main > blockquote");
     const between = (block) => { const [a, b] = block.querySelectorAll(":scope > p"); return Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom); };
     return { alert: between(alertNode), quote: between(quote), title: getComputedStyle(alertNode, "::before").marginBottom };
   });
@@ -1295,7 +1480,7 @@ export async function folderMarkdownPictures(t, context) {
   };
   await select();
   const tools = await page.evaluate(() => [...document.querySelectorAll(".ge-media-bar .ge-media-tool")].filter((tool) => tool.style.display !== "none").map((tool) => tool.getAttribute("aria-label")));
-  t.check(JSON.stringify(tools) === JSON.stringify(["对齐方式", "展开", "更多"]) && (await page.$$(".ge-image-grip")).length === 4, "a click on it: a Gallery image's toolbar but its caption, and four grips", JSON.stringify(tools));
+  t.check(JSON.stringify(tools) === JSON.stringify(["对齐方式", "标题", "展开", "更多"]) && (await page.$$(".ge-image-grip")).length === 4, "a click on it: a Gallery image's toolbar (its caption since 052-md-image), and four grips", JSON.stringify(tools));
 
   // 对齐方式: at the right, its wrapper's align alone changed.
   await page.evaluate(() => document.querySelector('.ge-media-tool[aria-label="对齐方式"]').click());
@@ -1340,4 +1525,258 @@ export async function folderMarkdownPictures(t, context) {
   t.check((await file()) === text, "the stand-ins: nothing of them written", await file());
   const after = await fingerprint(root);
   t.check(Object.keys(after).filter((name) => after[name] !== before[name]).join() === "edit.md", "nothing but the note written", JSON.stringify(Object.keys(after).filter((name) => after[name] !== before[name])));
+}
+
+// folderMarkdownCards (052-md-links; docs/folders.md "Files, bookmarks, embeds and page blocks"): a Markdown page's file block,
+// bookmark, embed and page block, each a link with <!-- gallery:file|bookmark|embed|mention --> right after it, shown as the
+// blocks they are (the file's link and the embed's frame by the media routes, the embed's frame of an HTML file's sandbox and its
+// page served), a link of javascript: none of them; a word typed in the paragraph beside them written there alone, every card's
+// line byte for byte; the embed shows no corners to drag. A web link's 显示为 (linkViews): 书签视图 writes the link with the page's
+// title as its words, its description the link's title and <!-- gallery:bookmark --> after it, alone in its paragraph; 图标视图 of a
+// link in words the link and <!-- gallery:mention -->, no icon kept in the folder.
+export async function folderMarkdownCards(t, context) {
+  const { page } = t;
+  const server = http.createServer((request, response) => {
+    if (request.url === "/page") {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return response.end('<html><head><title>备用标题</title><meta property="og:title" content="一份测试网页"><meta name="description" content="网页上的说明"><link rel="icon" href="/icon.png"></head><body></body></html>');
+    }
+    if (request.url === "/icon.png") {
+      response.writeHead(200, { "Content-Type": "image/png" });
+      return response.end(pngOf(16, 16));
+    }
+    response.writeHead(404, { "Content-Type": "text/plain" });
+    response.end("missing");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await cardsOn(t, context, `http://127.0.0.1:${server.address().port}/page`);
+  } finally {
+    server.close();
+  }
+}
+
+async function cardsOn(t, context, web) {
+  const { page } = t;
+  const root = path.join(t.root, "notes");
+  await fs.rm(path.join(root, "assets"), { recursive: true, force: true }); // (scenarios of one run share the folder: folderMarkdownFigures leaves its pictures there, and the last check lists what the folder keeps)
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets", "报告.pdf"), "%PDF-1.4\n%%EOF\n");
+  await fs.writeFile(path.join(root, "assets", "演示.html"), "<!doctype html>\n<p id=\"inside\">嵌入的页</p>\n");
+  // (The page block written as no page writes one, its words bold and its link of a title: typed beside, its bytes as they were.)
+  const md = `# 卡片\n\n见[**其他**](sub/other.md "另一篇")<!-- gallery:mention -->，第一段。\n\n[报告.pdf](assets/报告.pdf)<!-- gallery:file -->\n\n[示例网站](https://example.com "网页的说明")<!-- gallery:bookmark -->\n\n[演示.html](assets/演示.html)<!-- gallery:embed -->\n\n[坏](javascript:alert(1))<!-- gallery:embed -->\n\n结尾。\n\n[${web}](${web})\n\n前文 [${web}](${web}) 后文\n`;
+  // Opened and read (the review of 052-md-links): no commit, the folder byte for byte as it was.
+  const commits = [];
+  const listen = (request) => { if (request.url().includes("/__gallery/edit/commit")) commits.push(request.url()); };
+  page.on("request", listen);
+  const { file, before } = await openNotes(t, context, md);
+  await t.settle();
+  await t.sleep(1500);
+  page.off("request", listen);
+  t.check(commits.length === 0 && (await t.state()) === "saved" && JSON.stringify(await fingerprint(root)) === JSON.stringify(before), "opened: nothing committed, nothing of the folder written", JSON.stringify({ commits, state: await t.state() }));
+  const shown = await page.evaluate(() => ({
+    mention: document.querySelector("main a.doc-link-mention")?.textContent ?? null,
+    file: document.querySelector("main figure.doc-file a.doc-file-link")?.getAttribute("data-ge-href") ?? null,
+    fileHref: document.querySelector("main figure.doc-file a.doc-file-link")?.getAttribute("href") ?? "",
+    bookmark: [document.querySelector("main figure.doc-bookmark .doc-bookmark-title")?.textContent, document.querySelector("main figure.doc-bookmark .doc-bookmark-description")?.textContent],
+    frames: [...document.querySelectorAll("main figure.doc-embed iframe")].map((frame) => ({ src: frame.getAttribute("src"), was: frame.getAttribute("data-ge-src"), sandbox: frame.getAttribute("sandbox") })),
+    embeds: document.querySelectorAll("main figure.doc-embed").length,
+  }));
+  t.check(shown.mention === "其他" && shown.file === "assets/报告.pdf" && /\/__gallery\/edit\/file\//.test(shown.fileHref) && shown.bookmark.join("|") === "示例网站|网页的说明", "the page block, the file block by the file route, the bookmark", JSON.stringify(shown));
+  t.check(shown.embeds === 1 && shown.frames.length === 1 && shown.frames[0].was === "assets/演示.html" && /\/__gallery\/edit\/embed\//.test(shown.frames[0].src) && shown.frames[0].sandbox === "allow-scripts allow-popups allow-forms allow-modals", "one embed (javascript: none), its HTML file by the embed route under a file's sandbox", JSON.stringify(shown));
+  const served = await page.evaluate(async (src) => {
+    const response = await fetch(src);
+    return { status: response.status, policy: response.headers.get("content-security-policy") ?? "" };
+  }, shown.frames[0]?.src ?? "/none");
+  t.check(served.status === 200 && /^sandbox /.test(served.policy), "the embed's page served under the embed route's sandbox", JSON.stringify(served));
+
+  // A word typed beside them: written there alone.
+  await t.caret("第一段", { after: "第一段" });
+  await t.type("改");
+  await t.settle();
+  t.check((await file()) === md.replace("第一段。", "第一段改。"), "a word typed beside the cards: that word alone written", await file());
+
+  // No corners on the embed (the profile has no `sizes`).
+  const frame = await page.evaluate(() => {
+    const node = document.querySelector("main figure.doc-embed iframe");
+    node.scrollIntoView({ block: "center" });
+    return node.getBoundingClientRect().toJSON();
+  });
+  await page.mouse.move(frame.left + 20, frame.top + 10);
+  await t.sleep(300);
+  t.check(await page.evaluate(() => document.querySelectorAll(".ge-embed-corner").length === 0 || [...document.querySelectorAll(".ge-embed-corner")].every((corner) => !corner.isConnected || corner.getBoundingClientRect().width === 0)), "no corners to drag an embed's size", "");
+
+  // 显示为 on a web link: 书签视图 (alone in its paragraph), then 图标视图 (in words).
+  const viewAs = async (which, row) => {
+    const at = await page.evaluate((which) => {
+      const link = [...document.querySelectorAll("main p a[href^='http://127.0.0.1']")][which];
+      link.scrollIntoView({ block: "center" });
+      const rect = link.getBoundingClientRect();
+      return { x: rect.left + Math.min(rect.width / 2, 40), y: rect.top + rect.height / 2 };
+    }, which);
+    await page.mouse.move(8, 8);
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    await page.waitForSelector(".ge-link .ge-link-view", { visible: true, timeout: 5000 });
+    const box = await page.$eval(".ge-link .ge-link-view", (node) => node.getBoundingClientRect().toJSON());
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForSelector(".ge-pop-row", { visible: true, timeout: 3000 });
+    await page.evaluate((label) => [...document.querySelectorAll(".ge-pop-row")].find((node) => node.getClientRects().length > 0 && node.textContent.startsWith(label)).click(), row);
+  };
+  const typed = md.replace("第一段。", "第一段改。");
+  await viewAs(0, "书签视图");
+  await page.waitForFunction(() => document.querySelectorAll("main figure.doc-bookmark").length === 2, { timeout: 15000, polling: 100 });
+  await t.settle();
+  const marked = typed.replace(`\n\n[${web}](${web})\n\n`, `\n\n[一份测试网页](${web} "网页上的说明")<!-- gallery:bookmark -->\n\n`);
+  t.check((await file()) === marked, "书签视图: the link, its title and <!-- gallery:bookmark -->, nothing else", await file());
+  await viewAs(0, "图标视图");
+  await page.waitForSelector("main p .doc-link-mention[href^='http']", { timeout: 15000 });
+  await t.settle();
+  const chipped = marked.replace(`前文 [${web}](${web}) 后文`, `前文 [一份测试网页](${web})<!-- gallery:mention --> 后文`);
+  t.check((await file()) === chipped, "图标视图: the link and <!-- gallery:mention -->, nothing else", await file());
+  const kept = (await fs.readdir(path.join(root, "assets"))).sort();
+  t.check(JSON.stringify(kept) === JSON.stringify(["报告.pdf", "演示.html"]), "no icon or cover kept in the folder", JSON.stringify(kept));
+}
+
+// folderMarkdownFigures (052-md-image; docs/folders.md "Pictures", "Captions and crops"): a Markdown page's picture given a
+// caption by its 标题 tool is written as HTML's figure, its words plain and escaped as HTML needs (Ctrl+B in it nothing); a
+// figure of the file's an image block of its caption, a word typed in it written in place; 裁剪图片 the cropped picture's
+// Markdown and its line in the file's note, 裁剪图片 again on the original with the box, the whole picture kept the original back
+// and the note gone; undo the crop again.
+export async function folderMarkdownFigures(t, context) {
+  const { page } = t;
+  const root = path.join(t.root, "notes");
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets", "pic.png"), pngOf(400, 200));
+  const md = '# 图片\n\n段落一。\n\n![图](assets/pic.png)\n\n<figure>\n  <img src="assets/pic.png" alt="二">\n  <figcaption>原来的图注</figcaption>\n</figure>\n\n结尾。\n';
+  const { file, before } = await openNotes(t, context, md);
+  await page.waitForFunction(() => [...document.querySelectorAll("main figure.doc-image img")].filter((img) => img.naturalWidth > 0).length === 2, { timeout: 10000, polling: 50 });
+  const figures = () => page.evaluate(() => [...document.querySelectorAll("main figure.doc-image")].map((node) => ({ caption: node.querySelector("figcaption")?.textContent ?? null, caps: node.querySelector("figcaption")?.getAttribute("data-ge-caps") ?? null, raw: Boolean(node.closest(".doc-md-raw")), crop: node.querySelector("img")?.getAttribute("data-crop") ?? null })));
+  const shown = await figures();
+  t.check(shown.length === 2 && shown[1].caption === "原来的图注" && !shown[1].raw && /\bplain\b/.test(shown[1].caps ?? ""), "the file's figure: an image block, its caption plain words", JSON.stringify(shown));
+
+  const select = async (index) => {
+    const rect = await page.evaluate((index) => {
+      const img = document.querySelectorAll("main figure.doc-image img")[index];
+      img.scrollIntoView({ block: "center" });
+      return img.getBoundingClientRect().toJSON();
+    }, index);
+    await page.mouse.move(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    await t.sleep(150);
+    await page.mouse.click(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    await t.sleep(250);
+  };
+  await select(0);
+  const tools = await page.evaluate(() => [...document.querySelectorAll(".ge-media-bar .ge-media-tool")].filter((tool) => tool.style.display !== "none").map((tool) => tool.getAttribute("aria-label")));
+  t.check(JSON.stringify(tools) === JSON.stringify(["对齐方式", "标题", "展开", "更多"]), "a Markdown picture's toolbar: its caption too", JSON.stringify(tools));
+
+  // 标题: typed into, the figure written, its words escaped as HTML needs.
+  await page.evaluate(() => document.querySelector('.ge-media-bar .ge-media-tool[aria-label="标题"]').click());
+  await t.sleep(150);
+  await t.type("新的图注 & <说明>");
+  await t.settle();
+  const captioned = md.replace("![图](assets/pic.png)", '<figure>\n  <img src="assets/pic.png" alt="图">\n  <figcaption>新的图注 &amp; &lt;说明></figcaption>\n</figure>');
+  t.check((await file()) === captioned, "标题: the figure written in its place, nothing else", await file());
+  // Plain words: Ctrl+B over them changes nothing.
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Home");
+  await page.keyboard.up("Shift");
+  await t.combo("Control", "b");
+  await t.sleep(300);
+  await t.settle();
+  t.check((await file()) === captioned && !(await page.evaluate(() => Boolean(document.querySelector("main figure.doc-image figcaption strong, main figure.doc-image figcaption b")))), "Ctrl+B in a caption: nothing bold, nothing written", await file());
+
+  // The file's figure: a word typed at the end of its caption, that word alone written.
+  await page.evaluate(() => {
+    const caption = [...document.querySelectorAll("main figure.doc-image figcaption")].find((node) => node.textContent === "原来的图注");
+    caption.scrollIntoView({ block: "center" });
+    caption.focus();
+    const range = document.createRange();
+    range.selectNodeContents(caption);
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await t.type("改");
+  await t.settle();
+  const typed = captioned.replace("原来的图注", "原来的图注改");
+  t.check((await file()) === typed, "a word typed in the file's caption: written there alone", await file());
+
+  // 裁剪图片 (更多): 1:1 of a 400 × 200 picture, the cropped picture's address in the figure, the original and the box the note's.
+  await page.keyboard.press("Escape");
+  await select(0);
+  await page.evaluate(() => document.querySelector('.ge-media-bar .ge-media-tool[aria-label="更多"]').click());
+  await t.sleep(300);
+  const rows = await page.evaluate(() => [...document.querySelectorAll(".ge-pop-row")].filter((row) => row.getClientRects().length > 0).map((row) => row.textContent));
+  t.check(rows.some((row) => row.startsWith("裁剪图片")), "更多 offers 裁剪图片", JSON.stringify(rows));
+  await page.evaluate(() => [...document.querySelectorAll(".ge-pop-row")].find((row) => row.getClientRects().length > 0 && row.textContent.startsWith("裁剪图片")).click());
+  await page.waitForFunction(() => { const img = document.querySelector(".ge-crop-stage > img"); return img?.complete && img.naturalWidth > 0 && document.querySelector(".ge-crop-box")?.style.width; }, { polling: 50, timeout: 5000 });
+  await page.evaluate(() => [...document.querySelectorAll(".ge-crop-shape")].find((button) => button.textContent === "1:1").click());
+  await page.evaluate(() => document.querySelector(".ge-crop-save").click());
+  await page.waitForFunction(() => { const img = document.querySelector("main figure.doc-image img"); return img && img.getAttribute("data-crop") && img.naturalWidth > 0; }, { timeout: 10000, polling: 50 });
+  await t.settle();
+  let text = await file();
+  // (Its alt the page's new picture's, none: written as no alt, as the HTML of a picture of no alt is.)
+  const kept = /<img src="(assets\/image-[a-f0-9]{12}\.png)">/.exec(text)?.[1];
+  t.check(Boolean(kept) && text === `${typed.replace('<img src="assets/pic.png" alt="图">', `<img src="${kept}">`)}\n<!-- gallery\n{"image":1,"src":"${kept}","original":"assets/pic.png","crop":"0 0 50 100"}\n-->\n` && Boolean(await fs.stat(path.join(root, ...kept.split("/"))).catch(() => null)), "裁剪图片: the cropped picture in the figure, its original and box in the file's note", text);
+  const cropped = await page.evaluate(() => { const img = document.querySelector("main figure.doc-image img"); return { width: img.naturalWidth, height: img.naturalHeight, original: img.getAttribute("data-original"), crop: img.getAttribute("data-crop"), caption: img.closest("figure").querySelector("figcaption")?.textContent }; });
+  t.check(cropped.width === 200 && cropped.height === 200 && cropped.original === "assets/pic.png" && cropped.crop === "0 0 50 100" && cropped.caption === "新的图注 & <说明>", "the page: a square picture, its crop said, its caption kept", JSON.stringify(cropped));
+
+  // 裁剪图片 again: the original with the box kept; the whole picture kept: the original back, the note gone.
+  await page.keyboard.press("Escape");
+  await select(0);
+  await page.evaluate(() => document.querySelector('.ge-media-bar .ge-media-tool[aria-label="更多"]').click());
+  await t.sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll(".ge-pop-row")].find((row) => row.getClientRects().length > 0 && row.textContent.startsWith("裁剪图片")).click());
+  await page.waitForFunction(() => { const img = document.querySelector(".ge-crop-stage > img"); return img?.complete && img.naturalWidth > 0 && document.querySelector(".ge-crop-box")?.style.width; }, { polling: 50, timeout: 5000 });
+  const again = await page.evaluate(() => {
+    const stage = document.querySelector(".ge-crop-stage > img");
+    const box = document.querySelector(".ge-crop-box").getBoundingClientRect();
+    return { natural: stage.naturalWidth, share: Math.round((box.width / stage.clientWidth) * 100), tall: Math.round((box.height / stage.clientHeight) * 100) };
+  });
+  t.check(again.natural === 400 && again.share === 50 && again.tall === 100, "裁剪图片 again: the original, the box kept then", JSON.stringify(again));
+  await page.evaluate(() => [...document.querySelectorAll(".ge-crop-shape")].find((button) => button.textContent === "自由").click());
+  const corner = await page.evaluate(() => { const r = document.querySelector('.ge-crop-corner[data-at="se"]').getBoundingClientRect(); const stage = document.querySelector(".ge-crop-stage").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, right: stage.right, bottom: stage.bottom }; });
+  await page.mouse.move(corner.x, corner.y);
+  await page.mouse.down();
+  await page.mouse.move(corner.right + 30, corner.bottom + 30, { steps: 8 });
+  await page.mouse.up();
+  await page.evaluate(() => document.querySelector(".ge-crop-save").click());
+  await t.sleep(300);
+  await t.settle();
+  t.check((await file()) === typed.replace('<img src="assets/pic.png" alt="图">', '<img src="assets/pic.png">'), "the whole picture kept: the original back, the note taken away", await file());
+
+  // Undo: the cropped picture and its note again.
+  await page.keyboard.press("Escape");
+  await t.combo("Control", "z");
+  await t.settle();
+  text = await file();
+  t.check(text.includes(`<img src="${kept}">`) && text.includes(`{"image":1,"src":"${kept}","original":"assets/pic.png","crop":"0 0 50 100"}`), "undo: the cropped picture and its line again", text);
+  const after = await fingerprint(root);
+  t.check(Object.keys(after).filter((name) => after[name] !== before[name]).sort().join() === [kept.replace("/", path.sep), "edit.md"].sort().join(), "the .md and the cropped picture written, nothing else", JSON.stringify(Object.keys(after).filter((name) => after[name] !== before[name])));
+}
+
+// A PNG of width × height: a gradient (the crop's canvas reads its pixels).
+function pngOf(width, height) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type), data])));
+    return Buffer.concat([head, Buffer.from(type), data, tail]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      raw[at] = (x * 255) / width;
+      raw[at + 1] = (y * 255) / height;
+      raw[at + 2] = 180;
+    }
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }

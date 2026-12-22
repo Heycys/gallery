@@ -40,7 +40,7 @@
 .wt-go { justify-self: end; display: flex; }
 .wt-dots { display: flex; align-items: center; }
 .wt-dot { display: grid; place-items: center; width: 18px; height: 24px; border-radius: var(--r-small); }
-.wt-dot span { width: 6px; height: 6px; border-radius: 50%; background: var(--wtBar); transition: background-color 160ms var(--easeOut); }
+.wt-dot span { width: 6px; height: 6px; border-radius: 50%; background: var(--wtBar); }
 .wt-dot:hover span { background: var(--wtBarStrong); }
 .wt-dot[aria-current] span { background: var(--icoPri); }
 .wt-foot .icon-btn { width: 32px; height: 32px; }

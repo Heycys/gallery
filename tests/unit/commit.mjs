@@ -1756,6 +1756,41 @@ const recordLists = (...parents) => {
   assert.deepEqual([answer.reverted.map((entry) => entry.theirs), answer.units.map((entry) => entry.gone)], [["乙段落，写的是中间。"], [true, true]], "a write from an earlier read: the text and the blocks all put back");
 }
 
+// A block the page made, the page showing an older version than the one it last knew (held by a card, it takes no write in;
+// or one it has not taken in yet): an earlier write put blocks new to the page beside it (in place of the paragraph after
+// it; a Markdown run of one alignment whose paragraph it deleted leaves two such, its tags: the Markdown fuzz's seed 6 of
+// 0.5.2, 052-md-align-loss), a later one took the block out. Where the page names it, the paragraph after it gone, stepped
+// over, the blocks the earlier write put there stand in its place: taken for the writer's replacement, no card. Asked with the
+// version it last knew (`knew`), it stood there between the units that version gives it: those blocks stood beside it before,
+// a card; a picture the later write put in its place is the writer's replacement still. A version without the block (one in
+// which it was already taken out) says nothing of where it stood: as before.
+{
+  const { revertCheck } = await import("../../src/editor/source.mjs");
+  const s = studio(addBlockIds(SOURCE).text);
+  const read = s.file;
+  const added = newHost(s.document, "paragraph");
+  added.textContent = "读者新写的一段。";
+  s.unit("甲段落").after(added);
+  const made = s.commit();
+  assert.ok(allApplied([...made.receipt.texts, ...made.receipt.units]), JSON.stringify(made.receipt));
+  const madeId = added.getAttribute("data-block-id");
+  const line = s.file.split("\n").find((each) => each.includes("读者新写的一段"));
+  const next = s.file.split("\n").find((each) => each.includes("乙段落"));
+  const knew = s.file.replace(next, '    <p data-block-id="newpar01">别人写的一段。</p>\n    <p data-block-id="newpar02">又一段。</p>');
+  const ask = (current, version = undefined) => revertCheck({ current, opening: read, texts: s.commits.committed(), units: s.commits.placedUnits(), pageIds: s.commits.pageIds(), taken: s.commits.takenOut(), ...(version === undefined ? {} : { knew: version }) });
+  const deleted = knew.replace(`${line}\n`, "");
+  assert.deepEqual([ask(deleted).units, ask(deleted).replaced], [[], [madeId]], "where the page names it: the blocks beside it taken for its replacement, as before");
+  assert.deepEqual([ask(deleted, knew).units.map((entry) => entry.gone), ask(deleted, knew).replaced], [[true], []], "where the version it last knew had it: they stood beside it, put back, a card");
+  // Each block's own version (the service's function of an entry, by its `knew`: 052-md-align-loss's review), none for others.
+  const byEntry = (entry) => (entry.id === madeId ? knew : null);
+  assert.deepEqual([ask(deleted, byEntry).units.map((entry) => entry.gone), ask(deleted, byEntry).replaced], [[true], []], "its own version given by a function of its entry: a card");
+  assert.deepEqual(ask(deleted, () => null).replaced, [madeId], "a function giving none: where the page names it, as before");
+  const pictured = knew.replace(line, '    <p><img src="assets/shot.png"></p>');
+  assert.deepEqual([ask(pictured, knew).units, ask(pictured, knew).replaced], [[], [madeId]], "a picture the later write put in its place: replaced");
+  const without = s.file.replace(line, '    <p><img src="assets/shot.png"></p>');
+  assert.deepEqual(ask(without.replace("丙段落", "丙段落，别人改的"), without).replaced, [madeId], "a version it last knew without the block: as before");
+}
+
 // A block the page made that a write which saw it took out, nothing in its place (the feedback of 2026-12-04: an Agent
 // that read the file as it was rewrote the reader's three saved blocks elsewhere, and the page listed them as what it
 // could not put back): the writer's own deletion (`seen`: no card raised), where the file holds an id the commit that made

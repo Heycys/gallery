@@ -147,7 +147,7 @@ try {
   // No command reads this user's skills or update cache, or asks npm (what gallery --version says after
   // the version): the agents' homes and the cache are the test's, the registry's check off but once, below.
   const env = {
-    ...process.env, GALLERY_LANGUAGE: "zh", GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1",
+    ...process.env, GALLERY_LANGUAGE: "zh", GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_AGENTS: "fake",
     GALLERY_NO_WELCOME: "1", // a page it opens meets no welcome tour (src/shared/welcome.mjs)
     CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1",
     GALLERY_DATA_DIR: path.join(temp, "data"), // the folders' registry and what Gallery keeps: the test's, never the user's
@@ -338,6 +338,9 @@ try {
   // Gallery's two block packs, installed from the package's packs/ (柔光风格 off: the data folder's settings.json).
   assert.ok(gallery(["block", "list"]).stdout.includes("gallery/metric") && fs.existsSync(path.join(assets, "components", "gallery", "pack.json")), "Gallery 风格 installed");
   assert.equal(JSON.parse(fs.readFileSync(path.join(env.GALLERY_DATA_DIR, "settings.json"), "utf8")).components?.packs?.["gallery-soft"]?.enabled, false, "柔光风格 switched off (the data folder's settings.json)");
+  // The file icon theme Gallery ships, imported from the package's assets/icon-themes/ as the server started, not in use.
+  const iconThemes = JSON.parse(gallery(["icon-theme", "list", "--json"]).stdout);
+  assert.deepEqual([iconThemes.current, iconThemes.themes.map((theme) => `${theme.id} ${theme.icons ?? ""}`.trim())], ["gallery", ["gallery", "material-icon-theme 1261"]], "Material Icon Theme imported, Gallery 原生 in use");
 
   // The document as an Agent writes it: the Agent's reference, every kind of block, a chart drawn with d3 (its types checked),
   // over the starter, the starter's head metas kept (gallery:format, its Native ID: the skill says to keep them) and its

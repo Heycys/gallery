@@ -9,11 +9,13 @@ import { JSDOM } from "jsdom";
 import { parse } from "parse5";
 import { newFolderId } from "../../src/core/ids.mjs";
 import { propertiesOf } from "../../src/formats/gallery-html/properties.mjs";
+import { parseMarkdown } from "../../src/formats/markdown/parse.mjs";
 import { createDocumentLifecycle } from "../../src/server/document-lifecycle.mjs";
 import { sharedFileRegistry } from "../../src/server/file-registry.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { GALLERY_EDIT_LIMIT } from "../../src/shared/folders.mjs";
 import { inLanguage, told } from "../../src/shared/i18n/index.mjs";
+import { FILE_SANDBOX, WEB_SANDBOX } from "../../src/shared/web-links.mjs";
 import { convertInWorker } from "../../src/transfer/convert/documents.mjs";
 import { CONVERT_LIMIT, convertDocument, convertLimitOf } from "../../src/transfer/convert/index.mjs";
 import { lossWords } from "../../src/transfer/convert/losses.mjs";
@@ -78,7 +80,7 @@ const walk = async (at) => {
 await walk(FIXTURES);
 
 try {
-  // ---------- the corpus: nothing said lost, nothing alive, in either dialect ----------
+  // ---------- the corpus: nothing said lost, only explicit Gallery embeds alive, in either dialect ----------
   assert.ok(files.length >= 30, `the corpus (${files.length} files)`);
   for (const file of files) {
     const md = await fs.readFile(file, "utf8");
@@ -87,7 +89,15 @@ try {
       const where = `${path.relative(FIXTURES, file)} (${dialect.obsidian ? "a vault" : "GitHub"})`;
       assert.deepEqual(made.counts, [], `${where}: nothing lost (${JSON.stringify(made.counts)})`);
       assert.deepEqual(made.checks, { dropped: 0, structure: 0 }, where);
-      assert.deepEqual(liveIn(made.text), [], `${where}: nothing alive`);
+      if (file === path.join(FIXTURES, "features", "24-files-and-links.md")) {
+        // Only these two links marked gallery:embed become frames. Raw HTML frames are still checked below.
+        assert.deepEqual(liveIn(made.text), ["iframe", "iframe"], `${where}: only the two embeds`);
+        const frames = mainOf(made.text).querySelectorAll("figure.doc-embed > iframe");
+        assert.deepEqual([...frames].map((frame) => Object.fromEntries([...frame.attributes].map(({ name, value }) => [name, value]))), [
+          { class: "doc-embed-frame", src: "https://example.com/embed", sandbox: WEB_SANDBOX, referrerpolicy: "strict-origin-when-cross-origin", allowfullscreen: "", loading: "lazy" },
+          { class: "doc-embed-frame", src: "assets/演示.html", sandbox: FILE_SANDBOX, loading: "lazy" },
+        ], `${where}: each embed has its own address and sandbox`);
+      } else assert.deepEqual(liveIn(made.text), [], `${where}: nothing alive`);
       assert.ok(!made.strict, `${where}: sound the first time (no piece of HTML made read only by the last guard)`);
       assert.match(made.text, /<meta name="gallery:format" content="1">/, where);
       assert.match(made.text, /<meta name="gallery:id" content="[0-9a-f-]{36}">/, where);
@@ -143,9 +153,9 @@ try {
       assert.equal(propertiesOf(refused.text), null, bad);
       assert.ok(refused.text.includes("<p>正文。</p>"), bad);
     }
-    // A7: GitHub's five alerts, each a quote of its type (one titled, one in a list item: no alert, as GitHub reads them).
+    // A7: GitHub's five alerts, each the callout of its type (0.5.2; one titled, one in a list item: no alert, as GitHub reads them).
     const alerts = mainOf((await convert(await fixture("features/07-github-alerts.md"))).text);
-    assert.deepEqual([...alerts.querySelectorAll("blockquote[data-md-alert]")].map((quote) => quote.getAttribute("data-md-alert")), ["note", "tip", "important", "warning", "caution"]);
+    assert.deepEqual([...alerts.querySelectorAll(".doc-callout[data-callout]")].map((callout) => callout.getAttribute("data-callout")), ["note", "tip", "important", "warning", "caution"]);
     assert.ok(!alerts.querySelector("blockquote[data-md-alert]")?.textContent.includes("[!"), "the marker no words");
     // A8: Obsidian's callouts in a vault: type, title, fold, nesting, a list in one; each a quote of its type, its title row
     // first (ob-callout-shell), `-` folded on the page (data-md-folded), no disclosure.
@@ -209,6 +219,11 @@ try {
     assert.ok(!looks.text.includes("<!-- gallery"), "the note not written as a comment");
     assert.ok(mainOf(looks.text).querySelector("tbody td.doc-highlight-blue")?.textContent === "1", "its looks on the table");
     assert.deepEqual(looks.counts, []);
+    // A merged cell and the header row off the note says (052-md-table-merge): the Gallery table's.
+    const spanned = await convert('| a |  |\n| - | - |\n| 1 | 2 |\n\n<!-- gallery\n{"table":1,"head":["a",""],"merged":{"0,0":[1,2]},"headerRow":false}\n-->\n');
+    const spannedTable = mainOf(spanned.text).querySelector("table");
+    assert.ok(spannedTable && !spannedTable.tHead && spannedTable.rows[0].cells.length === 1 && spannedTable.rows[0].cells[0].colSpan === 2 && spannedTable.rows[0].cells[0].textContent === "a", spanned.text);
+    assert.deepEqual(spanned.counts, []);
     // B10: <kbd> kept a <kbd> (Gallery shows it as inline code; written back into Markdown as HTML), in a heading, a cell, an
     // item, a quote and a footnote alike; nothing of it said lost.
     const keys = await convert("# 按 <kbd>K</kbd>\n\n| a | b |\n| - | - |\n| <kbd>X</kbd> `c` | <kbd>Y</kbd> |\n\n- 项 <kbd>Z</kbd>\n  - 子 `q` <kbd>W</kbd>\n\n> 引 <kbd>V</kbd>\n\n按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 复制，<sub>下</sub>[^1]\n\n[^1]: 注 <kbd>U</kbd>\n");
@@ -306,6 +321,45 @@ try {
     assert.deepEqual([both.querySelector("h1.doc-title").textContent, both.querySelector(":scope > h1")?.textContent], ["开头属性的标题", "和属性标题不同的一级标题"]);
   }
 
+  // ---------- visual blocks (0.5.2): a ```gallery fence is one code block of its language, its text kept ----------
+  // A Markdown page's visual block (a ```gallery fence whose text starts with <, docs/render.md "A visual block's sanitizer") converts
+  // into a Gallery document as the code block it is in the file: div.doc-code[data-language] of the fence's word as written (any
+  // case, the kit's languageId reads it), its title row the fence's title="…", its text byte for byte (the <style>, the SVG, a blank
+  // line, a line of three backticks that made its fence longer), in a quote and a list item too; nothing said lost, nothing of it
+  // alive (a <style> or <svg> of the fence is escaped text in the document, never an element: the corpus loop's liveIn); a
+  // ```gallery-card fence (the ChatGPT card nothing converted) and another tool's ```gallery of other text go the same way, whatever
+  // the page draws of them.
+  {
+    const md = await fixture("features/26-visual.md");
+    for (const dialect of [{}, VAULT]) {
+      const made = await convert(md, { name: "26-visual.md", dialect });
+      const where = dialect.obsidian ? "a vault" : "GitHub";
+      assert.deepEqual(made.counts, [], `${where}: nothing lost`);
+      const main = mainOf(made.text);
+      const fences = [];
+      const collect = (node) => {
+        if (node.type === "code") fences.push(node);
+        for (const child of node.children ?? []) collect(child);
+      };
+      collect(parseMarkdown(md).tree);
+      assert.equal(fences.length, 8, `${where}: the fixture's fences`);
+      const blocks = [...main.querySelectorAll(".doc-code")];
+      assert.equal(blocks.length, fences.length, `${where}: a code block for each fence`);
+      blocks.forEach((block, at) => {
+        assert.equal(block.getAttribute("data-language"), fences[at].lang, `${where}: block ${at + 1}'s language as the fence wrote it`);
+        assert.equal(block.querySelector("pre code").textContent, fences[at].value, `${where}: block ${at + 1}'s text byte for byte`);
+      });
+      assert.deepEqual(blocks.map((block) => block.getAttribute("data-language")), ["gallery", "gallery", "gallery", "gallery", "gallery", "gallery", "gallery", "gallery-card"]);
+      assert.equal(blocks[1].querySelector(".doc-code-title").textContent, "季度概览", `${where}: the fence's title is the title row`);
+      assert.ok(blocks[1].classList.contains("doc-code--notitle"), `${where}: showtitle=false hides it`);
+      assert.deepEqual([blocks[2].closest("blockquote") !== null, blocks[3].closest("li") !== null], [true, true], `${where}: one in a quote, one in a list item`);
+      assert.ok(!main.querySelector("style, svg, script, figure.doc-figure, .stat"), `${where}: none of the fences' HTML alive in the document`);
+    }
+    // The word in any case; no title row where the fence has none; an empty one and another tool's keep their words.
+    const odd = mainOf((await convert("```Gallery\n<b>x</b>\n```\n\n```gallery\n```\n\n```gallery\nkey: value\n```\n")).text);
+    assert.deepEqual([...odd.querySelectorAll(".doc-code")].map((block) => [block.getAttribute("data-language"), block.querySelector("pre code").textContent]), [["Gallery", "<b>x</b>"], ["gallery", ""], ["gallery", "key: value"]]);
+  }
+
   // ---------- D16: the title marked with where it came from ----------
   for (const [name, source, text] of [["titles/没有标题行.md", "file", "没有标题行"], ["titles/属性有标题.md", "front-matter", "属性里的标题"], ["titles/和文件名一样.md", "heading", "和文件名一样"]]) {
     const made = await convert(await fixture(name), { name: path.basename(name) });
@@ -367,10 +421,14 @@ try {
       assert.ok(!made.text.includes("doc-md-raw"), md);
     }
     // An element opened in one HTML block and closed in another (Markdown between them): each read only, as the Markdown page
-    // shows them (its source, greyed), the Markdown between them as it is.
-    const split = mainOf((await convert('<div align="center">\n\n**居中**\n\n</div>\n')).text);
-    assert.deepEqual([...split.querySelectorAll(":scope > div.doc-md-raw")].map((raw) => raw.getAttribute("data-md-src")), ['<div align="center">', "</div>"]);
+    // shows them (its source, greyed), the Markdown between them as it is; a <div align> around paragraphs and headings alone
+    // their alignment (052-md-align: a run, as the Markdown page reads it), no HTML of it left.
+    const split = mainOf((await convert('<div title="x">\n\n**居中**\n\n</div>\n')).text);
+    assert.deepEqual([...split.querySelectorAll(":scope > div.doc-md-raw")].map((raw) => raw.getAttribute("data-md-src")), ['<div title="x">', "</div>"]);
     assert.equal(split.querySelector(":scope > p > strong")?.textContent, "居中");
+    const run = mainOf((await convert('<div align="center">\n\n**居中**\n\n## 标题\n\n</div>\n')).text);
+    assert.deepEqual([...run.querySelectorAll(":scope > :not(header)")].map((child) => `${child.localName}.${child.className}`), ["p.doc-align-center", "h2.doc-align-center"]);
+    assert.equal(run.querySelector(":scope > p > strong")?.textContent, "居中");
     // htmlVerdict on its own.
     assert.equal(htmlVerdict('<b>粗</b>', { inline: true }), "safe");
     assert.equal(htmlVerdict("<div>没有结尾"), "open");

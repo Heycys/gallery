@@ -4,6 +4,11 @@ import { frontMatterOf } from "./properties.mjs";
 import { MARKDOWN_DEEPEST } from "./deep.mjs";
 import { delimiterCan } from "./escape.mjs";
 import { hashText } from "./parse.mjs";
+import { languageId } from "../../shared/code-languages.mjs";
+import { unescapeText } from "../../shared/escape.mjs";
+import { cardRegions } from "../../shared/visual/cards.mjs";
+import { visualReport } from "../../shared/visual/report.mjs";
+import { isVisualSource, VISUAL_LIMITS } from "../../shared/visual/safe.mjs";
 
 // gallery check of a Markdown file (docs/folders.md "The commands"): what a file holds that Gallery or GitHub reads otherwise than it was
 // written to be read, found in the file and in its view (render.mjs), never by rules of its own: a block the view
@@ -14,7 +19,11 @@ import { hashText } from "./parse.mjs";
 // a front matter the reading does not understand (front-matter.mjs, the yaml package's own message) or a --- at the
 // file's start that opens none; a run of * or _ beside Chinese punctuation that the reading leaves as it is, and a format
 // the CJK-friendly reading makes that CommonMark's rule alone does not (GitHub shows the stars, where put.mjs writes
-// <strong>); a file of two kinds of line ending. The
+// <strong>); a file of two kinds of line ending; a visual block (0.5.2: a ```gallery fence whose text is empty or starts with
+// "<", drawn by the page: docs/render.md "A visual block's sanitizer") that holds what the page does not show or is past the
+// page's bounds, by the same function the page draws with (src/shared/visual/report.mjs visualReport, never a rule of its
+// own here), a ```gallery-card fence (an AI answer's card nothing converted: the page shows its source) and a card's tags
+// written bare in the text (src/shared/visual/cards.mjs cardRegions: neither Gallery nor GitHub draws them). The
 // links and pictures it names are listed (references) for the caller to look for on the disk (the CLI:
 // src/cli/markdown-check.mjs): this module reads no other file. Pure.
 // A finding: { level ("fail": the file is wrong; "fix": almost surely a mistake; "note": worth knowing), start, end
@@ -23,21 +32,34 @@ import { hashText } from "./parse.mjs";
 /** The kinds of block of a class of their own (div.doc-md-raw: the view's data-md-kind) as a reader calls them. */
 const RAW_NAMES = { html: "HTML 块", comment: "HTML 注释", footnoteDefinition: "脚注的定义", containerDirective: "指令块", leafDirective: "指令块", deep: "嵌套太深的块" };
 const NAMES = { p: "文本", figure: "图片", ul: "列表", ol: "编号列表", li: "列表项", blockquote: "引用", hr: "分割线", details: "折叠块", section: "脚注区" };
-const OWN_CLASSES = { "doc-code": "代码块", "doc-math-block": "公式块", "doc-table-wrap": "表格", "doc-panel": "高亮块", "doc-icon": "高亮块的图标" };
+const OWN_CLASSES = { "doc-code": "代码块", "doc-math-block": "公式块", "doc-table-wrap": "表格", "doc-panel": "高亮块", "doc-icon": "高亮块的图标", "doc-callout": "提示块" };
 // The items of a text block that are no atom (render.mjs item()): line breaks and formulas.
-const NOT_ATOMS = new Set(["soft", "break", "html-break", "math"]);
+// (A cell's list's tag and a cell's picture, render.mjs cellWords and cellPictureOf, are the cell's words: no atom.)
+const NOT_ATOMS = new Set(["soft", "break", "html-break", "math", "cell-list", "cell-picture"]);
 
 const UNIT = /<([a-z][a-z0-9]*)((?:\s[^<>]*?)?)\sdata-block-id="([a-z][a-z0-9]{7})"([^<>]*)>/g;
 const ATOM = /<span class="doc-md-atom" data-md-kind="([^"]+)" data-md="([0-9a-f]{8})"( data-md-raw="")?/g;
 const attribute = (attributes, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(attributes)?.[1] ?? null;
+
+// A code block's text in the view held after its unit's tag (render.mjs code(): <pre><code> then the text, escaped, so that no
+// </code> stands in it), or null.
+function codeOf(held) {
+  const open = held.indexOf("<pre><code>");
+  if (open < 0) return null;
+  const from = open + "<pre><code>".length;
+  const close = held.indexOf("</code></pre>", from);
+  return close < 0 ? null : unescapeText(held.slice(from, close));
+}
 
 /**
  * Each unit of a view (render.mjs's text) by its block id: { tag, classes, kind (the data-md-kind of a block of a class
  * of its own, div.doc-md-raw), raw (such a block), readOnly (such a block whose words the page cannot change: since stage
  * P2e an HTML block's words are edited where they show, span.doc-md-words, so only one with none of them: a closing tag
  * alone, one in a quote or a list, one past the sanitizer's bounds), shown ("source": its source as
- * it is, "preview": a safe preview, "limit": the grey line of a block past the bounds; such a block's), todo (a to-do list, or an item of one), name (as a reader calls it:
- * 文本, 标题 2, 列表项, 引用, GitHub 提示（note）, Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）…) }.
+ * it is, "preview": a safe preview, "limit": the grey line of a block past the bounds; such a block's), todo (a to-do list, or an item of one), language (a
+ * code block's, as the kit names it: `languageId` of its data-language, "gallery" for a ```GALLERY too), visual (a ```gallery fence whose text is
+ * empty or starts with "<", which the page draws: a 可视化块), source (its text, for a code block of language gallery), name (as a reader calls it:
+ * 文本, 标题 2, 列表项, 引用, 提示块, 提示块（note）, Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）, 可视化块…) }.
  */
 export function unitTags(text) {
   const units = new Map();
@@ -54,15 +76,21 @@ export function unitTags(text) {
     const readOnly = raw && !held.includes('class="doc-md-words"');
     if (tag === "ul" || tag === "ol") todo = tag === "ul" && classes.includes("doc-todo");
     const own = classes.map((name) => OWN_CLASSES[name]).find(Boolean);
-    const alert = attribute(attributes, "data-md-alert");
+    const alert = classes.includes("doc-callout") ? attribute(attributes, "data-callout") : null;
     const callout = attribute(attributes, "data-md-callout");
+    // A code block of language gallery: a visual block when its text is empty or starts with "<" (what the kit draws,
+    // src/shared/visual/safe.mjs isVisualSource), else the plain code block it stays (another tool's use of the word).
+    const language = classes.includes("doc-code") ? languageId(attribute(attributes, "data-language") ?? "") : null;
+    const source = language === "gallery" ? codeOf(held) : null;
+    const visual = source !== null && isVisualSource(source);
     const name = raw ? `${RAW_NAMES[kind] ?? kind}${readOnly ? "（只读）" : ""}`
       : /^h[1-6]$/.test(tag) ? `标题 ${tag[1]}`
-        : alert ? `GitHub 提示（${alert}）`
-          : callout !== null ? `Obsidian 标注（${callout}）`
-            : attribute(attributes, "data-md-footnote") !== null ? "脚注的定义"
-              : own ?? (tag === "ul" && todo ? "待办列表" : tag === "li" && todo ? "待办项" : NAMES[tag] ?? tag);
-    units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), name });
+        : visual ? "可视化块"
+          : alert ? `提示块（${alert}）`
+            : callout !== null ? `Obsidian 标注（${callout}）`
+              : attribute(attributes, "data-md-footnote") !== null ? "脚注的定义"
+                : own ?? (tag === "ul" && todo ? "待办列表" : tag === "li" && todo ? "待办项" : NAMES[tag] ?? tag);
+    units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), language, visual, source, name });
   });
   return units;
 }
@@ -133,6 +161,14 @@ export function referencesOf(parsed, { dialect = {}, html = false } = {}) {
   return found;
 }
 
+// What a visual block's page leaves out, said to the Agent that wrote it (the phrases are visualReport's dropped, the page's own
+// words for them), and why a block past the bounds is only its source.
+const LIMITED_WHY = {
+  big: `源码超过 ${VISUAL_LIMITS.bytes / 1024} KB，或者样式超过 ${VISUAL_LIMITS.styleBytes / 1024} KB、一个 style 属性超过 ${VISUAL_LIMITS.styleAttribute / 1024} KB`,
+  deep: `嵌套超过 ${VISUAL_LIMITS.depth} 层`,
+  costly: `元素超过 ${VISUAL_LIMITS.elements} 个，或者一个标签上的属性超过 ${VISUAL_LIMITS.attributes} 个、同时开着的 <b>、<i> 这类标签太多`,
+};
+
 /**
  * What Markdown file `parsed` holds that reads otherwise than it was written to (above): [{ level, start, end, message }],
  * in the order of the file. `view`: its view (render.mjs renderView(parsed, …)), which says what is read-only.
@@ -183,6 +219,26 @@ export function markdownFindings(parsed, view) {
       if (hashText(source).slice(0, 8) !== atom.hash) continue;
       if (atom.raw && atom.kind !== "comment") add("note", item.start, item.end, `「${shortly(source)}」在 Gallery 里画不出来，显示成原文：读者只能整个删除`);
       else if (!atom.raw && atom.kind === "html") add("note", item.start, item.end, `行内 HTML「${shortly(source)}」在 Gallery 里显示成预览：读者只能整个删除，改不了里面的字`);
+    }
+  }
+
+  // The visual blocks (a ```gallery fence the kit draws), by the page's own sanitizer: what it leaves out (the Agent wrote it and
+  // sees none of it gone), a block it draws not at all (past its bounds: the page shows the source and a grey line); and an AI
+  // answer's card as it was pasted before the paste turned it into one: a ```gallery-card fence (the page shows its source) and the
+  // card's tags in the text itself (neither Gallery nor GitHub draws them).
+  for (const unit of view.units ?? []) {
+    const tag = tags.get(unit.id);
+    if (tag?.visual) {
+      const { dropped, limited } = visualReport(tag.source);
+      if (limited) add("fix", unit.start, unit.end, `可视化块太大（${LIMITED_WHY[limited]}），Gallery 只显示它的源码，不画出来：拆成几块，或者删掉多余的部分`);
+      else if (dropped.length) add("fix", unit.start, unit.end, `可视化块里有 Gallery 不显示的东西：${dropped.join("、")}。页面上画的时候会去掉它们：删掉，或者换成能显示的写法（HTML、CSS、SVG，不写脚本、事件属性、CSS 的 url()、position: fixed）`);
+    } else if (tag?.language === "gallery-card") {
+      add("note", unit.start, unit.end, "这是没转换的 ChatGPT 卡片：Gallery 只显示它的源码；用户在 Gallery 里打开这一块的「…」，选「转换为可视化块」就能画出来（它是用户粘进来的，不用改）");
+    }
+  }
+  if (md.includes("<card")) {
+    for (const region of cardRegions(md)) {
+      if (region.kind === "card") add("note", region.start, region.end, "这是 ChatGPT 卡片的写法（<card>…</card>），Gallery 和 GitHub 都画不出来：要画出来，写成 ```gallery 围栏里的 HTML（一次写完整个围栏）；是用户粘进来的就不用改");
     }
   }
 

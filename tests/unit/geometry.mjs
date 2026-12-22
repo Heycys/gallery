@@ -168,7 +168,10 @@ const trailing = box("main", "root", rect(100, 0, 700, 400), [
     unit("q2", "paragraph", rect(100, 140, 700, 170), [], true),
   ]),
 ]);
-assert.deepEqual(endOf(trailing, 350), { focus: "q2" }, "an empty paragraph at the end of the last section takes the caret: no second one");
+assert.deepEqual(endOf(trailing, 350), { box: "main", after: "C" }, "below the page, an empty paragraph the last section ends with is the section's: a paragraph after the section");
+assert.deepEqual(endOf(trailing.children[0].children[0], 175), { focus: "q2" }, "on the section, below it: the caret into that empty paragraph, no second one");
+const typedBelow = box("main", "root", rect(100, 0, 700, 400), [...trailing.children, unit("q3", "paragraph", rect(100, 310, 700, 340), [], true)]);
+assert.deepEqual(endOf(typedBelow, 380), { focus: "q3" }, "the paragraph a first click made after it: a second click puts the caret back there");
 const panel = box("main", "root", rect(100, 0, 700, 400), [
   holder("H", "highlight", "flow", rect(100, 100, 700, 300), [unit("r1", "paragraph", rect(116, 116, 684, 146), [], true)]),
   unit("r2", "figure", rect(100, 320, 700, 380)),
@@ -178,7 +181,8 @@ assert.deepEqual(endOf(box("main", "root", rect(100, 0, 700, 300), [box("header"
 assert.deepEqual(endOf(box("empty", "flow", rect(100, 0, 700, 40), []), 20), { box: "empty", after: null }, "an empty flow: at its start");
 // A box whose end is its own padding (endIsPadding: a highlight block, a disclosure's content): a
 // click under its last block makes no block there; a node, stretched as a column is, still does; below
-// the page the caret still goes down into an empty paragraph such a box ends with.
+// the page, an empty paragraph such a box ends with is the box's: the paragraph goes after the block
+// (0.5.1 put the caret into it, and the words went into the highlight block).
 const padded = (kind) => ({ type: "box", el: kind, kind, role: "flow", rect: rect(100, 100, 700, 300), children: [unit(`${kind}1`, "paragraph", rect(112, 112, 688, 142))] });
 assert.equal(endOf(padded("highlight"), 200), null, "under a highlight block's last block (its padding): no paragraph");
 assert.equal(endOf(padded("details"), 200), null, "nor under a disclosure content's");
@@ -186,7 +190,11 @@ assert.deepEqual(endOf(padded("node"), 200), { box: "node", after: "node1" }, "a
 const endsInPanel = box("main", "root", rect(100, 0, 700, 400), [
   unit("HP", "highlight", rect(100, 100, 700, 300), [{ type: "box", el: "HP", kind: "highlight", role: "flow", rect: rect(100, 100, 700, 300), children: [unit("e1", "paragraph", rect(112, 112, 688, 142), [], true)] }]),
 ]);
-assert.deepEqual(endOf(endsInPanel, 350), { focus: "e1" }, "below the page, which ends with a highlight block ending with an empty paragraph: the caret there");
+assert.deepEqual(endOf(endsInPanel, 350), { box: "main", after: "HP" }, "below the page, which ends with a highlight block ending with an empty paragraph: a paragraph after the block");
+for (const kind of ["callout", "details", "section"]) {
+  const endsIn = box("main", "root", rect(100, 0, 700, 400), [unit("X", kind, rect(100, 100, 700, 300), [{ type: "box", el: "X", kind, role: "flow", rect: rect(100, 100, 700, 300), children: [unit("x1", "paragraph", rect(112, 112, 688, 142)), unit("x2", "paragraph", rect(112, 150, 688, 180), [], true)] }])]);
+  assert.deepEqual(endOf(endsIn, 350), { box: "main", after: "X" }, `below the page, which ends with a ${kind} ending with an empty paragraph: a paragraph after it`);
+}
 // A Markdown page's footnotes' area stays its last block (the unit's `last`, the user's 2026-12-13: 脚注后面就不应该支持还能新建什么块了).
 const notesPage = box("main", "root", rect(100, 0, 700, 600), [
   unit("body1", "paragraph", rect(100, 100, 700, 130)),
@@ -480,4 +488,4 @@ assert.deepEqual([between.slot, between.line.left], [2, 150], "between its parag
   assert.equal(resolveDrop(bare, 300, 5, { takes: () => true }).slot, 0, "and a drop above them goes before them, no lead to stand after");
 }
 
-console.log("Checked block geometry: box selection lifted to one level (paragraphs of a section, sections across their boundary, list items, a paragraph with a list, an item holding a list whole at its own line and its nested items below it from either side, the blocks of a row's columns, a Sheet area, a panel's blocks and never a tab, the header's lines it touches taken with the page's blocks, never its title), the handle beside empty space (deepest block within 150px, nearest of those side by side, sections, Sheet areas and rows of columns skipped), clicks below the last block (a paragraph in the box clicked, a short column included, the caret into an empty one at the end, none under the last block of a highlight block or a disclosure's content), where dragged blocks go (inside a container by its places, past coinciding edges one container out per step, lists by indentation both ways, nothing over a tab row, never into a dragged block, an empty box's line from the tree alone: no page read; in a box whose rows wrap, across a row of several and above or below a node alone in its row) and beside a block (a new row of columns at a block's right third or left of its handle, a new column past the last column, left of the first or of the next column's handle, a block of a later column down its handle among that column's blocks, a whole column moved, at most five).");
+console.log("Checked block geometry: box selection lifted to one level (paragraphs of a section, sections across their boundary, list items, a paragraph with a list, an item holding a list whole at its own line and its nested items below it from either side, the blocks of a row's columns, a Sheet area, a panel's blocks and never a tab, the header's lines it touches taken with the page's blocks, never its title), the handle beside empty space (deepest block within 150px, nearest of those side by side, sections, Sheet areas and rows of columns skipped), clicks below the last block (a paragraph in the box clicked, a short column included, the caret into an empty one at the end of the box itself, never one a highlight block, a callout, a disclosure or a section at the end holds, none under the last block of a highlight block or a disclosure's content), where dragged blocks go (inside a container by its places, past coinciding edges one container out per step, lists by indentation both ways, nothing over a tab row, never into a dragged block, an empty box's line from the tree alone: no page read; in a box whose rows wrap, across a row of several and above or below a node alone in its row) and beside a block (a new row of columns at a block's right third or left of its handle, a new column past the last column, left of the first or of the next column's handle, a block of a later column down its handle among that column's blocks, a whole column moved, at most five).");

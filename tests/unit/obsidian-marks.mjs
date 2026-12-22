@@ -140,7 +140,9 @@ section("profile", () => {
   const [vault, plain] = [profileOf("markdown", OBSIDIAN), profileOf("markdown", {})];
   assert.equal(hasFeature(vault, "highlight"), true, "a vault's Markdown has highlights");
   assert.equal(hasFeature(plain, "highlight"), false, "a plain folder's Markdown has none");
-  assert.equal(hasFeature(vault, "color"), false, "nor colors in a vault");
+  // (Its colors of words since 052-md-marks, as any Markdown page's: <span style>, ==🔴…== for Obsidian's six; tests/unit/markdown-marks.mjs.)
+  assert.equal(hasFeature(vault, "color"), true, "colors of words in a vault too");
+  assert.equal(hasFeature(vault, "blockColor"), false, "no colors of blocks");
 });
 
 // ---------- writing back ----------

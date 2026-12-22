@@ -13,7 +13,6 @@ import { setTheme, themeStore } from '../../state/theme';
 import { destroyAllTrash, destroyReport, restoreReport, switchLanguage, trashDeleteBusy } from '../../workspace/commands';
 import { refreshWorkspace, workspaceStore } from '../../workspace/store';
 import { iconOfFile } from '../preview/kinds';
-import { hasFileAssoc, openFileAssoc } from './FileAssoc';
 import { ChoiceGroup, Row, Switch, WidthSlider, outline, useOption, useOutlineWidth, useTrashLimit } from './SettingControls';
 import { SkillInstall } from './SkillInstall';
 import { refreshStartup, setStartup, startupStore } from './startup';
@@ -50,7 +49,8 @@ export function useSettingHints() {
     startup: !startup.ready ? (startup.busy ? t('正在读取…') : t('开机自启动设置读取失败'))
       : startup.available ? t('登录系统后在后台启动 Gallery，不打开浏览器窗口')
       : t('开机自启动需要 Windows 或 macOS 上正式安装的 Gallery。'),
-    association: t('让 Gallery 出现在系统「打开方式」里，想双击就用它打开 Markdown、网页、表格这些文件'),
+    association: t('每种格式现在用哪个应用打开，和怎么改用 Gallery'),
+    openedFiles: t('侧栏里点开的文件不受影响。'),
     editFrame: t('点进一段文字时，在它周围显示蓝色虚线框'),
     showChanges: t('关闭后，当前待审阅的修改将被保留。'),
     showChangesAdded: t('关闭时查看修改前的文字，审阅结束后自动重新打开。'),
@@ -85,7 +85,8 @@ export function Appearance({ hints }: PageProps) {
   return <>
     <div className="theme-setting" data-setting="theme" style={{
       '--rail-share': 100 * width / (660 + width) + '%',
-      '--rail-gap': { compact: '3px', regular: '5px', roomy: '8px' }[density],
+      // 预览里条目的间隔跟着列表密度，三档等差（侧栏的行 26、30、34：sidebar.css）
+      '--rail-gap': { compact: '3px', regular: '5px', roomy: '7px' }[density],
     } as CSSProperties}>
       <h3>{t('主题')}</h3>
       <ChoiceGroup label={t('主题')} options={themes} value={theme} change={id => setTheme(id === 'system' ? null : id)}
@@ -182,9 +183,6 @@ export function General({ hints }: PageProps) {
         </Row>
         : <Switch field="startup" label={t('开机自启动')} hint={hints.startup}
           on={startup.enabled} change={setStartup} busy={startup.busy} disabled={unavailable || !startup.ready} />}
-      {hasFileAssoc() && <Row field="association" label={t('默认打开方式…')} hint={hints.association}>
-        <button className="setting-action dialog-btn" onClick={openFileAssoc}>{t('管理')}</button>
-      </Row>}
     </div>
     <div className="setting-group settings-keys">
       <h3>{t('常用快捷键')}</h3>

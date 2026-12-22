@@ -7,6 +7,8 @@ import { externalOf, previewOf } from "../shared/format-rows.mjs";
 import { folderKey } from "../shared/folders.mjs";
 import { globalPlaces } from "../shared/gallery-paths.mjs";
 import { said } from "../shared/i18n/index.mjs";
+import { absoluteOn, isInterpreter, isWindowsScript, programBaseName, programNames } from "../shared/program-guard.mjs";
+import { systemOpenOff } from "./reveal.mjs";
 
 // 在外部编辑器中打开 (docs/folders.md "Open in an external editor"): the
 // file of a local folder's row opened in the program the reader chose, the way ./reveal.mjs shows it in the file manager.
@@ -52,7 +54,9 @@ import { said } from "../shared/i18n/index.mjs";
 //                   "a b,c.html" alike: spaces and commas do not part the path). A file name on Windows has no quote in it.
 //   macOS           no config: open -t <file> (the default text editor); a preview's file ("own") open <file> (its default program).
 //   Linux           no config: xdg-open <file>; a .html is not opened (it would be a browser): 没设置外部编辑器.
-//   skipped         GALLERY_NO_BROWSER (the tests'), and Linux with no display where the system's own program is to open it.
+//   skipped         GALLERY_NO_SYSTEM_OPEN (the tests', an environment with no one at the screen: ./reveal.mjs), and Linux with no
+//                   display where the system's own program is to open it; said in the reader's words as a refusal is. Not
+//                   GALLERY_NO_BROWSER, which is about a browser opened by itself (a desktop app's server has it): this is a click.
 
 const set = (value) => !["", "0", undefined].includes(value);
 
@@ -84,15 +88,14 @@ const extensionOfName = (name) => {
   return dot > 0 ? base.slice(dot).toLowerCase() : "";
 };
 
-// Programs that read their argument as a command, or hand theirs to one: the file's name would be one (cmd /c <file>, bash -c <file>,
-// wt cmd /c <file>, wsl <file>, conhost cmd /c <file>, forfiles /c <file>).
-const INTERPRETERS = new Set(["cmd", "powershell", "pwsh", "wscript", "cscript", "mshta", "wt", "wsl", "conhost", "forfiles", "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "osascript"]);
+// Programs that read their argument as a command, or hand theirs to one, and a .cmd or .bat: the file's name would be one (cmd /c <file>,
+// bash -c <file>, wt cmd /c <file>, wsl <file>, conhost cmd /c <file>, forfiles /c <file>). The list and the test are
+// src/shared/program-guard.mjs's, which src/server/agents/programs.mjs holds the tools an Agent's session is reached by to as well.
 // Programs that hand a file to the system's own program for it (explorer <file>, rundll32 url.dll,FileProtocolHandler <file>, pcalua -a
 // <file>, open <file>, open -a Terminal <file>, xdg-open, gio open, wslview, cygstart…), or run it: as the configured program of a
 // configured format's file (a script) they would be the system's own program after all, which runs it. Refused there alone, whatever
 // their arguments (what they hand it to is the system's to say, or a flag's); a "system" format's file is the system's own program's anyway.
 const LAUNCHERS = new Set(["explorer", "rundll32", "pcalua", "start", "cygstart", "wslview", "open", "xdg-open", "gio", "gvfs-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "gnome-open", "exo-open", "mimeopen", "mimeo", "handlr", "run-mailcap", "see", "dex"]);
-const WINDOWS_SCRIPT = /\.(?:bat|cmd)[. ]*$/i;
 const WEB_PAGE = /\.html?$/i;
 // A line of external-editor.json, as the refusal of a configured format's file with none shows it (docs/manual.zh-CN.md's 外部编辑器).
 const EXAMPLES = Object.freeze({
@@ -127,25 +130,10 @@ export function externalEditorConfig({ file = globalPlaces().externalEditor } = 
 const badConfig = () => ({ refuse: said("外部编辑器的设置不对：external-editor.json 要写成 { \"command\": 程序, \"args\": [\"{file}\"] }") });
 
 // A path of the system's own kind, as a program takes it: absolute, so that no program reads it as a switch (it never begins with -).
-const absolute = (platform, file) => (platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/?.])/.test(file) : file.startsWith("/"));
+const absolute = absoluteOn;
 const lineOf = (line) => (Number.isInteger(line) && line >= 1 && line <= 10_000_000 ? line : 1);
-// The last part of a command's path; on Windows without a :stream (cmd.exe::$DATA is cmd.exe).
-const leaf = (platform, command) => {
-  const name = (platform === "win32" ? path.win32 : path.posix).basename(command);
-  return platform === "win32" ? name.split(":")[0] : name;
-};
-// The name of a program as the system knows it: lower case, without .exe or .com, and without the dots and spaces Windows takes off the end of a name.
-const baseName = (platform, command) => leaf(platform, command).replace(/[. ]+$/, "").replace(/\.(?:exe|com)$/i, "").replace(/[. ]+$/, "").toLowerCase();
-// The real path of an absolute command that is there (its long name for a short one, what a link leads to); none for a command that is not.
-const realOf = (platform, command, realpath) => {
-  if (!absolute(platform, command)) return [];
-  try {
-    const real = realpath(command);
-    return typeof real === "string" && real ? [real] : [];
-  } catch {
-    return [];
-  }
-};
+// The name of a program as the system knows it (src/shared/program-guard.mjs).
+const baseName = programBaseName;
 
 // The command of the config's { command, args } for `file`.
 function configured(value, file, { platform, line, realpath, external }) {
@@ -156,9 +144,9 @@ function configured(value, file, { platform, line, realpath, external }) {
   const written = value.args === undefined || value.args === null ? ["{file}"] : value.args;
   if (!Array.isArray(written) || written.length > LIMITS.args || written.some((arg) => typeof arg !== "string" || arg.length > LIMITS.arg || arg.includes("\0"))) return badConfig();
   // The name it is written with and the real one of the program it leads to: both looked at.
-  const names = [command, ...realOf(platform, command, realpath)];
-  if (platform === "win32" && names.some((name) => WINDOWS_SCRIPT.test(leaf(platform, name)))) return { refuse: said("外部编辑器不能指向 .cmd 或 .bat：请改指向它的 .exe（{0}）", command) };
-  if (names.some((name) => INTERPRETERS.has(baseName(platform, name)))) return { refuse: said("外部编辑器不能是命令解释器（{0}），文件名里的符号会被当成命令：请直接指向编辑器的程序", command) };
+  const names = programNames(platform, command, realpath);
+  if (isWindowsScript(platform, names)) return { refuse: said("外部编辑器不能指向 .cmd 或 .bat：请改指向它的 .exe（{0}）", command) };
+  if (isInterpreter(platform, names)) return { refuse: said("外部编辑器不能是命令解释器（{0}），文件名里的符号会被当成命令：请直接指向编辑器的程序", command) };
   if (external === "configured" && names.some((name) => LAUNCHERS.has(baseName(platform, name)))) return { refuse: said("外部编辑器（{0}）会把文件交给系统的默认程序：这种文件只交给编辑器本身打开，请直接指向编辑器的程序", command) };
   // One pass over each argument, `{file}` and `{line}` written where they stand: a file named "{line}.md" stays as it is.
   const fill = (arg) => arg.replace(/\{(file|line)\}/g, (_, name) => (name === "file" ? file : String(line)));
@@ -169,7 +157,7 @@ function configured(value, file, { platform, line, realpath, external }) {
 
 /**
  * The program that opens `file` (an absolute path) and its arguments: { command, args, watch, verbatim? } to start, { skip } for what is
- * left alone (GALLERY_NO_BROWSER, Linux with no display), { refuse } (said(): a message and its parts) for a config that does not do
+ * left alone (GALLERY_NO_SYSTEM_OPEN, Linux with no display: { skip, message, text, values }, skip the code and the rest said()), { refuse } (said(): a message and its parts) for a config that does not do
  * and a file that cannot be opened by this way. `external`: how its format opens (openableFile's): "configured" refuses the
  * system's own program, only the config's starts it, and not a launcher that hands the file to the system's own (LAUNCHERS); "own"
  * (a preview's file: a picture, a PDF, a sound, a video) the system's own program alone, whatever the config says. `config` is the content of external-editor.json (externalEditorConfig's: undefined or
@@ -196,10 +184,10 @@ export function editorCommand(file, { platform = process.platform, env = process
       : { command: path.win32.join(system, "explorer.exe"), args: [`"${file}"`], watch: false, verbatim: true };
   } else if (platform === "darwin") how = { command: "open", args: external === "own" ? [file] : ["-t", file], watch: true };
   else if (WEB_PAGE.test(file)) how = { refuse: said("没设置外部编辑器：.html 不交给浏览器打开") };
-  else if (!env.DISPLAY && !env.WAYLAND_DISPLAY) how = { skip: "no display here (neither DISPLAY nor WAYLAND_DISPLAY is set)" };
+  else if (!env.DISPLAY && !env.WAYLAND_DISPLAY) how = { skip: "no display here (neither DISPLAY nor WAYLAND_DISPLAY is set)", ...said("这台电脑没有图形界面，打不开系统的默认程序") };
   else how = { command: "xdg-open", args: [file], watch: true };
   if (how.refuse || how.skip) return how;
-  if (set(env.GALLERY_NO_BROWSER)) return { skip: "GALLERY_NO_BROWSER is set" };
+  if (set(env.GALLERY_NO_SYSTEM_OPEN)) return { skip: "GALLERY_NO_SYSTEM_OPEN is set", ...systemOpenOff() };
   return how;
 }
 
@@ -212,7 +200,10 @@ export function editorCommand(file, { platform = process.platform, env = process
  */
 export function openInEditor(file, { platform = process.platform, env = process.env, line = 1, config = undefined, realpath = undefined, start = spawn, wait = WATCH_MS, external = "system" } = {}) {
   const how = editorCommand(file, { platform, env, line, realpath, external, config: config === undefined ? externalEditorConfig() : config });
-  if (how.skip) return Promise.resolve({ opened: false, why: how.skip });
+  if (how.skip) {
+    const { skip, ...words } = how;
+    return Promise.resolve({ opened: false, why: skip, ...words });
+  }
   if (how.refuse) return Promise.resolve({ opened: false, why: "refused", ...how.refuse });
   return new Promise((resolve) => {
     let child;

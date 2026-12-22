@@ -1,0 +1,29 @@
+{
+  "name": "material-icon-theme",
+  "displayName": "Material Icon Theme",
+  "description": "Material Design Icons for Visual Studio Code (a small subset, Gallery's test fixture)",
+  "version": "5.41.0",
+  "license": "MIT",
+  "publisher": "PKief",
+  "engines": {
+    "vscode": "^1.55.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension/desktop/extension.cjs",
+  "browser": "./dist/extension/web/extension.cjs",
+  "contributes": {
+    "iconThemes": [
+      {
+        "id": "material-icon-theme",
+        "label": "Material Icon Theme",
+        "path": "./dist/material-icons.json",
+        "_watch": true
+      }
+    ]
+  }
+}

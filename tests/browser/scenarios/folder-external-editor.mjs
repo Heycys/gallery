@@ -7,7 +7,7 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // route). folderExternalEditor: the menu item where it belongs and nowhere else (no row of the sidebar since the user's 2026-12-17, a document's
 // nor a folder's; the top bar's 更多操作 of a Markdown file, a CSV and a plain page, after 历史版本; 隔离预览 only where the file has what Gallery does not run, the Gallery documents have none of it), a click asking
 // POST external-editor for the folder's id and the file's path alone (no program, no arguments from the page), the answer's file the real path of
-// it, no editor started under GALLERY_NO_BROWSER and the toast saying why with 复制路径, which copies the file's path; a file the folder does not list
+// it, no editor started under GALLERY_NO_SYSTEM_OPEN and the toast saying why in the reader's words (no name of a variable: 0.5.1's 4.1) with 复制路径, which copies the file's path; a file the folder does not list
 // (an .exe) not in the sidebar and refused by the route when named, and a path out of the folder refused. With GALLERY_MF2_SHOTS=<folder> the
 // menus and the toast are saved as pictures.
 
@@ -70,11 +70,11 @@ export async function folderExternalEditor(t, { openHome, waitFor, workbenchPost
   await t.page.evaluate(() => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === "在外部编辑器中打开").click());
   let { sent, answer } = await seen(await reply);
   t.check(JSON.stringify(Object.keys(sent).sort()) === JSON.stringify(["folder", "path"]) && sent.folder === folder.id && sent.path === "笔记.md", "the page names the folder and the file's path alone: no program, no arguments", JSON.stringify(sent));
-  t.check(answer.ok === true && path.resolve(answer.path) === path.resolve(await real("笔记.md")) && answer.opened === false && answer.why === "GALLERY_NO_BROWSER is set", "the answer: the file's real path, nothing opened under GALLERY_NO_BROWSER", JSON.stringify(answer));
+  t.check(answer.ok === true && path.resolve(answer.path) === path.resolve(await real("笔记.md")) && answer.opened === false && answer.why === "GALLERY_NO_SYSTEM_OPEN is set" && answer.text?.startsWith("这个 Gallery 服务设成了不打开系统里的程序"), "the answer: the file's real path, nothing opened under GALLERY_NO_SYSTEM_OPEN, why in the reader's words", JSON.stringify(answer));
   // The toast says why in a line, with 复制路径.
   t.check(await waitFor(t, () => t.page.evaluate(() => (document.querySelector(".toast.show")?.textContent ?? "").includes("没有用外部编辑器打开")), 5000), "the toast says it was not opened");
   const toast = await t.page.evaluate(() => ({ text: document.querySelector(".toast.show")?.textContent ?? "", buttons: [...document.querySelectorAll(".toast.show button")].map((button) => button.textContent) }));
-  t.check(toast.text.includes("GALLERY_NO_BROWSER is set") && JSON.stringify(toast.buttons) === '["复制路径"]', "one line with the reason and 复制路径", JSON.stringify(toast));
+  t.check(toast.text.includes("没有用外部编辑器打开：这个 Gallery 服务设成了不打开系统里的程序") && !/GALLERY_|is set/.test(toast.text) && JSON.stringify(toast.buttons) === '["复制路径"]', "one line with the reason in the reader's words (no variable's name) and 复制路径", JSON.stringify(toast));
   await shot(t, "toast");
   await t.page.evaluate(() => [...document.querySelectorAll(".toast.show button")].find((button) => button.textContent === "复制路径").click());
   t.check(await waitFor(t, () => t.page.evaluate(() => window.__copied !== null), 5000), "复制路径 copies");
@@ -118,7 +118,7 @@ export async function folderExternalEditor(t, { openHome, waitFor, workbenchPost
   t.check(web.join() === "复制内容,复制路径,—,历史版本,在文件夹中显示,在外部编辑器中打开,—,切换为源码视图,重新载入网页", "plain page groups, reload and external editor together", JSON.stringify(web));
   await clickTop("页面.html");
   // An Excel workbook (X4 of the Excel work): its 更多操作 has the item after reveal (no 历史版本: a workbook keeps none), asking for its path alone
-  // as any file's does (the server opens it with the system's program: nothing started under GALLERY_NO_BROWSER); its row has it too.
+  // as any file's does (the server opens it with the system's program: nothing started under GALLERY_NO_SYSTEM_OPEN); its row has it too.
   const workbook = await topMenu("报表.xlsx");
   t.check(workbook.slice(0, 5).join() === "复制内容,复制路径,—,在文件夹中显示,在外部编辑器中打开" && !workbook.includes("历史版本"), "workbook groups without history", JSON.stringify(workbook));
   await shot(t, "topbar-workbook");
@@ -148,5 +148,5 @@ export async function folderExternalEditor(t, { openHome, waitFor, workbenchPost
   t.check(refusals.length > 0 && refusals.every((text) => /Failed to load resource: the server responded with a status of 4\d\d/.test(text)), "the refusals are the only page errors, each a failed load of a 4xx", JSON.stringify(refusals));
   // A program in the body is nobody's: the answer is the same as without it (nothing is started either way).
   const smuggled = await workbenchPost(t, "external-editor", { folder: folder.id, path: "笔记.md", command: "calc.exe", args: ["x"], externalEditor: { command: "calc.exe" } });
-  t.check(smuggled.status === 200 && smuggled.body.opened === false && smuggled.body.why === "GALLERY_NO_BROWSER is set", "a program in the body is read by no one", JSON.stringify(smuggled));
+  t.check(smuggled.status === 200 && smuggled.body.opened === false && smuggled.body.why === "GALLERY_NO_SYSTEM_OPEN is set", "a program in the body is read by no one", JSON.stringify(smuggled));
 }

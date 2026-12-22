@@ -71,7 +71,7 @@ process.env.GALLERY_ASSETS_DIR = path.join(root, "assets"); // the extensions in
 const outlineFile = () => globalPlaces().workbench;
 let service, pid;
 const running = (value) => { try { process.kill(value, 0); return true; } catch { return false; } };
-const cli = (...args) => promisify(execFile)(process.execPath, [path.resolve("src/cli/bin.mjs"), "extension", ...args], { env: { ...process.env, GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_BROWSER: "1" }, timeout: 30000 });
+const cli = (...args) => promisify(execFile)(process.execPath, [path.resolve("src/cli/bin.mjs"), "extension", ...args], { env: { ...process.env, GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1" }, timeout: 30000 });
 const config = async () => JSON.parse(await fs.readFile(globalPlaces().settings, "utf8"));
 try {
   // ---------- the manifest ----------

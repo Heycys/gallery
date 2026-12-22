@@ -360,3 +360,235 @@ export async function desktopMacTitleBar(t, { openHome, frameReady }) {
   await t.page.evaluate(() => { localStorage.setItem("gallery:language", "zh"); sessionStorage.removeItem("test:desktop-platform"); }).catch(() => {});
   t.check(t.takeErrors().length === 0, "no page error");
 }
+
+// The desktop app's title bar holding still (0.5.1's troubleshooting notes 5.1 and 5.2; desktopFrame.ts `hold`, desktop-frame.css; docs/workbench.md
+// "The title bar of the desktop app"), simulated in a browser as desktopMacTitleBar is:
+// 1. macOS, the window resized: the title bar area Electron 45 gave the page on macOS 27 while the window's bottom edge was dragged started at x 85 and
+//    92 by turns, as wide all along (878 in a window 970 wide), and the whole top bar moved 7px and back each time (the open button 105 → 98, the
+//    crumbs 137 → 130, the right buttons 16 → 23 from the window's right). The stand-in gives the page that area (navigator.windowControlsOverlay,
+//    geometrychange) and what env(titlebar-area-*) would say (--frame-env-left, --frame-env-right on <html>; a workbench of 0.5.1 or before, whose style
+//    sheet has no --frame-env-left, reads env() into --frame-left, --frame-right itself, and the stand-in sets those): ten changes 70ms apart, 85 for
+//    15ms each, then 85 held past the 50ms after which the page reads the room again, read right after each change, each frame and two frames on.
+//    The open button, the crumbs and the right buttons (the sidebar shut), the sidebar's toggle and the right buttons (open) stay where they were.
+//    A control: with the page's held room taken away the same change moves the crumbs 7px (the stand-in reaches the layout).
+// 2. Opening and shutting the sidebar, motion on, its transitions paused and stepped through 10ms at a time (what each frame would show, at any
+//    load): the crumbs (one tab) and the strip (two tabs) go one way only, between where they are shut (macOS 137: the traffic lights' 92 and 45)
+//    and open (282: the sidebar's 270 and 12). In 0.5.1 the top bar's left padding changed at the first frame, 92px at once, while the sidebar's
+//    width and the open button's slid: the first frame put them at 45 opening, at 374 shutting.
+//    On Windows and in a browser between 45 and 282.
+// 3. Windows and a browser where they were: shut, the open button 13px in, the crumbs 45; open, the crumbs 282 and the toggle 13px in; the right
+//    buttons 153px from the window's right on Windows (the window's buttons 137 and 16), 12 in a browser; two tabs, the strip where the crumbs are.
+// GALLERY_TEST_FRAME_POSITIONS=<file>: every place measured at rest written there (JSON), to compare one build's with another's.
+const MAC_ROOM = 92; // the traffic lights' room Electron 45 gave on macOS 27.2.1 (the notes' 970 − 878)
+
+export async function desktopTitleBarSteady(t, { openHome }) {
+  t.newReport("another", "另一份报告");
+  const key = (slug) => `~${t.project}/${t.fileId(slug)}`;
+  await t.page.evaluateOnNewDocument((lights, buttons) => {
+    let platform = "darwin";
+    try { platform = sessionStorage.getItem("test:desktop-platform") || "darwin"; } catch {}
+    if (platform === "browser") return;
+    window.galleryDesktop = { titleBar: "overlay", platform, setTitleBar() {} };
+    const room = platform === "darwin" ? lights : buttons;
+    const state = { x: platform === "darwin" ? lights : 0, legacy: null };
+    const area = Object.assign(new EventTarget(), { visible: true, getTitlebarAreaRect: () => new DOMRect(state.x, 0, innerWidth - room, 44) });
+    Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, get: () => area });
+    // The area from `x` (as wide as ever): what env(titlebar-area-*) would say this frame, and geometrychange
+    window.__frameArea = (x) => {
+      const root = document.documentElement;
+      state.legacy ??= getComputedStyle(root).getPropertyValue("--frame-env-left").trim() === "";
+      state.x = x;
+      root.style.setProperty(state.legacy ? "--frame-left" : "--frame-env-left", `${x}px`);
+      root.style.setProperty(state.legacy ? "--frame-right" : "--frame-env-right", `${room - x}px`);
+      area.dispatchEvent(new Event("geometrychange"));
+    };
+  }, MAC_ROOM, WINDOWS_BUTTONS);
+  await t.page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+  await openHome(t);
+  const motion = (on) => t.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: on ? "no-preference" : "reduce" }]);
+  const open = async ({ platform, expanded, tabs = 1 }) => {
+    await motion(false);
+    await t.page.evaluate((platform, expanded) => {
+      sessionStorage.setItem("test:desktop-platform", platform);
+      sessionStorage.removeItem("gallery-workbench:tabs");
+      localStorage.setItem("gallery/workbench:sidebar", JSON.stringify({ expanded, width: 270 }));
+    }, platform, expanded);
+    await openHome(t);
+    if (tabs > 1) {
+      await folderDocRow(t, "another");
+      await t.page.evaluate(async (slug) => (await import("/src/workbench/app/state/navigation.ts")).openReport(slug, { intent: "new" }), key("another"));
+      await t.page.waitForFunction(() => document.querySelectorAll(".topbar .doc-tab").length >= 2, { timeout: 10000 }).catch(() => {});
+      await t.sleep(800);
+    }
+    await t.page.evaluate((lights) => window.__frameArea?.(window.galleryDesktop?.platform === "darwin" ? lights : 0), MAC_ROOM);
+    await t.page.mouse.move(900, 600); // over the page: nothing floats out
+    await t.sleep(400);
+  };
+  // Where the top bar's things are now (the window's left to their left; `end`: the right buttons' right to the window's right)
+  const at = () => t.page.evaluate(() => {
+    const left = (selector) => { const box = document.querySelector(selector)?.getBoundingClientRect(); return box && box.width ? box.left : null; };
+    const right = document.querySelector(".topbar .tb-right")?.getBoundingClientRect();
+    return { menu: left("#tbMenu"), crumbs: left(".topbar .crumbs"), strip: left(".topbar .tb-tabs"), toggle: left(".sidebar:not(.floating) .sb-toggle"), end: right ? innerWidth - right.right : null,
+      collapsed: document.querySelector(".app").classList.contains("sb-collapsed") };
+  });
+  const near = (a, b, within = 0.5) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= within;
+  const positions = {};
+  const keep = (name, seen) => { positions[name] = seen; return seen; };
+
+  // 1. macOS: the area's x 85 and 92 by turns; each frame and right after each change, everything where it was
+  // (each change read at once and each frame; then 85 held past the 50ms after which the page reads the room again and read two frames on, and
+  // 92 again: those two reads whatever the machine's load, which may leave few frames)
+  const wobble = () => t.page.evaluate(async (lights) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const left = (selector) => { const box = document.querySelector(selector)?.getBoundingClientRect(); return box && box.width ? box.left : null; };
+    const read = (why) => { const right = document.querySelector(".topbar .tb-right").getBoundingClientRect(); return { why, menu: left("#tbMenu"), crumbs: left(".topbar .crumbs"), toggle: left(".sidebar:not(.floating) .sb-toggle"), end: innerWidth - right.right }; };
+    const rows = [];
+    const change = (x) => { window.__frameArea(x); rows.push(read(`x ${x}`)); };
+    let sampling = true;
+    const tick = () => { rows.push(read("frame")); if (sampling) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    for (let count = 0; count < 10; count++) {
+      change(lights - 7);
+      await wait(15);
+      change(lights);
+      await wait(55);
+    }
+    change(lights - 7);
+    await wait(120);
+    await frame();
+    await frame();
+    rows.push(read("85 held"));
+    change(lights);
+    await wait(120);
+    await frame();
+    await frame();
+    rows.push(read("after"));
+    sampling = false;
+    return rows;
+  }, MAC_ROOM);
+  const still = (rows, base, names) => rows.filter((row) => names.some((name) => !near(row[name], base[name])));
+
+  await open({ platform: "darwin", expanded: false });
+  const macShut = keep("macShut", await at());
+  t.check(near(macShut.menu, MAC_ROOM + 13) && near(macShut.crumbs, MAC_ROOM + 45) && near(macShut.end, 16),
+    "macOS, sidebar shut: the open button 13px past the traffic lights (105), the crumbs at 137, the right buttons 16px from the window's right", JSON.stringify(macShut));
+  let rows = await wobble();
+  let moved = still(rows, macShut, ["menu", "crumbs", "end"]);
+  t.check(rows.some((row) => row.why === "85 held") && moved.length === 0, `macOS, sidebar shut, the window resized (the area from x 85 and 92 by turns): the open button, the crumbs and the right buttons still in each of ${rows.length} reads`,
+    JSON.stringify(moved.slice(0, 6)));
+  const held = await t.page.evaluate(() => [document.documentElement.style.getPropertyValue("--frame-held-left"), document.documentElement.style.getPropertyValue("--frame-held-right")]);
+  t.check(held[0] === `${MAC_ROOM}px` && held[1] === "0px", "…the room held on <html>: the traffic lights' 92px at the left, 0 at the right", JSON.stringify(held));
+  // The control: the held room taken away, the same change moves the crumbs (the stand-in reaches the layout), then all as it was
+  // (two frames later: the left padding's transition, a hundredth of a millisecond with motion reduced, starts where it was)
+  const control = await t.page.evaluate(async (lights) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const style = document.documentElement.style;
+    const kept = [style.getPropertyValue("--frame-held-left"), style.getPropertyValue("--frame-held-right")];
+    style.removeProperty("--frame-held-left");
+    style.removeProperty("--frame-held-right");
+    window.__frameArea(lights - 7);
+    await frame();
+    await frame();
+    const crumbs = document.querySelector(".topbar .crumbs").getBoundingClientRect().left;
+    window.__frameArea(lights);
+    if (kept[0]) { style.setProperty("--frame-held-left", kept[0]); style.setProperty("--frame-held-right", kept[1]); }
+    await frame();
+    await frame();
+    return crumbs;
+  }, MAC_ROOM);
+  t.check(near(control, MAC_ROOM + 45 - 7), "…the control: with nothing held the same change puts the crumbs at 130 (the stand-in reaches the layout)", String(control));
+
+  // 2. Opening (one tab): the crumbs from 137 to 282, one way, no frame out of that span
+  // (the click, then as soon as the sidebar's class has changed every transition of the page paused and stepped through 0 to 300ms, 10ms at a time
+  // (Web Animations: what each frame would show, whatever the machine's load), then finished)
+  const slide = (selector, button) => t.page.evaluate(async (selector, button) => {
+    const read = () => { const box = document.querySelector(selector)?.getBoundingClientRect(); return box && box.width ? box.left : null; };
+    const app = document.querySelector(".app");
+    const was = app.classList.contains("sb-collapsed");
+    const rows = [{ at: "before", left: read() }];
+    document.querySelector(button).click();
+    for (let tries = 0; tries < 200 && app.classList.contains("sb-collapsed") === was; tries++) await new Promise((resolve) => setTimeout(resolve, 0));
+    read(); // the style worked out: the transitions start
+    const running = document.getAnimations().filter((one) => one instanceof CSSTransition);
+    for (const one of running) one.pause();
+    for (let at = 0; at <= 300; at += 10) {
+      for (const one of running) one.currentTime = at;
+      rows.push({ at, left: read() });
+    }
+    for (const one of running) one.finish();
+    rows.push({ at: "end", left: read() });
+    return rows;
+  }, selector, button);
+  const oneWay = (rows, from, to) => {
+    const lo = Math.min(from, to) - 0.5;
+    const hi = Math.max(from, to) + 0.5;
+    const sign = Math.sign(to - from);
+    const inside = rows.every((row) => typeof row.left === "number" && row.left >= lo && row.left <= hi);
+    const monotonic = rows.every((row, index) => index === 0 || (row.left - rows[index - 1].left) * sign >= -0.5);
+    const between = rows.some((row) => Math.abs(row.left - from) > 2 && Math.abs(row.left - to) > 2);
+    return inside && monotonic && between && near(rows.at(-1).left, to);
+  };
+  const brief = (rows) => JSON.stringify(rows.filter((_, index) => index < 6 || index % 4 === 0 || index === rows.length - 1).map((row) => [row.at, row.left === null ? null : +row.left.toFixed(1)]));
+  const slides = async (label, shut, opened) => {
+    await motion(true);
+    let rows = await slide(".topbar .crumbs", "#tbMenu");
+    t.check(oneWay(rows, shut, opened), `${label}, one tab, opening the sidebar: the crumbs from ${shut} to ${opened}, one way, no frame outside`, brief(rows));
+    await t.sleep(200);
+    rows = await slide(".topbar .crumbs", ".sb-toggle");
+    t.check(oneWay(rows, opened, shut), `${label}, one tab, shutting it: the crumbs from ${opened} back to ${shut}, one way`, brief(rows));
+    await t.sleep(200);
+    await motion(false);
+  };
+  // macOS, the sidebar open: the toggle (13px past the traffic lights) and the right buttons still as the area moves
+  await motion(true);
+  rows = await slide(".topbar .crumbs", "#tbMenu");
+  t.check(oneWay(rows, MAC_ROOM + 45, 282), `macOS, one tab, opening the sidebar: the crumbs from ${MAC_ROOM + 45} to 282, one way, no frame outside (0.5.1: 45 first)`, brief(rows));
+  await motion(false);
+  await t.sleep(300);
+  const macOpen = keep("macOpen", await at());
+  t.check(near(macOpen.toggle, MAC_ROOM + 13) && near(macOpen.crumbs, 282) && near(macOpen.end, 16), "macOS, sidebar open: the toggle at 105, the crumbs at 282, the right buttons 16px in", JSON.stringify(macOpen));
+  rows = await wobble();
+  moved = still(rows, macOpen, ["toggle", "crumbs", "end"]);
+  t.check(rows.some((row) => row.why === "85 held") && moved.length === 0, `macOS, sidebar open, the window resized: the toggle, the crumbs and the right buttons still in each of ${rows.length} reads`, JSON.stringify(moved.slice(0, 6)));
+  await motion(true);
+  rows = await slide(".topbar .crumbs", ".sb-toggle");
+  t.check(oneWay(rows, 282, MAC_ROOM + 45), `macOS, one tab, shutting the sidebar: the crumbs from 282 to ${MAC_ROOM + 45}, one way`, brief(rows));
+  await motion(false);
+
+  // Two tabs: the strip from 282 to 137 shutting (0.5.1: 374 first) and back
+  await open({ platform: "darwin", expanded: true, tabs: 2 });
+  const macTabs = keep("macTabsOpen", await at());
+  await motion(true);
+  rows = await slide(".topbar .tb-tabs", ".sb-toggle");
+  t.check(oneWay(rows, macTabs.strip, MAC_ROOM + 45), `macOS, two tabs, shutting the sidebar: the strip from ${macTabs.strip} to ${MAC_ROOM + 45}, one way, no frame outside (0.5.1: 374 first)`, brief(rows));
+  await t.sleep(200);
+  rows = await slide(".topbar .tb-tabs", "#tbMenu");
+  t.check(oneWay(rows, MAC_ROOM + 45, macTabs.strip), "macOS, two tabs, opening it again: the strip back, one way", brief(rows));
+  await motion(false);
+
+  // 3. Windows and a browser: where they were, and the same slides between 45 and 282
+  for (const platform of ["win32", "browser"]) {
+    const label = platform === "win32" ? "Windows" : "a browser";
+    const end = platform === "win32" ? WINDOWS_BUTTONS + 16 : 12;
+    await open({ platform, expanded: false });
+    const shut = keep(`${platform}Shut`, await at());
+    t.check(near(shut.menu, 13) && near(shut.crumbs, 45) && near(shut.end, end), `${label}, sidebar shut: the open button 13px in, the crumbs at 45, the right buttons ${end}px from the window's right`, JSON.stringify(shut));
+    await slides(label, 45, 282);
+    await t.page.evaluate(() => document.querySelector("#tbMenu").click());
+    await t.sleep(500);
+    const opened = keep(`${platform}Open`, await at());
+    t.check(near(opened.toggle, 13) && near(opened.crumbs, 282) && near(opened.end, end), `${label}, sidebar open: the toggle 13px in, the crumbs at 282, the right buttons ${end}px in`, JSON.stringify(opened));
+    await open({ platform, expanded: true, tabs: 2 });
+    const tabsOpen = keep(`${platform}TabsOpen`, await at());
+    await t.page.evaluate(() => document.querySelector(".sb-toggle").click());
+    await t.sleep(500);
+    const tabsShut = keep(`${platform}TabsShut`, await at());
+    t.check(near(tabsOpen.strip, 282) && near(tabsShut.strip, 45) && near(tabsOpen.end, end) && near(tabsShut.end, end), `${label}, two tabs: the strip at 282 open, 45 shut`, JSON.stringify({ tabsOpen, tabsShut }));
+  }
+
+  if (process.env.GALLERY_TEST_FRAME_POSITIONS) await fs.writeFile(process.env.GALLERY_TEST_FRAME_POSITIONS, JSON.stringify(positions, null, 2));
+  await motion(false).catch(() => {});
+  await t.page.evaluate(() => sessionStorage.removeItem("test:desktop-platform")).catch(() => {});
+  t.check(t.takeErrors().length === 0, "no page error");
+}
