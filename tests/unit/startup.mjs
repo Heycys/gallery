@@ -185,7 +185,8 @@ try {
   assert.equal((await manager.sync()).enabled, true, "failed operation can be retried");
   await manager.set(false);
 
-  const mac = createStartup({ ...options, platform: "darwin", data: path.join(home, "mac-data"), workspace: "/Users/a & b/<docs>", run: () => { throw Error("no shell needed"); } });
+  const macOptions = { ...options, platform: "darwin", data: path.join(home, "mac-data"), workspace: "/Users/a & b/<docs>", run: () => { throw Error("no shell needed"); } };
+  const mac = createStartup({ ...macOptions, node: "/usr/local/bin/node" });
   await mac.sync();
   const plist = path.join(home, "Library", "LaunchAgents", `${TEST}.plist`);
   const dom = new JSDOM(await fs.readFile(plist, "utf8"), { contentType: "text/xml" });
@@ -196,8 +197,20 @@ try {
   assert.equal(values.find(node => node.textContent === "RunAtLoad").nextElementSibling.tagName, "true");
   assert.equal(values.find(node => node.textContent === "AbandonProcessGroup").nextElementSibling.tagName, "true");
   assert.equal(values.find(node => node.textContent === "GALLERY_DEFAULT_WORKSPACE").nextElementSibling.textContent, "/Users/a & b/<docs>");
-  assert.deepEqual([...values.find(node => node.textContent === "ProgramArguments").nextElementSibling.children].map(node => node.textContent), [process.execPath, cli, "startup", "run"]);
+  assert.deepEqual([...values.find(node => node.textContent === "ProgramArguments").nextElementSibling.children].map(node => node.textContent), ["/usr/local/bin/node", cli, "startup", "run"]);
   dom.window.close();
+  if (process.platform !== "win32") {
+    const prefix = await fs.realpath(root);
+    const node = path.join(prefix, "Cellar/node/22.13.0/bin/node"), link = path.join(prefix, "bin/node");
+    await fs.mkdir(path.dirname(node), { recursive: true });
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.writeFile(node, "");
+    await fs.symlink(node, link);
+    await createStartup({ ...macOptions, node }).sync();
+    assert.ok((await fs.readFile(plist, "utf8")).includes(`<string>${link}</string>`), "keep the stable Node link across upgrades");
+    await createStartup({ ...macOptions, node: node.replace("22.13.0", "22.14.0") }).sync();
+    assert.ok((await fs.readFile(plist, "utf8")).includes("22.14.0/bin/node"), "ignore a link to a different Node");
+  }
   await mac.set(false);
   assert.equal(await fs.stat(plist).catch(() => null), null);
   await mac.sync();

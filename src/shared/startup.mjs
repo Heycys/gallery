@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFile } from "node:child_process";
@@ -130,6 +131,13 @@ export function createStartup({ platform = process.platform, home = os.homedir()
   env = process.env, available = startupAvailable({ distribution, env }),
   installed = desktopInstalled, temporary = os.tmpdir(), warn = line => console.warn(line),
   run = (program, args) => execute(program, args, { windowsHide: true, timeout: 10000 }) } = {}) {
+  // Cellar upgrades remove the versioned executable recorded by process.execPath.
+  if (platform === "darwin") {
+    const link = node.replace(/\/Cellar\/node(?:@\d+)?\/[^/]+\/bin\/node$/, "/bin/node");
+    try {
+      if (link !== node && realpathSync(link) === node) node = link;
+    } catch { /* No usable link. Keep the original executable. */ }
+  }
   const supported = platform === "win32" || platform === "darwin";
   const testName = autostartName(env);
   const NAME = testName ?? DEFAULT_NAME, LABEL = testName ?? DEFAULT_LABEL;
