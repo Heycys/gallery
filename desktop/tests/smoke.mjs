@@ -50,6 +50,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -131,6 +132,15 @@ const freePort = async (from, to) => {
   throw new Error(`no free port in ${from}-${to}`);
 };
 const listing = (directory) => (fs.existsSync(directory) ? fs.readdirSync(directory, { recursive: true }).map((name) => name.replaceAll("\\", "/")).sort() : []);
+/** The files Gallery's register names (<data>/files.db, src/server/registry-db.mjs; a removed one's row has no record), and whether SQLite finds it whole. Read beside a running service. */
+const recordsOf = (data) => {
+  const db = new DatabaseSync(path.join(data, "files.db"), { readOnly: true });
+  try {
+    return { sound: db.prepare("PRAGMA quick_check").get().quick_check === "ok", ids: db.prepare("SELECT id FROM records WHERE record IS NOT NULL").all().map((row) => row.id) };
+  } finally {
+    db.close();
+  }
+};
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const sameFolder = (a, b) => path.resolve(a).replace(/[\\/]+$/, "").toLowerCase() === path.resolve(b).replace(/[\\/]+$/, "").toLowerCase();
 /** The segments of a PATH value. */
@@ -582,6 +592,14 @@ try {
     const enable = gallery(["startup", "enable"], loginEnv);
     check(enable.status === 0 && /"enabled":true/.test(enable.stdout), `gallery startup enable says it is on (exit ${enable.status}, ${(enable.stdout || "").trim().slice(0, 120)})`);
   }
+  // A document of the person's, opened: the register of files (<data>/files.db) then holds it, and the uninstall must not lose it.
+  {
+    const file = path.join(roots.docs, "registered.md");
+    fs.writeFileSync(file, "# Registered\n\nA document the register holds.\n");
+    const opened = gallery(["open", file, "--no-browser"], loginEnv);
+    for (const until = clock() + 20_000; clock() < until && !recordsOf(roots.data).ids.length; await sleep(250));
+    check(opened.status === 0 && recordsOf(roots.data).ids.length > 0, `a document opened by its path is in the register of files (exit ${opened.status}, ${recordsOf(roots.data).ids.length} held)`);
+  }
   // Other programs' registrations beside Gallery's (W4 of the plan): the uninstaller must leave every one of them. And one default value
   // that names Gallery's identifier (it would point at nothing once the identifier goes: it is the one default value that goes).
   const othersOf = [
@@ -595,6 +613,7 @@ try {
   ];
   seedValues(classesKeyName, othersOf);
   const logBeforeUninstall = logOf().length;
+  const recordsBefore = recordsOf(roots.data);
   const dataBefore = [listing(roots.data), listing(roots.docs), listing(roots.assets)];
   t = clock();
   spawn(path.join(install, "Uninstall Gallery.exe"), ["/S", ...(realShortcuts ? [] : ["/NOSHORTCUTS"])], { env: loginInstallerEnv, windowsHide: true, stdio: "ignore", detached: true }).unref();
@@ -628,10 +647,14 @@ try {
   check(JSON.stringify(regKeys(UNINSTALL)) === JSON.stringify(uninstallBefore), "HKCU Uninstall holds what it held before");
   check(lnks.every((file) => !fs.existsSync(file)), "no Gallery shortcut is left on the desktop or in the Start menu");
   const dataAfter = [listing(roots.data), listing(roots.docs), listing(roots.assets)];
-  // The service's own files change as it stops (its announcement goes, its log grows): they are not the person's. Nothing else may go.
-  const transient = /^(server\.json|server\.lock|last-port|logs\/.*)$/;
+  // The service's own files change as it stops (its announcement goes, its log grows): they are not the person's. SQLite takes the two
+  // files beside the register of files (files.db-wal, files.db-shm) away as the service closes it, with what the first held written into
+  // files.db: whether that is so is asked of files.db itself, below. Nothing else may go.
+  const transient = /^(server\.json|server\.lock|last-port|logs\/.*|files\.db-(wal|shm))$/;
   const gone = dataBefore.flatMap((before, at) => before.filter((name) => !transient.test(name) && !dataAfter[at].includes(name)));
   check(gone.length === 0 && dataAfter[0].includes("desktop"), `nothing of the data folder, the documents and the assets is gone (${dataAfter.map((each) => each.length).join("/")} entries), userData included${gone.length ? ": " + gone.join(", ") : ""}`);
+  const recordsAfter = recordsOf(roots.data);
+  check(recordsBefore.sound && recordsAfter.sound && recordsBefore.ids.length > 0 && recordsBefore.ids.every((id) => recordsAfter.ids.includes(id)), `the register of files (<data>/files.db) is whole and holds every file it held (${recordsBefore.ids.length} before, ${recordsAfter.ids.length} after)`);
   if (appData) check(fs.existsSync(appData) === appDataBefore, "nothing was made in %APPDATA%\\Gallery");
   check(seenWindows.size === 0, `no window of the installer, the uninstaller or the app was ever visible${seenWindows.size ? `: ${[...seenWindows].join("; ")}` : ""}`);
 } catch (error) {
